@@ -60,6 +60,7 @@ namespace memobj {
 void task_gone(int) {}
 void note_region(uint64_t, uint64_t) { fatal("unexpected memory region"); }
 }
+namespace identity { bool ios() { return true; } }
 // The dyld test calls task_info directly and never queries audit or VM statistics.
 namespace trap {
 AuditIdentity audit_identity_of_pid(int32_t) { fatal("unexpected audit query"); }
