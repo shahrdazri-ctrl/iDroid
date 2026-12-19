@@ -35,10 +35,11 @@ final class AmbientLight implements SensorEventListener {
         this.manager = manager;
         this.link = link;
         this.handler = handler;
-        lux = manager.getDefaultSensor(Sensor.TYPE_LIGHT);
+        lux = SensorAccess.get(manager, Sensor.TYPE_LIGHT);
         Sensor colour = null;
+        java.util.List<Sensor> inventory = SensorAccess.list(manager);
         for (String type : CCT_TYPES) {
-            for (Sensor s : manager.getSensorList(Sensor.TYPE_ALL)) {
+            for (Sensor s : inventory) {
                 if (type.equals(s.getStringType()) && !s.isWakeUpSensor()) {
                     colour = s;
                     break;
@@ -54,21 +55,25 @@ final class AmbientLight implements SensorEventListener {
     /** iOS wants a sample every `us` microseconds; 0: none. */
     synchronized void rate(int us) {
         if (lux == null || micros == us) return;
-        if (micros != 0) manager.unregisterListener(this);
+        if (micros != 0) SensorAccess.stop(manager, this, null);
         micros = us;
         if (us == 0) return;
         int at = Math.max(us, FASTEST_US);
-        manager.registerListener(this, lux, at, handler);
-        if (cct != null) manager.registerListener(this, cct, at, handler);
+        if (!SensorAccess.listen(manager, this, lux, at, 0, handler)) {
+            micros = 0;
+            return;
+        }
+        if (cct != null) SensorAccess.listen(manager, this, cct, at, 0, handler);
     }
 
     synchronized void off() {
-        manager.unregisterListener(this);
+        SensorAccess.stop(manager, this, null);
         micros = 0;
     }
 
     @Override
     public void onSensorChanged(SensorEvent e) {
+        if (e.values == null || e.values.length == 0 || !Float.isFinite(e.values[0])) return;
         if (e.sensor == cct) {
             // Xiaomi's front sensor: the temperature in kelvin first (then its raw channels).
             if (e.values[0] >= 1000 && e.values[0] <= 25000) lastKelvin = e.values[0];

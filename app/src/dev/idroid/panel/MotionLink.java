@@ -28,6 +28,8 @@ final class MotionLink implements SensorEventListener {
             Sensor.TYPE_ROTATION_VECTOR};
     private Display display;
     private final SensorManager manager;
+    // The socket server has one writer and finishes the write before the next request.
+    private final ByteBuffer packet = ByteBuffer.allocate(152).order(ByteOrder.LITTLE_ENDIAN);
     private final long[] times = new long[TYPES.length];
     private final float[] values = new float[15];
     private float headingError;
@@ -115,13 +117,13 @@ final class MotionLink implements SensorEventListener {
                 expire = () -> expire(owner);
             }
             for (int type : TYPES) {
-                Sensor sensor = manager.getDefaultSensor(type);
-                boolean registered = sensor != null && manager.registerListener(this, sensor, 20000, worker);
+                Sensor sensor = SensorAccess.get(manager, type);
+                boolean registered = sensor != null && SensorAccess.listen(manager, this, sensor, 20000, 0, worker);
                 if (type == Sensor.TYPE_ROTATION_VECTOR) {
                     magnetic = registered;
                     if (!registered) {
-                        Sensor game = manager.getDefaultSensor(Sensor.TYPE_GAME_ROTATION_VECTOR);
-                        registered = game != null && manager.registerListener(this, game, 20000, worker);
+                        Sensor game = SensorAccess.get(manager, Sensor.TYPE_GAME_ROTATION_VECTOR);
+                        registered = game != null && SensorAccess.listen(manager, this, game, 20000, 0, worker);
                     }
                 }
                 listening |= registered;
@@ -136,7 +138,8 @@ final class MotionLink implements SensorEventListener {
         }
         // Bit 6 reports the north reference even while the first sample is pending.
         if (magnetic) mask |= 1 << 6;
-        ByteBuffer data = ByteBuffer.allocate(152).order(ByteOrder.LITTLE_ENDIAN);
+        ByteBuffer data = packet;
+        data.clear();
         data.putInt(mask).putInt(accuracy).putLong(now);
         for (long time : times) data.putLong(time);
         // Remap the entire snapshot together, including samples cached before a fold.
@@ -159,7 +162,7 @@ final class MotionLink implements SensorEventListener {
         if (!listening) return;
         listening = false;
         worker.removeCallbacks(expire);
-        manager.unregisterListener(this);
+        SensorAccess.stop(manager, this, null);
         Arrays.fill(times, 0);
         Arrays.fill(values, 0);
         Arrays.fill(quaternion, 0);
@@ -173,9 +176,10 @@ final class MotionLink implements SensorEventListener {
         for (int i = 0; i < TYPES.length; i++) {
             if (type != TYPES[i] || event.timestamp <= times[i]) continue;
             float[] v = event.values;
+            if (!MotionAxes.validSample(v, i == 5)) return;
             if (i == 5) {
                 SensorManager.getQuaternionFromVector(quaternion, v);
-                headingError = v.length > 4 && v[4] >= 0 ? (float)Math.toDegrees(v[4]) : -1;
+                headingError = v.length > 4 && Float.isFinite(v[4]) && v[4] >= 0 ? (float)Math.toDegrees(v[4]) : -1;
             } else System.arraycopy(v, 0, values, 3 * i, 3);
             if (i == 2) accuracy = event.accuracy;
             times[i] = event.timestamp;

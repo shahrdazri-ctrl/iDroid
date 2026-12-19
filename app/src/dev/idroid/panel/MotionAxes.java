@@ -25,6 +25,16 @@ final class MotionAxes {
 
     private MotionAxes() { }
 
+    static boolean validSample(float[] values, boolean rotation) {
+        // Some rotation sensors omit the scalar component. The fourth field
+        // of an uncalibrated three-axis sensor is bias, which is not consumed.
+        if (values == null || values.length < 3 || !Float.isFinite(values[0])
+                || !Float.isFinite(values[1]) || !Float.isFinite(values[2])) return false;
+        if (!rotation || values.length == 3) return true;
+        return Float.isFinite(values[3]) &&
+                (values[0] != 0 || values[1] != 0 || values[2] != 0 || values[3] != 0);
+    }
+
     static int portraitRotation(int physicalWidth, int physicalHeight) {
         return physicalWidth > physicalHeight ? ROTATION_270 : ROTATION_0;
     }

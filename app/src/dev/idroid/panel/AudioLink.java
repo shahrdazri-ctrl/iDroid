@@ -188,6 +188,10 @@ final class AudioLink {
                     builder.setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY);
                 }
                 track = builder.build();
+                AudioTrack output = track;
+                AudioProgress.Sink sink = data -> running
+                        ? output.write(data, data.remaining(), AudioTrack.WRITE_NON_BLOCKING)
+                        : AudioTrack.ERROR_INVALID_OPERATION;
                 synchronized (this) {
                     if (!running) break;
                     active = track;
@@ -252,7 +256,7 @@ final class AudioLink {
                             if (Build.VERSION.SDK_INT < 31 && written < bufFrames) {
                                 while (written < bufFrames) {
                                     int pad = (int) Math.min(target, bufFrames - written);
-                                    writeFully(track, pcm, cushion, pad * frame);
+                                    AudioProgress.write(sink, pcm, cushion, pad * frame);
                                     written += pad;
                                 }
                             }
@@ -308,12 +312,12 @@ final class AudioLink {
                         played = 0;
                         // Prime <= half the track buffer before play() so start never blocks
                         // and AudioFlinger sees data on its first mixer cycle (zero startup underrun).
-                        int cw = writeFully(track, pcm, cushion, cushion.length);
+                        int cw = AudioProgress.write(sink, pcm, cushion, cushion.length);
                         written += cw / frame;
                         latencyMs = clampSyncMs(halLatencyMs + target * 1000 / rate);
                         track.play();
                         trackActive = true;
-                        int w = writeFully(track, pcm, buf, usable);
+                        int w = AudioProgress.write(sink, pcm, buf, usable);
                         written += w / frame;
                         level = target;
                         latencyMs = clampSyncMs(halLatencyMs + (int) (written * 1000L / rate));
@@ -328,7 +332,7 @@ final class AudioLink {
                         long ahead = written - played;
                         if (ahead <= 0) {
                             // Underrun after a host stall: re-prime a short jitter cushion.
-                            int cw = writeFully(track, pcm, cushion, cushion.length);
+                            int cw = AudioProgress.write(sink, pcm, cushion, cushion.length);
                             written += cw / frame;
                             ahead = cw / frame;
                             level = target;
@@ -348,7 +352,7 @@ final class AudioLink {
                                 }
                             }
                         }
-                        int w = writeFully(track, pcm, buf, usable);
+                        int w = AudioProgress.write(sink, pcm, buf, usable);
                         written += w / frame;
                         long queuedFrames = Math.max(0L, written - played);
                         int queuedMs = (int) (queuedFrames * 1000L / rate);
@@ -371,7 +375,10 @@ final class AudioLink {
                     socket = null;
                     active = null;
                 }
-                if (track != null) track.release();
+                if (track != null) {
+                    try { track.release(); }
+                    catch (RuntimeException e) { Log.w(TAG, "AudioTrack release failed", e); }
+                }
             }
             try {
                 Thread.sleep(BootWait.retryDelayMs(attempt++, 500));
@@ -379,17 +386,6 @@ final class AudioLink {
                 return;
             }
         }
-    }
-
-    private static int writeFully(AudioTrack track, ByteBuffer pcm, byte[] samples, int length) throws IOException {
-        pcm.clear();
-        pcm.put(samples, 0, length);
-        pcm.flip();
-        while (pcm.hasRemaining()) {
-            int n = track.write(pcm, pcm.remaining(), AudioTrack.WRITE_BLOCKING);
-            if (n <= 0) throw new IOException("AudioTrack write: " + n);
-        }
-        return length;
     }
 
     /**

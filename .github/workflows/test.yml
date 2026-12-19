@@ -237,6 +237,7 @@ jobs:
             app/src/dev/idroid/panel/CameraStream.java app/src/dev/idroid/panel/CameraScale.java tests/android/CameraStreamTest.java \
             app/src/dev/idroid/panel/CameraYuv.java tests/android/CameraYuvTest.java \
             app/src/dev/idroid/panel/ExitSummary.java tests/android/ExitSummaryTest.java \
+            app/src/dev/idroid/panel/AudioProgress.java tests/android/AudioProgressTest.java \
             app/src/dev/idroid/panel/HapticDetector.java tests/android/HapticDetectorTest.java \
             app/src/dev/idroid/panel/NetworkReport.java tests/android/NetworkReportTest.java \
             app/src/dev/idroid/panel/UpdateSite.java app/src/dev/idroid/panel/UpdateFeed.java \
@@ -250,7 +251,7 @@ jobs:
                      VolumeKeysTest OrientationLockSyncTest IosFileTreeTest SendToAndroidStateTest FirmwareStagingTest \
                      AppCrashesTest \
                      CameraSelectionTest CameraStreamTest \
-                     BootStatsTest GpuCacheKeyTest PhonePerformanceTest AppCryptexTest LocalSocketInputTest BootWaitTest CameraYuvTest ExitSummaryTest HapticDetectorTest NetworkReportTest \
+                     BootStatsTest GpuCacheKeyTest PhonePerformanceTest AppCryptexTest LocalSocketInputTest BootWaitTest CameraYuvTest ExitSummaryTest AudioProgressTest HapticDetectorTest NetworkReportTest \
                      UpdateSiteTest UpdateFeedTest NetworkSummaryTest MacKeyMapCharTest; do
             java -cp build/host/java-classes "dev.idroid.panel.$cls"
           done

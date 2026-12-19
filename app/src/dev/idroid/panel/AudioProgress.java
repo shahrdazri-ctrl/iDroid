@@ -1,0 +1,47 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+package dev.idroid.panel;
+
+import java.io.IOException;
+import java.io.InterruptedIOException;
+import java.nio.ByteBuffer;
+
+/** Progress is transfer of PCM bytes, including digital silence. */
+final class AudioProgress {
+    interface Sink { int write(ByteBuffer pcm); }
+
+    // A blocking AudioTrack write can strand the worker across a route change.
+    // In steady state a 10 ms packet fits immediately. Only wait on a full track.
+    static int write(Sink sink, ByteBuffer pcm, byte[] samples, int length) throws IOException {
+        pcm.clear();
+        pcm.put(samples, 0, length);
+        pcm.flip();
+        long blocked = 0;
+        while (pcm.hasRemaining()) {
+            if (Thread.currentThread().isInterrupted()) throw new InterruptedIOException("Audio stopped");
+            int n = sink.write(pcm);
+            if (n < 0) throw new IOException("AudioTrack write: " + n);
+            if (n > 0) {
+                blocked = 0;
+                continue;
+            }
+            long now = System.nanoTime();
+            if (blocked == 0) blocked = now;
+            long waited = now - blocked;
+            if (waited >= 500_000_000L) throw new IOException("AudioTrack stalled");
+            try { Thread.sleep(waited < 20_000_000L ? 2 : 10); }
+            catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new InterruptedIOException("Audio stopped");
+            }
+        }
+        return length;
+    }
+
+    private long due;
+    void recording(long nowMs) { due = nowMs + 3000; }
+
+    boolean stalled(long nowMs, int count) {
+        if (count > 0) due = nowMs + 1500;
+        return count == 0 && nowMs >= due;
+    }
+}

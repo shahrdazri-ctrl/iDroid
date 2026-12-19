@@ -551,6 +551,13 @@ public final class MotionAxesTest {
     }
 
     public static void main(String[] args) {
+        check(!MotionAxes.validSample(null, true) && !MotionAxes.validSample(new float[2], false), "short sensor");
+        check(!MotionAxes.validSample(new float[]{0, Float.NaN, 0}, false), "bad axis");
+        check(MotionAxes.validSample(new float[3], true), "identity vector without scalar");
+        check(!MotionAxes.validSample(new float[4], true), "missing quaternion");
+        check(MotionAxes.validSample(new float[]{0, 0, 0, 1, -1}, true), "valid attitude");
+        float[] bias = {0, 0, 1, Float.POSITIVE_INFINITY};
+        check(MotionAxes.validSample(bias, false) && !MotionAxes.validSample(bias, true), "bias vs scalar");
         testVectorRemap();
         testFlatFromGravity();
         testIdleSampling();

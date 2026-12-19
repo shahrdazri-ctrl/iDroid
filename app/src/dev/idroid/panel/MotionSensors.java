@@ -55,12 +55,12 @@ final class MotionSensors implements SensorEventListener {
         this.link = link;
         manager = (SensorManager) context.getSystemService(Context.SENSOR_SERVICE);
         displayManager = (DisplayManager) context.getSystemService(Context.DISPLAY_SERVICE);
-        sensors[ACCELEROMETER] = manager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER);
+        sensors[ACCELEROMETER] = SensorAccess.get(manager, Sensor.TYPE_ACCELEROMETER);
         sensors[GYRO] = first(Sensor.TYPE_GYROSCOPE_UNCALIBRATED, Sensor.TYPE_GYROSCOPE);
         sensors[MAGNETOMETER] = first(Sensor.TYPE_MAGNETIC_FIELD_UNCALIBRATED, Sensor.TYPE_MAGNETIC_FIELD);
-        rotation = manager.getDefaultSensor(Sensor.TYPE_GAME_ROTATION_VECTOR);
-        rate = manager.getDefaultSensor(Sensor.TYPE_GYROSCOPE);
-        userAcceleration = manager.getDefaultSensor(Sensor.TYPE_LINEAR_ACCELERATION);
+        rotation = first(Sensor.TYPE_GAME_ROTATION_VECTOR, Sensor.TYPE_ROTATION_VECTOR);
+        rate = SensorAccess.get(manager, Sensor.TYPE_GYROSCOPE);
+        userAcceleration = SensorAccess.get(manager, Sensor.TYPE_LINEAR_ACCELERATION);
         gravity = sensors[ACCELEROMETER];
         thread.start();
         handler = new Handler(thread.getLooper());
@@ -75,8 +75,8 @@ final class MotionSensors implements SensorEventListener {
     }
 
     private Sensor first(int type, int otherwise) {
-        Sensor s = manager.getDefaultSensor(type);
-        return s != null ? s : manager.getDefaultSensor(otherwise);
+        Sensor s = SensorAccess.get(manager, type);
+        return s != null ? s : SensorAccess.get(manager, otherwise);
     }
 
     /** iOS wants a sample of `sensor` every `us` microseconds; 0: none. */
@@ -90,14 +90,17 @@ final class MotionSensors implements SensorEventListener {
         if (sensor == DEVICE_MOTION) {
             if (rotation == null) return;
             if (motion != null) {
-                manager.unregisterListener(motion);
+                SensorAccess.stop(manager, motion, null);
                 motion.stop();
             }
             micros[sensor] = us;
             motion = us == 0 ? null : new DeviceMotion(Math.max(us, FASTEST_US));
-            if (motion != null) motion.start();
+            if (motion != null && !motion.start()) {
+                motion = null;
+                micros[sensor] = 0;
+            }
         } else if (sensor == ORIENTATION) {
-            if (micros[sensor] != 0 && gravity != null) manager.unregisterListener(orientation, gravity);
+            if (micros[sensor] != 0 && gravity != null) SensorAccess.stop(manager, orientation, gravity);
             micros[sensor] = us;
             held = 0;
             flatOrientation = 0;
@@ -106,7 +109,7 @@ final class MotionSensors implements SensorEventListener {
             if (us != 0) {
                 // Display turns arrive directly. Only face-up/down needs the accelerometer.
                 if (gravity != null)
-                    manager.registerListener(orientation, gravity, Math.max(us, MotionAxes.IDLE_US), handler);
+                    SensorAccess.listen(manager, orientation, gravity, Math.max(us, MotionAxes.IDLE_US), 0, handler);
                 if (pendingResync && displayOrientation != 1) {
                     // A resync was requested while ORIENTATION was still off; complete it now
                     // so SpringBoard observes portrait -> displayOrientation.
@@ -122,10 +125,14 @@ final class MotionSensors implements SensorEventListener {
             }
         } else {
             if (sensors[sensor] == null) return;
-            if (micros[sensor] != 0) manager.unregisterListener(this, sensors[sensor]);
+            if (micros[sensor] != 0) SensorAccess.stop(manager, this, sensors[sensor]);
             micros[sensor] = us;
             gates[sensor] = us == 0 ? null : new MotionAxes.RateGate();
-            if (us != 0) manager.registerListener(this, sensors[sensor], Math.max(us, FASTEST_US), handler);
+            if (us != 0 && !SensorAccess.listen(manager, this, sensors[sensor],
+                    Math.max(us, FASTEST_US), 0, handler)) {
+                micros[sensor] = 0;
+                gates[sensor] = null;
+            }
         }
     }
 
@@ -136,14 +143,14 @@ final class MotionSensors implements SensorEventListener {
 
     /** All off: the link is gone (a new one says again what it wants). */
     synchronized void off() {
-        manager.unregisterListener(this);
+        SensorAccess.stop(manager, this, null);
         if (motion != null) {
-            manager.unregisterListener(motion);
+            SensorAccess.stop(manager, motion, null);
             motion.stop();
         }
         motion = null;
         java.util.Arrays.fill(gates, null);
-        manager.unregisterListener(orientation);
+        SensorAccess.stop(manager, orientation, null);
         light.off();
         handler.removeCallbacks(pulseFollowup);
         java.util.Arrays.fill(micros, 0);
@@ -194,7 +201,8 @@ final class MotionSensors implements SensorEventListener {
     public synchronized void onSensorChanged(SensorEvent e) {
         int kind = e.sensor == sensors[ACCELEROMETER] ? ACCELEROMETER :
                 e.sensor == sensors[GYRO] ? GYRO : MAGNETOMETER;
-        if (gates[kind] == null || !gates[kind].accept(e.timestamp, micros[kind])) return;
+        if (gates[kind] == null || !MotionAxes.validSample(e.values, false)
+                || !gates[kind].accept(e.timestamp, micros[kind])) return;
         float[] v = e.values;
         // Sensor events are stamped on elapsedRealtimeNanos' clock, the link's is the
         // monotonic one (System.nanoTime), which stops while the phone sleeps.
@@ -249,20 +257,23 @@ final class MotionSensors implements SensorEventListener {
                     MotionAxes.batchLatencyUs(us, sensor.getMaxDelay(), sensor.getFifoMaxEventCount());
         }
 
-        void start() {
+        boolean start() {
             Sensor accel = sensors[ACCELEROMETER];
-            if (!manager.registerListener(this, rotation, us, handler)) return;
-            if (rate != null) manager.registerListener(this, rate, us, rateLatency, handler);
+            if (!SensorAccess.listen(manager, this, rotation, us, 0, handler)) return false;
+            if (rate != null) SensorAccess.listen(manager, this, rate, us, rateLatency, handler);
             MotionAxes.RawAcceleration raw = null;
-            if (userAcceleration != null && accel != null && userAcceleration.getFifoMaxEventCount() == 0
-                    && MotionAxes.useRaw(us, userAcceleration.getMaxDelay(), accel.getMaxDelay())
-                    && manager.registerListener(this, accel, us, handler)) {
+            // The existing gravity subtraction path can also supply user
+            // acceleration if Android exposes no fused linear sensor.
+            if (accel != null && (userAcceleration == null || (userAcceleration.getFifoMaxEventCount() == 0
+                    && MotionAxes.useRaw(us, userAcceleration.getMaxDelay(), accel.getMaxDelay())))
+                    && SensorAccess.listen(manager, this, accel, us, 0, handler)) {
                 raw = new MotionAxes.RawAcceleration();
             }
             pacer = new MotionAxes.MotionPacer(us, raw, pacerCallback);
             if (raw == null && userAcceleration != null) {
-                manager.registerListener(this, userAcceleration, us, accelerationLatency, handler);
+                SensorAccess.listen(manager, this, userAcceleration, us, accelerationLatency, handler);
             }
+            return true;
         }
 
         void stop() {
@@ -277,6 +288,7 @@ final class MotionSensors implements SensorEventListener {
 
         @Override
         public void onSensorChanged(SensorEvent e) {
+            if (!MotionAxes.validSample(e.values, e.sensor == rotation)) return;
             // Keep cached rate and userAcceleration in natural sensor coordinates and
             // remap them with the same display rotation as the attitude when emitting,
             // so a live display rotation never mixes two coordinate frames in one sample.
@@ -428,7 +440,7 @@ final class MotionSensors implements SensorEventListener {
             // Preserve UIDeviceOrientationFaceUp (5) and FaceDown (6) from gravity Z while
             // returning to Android's display-derived orientation (1..4) whenever upright.
             synchronized (MotionSensors.this) {
-                if (micros[ORIENTATION] == 0) return;
+                if (micros[ORIENTATION] == 0 || !MotionAxes.validSample(e.values, false)) return;
                 int nextFlat = MotionAxes.flatFromGravity(e.values, G, flatOrientation);
                 boolean unchanged = nextFlat == flatOrientation;
                 boolean forced = reportOrientation;

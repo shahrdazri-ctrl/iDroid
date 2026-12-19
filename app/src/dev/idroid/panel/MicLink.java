@@ -158,6 +158,8 @@ final class MicLink {
     // 只有前台窗口读请求，录音设备随客体的输入周期启停。
     private synchronized void serve() {
         Thread current = Thread.currentThread();
+        try { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_AUDIO); }
+        catch (SecurityException | IllegalArgumentException ignored) {}
         try {
             while (worker == current) {
                 try {
@@ -209,6 +211,7 @@ final class MicLink {
             StructPollfd[] wait = {readable(demand), readable(wake[0])};
             byte[] requests = new byte[65536];
             read(demand, requests); // 丢弃切到后台期间积累的请求。
+            AudioProgress progress = new AudioProgress();
             short[] samples = new short[480];
             int lead = samples.length * 4;
             byte[] data = new byte[lead * 2];
@@ -253,6 +256,7 @@ final class MicLink {
                     if (recorder.getRecordingState() != AudioRecord.RECORDSTATE_RECORDING)
                         throw new IOException("AudioRecord did not start");
                     echo = echoCanceller(recorder);
+                    progress.recording(SystemClock.elapsedRealtime());
                 }
                 // 设备暂时没有数据时也要响应失焦和客体停止录音，不能阻塞在 read。
                 int n = recorder.read(samples, 0, samples.length, AudioRecord.READ_NON_BLOCKING);
@@ -264,6 +268,9 @@ final class MicLink {
                     nextCheck = now + 100;
                 }
                 if (n < 0) throw new IOException("AudioRecord read failed: " + n);
+                // A route can vanish without returning ERROR_DEAD_OBJECT.
+                // Reopen only on fresh foreground demand with permission.
+                if (progress.stalled(now, n)) throw new IOException("AudioRecord stalled");
                 if (n == 0) {
                     Thread.sleep(5);
                     continue;
