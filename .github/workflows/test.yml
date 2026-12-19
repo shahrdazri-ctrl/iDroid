@@ -196,6 +196,8 @@ jobs:
           mkdir -p build/host/java-classes
           javac --release 8 -encoding UTF-8 -Xlint:all -Xlint:-options -d build/host/java-classes \
             app/src/dev/idroid/panel/PhoneDisplay.java tests/android/PhoneDisplayTest.java \
+            app/src/dev/idroid/panel/PhonePerformance.java tests/android/PhonePerformanceTest.java \
+            app/src/dev/idroid/panel/AppCryptex.java tests/android/AppCryptexTest.java \
             app/src/dev/idroid/panel/SileoBootstrap.java app/src/dev/idroid/panel/SileoDownload.java \
             tests/host/SileoBootstrapTest.java \
             app/src/dev/idroid/panel/PosterCache.java tests/android/PosterCacheTest.java \
@@ -246,7 +248,7 @@ jobs:
                      VolumeKeysTest OrientationLockSyncTest IosFileTreeTest SendToAndroidStateTest FirmwareStagingTest \
                      AppCrashesTest \
                      CameraSelectionTest \
-                     BootStatsTest GpuCacheKeyTest LocalSocketInputTest BootWaitTest CameraYuvTest ExitSummaryTest HapticDetectorTest NetworkReportTest \
+                     BootStatsTest GpuCacheKeyTest PhonePerformanceTest AppCryptexTest LocalSocketInputTest BootWaitTest CameraYuvTest ExitSummaryTest HapticDetectorTest NetworkReportTest \
                      UpdateSiteTest UpdateFeedTest NetworkSummaryTest MacKeyMapCharTest; do
             java -cp build/host/java-classes "dev.idroid.panel.$cls"
           done

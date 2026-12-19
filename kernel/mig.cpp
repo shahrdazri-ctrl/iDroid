@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "mig.h"
+#include "memory_headroom.h"
 
 #include <cstdio>
 #include <fcntl.h>
@@ -439,7 +440,15 @@ uint64_t limit_bytes_remaining_for_rss(uint64_t rss) {
   const auto pressure = proc::memory_pressure();
   if (pressure.incomplete || pressure.level < 25) {
     uint64_t host_avail = 0;
-    if (proc::host_mem_available_bytes(&host_avail) && host_avail < remaining) remaining = host_avail;
+    if (proc::host_mem_available_bytes(&host_avail)) {
+      if (identity::ios()) host_avail = app_headroom(total, host_avail);
+      remaining = std::min(remaining, host_avail);
+    }
+  } else if (identity::ios() && total && pressure.level < 60) {
+    // Reuse the shared MemAvailable sample on the common path. A guest
+    // polling its budget every frame should not open /proc every frame.
+    uint64_t available = total * pressure.level / 100;
+    remaining = std::min(remaining, app_headroom(total, available));
   }
   return remaining;
 }

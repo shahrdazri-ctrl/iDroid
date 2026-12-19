@@ -25,6 +25,7 @@
 #include "../../kernel/iokit.h"
 #include "../../kernel/memobj.h"
 #include "../../kernel/mig.h"
+#include "../../kernel/memory_headroom.h"
 #include "../../kernel/proc.h"
 #include "../../kernel/signals.h"
 #include "../../kernel/threads.h"
@@ -485,7 +486,7 @@ static void check_budget(long available, int expected_level, bool capped) {
   check(proc::memorystatus_level() == expected_level, "guest pressure reading");
   proc::host_reads = 0;
   const uint64_t self = mig::self_limit_bytes_remaining();
-  check(capped ? self == proc::kFreeBytes : self > proc::kFreeBytes, "self memory budget");
+  check(capped ? self == proc::kFreeBytes / 2 : self > proc::kFreeBytes, "self memory budget");
   check(proc::host_reads == (capped ? 1 : 0), "self fallback count");
 
   ReplyView reply{};
@@ -496,7 +497,7 @@ static void check_budget(long available, int expected_level, bool capped) {
         "TASK_VM_INFO reply");
   uint64_t remaining = 0;
   memcpy(&remaining, reply.words + 336 / 4, sizeof remaining);
-  check(capped ? remaining == proc::kFreeBytes : remaining > proc::kFreeBytes, "task memory budget");
+  check(capped ? remaining == proc::kFreeBytes / 2 : remaining > proc::kFreeBytes, "task memory budget");
   check(proc::host_reads == (capped ? 1 : 0), "task fallback count");
 }
 
@@ -509,6 +510,11 @@ int main() {
   self->tsd = kSelfTsd;
   __atomic_store_n(&self->thread_port, kSelfPort, __ATOMIC_RELEASE);
 
+  constexpr uint64_t gib = 1ull << 30;
+  check(mig::app_headroom(8*gib, 2*gib) == 2*gib - 8*gib/10, "8 GiB headroom");
+  check(mig::app_headroom(12*gib, 3*gib) == 2*gib, "12 GiB headroom");
+  check(mig::app_headroom(12*gib, 0) == 0 && mig::app_headroom(8*gib, gib) == gib/2,
+        "under pressure reserve at most half");
   check_budget(6000, 60, false);
   check_budget(-1, 60, true);  // MemTotal only
   check_budget(-1, 60, true);

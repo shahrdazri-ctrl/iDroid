@@ -139,7 +139,11 @@ final class GuestFiles {
         File backfillDir = new File(cryptexesDir, ".app-backfill");
         File staging = new File(cryptexesDir, "App.new");
         File old = new File(cryptexesDir, "App.old");
-        if (new File(appRoot, "usr/libexec/AuthenticationServicesAgent").isFile()) {
+        if (!AppCryptex.recover(appRoot, old)) {
+            Log.w(TAG, "cannot restore the previous App cryptex, will retry next boot");
+            return;
+        }
+        if (AppCryptex.present(appRoot)) {
             cancelAppCryptexBackfill(root);
             FirmwareInstall.deleteTree(backfillDir);
             FirmwareInstall.deleteTree(staging);
@@ -198,22 +202,16 @@ final class GuestFiles {
                 Log.w(TAG, "App cryptex extraction timed out");
                 return;
             }
-            if (p.exitValue() != 0 || !new File(staging, "usr/libexec/AuthenticationServicesAgent").isFile()) {
+            if (p.exitValue() != 0 || !AppCryptex.present(staging)) {
                 Log.w(TAG, "App cryptex extraction failed (files/fwprep-cryptex.log)");
                 if (fromBackfill && !isLowSpaceExtractionFailure(c, home, extractLog)) stagedDmg.delete();
                 return;
             }
-            if (appRoot.exists() && !appRoot.renameTo(old)) {
-                if (!FirmwareInstall.deleteTree(appRoot)) {
-                    Log.w(TAG, "cannot replace incomplete App cryptex at " + appRoot);
-                    return;
-                }
-            }
-            if (!staging.renameTo(appRoot)) {
+            if (!AppCryptex.replace(appRoot, staging, old)) {
                 Log.w(TAG, "cannot move App cryptex into " + appRoot);
-                if (old.exists()) old.renameTo(appRoot);
                 return;
             }
+            FirmwareInstall.deleteTree(old);
             FirmwareInstall.deleteTree(backfillDir);
             Log.i(TAG, "installed App cryptex into " + appRoot);
         } catch (IOException e) {
@@ -222,7 +220,6 @@ final class GuestFiles {
             Thread.currentThread().interrupt();
         } finally {
             FirmwareInstall.deleteTree(staging);
-            FirmwareInstall.deleteTree(old);
         }
     }
 

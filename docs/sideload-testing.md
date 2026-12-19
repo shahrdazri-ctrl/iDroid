@@ -125,6 +125,26 @@ changes the default from 2,962,440 to 2,501,280 pixels per frame (15.6% fewer).
 This is a geometry calculation. Measure frame rate, memory use and battery life
 on the actual phone. See [Adreno 740 driver evidence](gpu/adreno-740-turnip.md).
 
+Set Samsung **Motion smoothness** to **Adaptive**. With hardware rendering,
+try **120 Hz** and **Auto** separately in iDroid's Display settings. Restart
+the guest after each change. On Android 13 and later, an eligible 120 Hz boot
+uses Android frame deadlines and short boosts for SpringBoard input. Check
+delivered frames and the 95th percentile gap between them during the same
+scrolling sequence. A refresh request alone cannot establish 120 FPS.
+
+- Toggle power saving during a session. The Android layer request should drop
+  to at most 60 Hz. Moderate thermal pressure imposes the same limit and
+  severe pressure lowers it to 30 Hz. Allow 15 seconds below moderate for
+  recovery. The guest's boot rate stays fixed until restart.
+- Test both 8 GB and 12 GB phones. Check cold launches and camera use with
+  other apps resident. Below 1280 MiB and 1536 MiB available respectively,
+  or near Android's low-memory threshold, boot skips automatic CPU boosts
+  and defers shader replay. Guest apps also get a more conservative estimate
+  of available memory. Android still controls process eviction.
+- Repeat a Metal scene on a cold and warm cache. Compatible Mesa caches can
+  survive translator updates. New shaders can still stall on first use.
+  Check that a deferred replay runs on the next cool boot with RAM available.
+
 ### 3. Prove launch and update reliability
 
 Run the controlled app above, then repeat with the same developer builds on
@@ -160,7 +180,8 @@ for features that actually require a valid account or purchase.
 
 The iOS job configuration already starts account services on demand.
 `AuthenticationServicesAgent` also depends on the App cryptex. For an older
-root, check `fwprep-cryptex.log` and `fwprep-job.log` if sign-in UI hangs. When the
+root, check the local agent status in the diagnostics report and look at
+`fwprep-cryptex.log` and `fwprep-job.log` if sign-in UI hangs. When the
 background download completes, a subsequent boot installs it. This can restore
 the local service. Apple Account sign-in, remote authorization, push, purchases
 and iCloud synchronization each require independent validation. Do not claim

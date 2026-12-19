@@ -3200,11 +3200,12 @@ constexpr uint32_t kHidOptAbsolute = 1;
 
 // A touch becomes what a digitizer driver reports: a hand event (the collection) with one
 // finger event per contact.
-void touch_from_host(HidService& d, uint32_t finger, uint32_t phase, float x, float y, uint64_t time_ns) {
+void touch_from_host(HidService& d, uint32_t finger, uint32_t phase, float x, float y,
+                     uint64_t time_ns, bool limit_boost = false) {
   if (finger >= 5 || phase > 3) return;
   auto& f = g_fingers[finger];
   if ((phase == 0) == f.down) return;  // a second down, or a move or up with no contact
-  if (!finger && phase == 0) home_cores::begin();
+  if (!finger && phase == 0) home_cores::begin(hostlink::g_refresh_hz, limit_boost);
   if (!finger && phase >= 2) home_cores::end();
   f.x = x < 0 ? 0 : x > 1 ? 1 : x;
   f.y = y < 0 ? 0 : y > 1 ? 1 : y;
@@ -4345,7 +4346,7 @@ void input_from_host(const hostlink::Input& in) {
         if (f.down) touch_from_host(*d, in.a, 3, f.x, f.y, in.time_ns);
         f.source = in.source;
       } else if (f.source != in.source) return;
-      touch_from_host(*d, in.a, in.b, in.x, in.y, in.time_ns);
+      touch_from_host(*d, in.a, in.b, in.x, in.y, in.time_ns, in.limit_boost);
     } else {
       if (in.kind == hostlink::Input::kTouch) {
         // The registry, not client open order, decides whether direct touches can fall back.

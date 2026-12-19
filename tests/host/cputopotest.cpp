@@ -41,6 +41,8 @@ static bool has_exact_cpus(const cpu_set_t& set, std::initializer_list<int> want
 
 int main() {
   {
+    check(home_cores::boost_ms(120, false) == 34 && home_cores::boost_ms(120, true) == 0 &&
+              home_cores::boost_ms(60, false) == 80, "first-touch boost follows frame and heat limits");
     check(!home_cores::before_clone().owns_lock(), "no placement lock without a watcher");
     home_cores::Placement state;
     home_cores::owner = &state;

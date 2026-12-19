@@ -65,6 +65,9 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
      * (onPower). Never raised above it (see saverObserver).
      */
     private volatile int requestedHz;
+    private volatile int runtimeLimit;
+    private volatile int appliedHz;
+    private final Runnable rateChange = this::applyRateNow;
     private volatile boolean saverOn;  // saver as last applied; any thread
     // Battery saver changes, as Settings.Global's low_power: on, this panel's rate
     // requests cap at 60 Hz; off, they go back to the guest's own rate. The guest's
@@ -77,9 +80,7 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
         @Override
         public void onChange(boolean selfChange, Uri uri) {
             boolean saver = saverOnNow();
-            if (saver == saverOn) return;
-            saverOn = saver;
-            applyRate(effectiveHz(saver));
+            if (saver != saverOn || phoneDisplayPrefs != null) applyRateNow();
         }
     };
     private final float defaultAspect;
@@ -277,7 +278,7 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
     private volatile String status = "", statusDetail = "";  // none for an ordinary boot
     private volatile boolean failed;  // the boot ended: the word and its reason are the screen, and the layer is hidden
     private final Object drawLock = new Object();  // one drawing at a time: the link's thread, the main one, a boot's
-    private PanelLink link;
+    private volatile PanelLink link;
 
     private final BootAnimation animation = new BootAnimation();
     private boolean bootShown;  // guarded by lock; once per iOS boot, even across panel loss
@@ -355,6 +356,8 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
             padZoomPrefs.registerOnSharedPreferenceChangeListener(padZoomChanged);
         getContext().getContentResolver().registerContentObserver(
                 Settings.Global.getUriFor("low_power"), false, saverObserver);
+        if (phoneDisplayPrefs != null) getContext().getContentResolver().registerContentObserver(
+                Settings.System.getUriFor("peak_refresh_rate"), false, saverObserver);
         if (requestedHz > 0) applyRateNow();
     }
 
@@ -367,6 +370,7 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
         if (macTouchPrefs != null) macTouchPrefs.unregisterOnSharedPreferenceChangeListener(macTouchChanged);
         if (padZoomPrefs != null) padZoomPrefs.unregisterOnSharedPreferenceChangeListener(padZoomChanged);
         getContext().getContentResolver().unregisterContentObserver(saverObserver);
+        removeCallbacks(rateChange);
         super.onDetachedFromWindow();
     }
 
@@ -389,6 +393,7 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
     void clearFailure(boolean reset) {
         if (!reset && !failed) return;
         layerFramesAtBoot = DisplayLink.frames();
+        appliedHz = 0;
         requestedHz = 0;  // the last boot's rate goes with it: the new guest reports its own
         failed = false;
         status = "";
@@ -403,7 +408,10 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
             this.link = link;
             q = quarterTurns;
         }
-        if (link != null) link.setDisplayQuarterTurns(q);
+        if (link != null) {
+            link.setDisplayQuarterTurns(q);
+            link.limitBoost(boostLimited());
+        }
         onConnection(link, 0);
     }
 
@@ -856,7 +864,7 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
 
     PerformanceSnapshot performanceSnapshot() {
         synchronized (lock) {
-            return new PerformanceSnapshot(linkFrames, connected, panelOn, requestedHz);
+            return new PerformanceSnapshot(linkFrames, connected, panelOn, appliedHz);
         }
     }
 
@@ -1500,12 +1508,31 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
         return pm != null && pm.isPowerSaveMode();
     }
 
-    /** The rate to ask for now: `requestedHz`, capped at the saver rate (60 Hz) under saver. */
+    boolean isPhonePanel() { return phoneDisplayPrefs != null; }
+
+    private boolean boostLimited() {
+        return runtimeLimit != 0 || saverOn || (appliedHz > 0 && appliedHz < requestedHz);
+    }
+
+    private void updateBoostLimit() {
+        PanelLink current = link;
+        if (current != null) current.limitBoost(boostLimited());
+    }
+
+    void setRuntimeLimit(int limit) {
+        if (runtimeLimit == limit) return;
+        runtimeLimit = limit;
+        if (link != null) link.limitBoost(limit != 0 || saverOn);
+        if (limit > 0) DisplayLink.fling(this, false);
+        if (requestedHz > 0) applyRateNow();
+    }
+
     private int effectiveHz(boolean saver) {
-        if (!saver) return requestedHz;
-        int hz = Math.round(Gpu.allowedRate(getContext(), true));
-        if (hz < 10) hz = 60;
-        return requestedHz > 0 ? Math.min(hz, requestedHz) : hz;
+        int target = PhonePerformance.cap(requestedHz, runtimeLimit);
+        if (!saver && (!isPhonePanel() || target <= 60)) return target;
+        int hz = Math.round(Gpu.allowedRate(getContext(), saver));
+        if (hz < 10) hz = saver ? 60 : target;
+        return Math.min(hz, target);
     }
 
     /**
@@ -1517,37 +1544,41 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
      * set at boot to the capped peak, does not move.
      */
     private void applyRateNow() {
-        boolean saver = saverOnNow();
-        saverOn = saver;
-        applyRate(effectiveHz(saver));
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            post(rateChange);
+            return;
+        }
+        if (!isAttachedToWindow()) return;
+        saverOn = saverOnNow();
+        applyRate(effectiveHz(saverOn));
     }
 
-    /** Asks for `hz`: the layer's rate at once, the window's mode on the main thread. */
+    /** Apply both votes on the UI thread so an old reader cannot undo a heat cap. */
     private void applyRate(int hz) {
         if (hz <= 0) return;
+        appliedHz = hz;
+        updateBoostLimit();
         DisplayLink.frameRate(this, hz);
-        post(() -> {
-            Display display = getDisplay();
-            if (display == null || !(getContext() instanceof Activity)) return;
-            Display.Mode now = display.getMode(), best = null;
-            for (Display.Mode m : display.getSupportedModes()) {
-                if (m.getPhysicalWidth() != now.getPhysicalWidth() || m.getPhysicalHeight() != now.getPhysicalHeight())
-                    continue;
-                boolean enough = m.getRefreshRate() > hz - 1, bestEnough = best != null && best.getRefreshRate() > hz - 1;
-                if (best == null || (enough && !bestEnough)
-                        || (enough == bestEnough && (enough ? m.getRefreshRate() < best.getRefreshRate()
-                                                            : m.getRefreshRate() > best.getRefreshRate())))
-                    best = m;
-            }
-            if (best == null) return;
-            Window window = ((Activity) getContext()).getWindow();
-            WindowManager.LayoutParams attrs = window.getAttributes();
-            float rate = best.getRefreshRate();
-            if (attrs.preferredDisplayModeId == best.getModeId() && attrs.preferredRefreshRate == rate) return;
-            attrs.preferredDisplayModeId = best.getModeId();
-            attrs.preferredRefreshRate = rate;
-            window.setAttributes(attrs);
-        });
+        Display display = getDisplay();
+        if (display == null || !(getContext() instanceof Activity)) return;
+        Display.Mode now = display.getMode(), best = null;
+        for (Display.Mode m : display.getSupportedModes()) {
+            if (m.getPhysicalWidth() != now.getPhysicalWidth() || m.getPhysicalHeight() != now.getPhysicalHeight())
+                continue;
+            boolean enough = m.getRefreshRate() > hz - 1, bestEnough = best != null && best.getRefreshRate() > hz - 1;
+            if (best == null || (enough && !bestEnough)
+                    || (enough == bestEnough && (enough ? m.getRefreshRate() < best.getRefreshRate()
+                                                        : m.getRefreshRate() > best.getRefreshRate())))
+                best = m;
+        }
+        if (best == null) return;
+        Window window = ((Activity) getContext()).getWindow();
+        WindowManager.LayoutParams attrs = window.getAttributes();
+        float rate = best.getRefreshRate();
+        if (attrs.preferredDisplayModeId == best.getModeId() && attrs.preferredRefreshRate == rate) return;
+        attrs.preferredDisplayModeId = best.getModeId();
+        attrs.preferredRefreshRate = rate;
+        window.setAttributes(attrs);
     }
 
     // A disconnect can race the reader's postDelayed, or the view can detach before
@@ -1704,14 +1735,15 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
         velocity.addMovement(e);
         if (action == MotionEvent.ACTION_MOVE) {
             if (scroll.move(e.getX(), e.getY(), e.getEventTime())
-                    && !saverOn && requestedHz >= 90 && hasWindowFocus())
-                DisplayLink.drag(this, requestedHz);
+                    && !boostLimited() && appliedHz >= 90 && hasWindowFocus())
+                DisplayLink.drag(this, appliedHz);
         } else if (action == MotionEvent.ACTION_UP) {
             ViewConfiguration config = ViewConfiguration.get(getContext());
             velocity.computeCurrentVelocity(1000);
             double speed = Math.hypot(velocity.getXVelocity(), velocity.getYVelocity());
-            DisplayLink.fling(this, scroll.fling(e.getX(), e.getY(), e.getEventTime(), speed,
-                    config.getScaledMinimumFlingVelocity()));
+            boolean fling = scroll.fling(e.getX(), e.getY(), e.getEventTime(), speed,
+                    config.getScaledMinimumFlingVelocity());
+            DisplayLink.fling(this, fling && !boostLimited());
             velocity.recycle();
             velocity = null;
         }

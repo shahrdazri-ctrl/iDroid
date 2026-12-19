@@ -59,6 +59,9 @@ public final class MainActivity extends Activity {
     private Object thermalListener;
     private boolean powerSave;
     private int thermalStatus;
+    private final PhonePerformance phonePerformance = new PhonePerformance();
+    private final Runnable cooled = this::syncDisplayRefreshRate;
+    private boolean replayLimited;
     private boolean hasSyncedRefresh;
     private int lastRefreshDisplayId;
     private float lastRefreshModeHz;
@@ -174,6 +177,25 @@ public final class MainActivity extends Activity {
         if (!(modeHz > 0f || liveHz > 0f)) return;
         int displayId = d.getDisplayId();
         boolean capped = isDisplayRateCapped();
+        if (panel != null && d.getDisplayId() == android.view.Display.DEFAULT_DISPLAY
+                && panel.isPhonePanel()) {
+            long now = android.os.SystemClock.uptimeMillis();
+            int limit = phonePerformance.thermalLimit(thermalStatus, now);
+            volumeHandler.removeCallbacks(cooled);
+            long delay = phonePerformance.coolingDelay(now);
+            if (delay > 0) volumeHandler.postDelayed(cooled, delay);
+            if (powerSave && limit == 0) limit = 60;
+            panel.setRuntimeLimit(limit);
+            if (limit != 0 && !replayLimited) pauseShaderReplay();
+            replayLimited = limit != 0;
+            // Keep ADPF's work target consistent with the layer even while a
+            // mode change is pending. A slower live panel still takes priority.
+            if (limit > 0) {
+                capped = true;
+                modeHz = Math.min(modeHz, limit);
+                liveHz = Math.min(liveHz, limit);
+            }
+        }
         boolean unchanged = hasSyncedRefresh
                 && displayId == lastRefreshDisplayId
                 && Float.floatToIntBits(modeHz) == Float.floatToIntBits(lastRefreshModeHz)
@@ -188,6 +210,20 @@ public final class MainActivity extends Activity {
         lastRefreshLiveHz = liveHz;
         lastRefreshCapped = capped;
         DisplayLink.displayRefreshRate(displayId, modeHz, liveHz, capped);
+    }
+
+    // Never read the shader cache on the UI thread.
+    private void pauseShaderReplay() {
+        java.io.File dir = ShaderPrecompile.dir(new java.io.File(getFilesDir(), "gpu"));
+        new Thread(() -> ShaderPrecompile.pause(dir), "shader-pause").start();
+    }
+
+    @Override
+    public void onTrimMemory(int level) {
+        super.onTrimMemory(level);
+        // UI_HIDDEN and the background levels are lifecycle events.
+        if (panel != null && panel.isPhonePanel() && level >= TRIM_MEMORY_RUNNING_LOW
+                && level <= TRIM_MEMORY_RUNNING_CRITICAL) pauseShaderReplay();
     }
 
     private Kernel.EndListener end;  // Kernel.onEnd while this activity is the one
@@ -1367,6 +1403,7 @@ public final class MainActivity extends Activity {
         LocationLink.stop(this);
         if (displayManager != null) displayManager.unregisterDisplayListener(displayListener);
         if (Build.VERSION.SDK_INT >= 29) unregisterThermalListener();
+        volumeHandler.removeCallbacks(cooled);
         lastDisplayRotationState = -1;
         if (orientationLock != null) orientationLock.stop();
         if (camera != null) camera.pause();
@@ -1387,6 +1424,7 @@ public final class MainActivity extends Activity {
         if (homeReady != null) homeReady.stop();
         if (macExternal != null) macExternal.stop();
         hasSyncedRefresh = false;
+        replayLimited = false;
         powerSave = false;
         thermalStatus = 0;
         link = new PanelLink(panel, this, gamepad);

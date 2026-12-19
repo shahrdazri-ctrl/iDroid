@@ -280,21 +280,41 @@ public class GpuDriverTest {
         Files.createDirectory(new File(rt, name.replace('1', '2')).toPath());
         if (File.separatorChar == '/')
             Files.createSymbolicLink(new File(rt, name.replace('1', '3')).toPath(), blob.toPath());
-        Gpu.updateCaches(home, marker, Arrays.asList(old, key), now, "changed");
+        Gpu.updateCaches(home, marker, Arrays.asList(old, key), now, "changed", null);
         if (!Arrays.equals(Files.readAllBytes(blob.toPath()), new byte[] { 42 })
                 || rt.list().length != 1 || mesa.exists() || !force.isFile())
             throw new AssertionError("only regular top-level driver blobs survive a GPU update");
+        // A runtime update can retain Mesa's disk cache only with its own verified key.
+        Files.createDirectories(mesa.toPath());
+        File shader = new File(mesa, "shader");
+        Files.write(shader.toPath(), new byte[]{42});
+        Gpu.updateCaches(home, marker, Arrays.asList(old, key, key), now, "other", key);
+        if (!shader.isFile() || !force.isFile()) throw new AssertionError("lost compatible shader cache");
+        ShaderPrecompile.prepare(records, true);
+        if (force.exists() || !new File(records, "deferred").exists()) throw new AssertionError("busy replay");
+        ShaderPrecompile.prepare(records, false);
+        if (!force.isFile() || new File(records, "deferred").exists()) throw new AssertionError("lost replay");
+        File progress = new File(records, "progress"), stop = new File(records, "stop");
+        Files.delete(force.toPath());
+        Files.write(progress.toPath(), Arrays.asList("running 1 20 0"));
+        ShaderPrecompile.pause(records);
+        if (!stop.exists() || !new File(records, "deferred").exists()) throw new AssertionError("hot replay");
+        Files.delete(stop.toPath());
+        ShaderPrecompile.prepare(records, false);
+        Files.delete(progress.toPath());
+        Gpu.updateCaches(home, marker, Arrays.asList(old, key, key), now, "other", "B" + key.substring(1));
+        if (mesa.exists()) throw new AssertionError("kept stale Mesa shaders");
         for (List<String> previous : Arrays.asList(Arrays.asList(old + "-ota", key),
                 Arrays.asList("v1|old.apk|1:2|3:4|5:6|system", key), Arrays.asList("broken", key),
                 Arrays.asList(old, "truncated"))) {
             Files.createDirectories(rt.toPath());
             Files.write(blob.toPath(), new byte[] { 42 });
-            Gpu.updateCaches(home, marker, previous, now, "changed");
+            Gpu.updateCaches(home, marker, previous, now, "changed", null);
             if (rt.exists()) throw new AssertionError("driver blob survived a full reset");
         }
         Files.createDirectories(rt.toPath());
         Files.createFile(blob.toPath());
-        Gpu.updateCaches(home, marker, Arrays.asList(old, key), now, null);
+        Gpu.updateCaches(home, marker, Arrays.asList(old, key), now, null, null);
         if (rt.exists()) throw new AssertionError("driver blob survived an unknown GPU key");
         Files.delete(force.toPath());
         Files.delete(records.toPath());
@@ -310,7 +330,7 @@ public class GpuDriverTest {
         Files.write(marker.toPath(), Arrays.asList("old"));
         Files.createFile(cache.toPath());
         try {
-            Gpu.updateCaches(home, marker, Files.readAllLines(marker.toPath()), "new", "key");
+            Gpu.updateCaches(home, marker, Files.readAllLines(marker.toPath()), "new", "key", null);
             throw new AssertionError("invalid cache root accepted");
         } catch (java.io.IOException expected) {
             if (marker.exists()) throw new AssertionError("failed cleanup left a reusable marker");
@@ -322,23 +342,23 @@ public class GpuDriverTest {
             Files.createDirectories(f.toPath());
             Files.createFile(new File(f, "stale").toPath());
         }
-        Gpu.updateCaches(home, marker, java.util.Collections.emptyList(), "new", "key");
+        Gpu.updateCaches(home, marker, java.util.Collections.emptyList(), "new", "key", null);
         if (rt.exists() || mesa.exists() || !Files.readAllLines(marker.toPath()).equals(Arrays.asList("new", "key")))
             throw new AssertionError("cache retry");
         if (!force.isFile() || !kept.isFile()) throw new AssertionError("retry lost shader replay");
         Files.delete(force.toPath());
         Files.createDirectory(rt.toPath());
         Files.createDirectory(mesa.toPath());
-        Gpu.updateCaches(home, marker, Files.readAllLines(marker.toPath()), "again", "key");
+        Gpu.updateCaches(home, marker, Files.readAllLines(marker.toPath()), "again", "key", null);
         if (!rt.exists() || !mesa.exists() || !Files.readAllLines(marker.toPath()).equals(Arrays.asList("again", "key")))
             throw new AssertionError("same GPU inputs lost the cache on reinstall");
         if (force.exists()) throw new AssertionError("unchanged GPU inputs requested replay");
-        Gpu.updateCaches(home, marker, Files.readAllLines(marker.toPath()), "changed", "other");
+        Gpu.updateCaches(home, marker, Files.readAllLines(marker.toPath()), "changed", "other", null);
         if (rt.exists() || mesa.exists()) throw new AssertionError("different GPU inputs kept stale cache");
         if (!force.isFile() || !kept.isFile()) throw new AssertionError("GPU change lost shader replay");
         Files.delete(force.toPath());
         Files.createDirectory(rt.toPath());
-        Gpu.updateCaches(home, marker, Files.readAllLines(marker.toPath()), "unknown", null);
+        Gpu.updateCaches(home, marker, Files.readAllLines(marker.toPath()), "unknown", null, null);
         if (marker.exists() || rt.exists()) throw new AssertionError("unknown GPU inputs accepted");
         if (!force.isFile()) throw new AssertionError("cache wipe without a key missed replay");
         Files.delete(force.toPath());

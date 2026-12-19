@@ -288,6 +288,8 @@
     <string name="settings_refresh">Kecepatan refresh</string>
     <string name="settings_refresh_auto">Otomatis</string>
     <string name="settings_refresh_auto_detail">Otomatis: merender mengikuti kecepatan refresh layar ini</string>
+    <string name="settings_refresh_120">120 Hz</string>
+    <string name="settings_refresh_120_detail">Hingga 120 Hz dengan pengaturan waktu frame adaptif di ponsel yang didukung</string>
     <string name="settings_refresh_60">60 Hz</string>
     <string name="settings_refresh_60_detail">60 Hz: gerakan lebih stabil dan hemat baterai</string>
     <string name="settings_refresh_30">30 Hz (perangkat kelas bawah)</string>

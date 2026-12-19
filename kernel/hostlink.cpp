@@ -171,6 +171,7 @@ void* touch_main(void* arg) {
   PanelReader reader;
   auto receive = [fd](uint8_t* p, size_t n) { return recv(fd, p, n, 0); };
   uint64_t at = 0;  // when the client's touches happened, as it last said
+  bool limit_boost = false;
   float pen_pressure = 0.f, pen_altitude = 0.f, pen_azimuth = 0.f;
   while (const uint8_t* pkt = reader.next(receive)) {
     uint32_t magic, w[4];
@@ -180,6 +181,7 @@ void* touch_main(void* arg) {
     Input in{};
     in.source = fd;
     if (magic == kTouchMagic || magic == kTrackpadMagic) {
+      in.limit_boost = limit_boost;
       in.kind = magic == kTouchMagic ? Input::kTouch : Input::kTrackpad;
       in.a = w[0];
       in.b = w[1];
@@ -282,6 +284,7 @@ void* touch_main(void* arg) {
       memcpy(&in.y, &w[0], 4);
       memcpy(&in.x, &w[1], 4);
     } else if (magic == kNoPicturesMagic) {
+      limit_boost = w[1] != 0;
       pthread_mutex_lock(&g_lock);
       client->host_shown = w[0] == 0;
       pthread_mutex_unlock(&g_lock);

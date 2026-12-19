@@ -161,6 +161,20 @@ final class PanelLink {
         if (ms != null) ms.quit();
     }
 
+    private boolean limitBoost;
+
+    // The second IDNP word was reserved and ignored by older kernels.
+    // Resend the policy on reconnect, without changing the picture subscription.
+    private void displayPolicy() {
+        packet(NO_PICTURES).putInt(1).putInt(limitBoost ? 1 : 0).putInt(0).putInt(0);
+    }
+
+    synchronized void limitBoost(boolean limited) {
+        if (limitBoost == limited) return;
+        limitBoost = limited;
+        if (running && socket != null && DisplayLink.LOADED) displayPolicy();
+    }
+
     synchronized boolean beginInput(int generation) {
         if (!running || socket == null || generation != connection) return false;
         inputReady = true;
@@ -419,7 +433,7 @@ final class PanelLink {
                     socket = s;
                     output = out;
                     // The pictures the GPU's host shows come as its buffers (DisplayLink), not here.
-                    if (DisplayLink.LOADED) packet(NO_PICTURES).putInt(1).putInt(0).putInt(0).putInt(0);
+                    if (DisplayLink.LOADED) displayPolicy();
                     packet(CURSOR_OPT_IN).putInt(1).putInt(0).putInt(0).putInt(0);
                     packet(COLOR_OPT_IN).putInt(1).putInt(0).putInt(0).putInt(0);
                 }

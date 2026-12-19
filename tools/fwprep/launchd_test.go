@@ -4053,6 +4053,12 @@ func TestAppCryptexJobsPrunedWhenAbsentAndRestoredWhenPresent(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(sentinel), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.WriteFile(sentinel, nil, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if hasAppCryptex(root) {
+		t.Fatal("empty authentication agent enabled App cryptex jobs")
+	}
 	if err := os.WriteFile(sentinel, []byte("macho"), 0o755); err != nil {
 		t.Fatal(err)
 	}

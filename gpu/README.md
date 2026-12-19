@@ -473,7 +473,9 @@ one per line, which replaces the host's `-v` for that boot.
 
 ## Frame timing
 
-For an opt-in trial on Android 13+, pass `--adaptive-phase` to ikernel. The app
+On Android 13+, eligible hardware-rendered 120 Hz phone boots pass
+`--adaptive-phase` to ikernel automatically. For a manual trial at other
+rates, pass the same flag. The app
 looks up the Android FrameTimeline matching the swap's target and marks the
 transaction with its vsync ID if its deadline is still ahead. It keeps the
 existing desired presentation time. Feedback goes back only for an identified

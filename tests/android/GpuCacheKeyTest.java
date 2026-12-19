@@ -44,6 +44,15 @@ public class GpuCacheKeyTest {
             // A library the key has never heard of counts: it may draw.
             Files.write(driver, new byte[]{4});
             different(key, host, bundle, "os");
+            String mesa = GpuCacheKey.read(host, bundle, "os").mesa;
+            Files.write(compiler, new byte[]{6});
+            if (!mesa.equals(GpuCacheKey.read(host, bundle, "os").mesa))
+                throw new AssertionError("translator invalidated Mesa");
+            if (mesa.equals(GpuCacheKey.read(host, bundle, "ota").mesa))
+                throw new AssertionError("OS update reused Mesa");
+            Files.write(driver, new byte[]{5});
+            if (mesa.equals(GpuCacheKey.read(host, bundle, "os").mesa))
+                throw new AssertionError("driver update reused Mesa");
             Files.delete(driver);
             Files.write(compiler, new byte[]{5});
             different(key, host, bundle, "os");

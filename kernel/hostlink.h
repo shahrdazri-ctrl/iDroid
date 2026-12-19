@@ -82,9 +82,9 @@
 //     a reference frame with z vertical to the device's axes), f32 rotation rate x, y, z
 //     (radians a second, without the gyro's bias), f32 user acceleration x, y, z (g, without
 //     gravity, as the accelerometer's), u32 0;
-//   which pictures it takes: u32 'IDNP', u32 1, then zeros: none that the GPU's host shows
-//     itself (the display link, kernel/display_link.h), which the app that shows those has
-//     no use for. With u32 0, every picture again;
+//   display policy: u32 'IDNP', u32 omit GPU pictures, u32 suppress touch boost, then
+//     two zero words. The app sets the first flag when the display link delivers GPU
+//     pictures, the second under a refresh cap. Both flags default to zero per client;
 //   hardware cursor layer opt-in: u32 'IDCU', u32 enable (1: send 'IDCB'/'IDCP' cursor
 //     packets to this client, 0: omit them), then zeros. Clients that never send 'IDCU'
 //     do not receive cursor packets;
@@ -176,6 +176,7 @@ struct Input {
   float azimuth;   // stylus azimuth angle in radians (0..2*pi, 0 = +X right, pi/2 = +Y down)
   float motion[10];  // device motion, gamepad or mouse axes in wire order
   uint64_t time_ns;  // host monotonic clock (0: now)
+  bool limit_boost;  // this connection requested no first-touch placement
 };
 using InputSink = void (*)(const Input&);
 

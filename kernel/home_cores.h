@@ -30,9 +30,16 @@ inline uint32_t remaining(uint32_t end, uint32_t now) {
   return end && left <= kLimitMs ? left : 0;
 }
 
-inline void begin() {
-  if (!until) return;
-  until->store(now_ms() + kLimitMs);
+// Allow at most four frame periods for high-refresh input. A stalled
+// compositor should not leave SpringBoard on fast cores for the full 80 ms.
+constexpr uint32_t boost_ms(int hz, bool limited) {
+  if (limited) return 0;
+  return hz >= 90 && hz <= 240 ? (4000u + hz - 1) / hz : kLimitMs;
+}
+
+inline void begin(int hz, bool limited) {
+  if (!until || limited) return;
+  until->store(now_ms() + boost_ms(hz, limited));
   shm::futex_wake_all(until);
 }
 

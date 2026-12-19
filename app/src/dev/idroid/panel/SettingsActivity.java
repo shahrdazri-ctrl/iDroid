@@ -35,6 +35,7 @@ import android.widget.Toast;
 import android.window.OnBackInvokedDispatcher;
 
 import java.io.ByteArrayOutputStream;
+import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.util.List;
@@ -951,7 +952,7 @@ public final class SettingsActivity extends Activity {
         indexSetting(R.string.settings_refresh,
                 "refresh hz 120hz 90hz 60hz 30hz pro motion 刷新率 高刷 卡顿 自动 限帧 "
                         + searchTranslations(R.string.settings_refresh_auto,
-                                R.string.settings_refresh_60, R.string.settings_refresh_30),
+                                R.string.settings_refresh_120, R.string.settings_refresh_60, R.string.settings_refresh_30),
                 Page.DISPLAY, R.drawable.ic_ui_home_display, indigo);
         String refreshTitle = getString(R.string.settings_refresh);
         for (Gpu.RefreshMode mode : Gpu.RefreshMode.values()) {
@@ -3225,6 +3226,12 @@ public final class SettingsActivity extends Activity {
         s.append("- ROM: ").append(Build.DISPLAY).append('\n');
         s.append("- Kernel: ").append(Setup.kernelRelease()).append('\n');
         s.append("- Memory: ").append(Setup.bytes(Setup.totalMemory(c))).append('\n');
+        if (Device.current(c) == Device.PHONE) {
+            File app = new File(Kernel.home(c), "root/private/preboot/Cryptexes/App");
+            s.append("- Local AuthenticationServicesAgent: ")
+                    .append(AppCryptex.present(app) ? "present" : "missing or empty").append('\n');
+            s.append("- Refresh setting: ").append(Gpu.RefreshMode.current(c).name()).append('\n');
+        }
         Setup.CpuCheck cpu = Setup.checkCpu();
         String missing = cpu.missingRequired;
         s.append("- CPU: ").append(missing == null ? "ok" : missing.isEmpty() ? "not arm64" : "missing " + missing)

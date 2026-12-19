@@ -565,8 +565,8 @@ func binaryLaunchdJobs(path string) (map[string]any, bool) {
 }
 
 func hasAppCryptex(root string) bool {
-	_, err := os.Stat(filepath.Join(root, appCryptexSentinel))
-	return err == nil
+	agent, err := os.Stat(filepath.Join(root, appCryptexSentinel))
+	return err == nil && agent.Mode().IsRegular() && agent.Size() > 0
 }
 
 func launchdPruneStamp(root string) string {

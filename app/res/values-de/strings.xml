@@ -291,6 +291,8 @@
     <string name="settings_refresh">Bildwiederholrate</string>
     <string name="settings_refresh_auto">Auto</string>
     <string name="settings_refresh_auto_detail">Auto: zeichnet so schnell, wie dieser Bildschirm aktualisiert</string>
+    <string name="settings_refresh_120">120 Hz</string>
+    <string name="settings_refresh_120_detail">Bis zu 120 Hz mit adaptiver Bildsteuerung auf unterstützten Smartphones</string>
     <string name="settings_refresh_60">60 Hz</string>
     <string name="settings_refresh_60_detail">60 Hz: gleichmäßigere Bewegungen und weniger Akkuverbrauch</string>
     <string name="settings_refresh_30">30 Hz (Einstiegsgeräte)</string>

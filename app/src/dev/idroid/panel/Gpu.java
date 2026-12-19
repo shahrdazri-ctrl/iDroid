@@ -229,6 +229,7 @@ final class Gpu {
                 if (!hasMacBundle) return Collections.emptyList();
             }
             invalidateStaleCache(c, dir, host, bundleDst);
+            if (device == Device.PHONE) ShaderPrecompile.prepare(ShaderPrecompile.dir(dir), constrained(c));
             // Inspect the previous boot's log before clearing it (preferTurnip).
             List<Attempt> order = attempts(c, home, policy);
             log.delete();
@@ -264,7 +265,7 @@ final class Gpu {
                 String socket = newSocket(false);
                 cmd.add(socket);
                 long from = log.length();
-                Process p = launch(cmd, dir, log, a.small);
+                Process p = launch(cmd, dir, log, a.small, true);
                 // It listens once it has its device: a moment where there is one.
                 if (listens(p, log, from, socket)) {
                     Probe probe = a.effectiveProbe(policy.device, policy.appsOnly, log, from);
@@ -383,7 +384,7 @@ final class Gpu {
                 String socket = newSocket(true);
                 Collections.addAll(cmd, "-v", socket);
                 long from = log.length();
-                Process p = launch(cmd, dir, log, a.small);
+                Process p = launch(cmd, dir, log, a.small, false);
                 boolean up = listens(p, log, from, socket);
                 if (!up && p.isAlive()) timedOut = true;
                 boolean ended = end(p);
@@ -686,7 +687,7 @@ final class Gpu {
     }
 
     /** The host started in `dir`, its output added to `log`, its caches (compiled pipelines) under HOME. */
-    private static Process launch(List<String> cmd, File dir, File log, boolean small) throws IOException {
+    private static Process launch(List<String> cmd, File dir, File log, boolean small, boolean replay) throws IOException {
         File mesaCache = new File(dir, ".cache/mesa");
         mesaCache.mkdirs();
         ProcessBuilder b = new ProcessBuilder(cmd)
@@ -699,7 +700,8 @@ final class Gpu {
         b.environment().put("MESA_SHADER_CACHE_MAX_SIZE", "512M");
         if (small) b.environment().put("M2V_SMALL_FLOOR", "1");
         b.environment().put("TMPDIR", new File(dir, "tmp").getPath());
-        b.environment().put(ShaderPrecompile.ENV, ShaderPrecompile.dir(dir).getPath());
+        // A short-lived capability probe must never consume a pending replay.
+        if (replay) b.environment().put(ShaderPrecompile.ENV, ShaderPrecompile.dir(dir).getPath());
         return b.start();
     }
 
@@ -795,8 +797,8 @@ final class Gpu {
         // Settings' refresh rate lowers that rate, for this boot, the same way: the guest then
         // paces its frames at the limit and PanelView asks the panel for its reported rate.
         // Keep 60 Hz on small-floor GPUs (e.g. 2-core Mali-G57) so high-refresh panels do not saturate them.
-        float allowed = allowedRate(c, device, a.small);
         int limit = RefreshMode.current(c).hz;
+        float allowed = allowedRate(c, device, a.small, limit);
         if (limit > 0 && allowed > limit) allowed = limit;
         if (allowed >= 10) Collections.addAll(o, "--refresh", String.valueOf(Math.round(allowed)));
         return o;
@@ -804,11 +806,12 @@ final class Gpu {
 
     /**
      * The refresh rate Settings gives iOS from the next boot: as fast as the screen allows, or
-     * lowered to 60 or 30 Hz (steadier motion and less battery; the least work for a slow
+     * limited to 120, 60 or 30 Hz (steadier motion and less battery; the least work for a slow
      * processor). The one source of the guest's --refresh, with allowedRate.
      */
     enum RefreshMode {
         AUTO(R.string.settings_refresh_auto, R.string.settings_refresh_auto_detail, 0),
+        HZ120(R.string.settings_refresh_120, R.string.settings_refresh_120_detail, 120),
         HZ60(R.string.settings_refresh_60, R.string.settings_refresh_60_detail, 60),
         HZ30(R.string.settings_refresh_30, R.string.settings_refresh_30_detail, 30);
 
@@ -845,7 +848,7 @@ final class Gpu {
      */
     static int limitedRate(Context c) {
         int limit = RefreshMode.current(c).hz;
-        if (limit <= 0) return 0;
+        if (limit <= 0 || limit > 60) return 0; // CPU scanout is limited to 60 Hz.
         float rate = Math.min(limit, allowedRate(c, false));
         return rate >= 10 ? Math.round(rate) : 0;
     }
@@ -858,10 +861,10 @@ final class Gpu {
      * capped at 60 Hz). 0 with no display.
      */
     static float allowedRate(Context c, boolean saver) {
-        return allowedRate(c, Device.current(c), saver);
+        return allowedRate(c, Device.current(c), saver, 0);
     }
 
-    private static float allowedRate(Context c, Device device, boolean saver) {
+    private static float allowedRate(Context c, Device device, boolean saver, int limit) {
         Display d = device == Device.MAC ? MacExternalDisplay.pickDisplay(c) : null;
         boolean external = d != null;
         if (d == null) {
@@ -874,17 +877,30 @@ final class Gpu {
         float active = now.getRefreshRate();
         if (external) return saver ? Math.min(active, 60f) : active;
         float peak = Settings.System.getFloat(c.getContentResolver(), "peak_refresh_rate", 0);
+        if (!Float.isFinite(peak) || peak <= 0) peak = 0;
+        if (limit == 120 && (peak == 0 || peak > limit)) peak = limit;
         if (saver) peak = Math.min(peak == 0 ? 60 : peak, 60);
         float allowed = 0;
         // No known cap (no setting): keep the fastest mode at this resolution, as
         // before. With a cap but no mode fitting under it, clamp to the cap.
         for (Display.Mode m : d.getSupportedModes())
             if (m.getPhysicalWidth() == now.getPhysicalWidth()
-                    && m.getPhysicalHeight() == now.getPhysicalHeight()
-                    && (peak == 0 || m.getRefreshRate() <= peak + 1))
-                allowed = Math.max(allowed, m.getRefreshRate());
+                    && m.getPhysicalHeight() == now.getPhysicalHeight())
+                allowed = PhonePerformance.candidate(allowed, m.getRefreshRate(), peak);
         if (allowed == 0) allowed = peak == 0 ? active : Math.min(active, peak);
         return allowed;
+    }
+
+    static boolean constrained(Context c) {
+        android.os.PowerManager power = c.getSystemService(android.os.PowerManager.class);
+        if (power != null && (power.isPowerSaveMode() || Build.VERSION.SDK_INT >= 29
+                && power.getCurrentThermalStatus() >= android.os.PowerManager.THERMAL_STATUS_MODERATE))
+            return true;
+        android.app.ActivityManager am = c.getSystemService(android.app.ActivityManager.class);
+        if (am == null) return false;
+        android.app.ActivityManager.MemoryInfo m = new android.app.ActivityManager.MemoryInfo();
+        am.getMemoryInfo(m);
+        return PhonePerformance.lowMemory(m.totalMem, m.availMem, m.threshold, m.lowMemory);
     }
 
     /** An APK reinstall can change all the timestamps without changing any GPU code. */
@@ -898,31 +914,39 @@ final class Gpu {
                 + "|" + Build.FINGERPRINT;
         File marker = new File(dir, ".cache-version");
         List<String> prev = Kernel.lines(marker);
-        if (prev.size() == 2 && fp.equals(prev.get(0))) return;
-        String key = null;
+        if (prev.size() == 3 && fp.equals(prev.get(0)) && validKey(prev.get(1)) && validKey(prev.get(2))) return;
+        GpuCacheKey key = null;
         try {
-            key = GpuCacheKey.content(host, bundleBin, Build.FINGERPRINT);
+            key = GpuCacheKey.read(host, bundleBin, Build.FINGERPRINT);
         } catch (IOException e) {
             Log.w(TAG, "cannot verify GPU cache compatibility", e);
         }
         try {
-            updateCaches(dir, marker, prev, fp, key);
+            updateCaches(dir, marker, prev, fp, key == null ? null : key.runtime, key == null ? null : key.mesa);
         } catch (IOException e) {
             Log.w(TAG, "GPU cache invalidation incomplete; will retry", e);
         }
     }
 
-    static void updateCaches(File dir, File marker, List<String> prev, String fp, String key) throws IOException {
-        if (key == null || prev.size() != 2 || !key.equals(prev.get(1))) {
+    private static boolean validKey(String key) {
+        return key != null && key.matches("[A-Za-z0-9+/]{43}=");
+    }
+
+    static void updateCaches(File dir, File marker, List<String> prev, String fp,
+                             String key, String mesa) throws IOException {
+        boolean known = prev.size() == 2 || prev.size() == 3;
+        if (key == null || !known || !key.equals(prev.get(1))) {
             // A failed cleanup must never leave a reusable key for a later rollback.
             Files.deleteIfExists(marker.toPath());
-            resetCaches(dir, key != null && prev.size() == 2 && prev.get(1).matches("[A-Za-z0-9+/]{43}=")
-                    && sameSystem(prev.get(0), fp));
+            boolean keepDriver = key != null && known && validKey(prev.get(1)) && sameSystem(prev.get(0), fp);
+            boolean keepMesa = keepDriver && prev.size() == 3 && validKey(mesa) && mesa.equals(prev.get(2));
+            resetCaches(dir, keepDriver, keepMesa);
             ShaderPrecompile.start(ShaderPrecompile.dir(dir));
             if (key == null) return;
         }
         try (FileOutputStream out = new FileOutputStream(marker)) {
-            out.write((fp + "\n" + key + "\n").getBytes(StandardCharsets.UTF_8));
+            String record = fp + "\n" + key + "\n" + (mesa == null ? "" : mesa + "\n");
+            out.write(record.getBytes(StandardCharsets.UTF_8));
         }
     }
 
@@ -934,13 +958,14 @@ final class Gpu {
                 && !a[5].isEmpty() && a[5].equals(b[5]);
     }
 
-    private static void resetCaches(File dir, boolean keepDriver) throws IOException {
+    private static void resetCaches(File dir, boolean keepDriver, boolean keepMesa) throws IOException {
         File cacheDir = new File(dir, ".cache");
         if (!Files.notExists(cacheDir.toPath(), LinkOption.NOFOLLOW_LINKS)
                 && !Files.isDirectory(cacheDir.toPath(), LinkOption.NOFOLLOW_LINKS))
             throw new IOException("invalid GPU cache directory " + cacheDir);
         deleteTree(new File(cacheDir, "reims-vgpu-rt"), keepDriver);
-        deleteTree(new File(cacheDir, "mesa"), false);
+        File mesa = new File(cacheDir, "mesa");
+        if (!keepMesa || !Files.isDirectory(mesa.toPath(), LinkOption.NOFOLLOW_LINKS)) deleteTree(mesa, false);
     }
 
     private static void deleteTree(File f, boolean keepDriver) throws IOException {

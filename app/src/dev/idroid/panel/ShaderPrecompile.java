@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package dev.idroid.panel;
 
+import java.io.BufferedReader;
 import java.io.File;
+import java.io.FileReader;
 import java.io.IOException;
 
 /**
@@ -15,6 +17,31 @@ final class ShaderPrecompile {
 
     static File dir(File gpuDir) {
         return new File(gpuDir, "precompile");
+    }
+
+    /** A replay holds extra pipelines and libraries. Defer it to the next
+     * cool boot with RAM to spare, while continuing to record new shaders. */
+    static synchronized void prepare(File dir, boolean constrained) {
+        File now = new File(dir, "force"), later = new File(dir, "deferred");
+        File from = constrained ? now : later, to = constrained ? later : now;
+        if (from.isFile()) from.renameTo(to);
+    }
+
+    // The host checks stop between entries and releases its replay objects.
+    // Leave foreground compilation and the recorded libraries intact.
+    static synchronized void pause(File dir) {
+        prepare(dir, true);
+        File progress = new File(dir, "progress");
+        if (!progress.isFile()) return;
+        try (BufferedReader reader = new BufferedReader(new FileReader(progress))) {
+            String state = reader.readLine();
+            if (state != null && state.startsWith("running ")) {
+                new File(dir, "deferred").createNewFile();
+                new File(dir, "stop").createNewFile();
+            }
+        } catch (IOException ignored) {
+            // An exiting GPU host may already have retired the replay.
+        }
     }
 
     /** Asks gpu-host to compile every kept shader again, at its next start or now if it runs. */

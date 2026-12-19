@@ -309,7 +309,8 @@ final class CameraLink implements Closeable {
         ActivityManager.MemoryInfo info = new ActivityManager.MemoryInfo();
         am.getMemoryInfo(info);
         // 8 GB phones expose ~7.3–7.8 GiB totalMem; 12 GB+ phones expose >10.5 GiB.
-        return info.totalMem > 0 && info.totalMem <= 9L * 1024 * 1024 * 1024;
+        return (info.totalMem > 0 && info.totalMem <= 9L * 1024 * 1024 * 1024)
+                || PhonePerformance.lowMemory(info.totalMem, info.availMem, info.threshold, info.lowMemory);
     }
 
     private static Size stillSize(Context context, CameraCharacteristics info, Size[] sizes) {

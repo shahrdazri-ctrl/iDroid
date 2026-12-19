@@ -247,6 +247,8 @@ final class Kernel {
             return State.FAILED;
         }
         cmd.addAll(gpu);
+        if (device == Device.PHONE && !cpuDisplay && program.isEmpty())
+            PhonePerformance.tune(cmd, gpu, extra, android.os.Build.VERSION.SDK_INT, Gpu.constrained(c));
         if (device == Device.PHONE) {
             // The picture drawn on the CPU is the lighter one (Gpu.start gave a host for the
             // wallpapers the same). Use the resolved scale, including Battery Saver and
