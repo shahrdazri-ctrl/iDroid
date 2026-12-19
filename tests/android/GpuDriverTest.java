@@ -129,6 +129,10 @@ public class GpuDriverTest {
     }
 
     private static void checkDriverPolicy() {
+        for (String soc : Arrays.asList("SM8550", "sm8550-ac", "SM8550-AB", "SM6475"))
+            if (!Gpu.prefersTurnipSoc(soc)) throw new AssertionError(soc);
+        if (Gpu.prefersTurnipSoc("SM8650") || Gpu.prefersTurnipSoc(null))
+            throw new AssertionError("unexpected Turnip preference");
         File host = new File("libs", Gpu.HOST);
         for (Gpu.TurnipMode mode : Gpu.TurnipMode.values()) {
             Gpu.DriverPolicy policy = new Gpu.DriverPolicy(Device.WATCH, Gpu.DriverMode.AUTO, mode, false);

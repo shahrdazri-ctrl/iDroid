@@ -308,7 +308,7 @@ public final class IpaPayloadTest {
             File relocZip = new File(home, "reloc.ipa");
             byte[] relocBytes = zipWithEntries(new Object[][]{
                     {"Payload/Reader.app/Frameworks/Bar.framework/Versions/A/Bar", 3, 0100755, "framework-bin"},
-                    {"Payload/Reader.app/Frameworks/Bar.framework/Versions/Current", 3, 0120777, "A"},
+                    {"Payload/Reader.app/Frameworks/Bar.framework/Versions/Current", 19, 0120777, "A"},
                     {"Payload/Reader.app/Frameworks/Bar.framework/Bar", 3, 0120777, "Versions/Current/Bar"},
                     {"Payload/Reader.app/SiblingEscape", 3, 0120777, "../Other.app/Secret"},
             }, false);

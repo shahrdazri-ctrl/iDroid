@@ -57,7 +57,8 @@ extern int proc_pidinfo(int pid, int flavor, uint64_t arg, void* buffer, int buf
 extern int proc_listpids(uint32_t type, uint32_t typeinfo, void* buffer, int buffersize);
 
 #include "adhoc_sign.h"
-#include "ipa_image.h"
+#include "ipa_bundle.h"
+#include "ipa_running.h"
 #include "clipboard_restore.h"
 #import "install_transaction.h"
 #import "install_registration.h"
@@ -242,23 +243,22 @@ static void alert(NSString* title, NSString* message) {
                 (__bridge CFStringRef)message, CFSTR("OK"));
 }
 
-// Only direct, bundle-relative loads are unambiguous here. dyld owns run-path
-// searches, system cache images and optional imports.
-static bool embeddedLibrary(void *context, const char *name) {
-  NSString *app = (__bridge NSString *)context;
-  NSString *load = [NSString stringWithUTF8String:name];
-  if (![load hasPrefix:@"@executable_path/Frameworks/"] && ![load hasPrefix:@"@loader_path/Frameworks/"])
-    return true;
-  NSString *relative = [load substringFromIndex:[load rangeOfString:@"/"].location + 1];
-  if ([relative.pathComponents containsObject:@".."]) return true;
-  NSString *path = [app stringByAppendingPathComponent:relative];
-  struct stat st;
-  return stat(path.fileSystemRepresentation, &st) == 0 && S_ISREG(st.st_mode) && st.st_size > 0;
+static NSString *imageReason(enum IpaIssue issue, BOOL library) {
+  switch (issue) {
+    case IPA_OK: return nil;
+    case IPA_ARCH: return @"It has no 64-bit ARM code.";
+    case IPA_TYPE: return library ? @"A required library is invalid." : @"The main binary is not an executable.";
+    case IPA_PLATFORM: return @"This is not an iOS device build.";
+    case IPA_NEWER: return @"Requires a newer iOS version.";
+    case IPA_LIBRARY: return library ? @"A required embedded framework is missing." : @"Its executable is missing.";
+    case IPA_ENCRYPTED: return @"It is encrypted by the App Store. Only decrypted IPA files can be installed.";
+    case IPA_SHORT: return library ? @"A required library is invalid." : @"Its executable is cut short.";
+    case IPA_LIMIT: return @"The installer could not finish checking the required libraries.";
+  }
+  return @"Its executable is cut short.";
 }
 
 static NSString* executableProblem(NSString* path, NSDictionary *info) {
-  NSData* d = [NSData dataWithContentsOfFile:path options:NSDataReadingMappedIfSafe error:nil];
-  if (d.length < 32) return @"Its executable is missing.";
   NSOperatingSystemVersion v = NSProcessInfo.processInfo.operatingSystemVersion;
   uint32_t os = (uint32_t)(v.majorVersion << 16 | v.minorVersion << 8 | v.patchVersion);
   NSString *minimum = info[@"MinimumOSVersion"];
@@ -268,17 +268,15 @@ static NSString* executableProblem(NSString* path, NSDictionary *info) {
                                          parts.count > 2 ? [parts[2] integerValue] : 0};
     if (![NSProcessInfo.processInfo isOperatingSystemAtLeastVersion:required]) return @"Requires a newer iOS version.";
   }
-  switch (ipaImage(d.bytes, d.length, os, embeddedLibrary, (__bridge void *)path.stringByDeletingLastPathComponent)) {
-    case IPA_OK: return nil;
-    case IPA_ARCH: return @"It has no 64-bit ARM code.";
-    case IPA_TYPE: return @"The main binary is not an executable.";
-    case IPA_PLATFORM: return @"This is not an iOS device build.";
-    case IPA_NEWER: return @"Requires a newer iOS version.";
-    case IPA_LIBRARY: return @"A required embedded framework is missing.";
-    case IPA_ENCRYPTED: return @"It is encrypted by the App Store. Only decrypted IPA files can be installed.";
-    case IPA_SHORT: return @"Its executable is cut short.";
-  }
-  return @"Its executable is cut short.";
+  struct IpaProblem problem;
+  enum IpaIssue issue = ipaBundle(path.stringByDeletingLastPathComponent.fileSystemRepresentation,
+                                 path.fileSystemRepresentation, os, &problem);
+  NSString *reason = imageReason(issue, problem.library[0] != 0);
+  if (!problem.library[0]) return reason;
+  NSString *owner = [NSString stringWithUTF8String:problem.owner];
+  NSString *library = [NSString stringWithUTF8String:problem.library];
+  if (!owner.length || !library.length) return reason;
+  return [NSString stringWithFormat:@"%@ [%@ → %@]", reason, owner, library];
 }
 
 static NSURL* container(NSString* cls, NSString* bundleID, NSError** err) {
@@ -584,6 +582,22 @@ static NSString* recoverInstall(NSString* entry, NSString** name, ReportInstall 
   return previous ? @"Installation was interrupted. The previous app was restored." : @"Installation was interrupted.";
 }
 
+// Only the inbox worker uses this cache. The transaction remains on disk
+// until the app exits, including if the daemon or the entire guest restarts.
+static NSMutableDictionary<NSString *, NSArray<NSString *> *> *waitingForExit;
+
+static NSString *deferUpdate(enum IpaActivity activity, NSString *entry, NSString *bundleID, NSURL *bundle,
+                             BOOL *deferred, ReportInstall report) {
+  if (activity == IPA_UNKNOWN_ACTIVITY) {
+    report(@"failed", nil);
+    return @"Cannot check whether the app is running. Retry the update.";
+  }
+  waitingForExit[entry] = @[bundleID, bundle.path];
+  *deferred = YES;
+  report(@"awaiting_exit", nil);
+  return nil;
+}
+
 // Install or recover a claimed transaction. Only the daemon owns its journal and markers.
 static NSString* installEntry(NSString* entry, NSString** name, NSString** installedID, NSSet* blocked, BOOL* deferred, ReportInstall report) {
   NSFileManager* fm = NSFileManager.defaultManager;
@@ -622,6 +636,19 @@ static NSString* installEntry(NSString* entry, NSString** name, NSString** insta
   if ([shown isKindOfClass:NSString.class]) *name = shown;
   NSString* problem = executableProblem([app stringByAppendingPathComponent:exe], info);
   if (problem) return problem;
+
+  // Avoid signing and walking the whole bundle twice if we already know
+  // the update has to wait. Recheck under the installer lock at the swap.
+  LSApplicationWorkspace* ws = [NSClassFromString(@"LSApplicationWorkspace") defaultWorkspace];
+  if ([ws applicationIsInstalled:bundleID]) {
+    BOOL existed = NO;
+    NSURL *current = [[NSClassFromString(@"MCMAppContainer") containerWithIdentifier:bundleID
+                          createIfNecessary:NO existed:&existed error:nil] url];
+    if (current.path.length) {
+      enum IpaActivity activity = ipaActivity(current.path.fileSystemRepresentation);
+      if (activity != IPA_IDLE) return deferUpdate(activity, entry, bundleID, current, deferred, report);
+    }
+  }
   chmod(app.fileSystemRepresentation, 0755);
   NSArray<NSString*>* entries = [[fm enumeratorAtPath:app] allObjects];
   NSMutableDictionary<NSString*, id>* infoCache = [NSMutableDictionary dictionary];
@@ -666,10 +693,15 @@ static NSString* installEntry(NSString* entry, NSString** name, NSString** insta
              !registerAppGroup(extID, 4 /* plugin data */, bundleID, groupID))
       NSLog(@"Cannot register the Android folder group with ContainerManager.");
   }
-  LSApplicationWorkspace* ws = [NSClassFromString(@"LSApplicationWorkspace") defaultWorkspace];
   pthread_mutex_lock(&g_install_lock);
+  BOOL registered = [ws applicationIsInstalled:bundleID];
+  enum IpaActivity activity = registered ? ipaActivity(bundle.path.fileSystemRepresentation) : IPA_IDLE;
+  if (activity != IPA_IDLE) {
+    pthread_mutex_unlock(&g_install_lock);
+    return deferUpdate(activity, entry, bundleID, bundle, deferred, report);
+  }
   NSString* failure = replaceIPA(kJBRegisteredApps, entry, bundle.path, bundleID, apps[0],
-                                [ws applicationIsInstalled:bundleID], info, rebuildRegistration, report);
+                                registered, info, rebuildRegistration, report);
   pthread_mutex_unlock(&g_install_lock);
   if (!failure) {
     *installedID = bundleID;
@@ -772,13 +804,36 @@ static void processClaim(NSString* entry, NSMutableSet* blocked) {
   NSString* name = entry.lastPathComponent;
   BOOL deferred = NO;
   NSString* why = installAndReport(entry, &name, blocked, &deferred);
-  if (deferred) return;
+  if (deferred) {
+    NSArray *waiting = waitingForExit[entry];
+    if (waiting) [blocked addObject:waiting[0]];
+    return;
+  }
   if (!retireInstall(entry)) {
     NSString* journal = [entry stringByAppendingPathComponent:@".install.plist"];
     NSString* ident = installDictionary(journal)[@"id"];
     if ([ident isKindOfClass:NSString.class]) [blocked addObject:ident];
   }
   if (why) alert([NSString stringWithFormat:@"Cannot install “%@”", name], why);
+}
+
+// Only poll while an update is blocked. Retry the scan on exit, without
+// repeatedly signing a large IPA or rebuilding the package registry.
+static int waitForInbox(int fd) {
+  for (;;) {
+    int ready = ipaPollInbox(fd, 5000);
+    if (ready != 0) return ready;
+    @autoreleasepool {
+      for (NSString *entry in waitingForExit.allKeys) {
+        NSArray<NSString *> *waiting = waitingForExit[entry];
+        if (!realDirectory(entry)) {
+          [waitingForExit removeObjectForKey:entry];
+          return 0;
+        }
+        if (ipaActivity(waiting[1].fileSystemRepresentation) != IPA_RUNNING) return 0;
+      }
+    }
+  }
 }
 
 static void scan(void) {
@@ -805,6 +860,12 @@ static void scan(void) {
     }
   }
   for (NSString* entry in ready) {
+    NSArray<NSString *> *waiting = waitingForExit[entry];
+    if (waiting && ipaActivity(waiting[1].fileSystemRepresentation) == IPA_RUNNING) {
+      [blocked addObject:waiting[0]];
+      continue;
+    }
+    [waitingForExit removeObjectForKey:entry];
     @autoreleasepool { processClaim(entry, blocked); }
   }
   NSArray* names = [[fm contentsOfDirectoryAtPath:kInbox error:nil] sortedArrayUsingSelector:@selector(compare:)];
@@ -1752,11 +1813,17 @@ int main(int argc, char **argv) {
     }
     int fd = open(wake.fileSystemRepresentation, O_RDWR | O_CLOEXEC);
     if (fd < 0) NSLog(@"%@: %s; looking every 10 s", wake, strerror(errno));
+    waitingForExit = [NSMutableDictionary dictionary];
     while (true) {
-      scan();
+      @autoreleasepool { scan(); }
       char buf[64];
       if (fd < 0) sleep(10);
       else {
+        if (waitingForExit.count) {
+          int ready = waitForInbox(fd);
+          if (ready < 0) return 1; // launchd reopens the FIFO and rescans pending transactions
+          if (!ready) continue;
+        }
         ssize_t n = read(fd, buf, sizeof buf);
         if (n < 0 && errno != EINTR) return 1;  // launchd starts it again
         for (ssize_t i = 0; i < n; ++i) @autoreleasepool {

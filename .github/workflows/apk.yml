@@ -328,6 +328,11 @@ jobs:
       - name: APK
         id: apk
         run: |
+          # Forks may have no release tags. Identify test APKs by their commit
+          # while keeping every missing-component check below in effect.
+          if ! git describe --tags --match 'v[0-9]*' >/dev/null 2>&1; then
+            export VERSION_NAME="0.0-$(git rev-parse --short HEAD)"
+          fi
           scripts/build-apk.sh | tee build/apk.log
           # Every part is in it: build-apk.sh only warns about a missing one.
           if grep '^build-apk.sh: no' build/apk.log; then exit 1; fi
@@ -352,12 +357,14 @@ jobs:
             java -cp "build/hid-tests:$CP" "dev.idroid.panel.${test}Test"
           done
 
-      - name: GPU driver selection
+      - name: GPU driver selection and IPA install history
         run: |
           CP="build/apk/classes:$ANDROID_HOME/platforms/android-37.0/android.jar"
-          mkdir -p build/gpu-tests
-          javac --release 8 -Xlint:-options -cp "$CP" -d build/gpu-tests tests/android/GpuDriverTest.java
-          java -cp "build/gpu-tests:$CP" dev.idroid.panel.GpuDriverTest
+          mkdir -p build/android-tests
+          for test in GpuDriverTest InstallHistoryTest; do
+            javac --release 8 -Xlint:-options -cp "$CP" -d build/android-tests "tests/android/$test.java"
+            java -cp "build/android-tests:$CP" "dev.idroid.panel.$test"
+          done
 
       - uses: actions/upload-artifact@v7
         with:

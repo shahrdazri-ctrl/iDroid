@@ -40,10 +40,12 @@ through libadrenotools with `DIR/libvulkan_freedreno.so` and hands every call to
 compile helpers, processes of their own that open a device too, have it preloaded (`LD_PRELOAD`).
 No change in reims-vgpu or in the runtime's loading.
 
-The app tries the driver the last host that took a device had first (`files/gpu-driver`, stamped
-with the package's install and the system's build: after an update of either, the device's own
-first again), then the other, once the first host has ended and freed the socket: on a device
-whose own driver is above the floor nothing changes.
+In Auto mode, a fresh probe on Snapdragon 8 Gen 2 (Android reports SM8550,
+SM8550-AB or SM8550-AC) now tries the bundled Turnip driver first. This avoids
+probing a known incompatible vendor driver first on affected Adreno 740 devices.
+The system driver remains available if Turnip fails. The last successful driver is
+remembered in `files/gpu-driver` until the package or Android build changes.
+Explicit driver settings take precedence. See the [Galaxy S23 Ultra test plan](../sideload-testing.md#galaxy-s23-ultra-release-plan).
 
 ## Built without Mesa's Android extension filter
 

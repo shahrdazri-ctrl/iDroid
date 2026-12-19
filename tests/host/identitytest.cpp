@@ -46,7 +46,7 @@ static const int kWidths[] = {320, 346, 360, 390, 406, 460, 520};
 // (0 x 0: no panel known), as its constructor works it out.
 static std::string phone_display(int points, int scale, int shortSide, int longSide) {
   float ratio = shortSide > 0 ? static_cast<float>(longSide) / shortSide : 0;
-  if (ratio < 844.0f / 390 || ratio > 21.0f / 9) ratio = 844.0f / 390;
+  if (ratio < 193.0f / 90 || ratio > 21.0f / 9) ratio = 844.0f / 390;
   int height = 2 * static_cast<int>(std::lround(points * ratio / 2)) * scale;
   char spec[32];
   snprintf(spec, sizeof spec, "%dx%d@%d", points * scale, height, scale);
@@ -85,7 +85,7 @@ int main() {
 
   // Every width at both backing scales: the stock aspect (no panel), the Galaxy A56's
   // 1080 x 2340 (19.5:9), a 20:9 phone and the 21:9 limit.
-  const int panels[][2] = {{0, 0}, {1080, 2340}, {1080, 2400}, {1080, 2520}};
+  const int panels[][2] = {{0, 0}, {1080, 2316}, {1440, 3088}, {1080, 2340}, {1080, 2400}, {1080, 2520}};
   for (int points : kWidths)
     for (int scale = 2; scale <= 3; ++scale)
       for (const auto& p : panels) expect(phone_display(points, scale, p[0], p[1]), true);
@@ -106,7 +106,8 @@ int main() {
   expect("1083x2340@3", false);   // not a width it offers
   expect("1110x2406@3", false);   // 370 pt: not offered
   expect("1080x2342@3", false);   // an odd height in points
-  expect("1080x2334@3", false);   // shorter than the stock aspect
+  expect("1080x2316@3", true);    // Galaxy S23 Ultra at FHD+
+  expect("1080x2310@3", false);   // shorter than 19.3:9
   expect("1080x2526@3", false);   // longer than 21:9
   expect("1080x02340@3", false);  // not written as PhoneDisplay writes it
 

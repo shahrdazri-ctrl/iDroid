@@ -30,4 +30,8 @@
     <string name="ipa_bad_info">应用的 Info.plist 缺失或格式无效。</string>
     <string name="ipa_bad_payload">Payload 目录必须包含且只包含一个应用。</string>
     <string name="ipa_no_receipt">未收到安装结果，请在主屏幕确认。</string>
+    <string name="ipa_invalid_library">必需的库无效。请向开发者索取完整的真机版本。</string>
+    <string name="ipa_library_limit">安装程序无法完成对必需库的检查。</string>
+    <string name="ipa_awaiting_exit">请在 iOS 应用切换器中关闭该应用，更新将自动继续。</string>
+    <string name="ipa_process_check">无法检查应用是否正在运行。请重试更新。</string>
 </resources>

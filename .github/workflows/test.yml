@@ -109,8 +109,14 @@ jobs:
                 guest=true; bench=true ;;
               tools/fwprep/*|scripts/build-fwprep.sh)
                 fwprep=true; guest=true ;;
+              tests/guest/ipaimage.c|tests/guest/iparunning.c)
+                guest=true; host_py=true ;;
               tests/guest/*|tests/abi/*|guest/panel/*|guest/location/host-fix.h|scripts/build-guest.sh|scripts/test-guest.sh|scripts/test-abi.sh|scripts/abi-compare.py|scripts/run.sh|scripts/prepare-data.sh)
                 guest=true ;;
+              guest/installer/ipa*.h)
+                guest=true; host=true; host_py=true ;;
+              tests/host/ipabundle.c)
+                host_py=true ;;
               scripts/device.sh|guest/installer/*)
                 guest=true; host=true ;;
               tests/host/*Test.java)
@@ -169,9 +175,21 @@ jobs:
       - name: SurfaceFlinger timestamp tests
         if: needs.plan.outputs.gpu_perf == 'true'
         run: python3 -m unittest discover -s gpu/perf
+      - name: Portable IPA installer tests
+        if: needs.plan.outputs.host_py == 'true'
+        run: |
+          mkdir -p build/host
+          for test in ipaimage iparunning; do
+            cc -std=gnu11 -O2 -Wall -Wextra -Werror "tests/guest/$test.c" -o "build/host/$test"
+            "build/host/$test"
+          done
       - name: Host Python tests
         if: needs.plan.outputs.host_py == 'true'
-        run: python3 -m unittest discover -s tests/host -p 'test_*.py'
+        run: |
+          if [ -x "$ANDROID_HOME/ndk/$NDK_VERSION/toolchains/llvm/prebuilt/linux-x86_64/bin/ld64.lld" ]; then
+            export ANDROID_NDK="$ANDROID_HOME/ndk/$NDK_VERSION"
+          fi
+          python3 -m unittest discover -s tests/host -p 'test_*.py'
       - name: Java unit tests
         if: needs.plan.outputs.android == 'true'
         run: |

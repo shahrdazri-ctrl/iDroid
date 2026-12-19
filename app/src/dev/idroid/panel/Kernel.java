@@ -178,7 +178,7 @@ final class Kernel {
         if (device == Device.PHONE) {
             android.content.SharedPreferences prefs = c.getSharedPreferences(PhoneDisplay.PREFS, Context.MODE_PRIVATE);
             int quality = prefs.getInt(PhoneDisplay.SCALE, 3);
-            int points = prefs.getInt(PhoneDisplay.WIDTH, 390);
+            int points = prefs.getInt(PhoneDisplay.WIDTH, PhoneDisplay.DEFAULT);
             try {
                 display = Device.phoneDisplay(c, points, quality).effective(extra);
                 // Drawn on the CPU, every pixel is the processor's to draw and the link's to

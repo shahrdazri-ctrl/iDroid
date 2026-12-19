@@ -47,7 +47,10 @@ Documents directory. Use an isolated test guest with no existing LaunchProbe dat
    keep it foregrounded and tap again after 30 seconds. Check for **Late tap recorded**.
 2. Quit LaunchProbe from the guest app switcher. Reopen it, verify **Build 1 · Run 2**,
    and repeat both taps and the wait.
-3. Quit it again. Update in place to LaunchProbe-2.ipa. Verify **Build 2 · Run 3** and
+3. With build 1 still running, select LaunchProbe-2.ipa in Android. Check that install
+   history asks you to close the app and that build 1 still responds. Close it in the
+   iOS app switcher. The update should resume without reselecting the IPA. Wait for
+   **Registered in iOS**, reopen, verify **Build 2 · Run 3** and
    repeat both taps and the wait. A reset run count indicates lost state.
 4. Export LaunchTrials.json from LaunchProbe in the guest Files app. Run
    `python3 scripts/ipa-smoke.py --check LaunchTrials.json`. The check requires all
@@ -58,8 +61,8 @@ Repeat on an independent guest using another file provider. Exercise the CLI via
 `scripts/install-ipa.sh` on a development device as described in development.md.
 Make a separate negative update by removing the library from a **copy** of build 2.
 Confirm that validation fails before replacement and that the prior app and data
-remain available. The guest tests `ipaimage` and `installtxn` cover image validation
-and transaction recovery.
+remain available. The guest tests `ipaimage`, `iparunning` and `installtxn` cover image validation,
+process matching and transaction recovery.
 
 ## Comparing real applications
 
@@ -70,3 +73,95 @@ independently, including rejected packages. Count a working launch only after a
 visible first screen, interaction and continued responsiveness. Compare results per
 app before calculating any overall rate. This fixture cannot measure third-party
 compatibility on its own.
+
+## Galaxy S23 Ultra release plan
+
+**Status** · Experimental. Use the following checks before declaring a particular
+set of apps supported. A clean installation alone says nothing about whether an
+app can launch or stay responsive.
+
+### 1. Check each developer build
+
+Export an unencrypted **iOS device** build with ARM64 code. Use the same bundle
+identifier and increment the build number for an update. Keep Xcode's complete
+app directory, including embedded frameworks, resource bundles, symbolic links
+and any `.debug.dylib` beside the main executable. Check Debug and Release separately.
+
+Run these commands from the repository root. The first command only reads the IPA.
+
+```sh
+python3 scripts/ipa-preflight.py MyApp.ipa
+python3 -m unittest discover -s tests/host -p 'test_ipa*.py'
+```
+
+On Linux, set `ANDROID_NDK` to the NDK 29 directory to include the linked ARM64
+fixtures. The desktop checker inspects ZIP members. The guest installer checks
+the actual staged files before replacing an app. Both follow required loads,
+re-exports and upward loads through local run paths and symlinks, including
+dependencies of dependencies. A message such as `Runner.debug.dylib → Shared`
+identifies the importing image and the library to check in the app target's
+**Embed Frameworks** phase. Check the library's device platform and deployment
+target too. Run paths that may resolve externally, optional imports and libraries
+loaded at runtime still need a launch test. Symbol availability and OS service
+behavior are outside these checks.
+
+### 2. Qualify the phone and renderer
+
+Use a full build from the repository's APK workflow or [build all components](building.md)
+including the guest installer and GPU bundle. A Linux-only debug build can pass
+APK signing checks while missing those components. Keep an existing guest intact.
+Use a separate test installation for fresh-root and interrupted-update trials.
+
+| Setting | Starting point | What to verify |
+| --- | --- | --- |
+| Android | Complete the child-process and background-running steps in setup | Record model, RAM, One UI, Android build, power saving and screen mode. |
+| GPU driver | Auto, Turnip Safe (No UBWC) | Confirm the actual selection in `gpu-host.log`. Check transitions, scrolling, camera, a Metal view and a WebKit view. |
+| Interface size and rendering quality | Auto width and 3× | At FHD+ expect 1080×2316 at 360 points. At WQHD+ expect 1170×2508 at 390 points. Check edges, taps and rotation. |
+| Refresh | Start with 60 Hz, then repeat at the panel's adaptive rate | Compare time to first response, frame times and heat over a 30-minute session. |
+
+The automatic default uses Auto on 1080-wide phone panels that fit 360 points
+at 3× exactly. Saved choices take precedence. On the S23 Ultra at FHD+ this
+changes the default from 2,962,440 to 2,501,280 pixels per frame (15.6% fewer).
+This is a geometry calculation. Measure frame rate, memory use and battery life
+on the actual phone. See [Adreno 740 driver evidence](gpu/adreno-740-turnip.md).
+
+### 3. Prove launch and update reliability
+
+Run the controlled app above, then repeat with the same developer builds on
+the baseline and candidate revisions. For each build record the following locally.
+
+| Revision and build | Screen mode and GPU | Install or update | Cold launch | First interactive frame | Tap after 30 s | Resume | Data intact | Exit evidence |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| | | | | | | | | |
+
+Proposed release criteria for the tested set:
+
+- Three cold launches per app after installation and three after updating, then
+  ten background and resume cycles. Require a responsive UI and preserved data
+  on every trial. Report rejections, hangs, guest restarts and host exits separately.
+- During a pending update, verify an unrelated app can install. Queue a second
+  update of the same app and verify build order. Restart the test guest while
+  waiting and verify recovery. Check that a deliberately incomplete update
+  leaves the previous version runnable. The process check is a snapshot.
+  It cannot prevent a concurrent launch during the swap or track every extension.
+  If the installer cannot read the process list, the update should fail with
+  a retry message and leave the installed version untouched.
+- Repeat on fresh and upgraded roots. Compare peak memory, launch latency and
+  sustained rendering with the same builds and settings. Investigate any
+  regression before promoting the candidate. Keep untested combinations listed.
+
+### 4. Separate local startup from Apple services
+
+Test a signed-out launch, offline launch, cancelled sign-in and service timeout
+before any account-dependent flow. In apps you maintain, show the local first screen
+before starting optional remote work. Handle unavailable iCloud, StoreKit or account
+state explicitly, offer a retry and preserve local work. Keep access checks in place
+for features that actually require a valid account or purchase.
+
+The iOS job configuration already starts account services on demand.
+`AuthenticationServicesAgent` also depends on the App cryptex. For an older
+root, check `fwprep-cryptex.log` and `fwprep-job.log` if sign-in UI hangs. When the
+background download completes, a subsequent boot installs it. This can restore
+the local service. Apple Account sign-in, remote authorization, push, purchases
+and iCloud synchronization each require independent validation. Do not claim
+support based on a running daemon. Keep credentials and tokens out of test reports.

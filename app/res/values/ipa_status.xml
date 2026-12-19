@@ -36,4 +36,8 @@
     <string name="ipa_missing_framework">A required framework is missing. Request a complete IPA from the developer.</string>
     <string name="ipa_copying">Reading the IPA from the file provider</string>
     <string name="ipa_copied">%1$s copied to temporary storage</string>
+    <string name="ipa_invalid_library">A required library is invalid. Request a complete device build from the developer.</string>
+    <string name="ipa_library_limit">The installer could not finish checking the required libraries.</string>
+    <string name="ipa_awaiting_exit">Close the app in the iOS app switcher. The update will continue automatically.</string>
+    <string name="ipa_process_check">Cannot check whether the app is running. Retry the update.</string>
 </resources>

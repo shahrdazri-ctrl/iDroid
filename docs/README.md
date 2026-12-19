@@ -11,6 +11,8 @@ Developer and technical documentation for iDroid.
 - [Development & debugging](development.md) — `IDROID_TARGET` (`shell`, `app` or
   `local`), running tests, `ikernel` CLI options, `tools/panel.py`, `fwprep data`/`cache`
   workflows, and common debugging pitfalls.
+- [IPA compatibility and Galaxy S23 Ultra release plan](sideload-testing.md) covers developer builds,
+  launch diagnostics, update recovery and device testing.
 - [PACGA without a signal](pacga.md) — how `ikernel` rewrites the shared cache's trapping
   `pacga` to stubs on cores without pointer authentication.
 - [GPU engineering notes](gpu/README.md) — deep-dive investigations and Vulkan driver

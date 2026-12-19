@@ -15,6 +15,9 @@ public final class InstallHistoryTest {
                 R.string.ipa_store_encrypted);
         check("It has no 64-bit ARM code. Extra diagnostic", 0);
         check("It is encrypted by the App Store. Extra diagnostic", 0);
+        check("A required library is invalid.", R.string.ipa_invalid_library);
+        check("A required embedded framework is missing.", R.string.ipa_missing_framework);
+        check("The installer could not finish checking the required libraries.", R.string.ipa_library_limit);
         check("Unexpected error", 0);
     }
 }

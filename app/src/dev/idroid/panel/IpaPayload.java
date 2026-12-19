@@ -361,7 +361,9 @@ final class IpaPayload {
                 String name = new String(rest, nameAt, nameLen, StandardCharsets.UTF_8);
                 // Unix mode lives only in the central directory. Keep it with this occurrence,
                 // even if the provider forbids reopening the descriptor or names repeat.
-                boolean link = (cd[5] & 255) == 3 && (le16(cd, 40) & 0170000) == 0120000;
+                // ZIP creator 19 (macOS) also stores the POSIX mode in the high word.
+                int creator = cd[5] & 255;
+                boolean link = (creator == 3 || creator == 19) && (le16(cd, 40) & 0170000) == 0120000;
                 CdEntry e = new CdEntry(name, method, crc, size, compressed, localOffset, link);
                 e.setSize(size);
                 e.setCompressedSize(compressed);

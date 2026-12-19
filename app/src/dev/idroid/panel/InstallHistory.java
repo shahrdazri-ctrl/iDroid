@@ -167,6 +167,8 @@ final class InstallHistory {
         if (s.equals("The main binary is not an executable.")) return R.string.ipa_wrong_type;
         if (s.equals("This is not an iOS device build.")) return R.string.ipa_wrong_platform;
         if (s.equals("Requires a newer iOS version.")) return R.string.ipa_newer;
+        if (s.equals("A required library is invalid.")) return R.string.ipa_invalid_library;
+        if (s.equals("The installer could not finish checking the required libraries.")) return R.string.ipa_library_limit;
         if (s.equals("A required embedded framework is missing.")) return R.string.ipa_missing_framework;
         if (s.equals("It has no 64-bit ARM code.")) return R.string.ipa_no_arm64;
         if (s.equals("It is encrypted by the App Store. Only decrypted IPA files can be installed."))
@@ -175,8 +177,12 @@ final class InstallHistory {
     }
 
     private String detail(String s) {
-        int problem = executableProblem(s);
-        if (problem != 0) return activity.getString(problem);
+        // Preserve the importing image and library names from the guest.
+        int split = s.indexOf(" [");
+        int problem = executableProblem(split < 0 ? s : s.substring(0, split));
+        if (problem != 0) return activity.getString(problem) + (split < 0 ? "" : s.substring(split));
+        if (s.equals("Cannot check whether the app is running. Retry the update."))
+            return activity.getString(R.string.ipa_process_check);
         if (s.startsWith("Its Info.plist")) return activity.getString(R.string.ipa_bad_info);
         if (s.startsWith("The IPA file does not have one app")) return activity.getString(R.string.ipa_bad_payload);
         if (s.startsWith("LaunchServices did not")) return device.words(activity.getString(R.string.ipa_register_reason)).toString();
@@ -192,6 +198,7 @@ final class InstallHistory {
             case "copying": return R.string.ipa_copying;
             case "unpacking": return R.string.ipa_unpacking;
             case "waiting": return R.string.ipa_waiting;
+            case "awaiting_exit": return R.string.ipa_awaiting_exit;
             case "checking": return R.string.ipa_checking;
             case "moving": return R.string.ipa_moving;
             case "registering": return R.string.ipa_registering;

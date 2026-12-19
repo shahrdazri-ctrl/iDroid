@@ -93,8 +93,14 @@ final class Gpu {
 
     private static boolean prefersTurnipSoc() {
         if (android.os.Build.VERSION.SDK_INT < 31) return false;
-        String soc = android.os.Build.SOC_MODEL;
-        return "SM6475".equalsIgnoreCase(soc);
+        return prefersTurnipSoc(Build.SOC_MODEL);
+    }
+
+    static boolean prefersTurnipSoc(String soc) {
+        // Snapdragon 8 Gen 2 (including the Galaxy variant). The Adreno 740
+        // vendor driver lacks shaderInt64 on tested builds. See adreno-740-turnip.md.
+        return "SM6475".equalsIgnoreCase(soc) || "SM8550".equalsIgnoreCase(soc)
+                || "SM8550-AC".equalsIgnoreCase(soc) || "SM8550-AB".equalsIgnoreCase(soc);
     }
 
     /**

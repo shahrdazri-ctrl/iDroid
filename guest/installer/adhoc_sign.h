@@ -35,6 +35,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mman.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -1813,9 +1814,8 @@ static inline enum AdhocSignResult adhoc_sign_file_info(const char* path, const 
   if (!S_ISREG(st.st_mode) || st.st_size < 32) return ADHOC_SIGN_SKIPPED;
   if ((uint64_t)st.st_size > (1ULL << 30)) return ADHOC_SIGN_SKIPPED;  // > 1 GiB
 
-  int fd = open(path, O_RDONLY | O_CLOEXEC);
+  int fd = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
   if (fd < 0) return ADHOC_SIGN_ERROR;
-
   uint8_t magic_bytes[4];
   if (!adhoc_read_all(fd, magic_bytes, 4u)) {
     close(fd);
@@ -1827,24 +1827,34 @@ static inline enum AdhocSignResult adhoc_sign_file_info(const char* path, const 
     return ADHOC_SIGN_SKIPPED;
   }
 
-  size_t fsize = (size_t)st.st_size;
-  uint8_t* raw = (uint8_t*)malloc(fsize);
-  if (!raw) {
+  struct stat opened;
+  if (fstat(fd, &opened) || !S_ISREG(opened.st_mode) || opened.st_ino != st.st_ino ||
+      opened.st_size != st.st_size) {
     close(fd);
     return ADHOC_SIGN_ERROR;
   }
-  memcpy(raw, magic_bytes, 4u);
-  if (!adhoc_read_all(fd, raw + 4u, fsize - 4u)) {
-    free(raw);
-    close(fd);
-    return ADHOC_SIGN_ERROR;
+
+  size_t fsize = (size_t)st.st_size;
+  // Keep the input file-backed. A large game can otherwise need a second
+  // full heap copy even when only its existing load commands are inspected.
+  void* mapping = mmap(NULL, fsize, PROT_READ, MAP_PRIVATE, fd, 0);
+  uint8_t* raw = (uint8_t*)mapping;
+  if (mapping == MAP_FAILED) {
+    raw = (uint8_t*)malloc(fsize);
+    if (!raw || !adhoc_read_all(fd, raw + 4u, fsize - 4u)) {
+      free(raw);
+      close(fd);
+      return ADHOC_SIGN_ERROR;
+    }
+    memcpy(raw, magic_bytes, 4u);
   }
   close(fd);
 
   uint8_t* out = NULL;
   size_t out_len = 0;
   enum AdhocSignResult res = adhoc_sign_buffer(raw, fsize, info, &out, &out_len);
-  free(raw);
+  if (mapping == MAP_FAILED) free(raw);
+  else munmap(mapping, fsize);
   if (res != ADHOC_SIGN_SIGNED) return res;
 
   const char* slash = strrchr(path, '/');

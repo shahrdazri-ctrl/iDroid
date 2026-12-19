@@ -17,6 +17,7 @@ import zlib
 ARM64 = 0x0100000C
 MH_MAGIC_64 = 0xFEEDFACF
 MH_EXECUTE = 2
+MH_DYLIB = 6
 FAT_MAGIC = 0xCAFEBABE
 LC_ENCRYPTION_INFO = 0x21
 LC_ENCRYPTION_INFO_64 = 0x2C
@@ -31,7 +32,7 @@ def is_directory(info):
     return info.is_dir() and not stat.S_ISLNK(info.external_attr >> 16)
 
 
-def resolve(archive, members, root, name):
+def resolve(archive, members, root, name, directories=None):
     # Expand links before "..", as the staged filesystem does.
     parts = root.rstrip("/").split("/")
     base = len(parts)
@@ -59,7 +60,8 @@ def resolve(archive, members, root, name):
         else:
             if pending and not (
                 info is not None and is_directory(info)
-                or info is None and any(key.startswith(path + "/") for key in members)
+                or info is None and (path in directories if directories is not None else
+                                     any(key.startswith(path + "/") for key in members))
             ):
                 return None
             parts.append(part)
@@ -90,14 +92,16 @@ def read_at(stream, offset, size, end):
 GUEST_IOS = (27, 2, 1)
 
 
-def check_slice(stream, offset, size, selected=True):
+def check_slice(stream, offset, size, kind, selected=True):
     end = offset + size
     header = read_at(stream, offset, 8, end)
     if struct.unpack("<II", header) != (MH_MAGIC_64, ARM64):
         fail("the executable has no 64-bit ARM code", 4)
     header = read_at(stream, offset + 8, 24, end)
     _, filetype, count, command_bytes = struct.unpack_from("<4I", header)
-    if filetype != MH_EXECUTE:
+    if filetype != kind:
+        if kind == MH_DYLIB:
+            fail("invalid Mach-O file type for a required library (expected MH_DYLIB)")
         fail("invalid Mach-O file type for the app executable (expected MH_EXECUTE)")
     offset += 32
     if command_bytes > end - offset or count > command_bytes // 8:
@@ -105,7 +109,7 @@ def check_slice(stream, offset, size, selected=True):
     end = offset + command_bytes
     platforms = set()
     minimum = 0
-    dependencies = []
+    dependencies, paths = [], []
     for _ in range(count):
         cmd, length = struct.unpack("<II", read_at(stream, offset, 8, end))
         if length < 8 or length > end - offset:
@@ -128,29 +132,34 @@ def check_slice(stream, offset, size, selected=True):
             platforms.add(2 if cmd == 0x25 else 0)
             if cmd == 0x25:
                 minimum, = struct.unpack("<I", read_at(stream, offset + 8, 4, end))
-        elif cmd in (0xC, 0x8000001F, 0x80000023):
-            if length < 24:
+        elif cmd in (0xC, 0x8000001F, 0x80000023, 0x8000001C):
+            run_path = cmd == 0x8000001C
+            header_size = 12 if run_path else 24
+            if length < header_size:
                 fail("truncated library command")
             start, = struct.unpack("<I", read_at(stream, offset + 8, 4, end))
-            if not 24 <= start < length:
+            if not header_size <= start < length:
                 fail("invalid library path")
             name, sep, _ = read_at(stream, offset + start, min(4096, length - start), end).partition(b"\0")
-            if not sep:
+            if not sep or not name:
                 fail("invalid library path")
-            dependencies.append(name.decode("utf-8", errors="surrogateescape"))
+            if selected and (run_path or name.startswith(b"@")):
+                (paths if run_path else dependencies).append(name.decode("utf-8", errors="surrogateescape"))
+                if len(paths) > 128 or len(dependencies) > 4096:
+                    fail("too many library paths")
         offset += length
     if selected and platforms and 2 not in platforms:
         fail("expected an iOS device build", 4)
     if selected and (minimum >> 16, minimum >> 8 & 255, minimum & 255) > GUEST_IOS:
         fail("requires a newer iOS version", 4)
-    return dependencies
+    return dependencies, paths
 
 
-def check_executable(stream, size):
+def check_image(stream, size, kind):
     # Match the thin and universal formats handled by idroid-installd.
     magic, count = struct.unpack(">II", read_at(stream, 0, 8, size))
     if magic != FAT_MAGIC:
-        return check_slice(stream, 0, size)
+        return check_slice(stream, 0, size, kind)
     if count > (size - 8) // 20 or count > 4096:
         fail("invalid universal binary architecture table")
     slices = []
@@ -162,17 +171,88 @@ def check_executable(stream, size):
             slices.append((start, length))
     if not slices:
         fail("the executable has no 64-bit ARM code", 4)
-    dependencies = []
+    dependencies = ([], [])
     previous_end = 0
     for start, length in sorted(slices):
         if start < previous_end:
             fail("overlapping arm64 slices")
         selected = (start, length) == slices[0]
-        found = check_slice(stream, start, length, selected)
+        found = check_slice(stream, start, length, kind, selected)
         if selected:
             dependencies = found
         previous_end = start + length
     return dependencies
+
+
+def local_path(loader, name):
+    prefix, _, suffix = name.partition("/")
+    if prefix == "@executable_path":
+        return suffix
+    if prefix == "@loader_path":
+        return posixpath.dirname(loader) + "/" + suffix
+    return None
+
+
+def check_bundle(archive, members, root, executable):
+    # Walk the same graph as guest/installer/ipa_bundle.h. Expand each LC_RPATH
+    # in the declaring image's directory before passing it to its children.
+    # ZIPs need not contain directory records. Avoid rescanning the entire
+    # archive for each component of every candidate in a large app.
+    directories = set()
+    for key in members:
+        parent = posixpath.dirname(key)
+        while parent and parent not in directories:
+            directories.add(parent)
+            parent = posixpath.dirname(parent)
+    first = resolve(archive, members, root, executable, directories)
+    queue = deque([(first, (), None)])
+    seen = {first}
+    remaining = 65536
+    retained_paths = 0
+    while queue:
+        path, inherited, owner = queue.popleft()
+        loader = path[len(root):]
+        image = members[path]
+        try:
+            with archive.open(image) as stream:
+                loads, paths = check_image(stream, image.file_size, MH_DYLIB if owner else MH_EXECUTE)
+        except SystemExit:
+            if owner:
+                print(f"required by {owner!r}: {loader!r}", file=sys.stderr)
+            raise
+        retained_paths += len(paths)
+        if retained_paths > 4096:
+            fail("too many run paths")
+        paths = tuple(local_path(loader, name) for name in paths) + inherited
+        for name in loads:
+            if name.startswith("@rpath/"):
+                candidates = (None if base is None else base + "/" + name[7:] for base in paths)
+            else:
+                candidates = (local_path(loader, name),)
+            for candidate in candidates:
+                if candidate is None:  # system cache or other dyld search location
+                    break
+                remaining -= 1
+                if remaining < 0:
+                    fail("too many library searches")
+                target = resolve(archive, members, root, candidate, directories)
+                if target not in members:
+                    if ".." in candidate.split("/"):
+                        break
+                    continue
+                if is_directory(members[target]) or not members[target].file_size:
+                    fail(f"invalid required embedded library: {name!r} in {loader!r}", 3)
+                if target not in seen:
+                    if len(seen) >= 1024:
+                        fail("too many embedded libraries")
+                    seen.add(target)
+                    queue.append((target, paths, loader))
+                break
+            else:
+                if not paths and name.startswith("@rpath/"):
+                    print(f"warning: check run paths for {name!r}", file=sys.stderr)
+                else:
+                    fail(f"missing required embedded library: {name!r} in {loader!r}", 3)
 
 
 def payload(archive):
@@ -250,22 +330,7 @@ def preflight(archive, out=None):
     executable = member(archive, members, root, exe, 3)
     if not executable.file_size:
         fail("empty executable: " + exe, 3)
-    with archive.open(executable) as stream:
-        dependencies = check_executable(stream, executable.file_size)
-    for name in dependencies:
-        if name.startswith(("@executable_path/Frameworks/", "@loader_path/Frameworks/")):
-            relative = name.split("/", 1)[1]
-            if ".." in relative.split("/"):
-                continue
-            path = resolve(archive, members, root, relative)
-            library = members.get(path)
-            if not library or is_directory(library) or not library.file_size:
-                fail(f"missing required embedded library: {relative!r}", 3)
-        elif name.startswith("@rpath/") and ".framework/" in name:
-            # Other run paths or a shared-cache image may satisfy the dependency.
-            path = resolve(archive, members, root, "Frameworks/" + name[7:])
-            if not path or path not in members:
-                print(f"warning: check run paths for {name!r}", file=sys.stderr)
+    check_bundle(archive, members, root, exe)
     bundle = info.get("CFBundleIdentifier")
     if not isinstance(bundle, str) or not bundle:
         fail("missing CFBundleIdentifier in Info.plist")

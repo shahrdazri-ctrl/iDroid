@@ -341,8 +341,10 @@ benchmarking, and [docs/gpu/README.md](gpu/README.md) for driver workaround deep
 - **IPA installer (`InstallActivity.java`, `Installer.java`, `guest/installer/`).** Sharing
   or opening an `.ipa` with iDroid ("Install in iOS") unpacks the `.app` into an inbox in
   the root; the guest daemon `dev.idroid.installd` (`guest/installer/idroid-installd.m`)
-  creates its containers, moves it in, and triggers an app database rebuild so it appears on
-  the last Home Screen page. Only unencrypted apps run (App Store downloads are encrypted).
+  checks the device executable and required embedded libraries, prepares the containers,
+  and rebuilds the app database after moving the bundle. If the previous main app is
+  still running, its replacement waits in the transaction directory. Only unencrypted
+  builds are supported. See [IPA testing](sideload-testing.md).
 
 ### Bluetooth discovery, pairing and GATT
 

@@ -228,7 +228,7 @@ public final class InstallJobsTest {
             store.recover();
             check(store.list().get(0).stage.equals("waiting"));
             write(rollback, "keep");
-            for (String stage : new String[]{"checking","moving","registering","restoring","recovery","restored"}) {
+            for (String stage : new String[]{"checking","awaiting_exit","moving","registering","restoring","recovery","restored"}) {
                 write(receipt, stage + "\nmessage");
                 InstallJobs.Job updated = store.list().get(0);
                 check(updated.id.equals(second) && updated.stage.equals(stage) && updated.detail.equals("message"));

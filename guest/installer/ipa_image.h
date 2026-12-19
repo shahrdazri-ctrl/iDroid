@@ -6,18 +6,19 @@
 
 // Mach-O fields and constants from the SDK's mach/machine.h and mach-o/{loader,fat}.h.
 // Byte reads also work for universal images with unaligned slice offsets.
-enum IpaIssue { IPA_OK, IPA_SHORT, IPA_ARCH, IPA_TYPE, IPA_ENCRYPTED, IPA_PLATFORM, IPA_NEWER, IPA_LIBRARY };
-typedef bool (*IpaDependency)(void *context, const char *name);
+enum IpaIssue { IPA_OK, IPA_SHORT, IPA_ARCH, IPA_TYPE, IPA_ENCRYPTED, IPA_PLATFORM, IPA_NEWER, IPA_LIBRARY, IPA_LIMIT };
+typedef bool (*IpaDependency)(void *context, const char *name, bool runPath);
+enum IpaKind { IPA_EXECUTABLE = 2, IPA_DYLIB = 6 }; // MH_EXECUTE, MH_DYLIB
 
 static inline uint32_t ipaWord(const uint8_t *p) {
   return p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
 }
 
-static inline enum IpaIssue ipaSlice(const uint8_t *p, size_t size, uint32_t os,
+static inline enum IpaIssue ipaSlice(const uint8_t *p, size_t size, uint32_t os, enum IpaKind kind,
                                     IpaDependency dependency, void *context) {
   if (size < 32) return IPA_SHORT;
   if (ipaWord(p) != 0xfeedfacf || ipaWord(p + 4) != 0x100000c) return IPA_ARCH;
-  if (ipaWord(p + 12) != 2) return IPA_TYPE; // MH_EXECUTE
+  if (ipaWord(p + 12) != (uint32_t)kind) return IPA_TYPE;
   uint32_t count = ipaWord(p + 16), bytes = ipaWord(p + 20);
   if (bytes > size - 32 || count > bytes / 8) return IPA_SHORT;
   p += 32;
@@ -44,12 +45,15 @@ static inline enum IpaIssue ipaSlice(const uint8_t *p, size_t size, uint32_t os,
         ios = true;
         minimum = ipaWord(p + 8);
       }
-    } else if (cmd == 0xc || cmd == 0x8000001f || cmd == 0x80000023) {
+    } else if (cmd == 0xc || cmd == 0x8000001f || cmd == 0x80000023 || cmd == 0x8000001c) {
       // Required load, re-export or upward dependency. Weak imports are optional.
-      if (length < 24) return IPA_SHORT;
+      bool runPath = cmd == 0x8000001c; // LC_RPATH
+      uint32_t header = runPath ? 12 : 24;
+      if (length < header) return IPA_SHORT;
       uint32_t offset = ipaWord(p + 8);
-      if (offset < 24 || offset >= length || !memchr(p + offset, 0, length - offset)) return IPA_SHORT;
-      if (dependency && !dependency(context, (const char *)p + offset)) return IPA_LIBRARY;
+      if (offset < header || offset >= length || !p[offset] ||
+          !memchr(p + offset, 0, length - offset > 4096 ? 4096 : length - offset)) return IPA_SHORT;
+      if (dependency && !dependency(context, (const char *)p + offset, runPath)) return IPA_LIBRARY;
     }
     p += length;
     bytes -= length;
@@ -58,10 +62,10 @@ static inline enum IpaIssue ipaSlice(const uint8_t *p, size_t size, uint32_t os,
   return os && minimum > os ? IPA_NEWER : IPA_OK;
 }
 
-static inline enum IpaIssue ipaImage(const uint8_t *p, size_t size, uint32_t os,
+static inline enum IpaIssue ipaImage(const uint8_t *p, size_t size, uint32_t os, enum IpaKind kind,
                                     IpaDependency dependency, void *context) {
   if (size < 8) return IPA_SHORT;
-  if (ipaWord(p) != 0xbebafeca) return ipaSlice(p, size, os, dependency, context);
+  if (ipaWord(p) != 0xbebafeca) return ipaSlice(p, size, os, kind, dependency, context);
   uint32_t count = __builtin_bswap32(ipaWord(p + 4));
   if (count > 4096 || count > (size - 8) / 20) return IPA_SHORT;
   bool found = false;
@@ -82,7 +86,7 @@ static inline enum IpaIssue ipaImage(const uint8_t *p, size_t size, uint32_t os,
     }
     // The iOS loader uses the first ARM64 slice. Check structural integrity and
     // encryption on every ARM64 slice, even those that won't execute.
-    enum IpaIssue issue = ipaSlice(p + start, length, found ? 0 : os, found ? NULL : dependency, context);
+    enum IpaIssue issue = ipaSlice(p + start, length, found ? 0 : os, kind, found ? NULL : dependency, context);
     if (issue != IPA_OK && !(found && issue == IPA_PLATFORM)) return issue;
     found = true;
   }

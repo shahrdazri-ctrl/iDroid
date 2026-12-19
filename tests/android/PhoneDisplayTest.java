@@ -39,6 +39,15 @@ public final class PhoneDisplayTest {
         if (!new PhoneDisplay(406, 2).spec().equals("812x1756@2")) throw new AssertionError();
         if (!new PhoneDisplay(406, 3, false, 1220, 2712).spec().equals("1218x2706@3"))
             throw new AssertionError("406 pt on a tall phone");
+        PhoneDisplay ultra = new PhoneDisplay(PhoneDisplay.DEFAULT, 3, false, 1080, 2316);
+        if (!ultra.spec().equals("1080x2316@3") || !ultra.nativeFit() || ultra.requestedWidth != PhoneDisplay.AUTO
+                || ultra.effective(java.util.Collections.emptyList()) == null)
+            throw new AssertionError(ultra.spec());
+        if (!new PhoneDisplay(390, 3, false, 1080, 2316).spec().equals("1170x2508@3")
+                || !new PhoneDisplay(PhoneDisplay.DEFAULT, 3, false, 1440, 3088).spec().equals("1170x2508@3")
+                || !new PhoneDisplay(PhoneDisplay.AUTO, 2, false, 720, 1544).nativeFit()
+                || !new PhoneDisplay(PhoneDisplay.DEFAULT, 3, false, 1080, 2315).standard())
+            throw new AssertionError("19.3:9 modes");
         // A 1080 x 2340 panel (Galaxy A56 / S25): 360 pt at 3x is its own pixels, 390 pt draws more.
         PhoneDisplay a56 = new PhoneDisplay(360, 3, false, 1080, 2340);
         if (!a56.spec().equals("1080x2340@3") || !a56.nativeFit()) throw new AssertionError(a56.spec());
@@ -71,7 +80,7 @@ public final class PhoneDisplayTest {
         if (autoBothSaver.quality != PhoneDisplay.AUTO || !autoBothSaver.spec().equals("780x1692@2")
                 || autoBothSaver.autoFit() != PhoneDisplay.AutoFit.FITS)
             throw new AssertionError(autoBothSaver.spec());
-        // Stock aspect-ratio fallback below 844/390 (e.g. 1080x2280): uses 390 pt neutral FALLBACK, not MIN_WIDTH.
+        // Stock aspect-ratio fallback below 19.3:9 (e.g. 1080x2280): uses 390 pt neutral FALLBACK, not MIN_WIDTH.
         PhoneDisplay shortAspectAuto = new PhoneDisplay(PhoneDisplay.AUTO, 3, false, 1080, 2280);
         if (shortAspectAuto.points != 390 || !shortAspectAuto.standard()
                 || shortAspectAuto.autoFit() != PhoneDisplay.AutoFit.FALLBACK)
