@@ -40,7 +40,17 @@ public final class IpaSpaceTest {
                 zip.putNextEntry(new ZipEntry("Other/ignored"));
                 zip.write(new byte[5000]);
             }
-            long bytes = IpaSpace.payloadBytes(ipa);
+            long bytes;
+            try (java.io.FileInputStream in = new java.io.FileInputStream(ipa)) {
+                IpaPayload.CdEntries cd = new IpaPayload.CdEntries(in.getChannel());
+                bytes = IpaSpace.payloadBytes(cd.list);
+                try (java.io.InputStream data = cd.open(cd.next())) {
+                    byte[] buf = new byte[65536];
+                    int total = 0;
+                    for (int n; (n = data.read(buf)) != -1; ) total += n;
+                    if (total != 2 << 20) throw new AssertionError();
+                }
+            }
             if (bytes != (2 << 20) + 13) throw new AssertionError("payload bytes: " + bytes);
             if (ipa.length() * 2 > available[0]) throw new AssertionError();
             rejected(() -> space.check(bytes), reserve + bytes);

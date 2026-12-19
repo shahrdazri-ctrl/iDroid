@@ -13,8 +13,8 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
 import java.util.zip.CRC32;
-import java.util.zip.ZipEntry;
-import java.util.zip.ZipInputStream;
+import java.io.RandomAccessFile;
+import java.io.InputStream;
 
 public final class IpaPayloadTest {
     static void check(boolean ok) { if (!ok) throw new AssertionError(); }
@@ -96,6 +96,12 @@ public final class IpaPayloadTest {
             out.write(data.length);
         }
         out.write(data, 0, data.length);
+    }
+
+    static IpaPayload.CdEntries directory(File file) throws IOException {
+        try (RandomAccessFile input = new RandomAccessFile(file, "r")) {
+            return new IpaPayload.CdEntries(input.getChannel());
+        }
     }
 
     public static void main(String[] args) throws Exception {
@@ -236,15 +242,16 @@ public final class IpaPayloadTest {
                     {"Payload/Reader.app/Frameworks/Bar.framework/Bar", 3, 0120777, "Versions/Current/Bar"},
                     {"./Payload/Reader.app/Frameworks/Bar.framework/Versions/Current", 3, 0120777, "A"},
             }, false));
-            IpaPayload.Symlinks symlinks = IpaPayload.readSymlinks(symlinkZip);
-            Set<String> symlinkNames = symlinks.names();
+            IpaPayload.CdEntries symlinks = directory(symlinkZip);
+            Set<String> symlinkNames = new java.util.HashSet<>();
+            for (IpaPayload.CdEntries.CdEntry e : symlinks.list) if (e.symlink) symlinkNames.add(e.getName());
             check(symlinkNames.size() == 2);
             check(symlinkNames.contains("Payload/Reader.app/Frameworks/Bar.framework/Bar"));
             check(symlinkNames.contains("./Payload/Reader.app/Frameworks/Bar.framework/Versions/Current"));
             check(!symlinkNames.contains("Payload/Reader.app/dos-mode"));
-            check(!symlinks.nextIsSymlink("Payload/Reader.app/dos-mode"));
-            check(symlinks.nextIsSymlink("Payload/Reader.app/Frameworks/Bar.framework/Bar"));
-            check(symlinks.nextIsSymlink("./Payload/Reader.app/Frameworks/Bar.framework/Versions/Current"));
+            check(!symlinks.list.get(2).symlink);
+            check(symlinks.list.get(3).symlink);
+            check(symlinks.list.get(4).symlink);
 
             // Mixed-type duplicate ZIP names track each occurrence in stream order.
             File dupZip = new File(home, "mixed-dups.ipa");
@@ -254,23 +261,25 @@ public final class IpaPayloadTest {
                     {"Payload/Reader.app/item2", 3, 0100644, "regular-first"},
                     {"Payload/Reader.app/item2", 3, 0120777, "Target"},
             }, false));
-            IpaPayload.Symlinks dupLinks = IpaPayload.readSymlinks(dupZip);
-            check(dupLinks.nextIsSymlink("Payload/Reader.app/item"));
-            check(!dupLinks.nextIsSymlink("Payload/Reader.app/item"));
-            check(!dupLinks.nextIsSymlink("Payload/Reader.app/item2"));
-            check(dupLinks.nextIsSymlink("Payload/Reader.app/item2"));
+            IpaPayload.CdEntries dupLinks = directory(dupZip);
+            check(dupLinks.next().symlink);
+            check(!dupLinks.next().symlink);
+            check(!dupLinks.next().symlink);
+            check(dupLinks.next().symlink);
 
             File zip64 = new File(home, "zip64.ipa");
             write(zip64, zipWithEntries(new Object[][]{
                     {"Payload/Reader.app/Link", 3, 0120777, "Target"},
             }, true));
-            IpaPayload.Symlinks z64Links = IpaPayload.readSymlinks(zip64);
-            check(z64Links.names().size() == 1 && z64Links.nextIsSymlink("Payload/Reader.app/Link"));
+            IpaPayload.CdEntries z64Links = directory(zip64);
+            check(z64Links.list.size() == 1 && z64Links.next().symlink);
 
             File brokenZip = new File(home, "broken.ipa");
             write(brokenZip, "not a zip");
-            check(IpaPayload.readSymlinks(brokenZip).isEmpty());
-            check(IpaPayload.readSymlinks(new File(home, "does-not-exist.ipa")).isEmpty());
+            for (File bad : new File[]{brokenZip, new File(home, "does-not-exist.ipa")}) {
+                try { directory(bad); throw new AssertionError(); }
+                catch (IOException expected) { }
+            }
 
             // Symlink target containment within the owning .app bundle (not sibling Payload/ paths).
             File payloadRoot = new File(home, "links/Payload");
@@ -307,25 +316,31 @@ public final class IpaPayloadTest {
             File staging = new File(home, "reloc-staging");
             File relocPayload = new File(staging, "Payload");
             check(relocPayload.mkdirs());
-            IpaPayload.Symlinks relocLinks = IpaPayload.readSymlinks(relocZip);
             Map<File, String> pending = new LinkedHashMap<>();
-            try (ZipInputStream zin = new ZipInputStream(new ByteArrayInputStream(relocBytes))) {
-                for (ZipEntry ze; (ze = zin.getNextEntry()) != null; ) {
-                    boolean sym = relocLinks.nextIsSymlink(ze.getName());
+            IpaSpace space = new IpaSpace(() -> 1L << 30);
+            try (RandomAccessFile tmp = new RandomAccessFile(new File(home, "scratch"), "rw")) {
+                byte[] framed = java.util.Arrays.copyOf(relocBytes, relocBytes.length + 16);
+                IpaSpace.copyArchive(new ByteArrayInputStream(framed), tmp, relocBytes.length, space);
+                check(tmp.length() == relocBytes.length);
+                tmp.setLength(0);
+                IpaSpace.copyArchive(new ByteArrayInputStream(relocBytes), tmp, -1, space);
+                IpaPayload.CdEntries cd = new IpaPayload.CdEntries(tmp.getChannel());
+                for (IpaPayload.CdEntries.CdEntry ze : cd.list) {
                     File dst = new File(staging, ze.getName());
-                    if (sym) {
-                        ByteArrayOutputStream tb = new ByteArrayOutputStream();
+                    ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+                    try (InputStream zin = cd.open(ze)) {
                         byte[] b = new byte[256];
-                        for (int n; (n = zin.read(b)) > 0; ) tb.write(b, 0, n);
-                        String target = new String(tb.toByteArray(), StandardCharsets.UTF_8);
-                        if (IpaPayload.symlinkTargetSafe(relocPayload, dst, target)) pending.put(dst, target);
-                    } else if (!ze.isDirectory()) {
-                        ByteArrayOutputStream fb = new ByteArrayOutputStream();
-                        byte[] b = new byte[256];
-                        for (int n; (n = zin.read(b)) > 0; ) fb.write(b, 0, n);
-                        write(dst, fb.toByteArray());
+                        for (int n; (n = zin.read(b)) > 0; ) bytes.write(b, 0, n);
                     }
+                    if (ze.symlink) {
+                        String target = new String(bytes.toByteArray(), StandardCharsets.UTF_8);
+                        if (IpaPayload.symlinkTargetSafe(relocPayload, dst, target)) pending.put(dst, target);
+                    } else if (!ze.isDirectory()) write(dst, bytes.toByteArray());
                 }
+                try {
+                    IpaSpace.copyArchive(new ByteArrayInputStream(relocBytes), tmp, framed.length, space);
+                    throw new AssertionError("accepted a short slice");
+                } catch (java.io.EOFException expected) { }
             }
             for (Map.Entry<File, String> pe : pending.entrySet()) {
                 Path lp = pe.getKey().toPath();

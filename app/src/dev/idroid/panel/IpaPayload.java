@@ -1,26 +1,20 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package dev.idroid.panel;
 
-import java.io.BufferedInputStream;
 import java.io.ByteArrayInputStream;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
-import java.io.RandomAccessFile;
-import java.nio.channels.Channels;
+import java.util.zip.ZipEntry;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
-import java.util.Deque;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import javax.xml.parsers.DocumentBuilder;
 import javax.xml.parsers.DocumentBuilderFactory;
 import org.w3c.dom.Document;
@@ -235,187 +229,250 @@ final class IpaPayload {
         return value;
     }
 
-    private static final long EOCD_SIG = 0x06054b50L;
-    private static final long ZIP64_EOCD_LOCATOR_SIG = 0x07064b50L;
-    private static final long ZIP64_EOCD_SIG = 0x06064b50L;
-    private static final long CD_HEADER_SIG = 0x02014b50L;
-    private static final int UNIX_CREATOR_OS = 3;
-    private static final int UNIX_FILE_TYPE_MASK = 0170000;
-    private static final int UNIX_SYMLINK_MODE = 0120000;
-    private static final int MAX_SYMLINK_NAME_BYTES = 4096;
-
-    /** Per-entry ZIP central-directory symlink flags keyed by archive entry name. */
-    static final class Symlinks {
-        static final Symlinks EMPTY = new Symlinks(Collections.<String, Deque<Boolean>>emptyMap());
-        private final Map<String, Deque<Boolean>> byName;
-
-        Symlinks(Map<String, Deque<Boolean>> byName) {
-            this.byName = byName;
-        }
-
-        boolean isEmpty() {
-            return byName.isEmpty();
-        }
-
-        boolean nextIsSymlink(String name) {
-            Deque<Boolean> flags = byName.get(name);
-            return flags != null && !flags.isEmpty() && flags.removeFirst();
-        }
-
-        Set<String> names() {
-            Set<String> out = new HashSet<>();
-            for (Map.Entry<String, Deque<Boolean>> e : byName.entrySet()) {
-                if (e.getValue().contains(Boolean.TRUE)) out.add(e.getKey());
-            }
-            return out;
-        }
-    }
-
-    private static final class EntryOrder {
-        final long localOffset;
-        final int cdIndex;
-        final boolean symlink;
-
-        EntryOrder(long localOffset, int cdIndex, boolean symlink) {
-            this.localOffset = localOffset;
-            this.cdIndex = cdIndex;
-            this.symlink = symlink;
-        }
-    }
-
     /**
-     * Reads ZIP central-directory UNIX symlink flags ({@code S_IFLNK}) per archive entry occurrence.
-     * {@link java.util.zip.ZipInputStream} exposes only local file headers, which omit external
-     * file attributes needed to distinguish symlinks from regular files.
+     * Central-directory reader over a seekable channel. Reopening
+     * /proc/self/fd for ZipFile can answer EACCES, and streaming local
+     * headers reject TrollDecrypt entries whose local header declares
+     * size 0 (the real size lives in a data descriptor and here). The
+     * central directory carries every entry's method, compressed size and
+     * local-header offset, which is all extraction needs.
      */
-    static Symlinks readSymlinks(File zipFile) {
-        if (zipFile == null) return Symlinks.EMPTY;
-        try (RandomAccessFile raf = new RandomAccessFile(zipFile, "r")) {
-            long len = raf.length();
-            if (len < 22) return Symlinks.EMPTY;
-            int tailLen = (int) Math.min(len, 22L + 65535L);
-            long tailStart = len - tailLen;
-            byte[] tail = new byte[tailLen];
-            raf.seek(tailStart);
-            raf.readFully(tail);
+    static final class CdEntries {
+        static final class CdEntry extends ZipEntry {
+            final int method;
+            final long crc;
+            final long size;
+            final long compressedSize;
+            final long localOffset;
+            final boolean symlink;
+            CdEntry(String name, int method, long crc, long size,
+                    long compressedSize, long localOffset, boolean symlink) {
+                super(name);
+                this.method = method;
+                this.crc = crc;
+                this.size = size;
+                this.compressedSize = compressedSize;
+                this.localOffset = localOffset;
+                this.symlink = symlink;
+            }
+        }
 
+        private final java.nio.channels.FileChannel channel;
+        final List<CdEntry> list = new ArrayList<>();
+        private int at;
+
+        CdEntries(java.nio.channels.FileChannel channel) throws IOException {
+            this.channel = channel;
+            long len = channel.size();
+            if (len < 22) throw new IOException("not a zip");
+            int tailLen = (int) Math.min(len, 22L + 65535L);
+            byte[] tail = readAt(len - tailLen, tailLen);
             int eocd = -1;
             for (int i = tailLen - 22; i >= 0; i--) {
-                if (le32(tail, i) == EOCD_SIG && i + 22 + le16(tail, i + 20) == tailLen) {
+                if (le32(tail, i) == 0x06054b50L && i + 22 + le16(tail, i + 20) == tailLen) {
                     eocd = i;
                     break;
                 }
             }
-            if (eocd < 0) return Symlinks.EMPTY;
-
-            int entries16 = le16(tail, eocd + 10);
+            if (eocd < 0) throw new IOException("no end of central directory");
+            if (le16(tail, eocd + 4) != 0 || le16(tail, eocd + 6) != 0)
+                throw new IOException("multi-disk archive");
+            long count = le16(tail, eocd + 10);
+            if (count != le16(tail, eocd + 8))
+                throw new IOException("multi-disk archive");
             long cdSize = le32(tail, eocd + 12);
             long cdOffset = le32(tail, eocd + 16);
-            if (entries16 == 0xffff || cdSize == 0xffffffffL || cdOffset == 0xffffffffL) {
-                long locPos = tailStart + eocd - 20;
-                if (locPos < 0) return Symlinks.EMPTY;
-                byte[] loc = new byte[20];
-                raf.seek(locPos);
-                raf.readFully(loc);
-                if (le32(loc, 0) != ZIP64_EOCD_LOCATOR_SIG) return Symlinks.EMPTY;
-                long zip64Offset = le64(loc, 8);
-                if (zip64Offset < 0 || zip64Offset > len - 56) return Symlinks.EMPTY;
-                byte[] z64 = new byte[56];
-                raf.seek(zip64Offset);
-                raf.readFully(z64);
-                if (le32(z64, 0) != ZIP64_EOCD_SIG) return Symlinks.EMPTY;
+            if (count == 0xffff || cdSize == 0xffffffffL
+                    || cdOffset == 0xffffffffL) {
+                long locPos = len - tailLen + eocd - 20;
+                if (locPos < 0) throw new IOException("no zip64 locator");
+                byte[] loc = readAt(locPos, 20);
+                if (le32(loc, 0) != 0x07064b50L) throw new IOException("bad zip64 locator");
+                byte[] z64 = readAt(le64(loc, 8), 56);
+                if (le32(z64, 0) != 0x06064b50L) throw new IOException("bad zip64 record");
+                if (le32(z64, 16) != 0 || le32(z64, 20) != 0
+                        || le64(z64, 24) != le64(z64, 32))
+                    throw new IOException("multi-disk archive");
+                count = le64(z64, 32);
                 cdSize = le64(z64, 40);
                 cdOffset = le64(z64, 48);
             }
-            if (cdOffset < 0 || cdSize <= 0 || cdOffset > len || cdSize > len - cdOffset) {
-                return Symlinks.EMPTY;
-            }
-
-            // Pass 1: find all names that appear as UNIX symlinks at least once.
-            Set<String> symlinkNames = new HashSet<>();
-            raf.seek(cdOffset);
-            InputStream pass1 = new BufferedInputStream(Channels.newInputStream(raf.getChannel()), 1 << 16);
-            byte[] hdr = new byte[46];
-            long consumed = 0;
-            while (consumed + 46 <= cdSize) {
-                if (!readExact(pass1, hdr, 46) || le32(hdr, 0) != CD_HEADER_SIG) break;
-                int verMadeBy = le16(hdr, 4);
-                int nameLen = le16(hdr, 28);
-                int extraLen = le16(hdr, 30);
-                int commentLen = le16(hdr, 32);
-                long extAttrs = le32(hdr, 38);
-                long entryBytes = 46L + nameLen + extraLen + commentLen;
-                if (consumed + entryBytes > cdSize) break;
-                boolean symlink = (verMadeBy >>> 8) == UNIX_CREATOR_OS
-                        && (((extAttrs >>> 16) & UNIX_FILE_TYPE_MASK) == UNIX_SYMLINK_MODE);
-                if (symlink && nameLen > 0 && nameLen <= MAX_SYMLINK_NAME_BYTES) {
-                    byte[] nameBytes = new byte[nameLen];
-                    if (!readExact(pass1, nameBytes, nameLen)) break;
-                    symlinkNames.add(new String(nameBytes, StandardCharsets.UTF_8));
-                    if (!skipExact(pass1, (long) extraLen + commentLen)) break;
-                } else {
-                    if (!skipExact(pass1, (long) nameLen + extraLen + commentLen)) break;
-                }
-                consumed += entryBytes;
-            }
-            if (symlinkNames.isEmpty()) return Symlinks.EMPTY;
-
-            // Pass 2: record per-occurrence types in stream order for symlinkNames (handles mixed duplicates).
-            Map<String, List<EntryOrder>> occurrences = new HashMap<>();
-            raf.seek(cdOffset);
-            try (BufferedInputStream pass2 = new BufferedInputStream(Channels.newInputStream(raf.getChannel()), 1 << 16)) {
-                consumed = 0;
-                int cdIndex = 0;
-                while (consumed + 46 <= cdSize) {
-                    if (!readExact(pass2, hdr, 46) || le32(hdr, 0) != CD_HEADER_SIG) break;
-                    int verMadeBy = le16(hdr, 4);
-                    int nameLen = le16(hdr, 28);
-                    int extraLen = le16(hdr, 30);
-                    int commentLen = le16(hdr, 32);
-                    long extAttrs = le32(hdr, 38);
-                    long localOffset = le32(hdr, 42);
-                    long entryBytes = 46L + nameLen + extraLen + commentLen;
-                    if (consumed + entryBytes > cdSize) break;
-                    if (nameLen > 0 && nameLen <= MAX_SYMLINK_NAME_BYTES) {
-                        byte[] nameBytes = new byte[nameLen];
-                        if (!readExact(pass2, nameBytes, nameLen)) break;
-                        String name = new String(nameBytes, StandardCharsets.UTF_8);
-                        if (symlinkNames.contains(name)) {
-                            boolean symlink = (verMadeBy >>> 8) == UNIX_CREATOR_OS
-                                    && (((extAttrs >>> 16) & UNIX_FILE_TYPE_MASK) == UNIX_SYMLINK_MODE);
-                            List<EntryOrder> list = occurrences.get(name);
-                            if (list == null) {
-                                list = new ArrayList<>();
-                                occurrences.put(name, list);
-                            }
-                            list.add(new EntryOrder(localOffset, cdIndex, symlink));
+            if (cdOffset < 0 || cdSize <= 0 || cdOffset > len || cdSize > len - cdOffset
+                    || count <= 0 || count > cdSize / 46
+                    // Bound retained metadata.
+                    || count > 1_000_000)
+                throw new IOException("central directory out of range");
+            long nameBytes = 0;
+            // Parse entry by entry: a crafted directory must not force an
+            // allocation the size of the archive.
+            long pos = cdOffset;
+            long cdEnd = cdOffset + cdSize;
+            for (long i = 0; i < count; i++) {
+                if (pos + 46 > cdEnd) throw new IOException("bad central directory entry");
+                byte[] cd = readAt(pos, 46);
+                if (le32(cd, 0) != 0x02014b50L)
+                    throw new IOException("bad central directory entry");
+                int flags = le16(cd, 8);
+                if ((flags & 1) != 0 || le16(cd, 34) != 0)
+                    throw new IOException("encrypted or multi-disk entry");
+                int method = le16(cd, 10);
+                long crc = le32(cd, 16);
+                long compressed = le32(cd, 20);
+                long size = le32(cd, 24);
+                int nameLen = le16(cd, 28);
+                int extraLen = le16(cd, 30);
+                int commentLen = le16(cd, 32);
+                long localOffset = le32(cd, 42);
+                if (nameLen == 0 || pos + 46L + nameLen + extraLen + commentLen > cdEnd
+                        || (nameBytes += nameLen) > (64L << 20))
+                    throw new IOException("bad central directory entry");
+                byte[] rest = readAt(pos + 46, nameLen + extraLen + commentLen);
+                int nameAt = 0;
+                // ZIP64 extra field carries the real values, in order, for
+                // whichever of size/compressed/offset are 0xffffffff.
+                int extraAt = nameAt + nameLen;
+                int extraEnd = extraAt + extraLen;
+                for (int x = extraAt; x + 4 <= extraEnd; ) {
+                    int tag = le16(rest, x);
+                    int fieldLen = le16(rest, x + 2);
+                    int v = x + 4;
+                    if (fieldLen > extraEnd - v)
+                        throw new IOException("bad extra field");
+                    if (tag == 0x0001) {
+                        int end = v + fieldLen;
+                        if (size == 0xffffffffL) {
+                            if (end - v < 8) throw new IOException("bad zip64 extra");
+                            size = le64(rest, v); v += 8;
                         }
-                        if (!skipExact(pass2, (long) extraLen + commentLen)) break;
-                    } else {
-                        if (!skipExact(pass2, (long) nameLen + extraLen + commentLen)) break;
+                        if (compressed == 0xffffffffL) {
+                            if (end - v < 8) throw new IOException("bad zip64 extra");
+                            compressed = le64(rest, v); v += 8;
+                        }
+                        if (localOffset == 0xffffffffL) {
+                            if (end - v < 8) throw new IOException("bad zip64 extra");
+                            localOffset = le64(rest, v);
+                        }
                     }
-                    consumed += entryBytes;
-                    cdIndex++;
+                    x += 4 + fieldLen;
                 }
+                if (size < 0 || compressed < 0 || localOffset < 0
+                        || localOffset > len - 30)
+                    throw new IOException("entry out of range");
+                String name = new String(rest, nameAt, nameLen, StandardCharsets.UTF_8);
+                // Unix mode lives only in the central directory. Keep it with this occurrence,
+                // even if the provider forbids reopening the descriptor or names repeat.
+                boolean link = (cd[5] & 255) == 3 && (le16(cd, 40) & 0170000) == 0120000;
+                CdEntry e = new CdEntry(name, method, crc, size, compressed, localOffset, link);
+                e.setSize(size);
+                e.setCompressedSize(compressed);
+                e.setCrc(crc);
+                list.add(e);
+                pos += 46L + nameLen + extraLen + commentLen;
             }
+            // An understated count must not silently drop entries: any
+            // further directory record after the declared ones is a
+            // malformed archive, not padding.
+            if (pos + 4 <= cdEnd && le32(readAt(pos, 4), 0) == 0x02014b50L)
+                throw new IOException("more entries than declared");
+            // Extract in
+            // local-header order, as the streaming reader did, so a later
+            // duplicate entry still wins over an earlier one.
+            Collections.sort(list, new Comparator<CdEntry>() {
+                @Override public int compare(CdEntry a, CdEntry b) {
+                    return Long.compare(a.localOffset, b.localOffset);
+                }
+            });
+        }
 
-            Map<String, Deque<Boolean>> byName = new HashMap<>();
-            Comparator<EntryOrder> byStreamOrder = new Comparator<EntryOrder>() {
-                @Override public int compare(EntryOrder a, EntryOrder b) {
-                    int c = Long.compare(a.localOffset, b.localOffset);
-                    return c != 0 ? c : Integer.compare(a.cdIndex, b.cdIndex);
+        CdEntry next() {
+            return at < list.size() ? list.get(at++) : null;
+        }
+
+        InputStream open(CdEntry e) throws IOException {
+            byte[] hdr = readAt(e.localOffset, 30);
+            if (le32(hdr, 0) != 0x04034b50L || le16(hdr, 8) != e.method
+                    || (le16(hdr, 6) & 1) != 0)
+                throw new IOException("bad local header");
+            long dataAt = e.localOffset + 30 + le16(hdr, 26) + le16(hdr, 28);
+            if (dataAt > channel.size() || e.compressedSize > channel.size() - dataAt)
+                throw new IOException("truncated entry");
+            InputStream bounded = new InputStream() {
+                private long pos = dataAt;
+                private long left = e.compressedSize;
+                @Override public int read() throws IOException {
+                    byte[] one = new byte[1];
+                    int n = read(one, 0, 1);
+                    return n < 0 ? -1 : one[0] & 0xff;
+                }
+                @Override public int read(byte[] b, int off, int len) throws IOException {
+                    if (left <= 0) return -1;
+                    int want = (int) Math.min(len, left);
+                    java.nio.ByteBuffer buf = java.nio.ByteBuffer.wrap(b, off, want);
+                    int n = channel.read(buf, pos);
+                    if (n <= 0) throw new IOException("truncated entry");
+                    pos += n;
+                    left -= n;
+                    return n;
                 }
             };
-            for (Map.Entry<String, List<EntryOrder>> e : occurrences.entrySet()) {
-                List<EntryOrder> list = e.getValue();
-                if (list.size() > 1) Collections.sort(list, byStreamOrder);
-                Deque<Boolean> flags = new ArrayDeque<>(list.size());
-                for (EntryOrder item : list) flags.addLast(item.symlink);
-                byName.put(e.getKey(), flags);
+            InputStream raw;
+            final java.util.zip.Inflater inflater =
+                    e.method == ZipEntry.DEFLATED ? new java.util.zip.Inflater(true) : null;
+            if (e.method == ZipEntry.STORED) raw = bounded;
+            else if (inflater != null)
+                raw = new java.util.zip.InflaterInputStream(bounded, inflater, 1 << 16);
+            else throw new IOException("unsupported compression method " + e.method);
+            // ZipInputStream verified CRC and size at entry end; keep that
+            // check here so a corrupt entry cannot install silently.
+            return new java.io.FilterInputStream(raw) {
+                private final java.util.zip.CRC32 crc = new java.util.zip.CRC32();
+                private long total;
+                private boolean done;
+                @Override public int read() throws IOException {
+                    int n = super.read();
+                    if (n < 0) finish(); else { crc.update(n); total++; }
+                    return n;
+                }
+                @Override public int read(byte[] b, int off, int len) throws IOException {
+                    int n = super.read(b, off, len);
+                    if (n < 0) finish();
+                    else if (n > 0) { crc.update(b, off, n); total += n; }
+                    return n;
+                }
+                @Override public void close() throws IOException {
+                    try { super.close(); }
+                    finally { if (inflater != null) inflater.end(); }
+                }
+                private void finish() throws IOException {
+                    if (done) return;
+                    done = true;
+                    if (total != e.size || crc.getValue() != e.crc)
+                        throw new IOException("entry CRC mismatch: " + e.getName());
+                }
+            };
+        }
+
+        private byte[] readAt(long pos, int len) throws IOException {
+            if (pos < 0 || len < 0 || pos > channel.size() - len)
+                throw new IOException("truncated archive");
+            byte[] out = new byte[len];
+            java.nio.ByteBuffer buf = java.nio.ByteBuffer.wrap(out);
+            while (buf.hasRemaining()) {
+                int n = channel.read(buf, pos + buf.position());
+                if (n <= 0) throw new IOException("truncated archive");
             }
-            return new Symlinks(byName);
-        } catch (IOException | RuntimeException unavailable) {
-            return Symlinks.EMPTY;
+            return out;
+        }
+
+        private static int le16(byte[] b, int at) {
+            return (b[at] & 0xff) | ((b[at + 1] & 0xff) << 8);
+        }
+        private static long le32(byte[] b, int at) {
+            return (b[at] & 0xffL) | ((b[at + 1] & 0xffL) << 8)
+                    | ((b[at + 2] & 0xffL) << 16) | ((b[at + 3] & 0xffL) << 24);
+        }
+        private static long le64(byte[] b, int at) {
+            return le32(b, at) | (le32(b, at + 4) << 32);
         }
     }
 
@@ -443,48 +500,6 @@ final class IpaPayload {
                 : root;
         Path resolved = parentPath.resolve(rawTarget).normalize();
         return resolved.startsWith(boundary) && !resolved.equals(boundary);
-    }
-
-    private static boolean readExact(InputStream in, byte[] dst, int len) throws IOException {
-        int off = 0;
-        while (off < len) {
-            int n = in.read(dst, off, len - off);
-            if (n < 0) return false;
-            off += n;
-        }
-        return true;
-    }
-
-    private static boolean skipExact(InputStream in, long bytes) throws IOException {
-        long left = bytes;
-        while (left > 0) {
-            long skipped = in.skip(left);
-            if (skipped > 0) {
-                left -= skipped;
-            } else if (in.read() < 0) {
-                return false;
-            } else {
-                left--;
-            }
-        }
-        return true;
-    }
-
-    private static int le16(byte[] b, int off) {
-        return (b[off] & 0xff) | ((b[off + 1] & 0xff) << 8);
-    }
-
-    private static long le32(byte[] b, int off) {
-        return (b[off] & 0xffL)
-                | ((b[off + 1] & 0xffL) << 8)
-                | ((b[off + 2] & 0xffL) << 16)
-                | ((b[off + 3] & 0xffL) << 24);
-    }
-
-    private static long le64(byte[] b, int off) {
-        long value = 0;
-        for (int i = 0; i < 8; i++) value |= (b[off + i] & 0xffL) << (i * 8);
-        return value;
     }
 
     private static long unsigned(byte[] data, int pos, int size) {

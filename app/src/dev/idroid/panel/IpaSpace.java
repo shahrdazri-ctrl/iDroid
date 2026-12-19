@@ -1,12 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package dev.idroid.panel;
 
-import java.io.File;
 import java.io.IOException;
-import java.util.Enumeration;
 import java.util.function.LongSupplier;
 import java.util.zip.ZipEntry;
-import java.util.zip.ZipFile;
 
 /** The inbox only receives Payload/. The source may be a one-shot stream with no known size. */
 final class IpaSpace {
@@ -32,26 +29,34 @@ final class IpaSpace {
         }
     }
 
-    /** A lower bound from the central directory, when readable. Never buffer an entire IPA to obtain it. */
-    static long payloadBytes(File file) {
-        try (ZipFile archive = new ZipFile(file)) {
-            Enumeration<? extends ZipEntry> it = archive.entries();
-            long bytes = 0;
-            while (it.hasMoreElements()) {
-                ZipEntry e = it.nextElement();
-                // Installer skips AppleDouble files before resolving payload paths.
-                if (IpaPayload.sidecar(e.getName())) continue;
-                int start = 0;
-                while (e.getName().startsWith("./", start)) start += 2;
-                if (e.isDirectory() || !e.getName().startsWith("Payload/", start)) continue;
-                long size = e.getSize();
-                if (size < 0) return 0;
-                if (size > Long.MAX_VALUE - bytes) return Long.MAX_VALUE;
-                bytes += size;
-            }
-            return bytes;
-        } catch (IOException | RuntimeException unavailable) {
-            return 0;  // some providers do not allow reopening a descriptor for random access
+    static long payloadBytes(Iterable<? extends ZipEntry> entries) {
+        long bytes = 0;
+        for (ZipEntry e : entries) {
+            if (IpaPayload.sidecar(e.getName())) continue;
+            int start = 0;
+            while (e.getName().startsWith("./", start)) start += 2;
+            if (e.isDirectory() || !e.getName().startsWith("Payload/", start)) continue;
+            long size = e.getSize();
+            if (size < 0) return 0;
+            if (size > Long.MAX_VALUE - bytes) return Long.MAX_VALUE;
+            bytes += size;
+        }
+        return bytes;
+    }
+
+    static void copyArchive(java.io.InputStream input, java.io.RandomAccessFile tmp,
+                            long declared, IpaSpace space) throws IOException {
+        space.check(Math.max(0, declared));
+        byte[] buf = new byte[65536];
+        long remaining = declared;
+        while (remaining != 0) {
+            if (Thread.currentThread().isInterrupted()) throw new java.io.InterruptedIOException();
+            int n = input.read(buf, 0, remaining < 0 ? buf.length : (int) Math.min(buf.length, remaining));
+            if (n < 0 && remaining < 0) break;
+            if (n <= 0) throw new java.io.EOFException("Incomplete IPA");
+            space.beforeWrite(n);
+            tmp.write(buf, 0, n);
+            if (remaining > 0) remaining -= n;
         }
     }
 
