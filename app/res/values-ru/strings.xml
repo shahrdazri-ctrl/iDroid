@@ -221,6 +221,9 @@
     <string name="settings_camera">Камера iPhone</string>
     <string name="settings_camera_detail">Выключите, чтобы снизить расход памяти и нагрузку на GPU, когда камера не нужна. Вступит в силу при следующем запуске iOS.</string>
     <string name="bluetooth_permission_off">Чтобы находить устройства Bluetooth в iOS, в настройках Android разрешите iDroid доступ к устройствам поблизости, затем снова включите Bluetooth в iOS.</string>
+    <string name="camera_access">Доступ к камере Android</string>
+    <string name="camera_access_granted">Разрешён. Если предпросмотр чёрный, проверьте также доступ к камере в быстрых настройках Android.</string>
+    <string name="camera_access_request">Нажмите, чтобы разрешить доступ к камере до запуска приложения камеры в iOS.</string>
     <string name="camera_full">Фото высокого разрешения</string>
     <string name="camera_full_detail">Использовать отдельный поток для фото, если хватает памяти. Для более стабильного предпросмотра оставьте выключенным. После изменения перезапустите iOS.</string>
     <string name="camera_black">Камера передаёт чёрные кадры. Проверьте доступ к камере в быстрых настройках Android и убедитесь, что объектив не закрыт.</string>

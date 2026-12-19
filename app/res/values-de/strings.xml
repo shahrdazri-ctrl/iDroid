@@ -239,6 +239,9 @@
     <string name="settings_camera">iPhone-Kamera</string>
     <string name="settings_camera_detail">Ausschalten, um Speicher- und GPU-Nutzung zu senken, wenn du die Kamera nicht brauchst. Gilt beim nächsten Start von iOS.</string>
     <string name="bluetooth_permission_off">Um Bluetooth-Geräte in iOS zu entdecken, erlaube „Geräte in der Nähe“ in Androids App-Berechtigungen für iDroid und schalte Bluetooth in iOS wieder ein.</string>
+    <string name="camera_access">Kamerazugriff in Android</string>
+    <string name="camera_access_granted">Erlaubt. Bei schwarzer Vorschau auch den Kamerazugriff in den Android-Schnelleinstellungen prüfen.</string>
+    <string name="camera_access_request">Tippe hier, um den Kamerazugriff vor dem Öffnen einer Kamera-App in iOS zu erlauben.</string>
     <string name="camera_full">Hochauflösende Kamerafotos</string>
     <string name="camera_full_detail">Bei genügend Speicher einen separaten Fotostream verwenden. Für eine stabilere Vorschau ausgeschaltet lassen. Nach Änderungen iOS neu starten.</string>
     <string name="camera_black">Die Kamera liefert schwarze Bilder. Prüfe den Kamerazugriff in den Android-Schnelleinstellungen und ob die Linse frei ist.</string>

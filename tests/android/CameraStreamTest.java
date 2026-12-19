@@ -14,9 +14,14 @@ public final class CameraStreamTest {
         check(stream.nextTimeout(1000) == 5400 && stream.nextTimeout(6400) == 0, "silent configuration");
         check(stream.failed(false) == 300 && stream.profile == CameraStream.DEFAULT, "busy lens");
         check(stream.failed(true) == 600 && stream.profile == CameraStream.SINGLE, "drop second reader");
+        check(stream.useWideZoom(), "retain wide zoom for one-stream trial");
         check(stream.failed(true) == 1200 && stream.profile == CameraStream.SMALL, "lower resolution");
+        check(!stream.useWideZoom(), "drop rejected zoom on fallback");
         check(stream.failed(true) == 2400 && stream.profile == CameraStream.VGA, "VGA");
         check(stream.failed(true) == 4800 && stream.failed(true) == -1, "bounded retries");
+        check(stream.availabilityDelay(4600) == 4600, "busy camera released during cooldown");
+        check(stream.availabilityDelay(3200) < 0, "ignore own repeated closes");
+        check(stream.availabilityDelay(0) == 0, "late external release");
         stream.opening(10000);
         stream.preview(11000);
         check(stream.ready() && stream.nextTimeout(14000) == 0, "stalled preview");
@@ -24,11 +29,13 @@ public final class CameraStreamTest {
         check(stream.nextTimeout(14100) == 2900, "slow socket with healthy reader");
         check(stream.failed(true) < 0, "one frame cannot cause a retry loop");
         stream.resume();
+        check(stream.availabilityDelay(100) == 100, "foreground availability budget");
         stream.opening(16000);
         check(!stream.ready() && stream.failed(false) == 300, "foreground retries");
         stream.opening(20000);
         for (int i = 0; i < 15; i++) stream.preview(21000 + i * 33);
         check(stream.failed(false) == 300, "working stream earns a fresh retry budget");
+        check(stream.availabilityDelay(50) == 50, "working stream resets availability budget");
     }
 
     private static void shutters() {
@@ -77,6 +84,12 @@ public final class CameraStreamTest {
             for (int i = 0; i < 59; i++) check(!stream.warnBlack(black, 9, n), "reset warning");
             check(stream.warnBlack(black, 9, n), "persistent black");
             check(!stream.warnBlack(black, 9, n), "one warning per connection");
+            check(stream.blackInput(), "black input reported");
+            black[9+n/2]++;
+            check(!stream.warnBlack(black, 9, n) && !stream.blackInput(), "camera access restored");
+            black[9+n/2]--;
+            for (int i = 0; i < 60; i++) check(!stream.warnBlack(black, 9, n), "suppress repeat notice");
+            check(stream.blackInput(), "second black period still visible in diagnostics");
             check(stream.profile == CameraStream.DEFAULT, "no lens changes for black");
         }
     }

@@ -236,6 +236,9 @@
     <string name="settings_camera">iPhone 相机</string>
     <string name="settings_camera_detail">不使用相机时可关闭此功能，减少内存和 GPU 占用。下次启动 iOS 时生效。</string>
     <string name="bluetooth_permission_off">要在 iOS 中发现蓝牙设备，请在 Android 的 iDroid 应用权限中允许访问「附近的设备」，然后在 iOS 中重新打开蓝牙。</string>
+    <string name="camera_access">Android 相机访问权限</string>
+    <string name="camera_access_granted">已允许。若预览黑屏，请同时检查 Android 快捷设置中的相机访问开关。</string>
+    <string name="camera_access_request">打开 iOS 相机应用前，轻点此处以允许访问相机。</string>
     <string name="camera_full">高分辨率照片</string>
     <string name="camera_full_detail">内存充足时尝试使用单独的拍照流。建议保持关闭以提高预览稳定性。更改后请重启 iOS。</string>
     <string name="camera_black">相机传回的画面全黑。请检查 Android 快捷设置中的相机访问权限，并确认镜头未被遮挡。</string>

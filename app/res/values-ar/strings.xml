@@ -239,6 +239,9 @@
     <string name="settings_camera">كاميرا iPhone</string>
     <string name="settings_camera_detail">أوقفها لتقليل استهلاك الذاكرة ومعالج الرسوميات عندما لا تحتاج إلى الكاميرا. يسري ذلك في المرة القادمة التي يبدأ فيها iOS.</string>
     <string name="bluetooth_permission_off">للعثور على أجهزة Bluetooth في iOS، اسمح لتطبيق iDroid بالوصول إلى «الأجهزة المجاورة» في أذونات التطبيق على Android، ثم أعد تشغيل Bluetooth في iOS.</string>
+    <string name="camera_access">وصول Android إلى الكاميرا</string>
+    <string name="camera_access_granted">مسموح. إذا كانت المعاينة سوداء، تحقق أيضًا من الوصول إلى الكاميرا في إعدادات Android السريعة.</string>
+    <string name="camera_access_request">انقر للسماح بالوصول إلى الكاميرا قبل فتح تطبيق الكاميرا في iOS.</string>
     <string name="camera_full">صور عالية الدقة</string>
     <string name="camera_full_detail">جرّب مسارًا منفصلًا للصور عند توفر ذاكرة كافية. اتركه معطلاً لتحسين ثبات المعاينة. أعد تشغيل iOS بعد التغيير.</string>
     <string name="camera_black">ترسل الكاميرا إطارات سوداء. تحقق من الوصول إلى الكاميرا في إعدادات Android السريعة وتأكد من أن العدسة غير مغطاة.</string>

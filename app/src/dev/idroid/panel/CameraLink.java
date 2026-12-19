@@ -96,12 +96,13 @@ final class CameraLink implements Closeable {
     private boolean torchOn; // Camera handler only
     private final CameraManager.AvailabilityCallback availability = new CameraManager.AvailabilityCallback() {
         // Any camera: with no concurrent cameras, letting another one go frees ours too.
-        @Override public void onCameraAvailable(String id) { if (waitForDevice) recover(); }
-        @Override public void onCameraAccessPrioritiesChanged() { if (waitForDevice) recover(); }
+        @Override public void onCameraAvailable(String id) { deviceAvailable(); }
+        @Override public void onCameraAccessPrioritiesChanged() { deviceAvailable(); }
     };
     private CameraDevice camera;
     private ImageReader reader;
     private ImageReader stillReader;
+    private Size previewSize, photoSize; // dimensions actually packed, excluding any backing padding
     private CameraCaptureSession session;
     private Integer cameraRotation;
     /** CONTROL_ZOOM_RATIO for every request of the open camera, or null for none. */
@@ -268,7 +269,12 @@ final class CameraLink implements Closeable {
                     }
                     camera = device;
                     cameraRotation = rotation;
-                    zoomRatio = source.zoom;
+                    // A logical rear camera may advertise a zoom ratio that the
+                    // HAL rejects. Try it with a single stream before dropping the
+                    // optional zoom control on the two smaller fallback profiles.
+                    zoomRatio = client.stream.useWideZoom() ? source.zoom : null;
+                    if (source.zoom != null && zoomRatio == null)
+                        Log.i(TAG, "Retrying rear camera at its default zoom");
                     copyRotation = softwareRotation;
                     startPreview(client, source);
                 }
@@ -388,7 +394,12 @@ final class CameraLink implements Closeable {
      */
     static Float widestZoom(CameraCharacteristics info) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return null;
-        android.util.Range<Float> range = info.get(CameraCharacteristics.CONTROL_ZOOM_RATIO_RANGE);
+        android.util.Range<Float> range;
+        try { range = info.get(CameraCharacteristics.CONTROL_ZOOM_RATIO_RANGE); }
+        catch (RuntimeException e) {
+            Log.w(TAG, "Ignoring unsupported camera zoom metadata", e);
+            return null;
+        }
         if (range == null || range.getLower() == null || !(range.getLower() > 0 && range.getLower() < 0.95f))
             return null;
         return range.getLower();
@@ -577,6 +588,8 @@ final class CameraLink implements Closeable {
             Size still = profile == CameraStream.DEFAULT ? source.still : preview;
             // A change in available RAM may shrink, but never enlarge, an existing stream.
             if (client.sentStill != null && area(still) > area(client.sentStill)) still = preview;
+            previewSize = preview;
+            photoSize = still;
             reader = makeReader(client, out, preview, 0);
             if (!still.equals(preview)) stillReader = makeReader(client, out, still, 1);
             configureSession(client);
@@ -618,13 +631,11 @@ final class CameraLink implements Closeable {
         }, handler);
     }
 
-    private static Size sensorSize(ImageReader src) { return new Size(src.getWidth(), src.getHeight()); }
-
     // Do not lock a guest into a rejected configuration. Commit dimensions only
     // with the first correctly packed preview. All writes use the same sender.
     private byte[] dimensions(Client client) {
-        client.sentPreview = sensorSize(reader);
-        client.sentStill = stillReader == null ? client.sentPreview : sensorSize(stillReader);
+        client.sentPreview = previewSize;
+        client.sentStill = photoSize;
         client.sentCameraId = camera.getId();
         boolean swap = copyRotation == 90 || copyRotation == 270;
         ByteBuffer header = ByteBuffer.allocate(16).order(ByteOrder.LITTLE_ENDIAN);
@@ -721,10 +732,11 @@ final class CameraLink implements Closeable {
                     if (!client.stream.ready()) status(client, "frames " + size + " wire " +
                             client.sentPreview + "/" + client.sentStill + " rotation=" + rotation);
                     client.stream.preview(now());
-                    if (client.stream.warnBlack(frame, payload, width * height)) {
-                        status(client, "uniform black input");
+                    boolean wasBlack = client.stream.blackInput();
+                    if (client.stream.warnBlack(frame, payload, width * height))
                         notice(client, R.string.camera_black);
-                    }
+                    if (wasBlack != client.stream.blackInput())
+                        status(client, wasBlack ? "frames resumed" : "uniform black input");
                 }
                 frame[0] = (byte)(shot ? 1 : 0);
                 byte[] data = wire(frame[0]);
@@ -810,15 +822,24 @@ final class CameraLink implements Closeable {
         waiting = client;
         // Closing a device emits onCameraAvailable. Do not turn a bad size or
         // a silent HAL into an infinite, immediate close/reopen cycle.
-        waitForDevice = !simplify;
+        waitForDevice = delay < 0 && !simplify;
         retryAfter = now() + (delay < 0 ? 5000 : delay);
         if (delay >= 0) handler.postDelayed(retry, delay);
         else notice(client, R.string.camera_retry);
     }
 
+    private void deviceAvailable() {
+        Client client = waiting;
+        if (!waitForDevice || client == null || !usable(client)) return;
+        long delay = client.stream.availabilityDelay(retryAfter - now());
+        if (delay < 0) return;
+        waitForDevice = false;
+        handler.postDelayed(retry, delay);
+    }
+
     private void recover() {
         Client client = waiting;
-        if (client != null && usable(client) && now() >= retryAfter) open(client);
+        if (client != null && usable(client)) open(client);
     }
 
     private void notice(Client client, int message) {
@@ -852,6 +873,7 @@ final class CameraLink implements Closeable {
         session = null;
         camera = null;
         reader = stillReader = null;
+        previewSize = photoSize = null;
     }
 
     private static void disconnect(LocalSocket peer) {

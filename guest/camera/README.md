@@ -9,20 +9,75 @@ configured file so later upgrades can regenerate either lens. It selects JPEG
 when the guest user has not previously chosen an encoding. A first camera request prompts for
 Android camera access.
 
-The bridge sends NV12 preview and still buffers over a local socket. If Camera2
-rejects the paired streams, it uses preview frames for still capture. During a
-socket write, the bridge keeps just the most recent waiting preview. Still
-images are delivered in order.
+## If the viewfinder stays black on a Galaxy S23 Ultra
 
-The guest viewfinder skips closely spaced late frames at the preview sink,
-downstream of the recording branch. It converts NV12 to BGRA with vImage for
-BT.601 and BT.709 and falls back to VideoToolbox for other matrices or if
-conversion fails. Check preview latency during and after recording, then
-inspect the saved frame timestamps separately.
+1. Close any other camera or video call. In Android Quick Settings, check
+   **Camera access**. The system can send black video even when the app has
+   camera permission. Check the native Samsung Camera in good light and close it.
+2. In iDroid **Settings → Hardware and permissions**, enable **iPhone camera**,
+   tap **Android camera access** and allow access while using the app. Leave
+   **High-resolution camera photos** and **Prefer ultra wide** off for this test.
+   The latter only appears on supported devices.
+3. Use normal boot with GPU acceleration and the **Auto** driver. The capture
+   service needs GPU access. Safe mode disables the iPhone camera. Restart iOS
+   after changing camera stream or rendering settings.
+4. Try the stock iOS Camera, then the app. Allow the app to use the camera in
+   iOS too. Verify back and front preview, a photo, a lens switch and returning
+   to iDroid after briefly going to the Home Screen. If another process had the
+   camera for a long time, close it and bring iDroid back to the foreground.
 
-On a foreground device, close the guest Camera and run
-`python3 spikes/camera/test-stream.py --package dev.idroid.panel` to exercise
-the two Android streams and reopen the first available lens.
+For a second check, use [CameraProbe](../../docs/sideload-testing.md#camera-probe)
+to distinguish an app receiving frames from an app displaying a live view.
+In the local diagnostic archive, inspect **Camera setup**, **Camera permission
+granted** and **Camera bridge** in `device.txt`. A setup failure points to
+provider preparation or camera enumeration. No stream request after opening
+Camera points to the guest, permission or GPU path. A frame timeout means the
+Android reader stopped delivering. Uniform black input means the sampled pixels
+were black before transmission. Rising preview counts only establish successful
+socket writes. The counters reset on a new guest connection. These fields
+contain no images. Review the rest of the archive privately before sharing.
+
+## Stream recovery and testing
+
+Phones default to one Camera2 stream for preview and stills. This uses less
+memory and limits still photos to the preview resolution. A 12 GB phone can
+try a separate high-resolution stream when enabled. An 8 GB device or a phone
+under memory pressure keeps the single stream. The bridge sends NV12 through
+a local socket, keeps only the newest waiting preview and delivers stills in
+order. It commits dimensions with the first valid preview. After a restart,
+it scales smaller frames to the negotiated dimensions.
+
+A missing first preview after 5.5 seconds, a 3-second preview stall, or a missing
+still after 5 seconds triggers a retry. The bridge drops the second reader,
+then tries smaller streams and the default zoom if necessary. In this fallback
+the requested ultra-wide view may be narrower. Retries back off and stop after
+five attempts. A subsequent camera availability notification can wake a busy
+device. Black frames alone never trigger a restart or a lens change.
+
+The guest provider supports NV12 and BGRA output pools. Its viewfinder skips
+closely spaced late frames downstream of the recording branch. It converts
+NV12 to BGRA with vImage for BT.601 and BT.709 and falls back to VideoToolbox
+for other matrices or if conversion fails. Inspect recording timestamps
+separately from preview latency.
+
+With adb connected to a development build, keep iDroid in front and close all
+guest camera apps. This checks the host bridge for each advertised lens, then
+reopens the first lens. It reports cadence, gaps, bursts and uniform black
+frames without saving images. It does not exercise the guest compositor.
+
+```sh
+python3 spikes/camera/test-stream.py --package dev.idroid.panel --burst --seconds 30 --rounds 3
+```
+
+For a 20-minute synthetic test without a device, run the following from the
+repository root. It checks frame bytes through changes of layout, crop, size
+and rotation. These timings measure the test machine.
+
+```sh
+mkdir -p build/camera-soak
+javac --release 8 -d build/camera-soak app/src/dev/idroid/panel/Camera{Yuv,Scale}.java tests/android/CameraFrameSoak.java
+java -Xmx160m -XX:MaxDirectMemorySize=96m -cp build/camera-soak dev.idroid.panel.CameraFrameSoak 1200
+```
 
 ## Hardware AVC recording
 

@@ -4,7 +4,10 @@
 Use an unencrypted build supplied by its developer. Keep the exact app version,
 iDroid commit, guest version, device, renderer, and optional tweak configuration
 constant across comparisons. Test a clean configuration separately if possible.
-Do not delete an existing app or its data to reproduce a failure.
+Do not delete an existing app or its data to reproduce a failure. The Android
+installer checks the staged bundle before handing it to iOS. App Store protected
+executables require official authorization and cannot run here. For an app you
+maintain, export an unencrypted ARM64 iOS device build from Xcode.
 
 ## On the phone
 
@@ -38,8 +41,10 @@ Registration, loader mapping, and a working UI are distinct milestones.
 
 ## Controlled test app
 
-On a Mac with Xcode run `python3 scripts/ipa-smoke.py --build`. This builds two
-unencrypted test IPAs in `build/sideload/`. Runner loads its build number from an
+Download the **sideload-probes** artifact from the same GitHub Actions APK run,
+or on a Mac with Xcode run `python3 scripts/ipa-smoke.py --build`. This builds
+three unencrypted test IPAs in `build/sideload/`. The two LaunchProbe builds
+test installation and updates. Runner loads its build number from an
 embedded library via a relative symlink. It writes only test results in its own
 Documents directory. Use an isolated test guest with no existing LaunchProbe data.
 
@@ -63,6 +68,22 @@ Make a separate negative update by removing the library from a **copy** of build
 Confirm that validation fails before replacement and that the prior app and data
 remain available. The guest tests `ipaimage`, `iparunning` and `installtxn` cover image validation,
 process matching and transaction recovery.
+
+## Camera probe
+
+Install `CameraProbe.ipa` in the guest. This test app uses AVFoundation and
+displays a live preview and a frame counter. It saves no photos or video.
+Choose **Back** and **NV12**, tap **Start camera**, and allow access in both
+iOS and Android. Tap **Stop camera** before changing the camera or format. Repeat with
+**Front**, then try **BGRA** on both sides if offered. Repeat after bringing
+the app back to the foreground and tapping **Start camera** again.
+
+Record the lens, format, frame count and whether the preview tracks movement
+for 30 seconds. A rising count with a black view means the app received buffers.
+Check for black input from Android and check the guest rendering path. Zero
+frames calls for checking camera setup, permissions and stream delivery.
+Compare with the stock Camera and [troubleshoot the bridge](../guest/camera/README.md).
+Never include private photos or unreviewed logs in a report.
 
 ## Comparing real applications
 

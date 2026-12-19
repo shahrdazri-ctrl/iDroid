@@ -11,7 +11,7 @@ final class CameraStream {
     private int pending;
     private long lastTimestamp;
     private int blackFrames;
-    private boolean warned;
+    private boolean warned, deferredAvailability;
     int profile;
 
     void opening(long now) {
@@ -20,7 +20,22 @@ final class CameraStream {
         stableFrames = blackFrames = 0;
     }
 
-    void resume() { failures = 0; }
+    void resume() {
+        failures = 0;
+        deferredAvailability = false;
+    }
+
+    // At the retry limit the camera may become free just before the cooldown
+    // expires. Preserve that signal once. Closing our own camera can also
+    // produce an availability event, so repeated early callbacks must stop.
+    long availabilityDelay(long remaining) {
+        if (remaining <= 0) return 0;
+        if (deferredAvailability) return -1;
+        deferredAvailability = true;
+        return remaining;
+    }
+
+    boolean useWideZoom() { return profile < SMALL; }
 
     // A camera-busy notification is not evidence against the current geometry.
     // Configuration errors and silence get a simpler stream on the next attempt.
@@ -37,7 +52,7 @@ final class CameraStream {
 
     void preview(long now) {
         received(now);
-        if (stableFrames < 15 && ++stableFrames == 15) failures = 0;
+        if (stableFrames < 15 && ++stableFrames == 15) resume();
     }
 
     long nextTimeout(long now) {
@@ -73,8 +88,9 @@ final class CameraStream {
 
     // Android's camera privacy switch can deliver constant black in a healthy
     // stream. Never restart or try another source to get around that switch.
+    boolean blackInput() { return blackFrames >= 60; }
+
     boolean warnBlack(byte[] frame, int start, int pixels) {
-        if (warned) return false;
         int y = frame[start] & 255;
         boolean black = y == 0 || y == 16;
         for (int i = 1; black && i < 32; ++i) {
@@ -83,8 +99,9 @@ final class CameraStream {
             black = (frame[start + luma] & 255) == y && (frame[uv] & 255) == 128
                     && (frame[uv + 1] & 255) == 128;
         }
-        blackFrames = black ? blackFrames + 1 : 0;
-        warned = blackFrames >= 60;
-        return warned;
+        blackFrames = black ? Math.min(60, blackFrames + 1) : 0;
+        if (!blackInput() || warned) return false;
+        warned = true;
+        return true;
     }
 }

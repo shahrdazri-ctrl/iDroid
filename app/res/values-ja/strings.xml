@@ -238,6 +238,9 @@
     <string name="settings_camera">iPhone のカメラ</string>
     <string name="settings_camera_detail">カメラが不要なときはオフにすると、メモリと GPU の使用量を抑えられます。次回の iOS 起動時に反映されます。</string>
     <string name="bluetooth_permission_off">iOS で Bluetooth デバイスを検出するには、Android の iDroid のアプリ権限で「付近のデバイス」を許可し、iOS で Bluetooth をもう一度オンにしてください。</string>
+    <string name="camera_access">Android のカメラへのアクセス</string>
+    <string name="camera_access_granted">許可済みです。プレビューが真っ黒な場合は、Android のクイック設定でもカメラへのアクセスを確認してください。</string>
+    <string name="camera_access_request">iOS でカメラアプリを開く前に、タップしてカメラへのアクセスを許可します。</string>
     <string name="camera_full">高解像度の写真</string>
     <string name="camera_full_detail">メモリに余裕があれば写真用に別のストリームを使用します。プレビューを安定させるにはオフのままにしてください。変更後に iOS を再起動してください。</string>
     <string name="camera_black">カメラから黒い映像が届いています。Android のクイック設定でカメラへのアクセスを確認し、レンズが覆われていないか確認してください。</string>

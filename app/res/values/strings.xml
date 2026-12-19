@@ -238,6 +238,9 @@
     <string name="settings_camera">iPhone camera</string>
     <string name="settings_camera_detail">Turn off to reduce memory and GPU use when you don’t need the camera. Takes effect the next time iOS starts.</string>
     <string name="bluetooth_permission_off">To discover Bluetooth devices in iOS, allow Nearby devices in Android’s app permissions for iDroid, then turn Bluetooth back on in iOS.</string>
+    <string name="camera_access">Android camera access</string>
+    <string name="camera_access_granted">Allowed. For a black preview, also check Camera access in Android Quick Settings.</string>
+    <string name="camera_access_request">Tap to allow camera access before opening a camera app in iOS.</string>
     <string name="camera_full">High-resolution camera photos</string>
     <string name="camera_full_detail">Try a separate photo stream when memory allows. Leave off for a more reliable preview. Restart iOS after changing this setting.</string>
     <string name="camera_black">The camera is sending black frames. Check Camera access in Android Quick Settings and make sure the lens is clear.</string>

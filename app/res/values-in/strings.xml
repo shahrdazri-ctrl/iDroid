@@ -239,6 +239,9 @@
     <string name="settings_camera">Kamera iPhone</string>
     <string name="settings_camera_detail">Nonaktifkan untuk mengurangi penggunaan memori dan GPU saat kamera tidak diperlukan. Berlaku saat iOS dimulai berikutnya.</string>
     <string name="bluetooth_permission_off">Untuk menemukan perangkat Bluetooth di iOS, izinkan akses Perangkat di sekitar di izin aplikasi iDroid pada Android, lalu aktifkan kembali Bluetooth di iOS.</string>
+    <string name="camera_access">Akses kamera Android</string>
+    <string name="camera_access_granted">Diizinkan. Jika pratinjau hitam, periksa juga akses kamera di Setelan Cepat Android.</string>
+    <string name="camera_access_request">Ketuk untuk mengizinkan akses kamera sebelum membuka aplikasi kamera di iOS.</string>
     <string name="camera_full">Foto beresolusi tinggi</string>
     <string name="camera_full_detail">Coba aliran foto terpisah jika memori cukup. Biarkan nonaktif agar pratinjau lebih stabil. Mulai ulang iOS setelah mengubah pengaturan ini.</string>
     <string name="camera_black">Kamera mengirim gambar hitam. Periksa akses kamera di Setelan Cepat Android dan pastikan lensa tidak tertutup.</string>

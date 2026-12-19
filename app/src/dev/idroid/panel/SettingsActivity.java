@@ -84,7 +84,7 @@ public final class SettingsActivity extends Activity {
     private Dialogs.Modal crashes;
     private static final int REQUEST_LAN = 37;
     private static final String LAN = android.Manifest.permission.ACCESS_LOCAL_NETWORK;
-    private TextView lanDetail, locationDetail;
+    private TextView lanDetail, locationDetail, cameraDetail;
     private DisplayManager displayManager;
     private android.content.SharedPreferences panelPrefs;
     private final android.content.SharedPreferences.OnSharedPreferenceChangeListener panelPrefListener =
@@ -162,6 +162,7 @@ public final class SettingsActivity extends Activity {
         }
         if (lanDetail != null) lanDetail.setText(lanSummary());
         if (locationDetail != null) locationDetail.setText(locationSummary());
+        if (cameraDetail != null) cameraDetail.setText(cameraAccessSummary());
         resumedOnce = true;
     }
 
@@ -386,7 +387,7 @@ public final class SettingsActivity extends Activity {
         body.setTranslationY(0f);
         title.setTextSize(page == Page.MAIN ? 34 : 28);
         if (back != null) back.setVisibility(page == Page.MAIN ? View.INVISIBLE : View.VISIBLE);
-        locationDetail = lanDetail = null;
+        locationDetail = lanDetail = cameraDetail = null;
         updateDetail = logsDetail = desktopDetail = macTouchDetail = null;
         padZoomShown = null;
         switch (page) {
@@ -438,7 +439,15 @@ public final class SettingsActivity extends Activity {
     @Override
     public void onRequestPermissionsResult(int request, String[] permissions, int[] results) {
         super.onRequestPermissionsResult(request, permissions, results);
-        if (request == REQUEST_LAN && results.length > 0) {
+        if (request == CameraLink.REQUEST) {
+            if (cameraDetail != null) cameraDetail.setText(cameraAccessSummary());
+            if (!cameraGranted() && results.length > 0 && !isFinishing() && !isDestroyed()
+                    && !shouldShowRequestPermissionRationale(android.Manifest.permission.CAMERA)) {
+                Dialogs.builder(this).setTitle(R.string.camera_access).setMessage(R.string.camera_permission_off)
+                        .setNegativeButton(android.R.string.cancel, null)
+                        .setPositiveButton(R.string.settings_title, (dialog, which) -> appPermissions()).show();
+            }
+        } else if (request == REQUEST_LAN && results.length > 0) {
             getSharedPreferences("panel", MODE_PRIVATE).edit().putBoolean("lanAsked", true).apply();
             if (lanDetail != null) lanDetail.setText(lanSummary());
         } else if (request == MicLink.REQUEST) {
@@ -745,6 +754,7 @@ public final class SettingsActivity extends Activity {
         else if (titleRes == R.string.clip_title) summaryRes = R.string.clip_detail;
         else if (titleRes == R.string.net_check) summaryRes = R.string.net_check_detail;
         else if (titleRes == R.string.settings_camera) summaryRes = R.string.settings_camera_detail;
+        else if (titleRes == R.string.camera_access) summaryRes = cameraAccessSummary();
         else if (titleRes == R.string.camera_full) summaryRes = R.string.camera_full_detail;
         else if (titleRes == R.string.camera_wide) summaryRes = R.string.camera_wide_detail;
         else if (titleRes == R.string.settings_beta) summaryRes = R.string.settings_beta_detail;
@@ -1085,6 +1095,9 @@ public final class SettingsActivity extends Activity {
         // HARDWARE
         if (available(Page.HARDWARE)) {
             if (phone) {
+                indexSetting(R.string.camera_access,
+                        "android camera grant permission privacy black screen preview", Page.HARDWARE,
+                        R.drawable.ic_ui_home_hardware, blue);
                 indexSetting(R.string.camera_full,
                         "camera photo resolution black screen preview capture", Page.HARDWARE,
                         R.drawable.ic_ui_home_hardware, blue);
@@ -1625,6 +1638,10 @@ public final class SettingsActivity extends Activity {
             ui.switchRow(g, getString(R.string.settings_camera), getString(R.string.settings_camera_detail),
                     prefs.getBoolean(CameraLink.ENABLED, true),
                     (button, checked) -> prefs.edit().putBoolean(CameraLink.ENABLED, checked).apply());
+            cameraDetail = row(g, getString(R.string.camera_access), getString(cameraAccessSummary()), v -> {
+                if (cameraGranted()) appPermissions();
+                else requestPermissions(new String[]{android.Manifest.permission.CAMERA}, CameraLink.REQUEST);
+            });
             ui.switchRow(g, getString(R.string.camera_full), getString(R.string.camera_full_detail),
                     prefs.getBoolean(CameraLink.FULL_STILLS, false),
                     (button, checked) -> prefs.edit().putBoolean(CameraLink.FULL_STILLS, checked).apply());
@@ -2942,6 +2959,15 @@ public final class SettingsActivity extends Activity {
             return;
         }
         appPermissions();
+    }
+
+    private boolean cameraGranted() {
+        return checkSelfPermission(android.Manifest.permission.CAMERA)
+                == android.content.pm.PackageManager.PERMISSION_GRANTED;
+    }
+
+    private int cameraAccessSummary() {
+        return cameraGranted() ? R.string.camera_access_granted : R.string.camera_access_request;
     }
 
     private int locationSummary() {

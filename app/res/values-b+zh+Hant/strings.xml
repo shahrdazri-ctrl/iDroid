@@ -218,6 +218,9 @@
     <string name="settings_camera">iPhone 相機</string>
     <string name="settings_camera_detail">不使用相機時可關閉此功能，減少記憶體和 GPU 佔用。下次啟動 iOS 時生效。</string>
     <string name="bluetooth_permission_off">若要在 iOS 中搜尋藍牙裝置，請在 Android 的 iDroid 應用程式權限中允許存取「附近的裝置」，然後在 iOS 中重新開啟藍牙。</string>
+    <string name="camera_access">Android 相機存取權</string>
+    <string name="camera_access_granted">已允許。若預覽畫面全黑，也請檢查 Android 快速設定中的相機存取開關。</string>
+    <string name="camera_access_request">開啟 iOS 相機 App 前，請點一下以允許存取相機。</string>
     <string name="camera_full">高解析度照片</string>
     <string name="camera_full_detail">記憶體充足時嘗試使用獨立的拍照串流。建議保持關閉以提升預覽穩定性。變更後請重新啟動 iOS。</string>
     <string name="camera_black">相機傳回的畫面全黑。請檢查 Android 快速設定中的相機存取權，並確認鏡頭沒有被遮住。</string>
