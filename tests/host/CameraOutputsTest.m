@@ -145,8 +145,37 @@ static void test_zero_timestamps(void) {
   stream_dispose(stream);
 }
 
+static void test_bgra(void) {
+  CVPixelBufferRef scratch = NULL;
+  uint8_t pixels[64 * 48 * 3 / 2];
+  memset(pixels, 128, sizeof(pixels));
+  // BT.601 video-range red. Check ordering and alpha after scaling.
+  memset(pixels, 81, 64 * 48);
+  for (int i = 64 * 48; i < sizeof(pixels); i += 2) {
+    pixels[i] = 90;
+    pixels[i+1] = 240;
+  }
+  for (int i = 0; i < 3; ++i) {
+    CVPixelBufferRef bgra = NULL;
+    size_t side = i < 2 ? 32 : 16;
+    assert(!CVPixelBufferCreate(NULL, side, side, kCVPixelFormatType_32BGRA, NULL, &bgra));
+    CVPixelBufferRef prev = scratch;
+    assert(fill_output(bgra, pixels, 64, 48, &scratch));
+    if (i == 1) assert(prev == scratch);
+    assert(CVPixelBufferGetWidth(scratch) == side);
+    assert(!CVPixelBufferLockBaseAddress(bgra, kCVPixelBufferLock_ReadOnly));
+    uint8_t *p = CVPixelBufferGetBaseAddress(bgra);
+    assert(p[0] < 6 && p[1] < 6 && p[2] > 249 && p[3] == 255);
+    CVPixelBufferUnlockBaseAddress(bgra, kCVPixelBufferLock_ReadOnly);
+    CVPixelBufferRelease(bgra);
+  }
+  CVPixelBufferRelease(scratch);
+  puts("camera BGRA conversion, crop, scale and reuse: OK");
+}
+
 int main(void) {
   @autoreleasepool {
+    test_bgra();
     test_dynamic_outputs();
     test_zero_timestamps();
     test_zero_timestamps();  // A fresh stream starts its own source-frame clock.

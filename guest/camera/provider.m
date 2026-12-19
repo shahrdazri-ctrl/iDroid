@@ -18,6 +18,7 @@
 #include <unistd.h>
 
 #include "base.h"
+#include "bgra.h"
 
 extern bool cameraEncoderStarting(void);
 
@@ -457,6 +458,10 @@ static bool fill_nv12(CVPixelBufferRef pixel, uint8_t *bytes, size_t width,
     return false;
   const size_t dstWidth = CVPixelBufferGetWidthOfPlane(pixel, 0);
   const size_t dstHeight = CVPixelBufferGetHeightOfPlane(pixel, 0);
+  if (!dstWidth || !dstHeight || ((dstWidth | dstHeight) & 1)) {
+    CVPixelBufferUnlockBaseAddress(pixel, 0);
+    return false;
+  }
   size_t cropWidth = width, cropHeight = height;
   if (width * dstHeight > height * dstWidth)
     cropWidth = (height * dstWidth / dstHeight) & ~(size_t)1;
@@ -486,6 +491,33 @@ static bool fill_nv12(CVPixelBufferRef pixel, uint8_t *bytes, size_t width,
   CVPixelBufferUnlockBaseAddress(pixel, 0);
   return err == kvImageNoError;
 }
+// Some video-data and preview consumers supply BGRA pools directly. Dropping
+// them leaves a black preview even though Camera2 and the socket are healthy.
+// Keep a single private NV12 scratch buffer for the pump, never a retained
+// consumer buffer. NV12 consumers still receive their normal direct copy.
+static bool fill_output(CVPixelBufferRef pixel, uint8_t *bytes, size_t width, size_t height,
+                        CVPixelBufferRef *scratch) {
+  OSType format = CVPixelBufferGetPixelFormatType(pixel);
+  if (format == kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange ||
+      format == kCVPixelFormatType_420YpCbCr8BiPlanarFullRange) {
+    if (!fill_nv12(pixel, bytes, width, height)) return false;
+    CVBufferSetAttachment(pixel, kCVImageBufferYCbCrMatrixKey,
+                          kCVImageBufferYCbCrMatrix_ITU_R_601_4, kCVAttachmentMode_ShouldPropagate);
+    return true;
+  }
+  if (format != kCVPixelFormatType_32BGRA) return false;
+  size_t w = CVPixelBufferGetWidth(pixel), h = CVPixelBufferGetHeight(pixel);
+  if (!w || !h || ((w | h) & 1) || w > 4096 || h > 4096 || w * h > 4096 * 3072)
+    return false;
+  if (*scratch && (CVPixelBufferGetWidth(*scratch) != w || CVPixelBufferGetHeight(*scratch) != h)) {
+    CVPixelBufferRelease(*scratch);
+    *scratch = NULL;
+  }
+  if (!*scratch && CVPixelBufferCreate(NULL, w, h, kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
+                                       NULL, scratch)) return false;
+  return fill_nv12(*scratch, bytes, width, height) && camera_bgra(*scratch, pixel);
+}
+
 static bool read_all(int fd, void *out, size_t length) {
   uint8_t *p = out;
   while (length) {
@@ -544,6 +576,8 @@ static void pump(CFTypeRef stream, int fd, uint64_t session, CFStringRef port) {
   struct StreamState *state = CMBaseObjectGetDerivedStorage(stream);
   uint8_t *buf = NULL;
   int count = 0;
+  CVPixelBufferRef scratch = NULL;
+  bool loggedFormat = false;
   bool active;
   pthread_mutex_lock(&state->lock);
   state->pumpThread = pthread_self();
@@ -610,22 +644,22 @@ static void pump(CFTypeRef stream, int fd, uint64_t session, CFStringRef port) {
           if (CVPixelBufferPoolCreatePixelBufferWithAuxAttributes(
                   NULL, pool, still ? NULL : (CFDictionaryRef)limits, &pixel))
             continue;  // a busy pool must not starve the other consumers
-          OSType format = CVPixelBufferGetPixelFormatType(pixel);
-          if ((format != kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange &&
-               format != kCVPixelFormatType_420YpCbCr8BiPlanarFullRange) ||
-              !fill_nv12(pixel, buf + 8, frameWidth, frameHeight)) {
+          if (!fill_output(pixel, buf + 8, frameWidth, frameHeight, &scratch)) {
+            if (!loggedFormat) {
+              fprintf(stderr, "camera-provider cannot fill output 0x%x %zux%zu\n",
+                      (unsigned)CVPixelBufferGetPixelFormatType(pixel),
+                      CVPixelBufferGetWidth(pixel), CVPixelBufferGetHeight(pixel));
+              loggedFormat = true;
+            }
             CVPixelBufferRelease(pixel);
             continue;
           }
-          CVBufferSetAttachment(pixel, kCVImageBufferYCbCrMatrixKey,
-                                kCVImageBufferYCbCrMatrix_ITU_R_601_4,
-                                kCVAttachmentMode_ShouldPropagate);
           CVBufferSetAttachment(pixel, CFSTR("MetadataDictionary"),
                                 (CFTypeRef) @{@"PortType" : (NSString *)port},
                                 kCVAttachmentMode_ShouldPropagate);
           emit(pixel, pts);
-          if (output == outputs.firstObject)
-            count++;
+          if (output == outputs.firstObject && ++count == 1)
+            fprintf(stderr, "camera-provider first output %dx%d\n", frameWidth, frameHeight);
           CVPixelBufferRelease(pixel);
           // A handler can stop its own stream without waiting for the pump.
           if (output != outputs.lastObject) {
@@ -639,6 +673,7 @@ static void pump(CFTypeRef stream, int fd, uint64_t session, CFStringRef port) {
     }
   }
   [outputs release];
+  if (scratch) CVPixelBufferRelease(scratch);
   free(buf);
   close(fd);
   int staleControl = -1;

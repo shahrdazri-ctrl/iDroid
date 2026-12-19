@@ -76,6 +76,7 @@ final class GuestFiles {
         timeZone(root, device);
         registry(c, root);
         if (enableCamera) camera(c, root);
+        else cameraStatus = "disabled";
         File downloads = SileoDownload.dir(root.getParentFile());
         try {
             File fwprep = new File(c.getApplicationInfo().nativeLibraryDir, "libfwprep.so");
@@ -293,14 +294,20 @@ final class GuestFiles {
         }
     }
 
+    static volatile String cameraStatus = "not prepared";
+
     private static void camera(Context c, File root) {
+        cameraStatus = "provider missing";
         File staging = new File(c.getFilesDir(), "camera-provider");
         if (copyCached(c, "assets/camera/", staging) == 0) return;
+        cameraStatus = "inventory unavailable";
         try {
             // With a "Back Ultra Wide Camera": the back camera at its widest zoom (0.6x on a Galaxy S24 Ultra).
             org.json.JSONObject lenses = CameraLink.capabilities(c);
             c.getSharedPreferences("panel", Context.MODE_PRIVATE).edit()
                     .putBoolean(CameraLink.HAS_WIDE, lenses.has(CameraLink.ULTRA_WIDE)).apply();
+            if (lenses.length() == 0) return;
+            cameraStatus = "preparing " + lenses.length() + " lenses";
             File inventory = new File(c.getFilesDir(), "camera-capabilities.json");
             android.util.AtomicFile file = new android.util.AtomicFile(inventory);
             FileOutputStream out = file.startWrite();
@@ -311,7 +318,6 @@ final class GuestFiles {
                 file.failWrite(out);
                 throw e;
             }
-            if (lenses.length() == 0) return;
             File fwprep = new File(c.getApplicationInfo().nativeLibraryDir, "libfwprep.so");
             Process p = new ProcessBuilder(fwprep.getPath(), "camera", root.getPath(),
                     new File(staging, "ISP.mediacapture").getPath(), inventory.getPath())
@@ -319,9 +325,14 @@ final class GuestFiles {
                     .redirectOutput(new File(c.getFilesDir(), "fwprep-camera.log")).start();
             if (!BootWait.exited(p, 30)) {
                 p.destroyForcibly();
+                cameraStatus = "timeout";
                 Log.w(TAG, "Camera preparation timed out");
-            } else if (p.exitValue() != 0) Log.w(TAG, "Camera preparation failed (files/fwprep-camera.log)");
-        } catch (IOException | android.hardware.camera2.CameraAccessException | org.json.JSONException | SecurityException e) {
+            } else if (p.exitValue() != 0) {
+                cameraStatus = "fwprep failed";
+                Log.w(TAG, "Camera preparation failed (files/fwprep-camera.log)");
+            } else cameraStatus = "ready, " + lenses.length() + " lenses";
+        } catch (IOException | android.hardware.camera2.CameraAccessException | org.json.JSONException | RuntimeException e) {
+            cameraStatus = "unavailable: " + e.getClass().getSimpleName();
             Log.w(TAG, "Cannot prepare camera", e);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();

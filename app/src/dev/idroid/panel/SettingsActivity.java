@@ -745,6 +745,7 @@ public final class SettingsActivity extends Activity {
         else if (titleRes == R.string.clip_title) summaryRes = R.string.clip_detail;
         else if (titleRes == R.string.net_check) summaryRes = R.string.net_check_detail;
         else if (titleRes == R.string.settings_camera) summaryRes = R.string.settings_camera_detail;
+        else if (titleRes == R.string.camera_full) summaryRes = R.string.camera_full_detail;
         else if (titleRes == R.string.camera_wide) summaryRes = R.string.camera_wide_detail;
         else if (titleRes == R.string.settings_beta) summaryRes = R.string.settings_beta_detail;
         else if (titleRes == R.string.settings_performance) summaryRes = R.string.settings_performance_detail;
@@ -1084,6 +1085,9 @@ public final class SettingsActivity extends Activity {
         // HARDWARE
         if (available(Page.HARDWARE)) {
             if (phone) {
+                indexSetting(R.string.camera_full,
+                        "camera photo resolution black screen preview capture", Page.HARDWARE,
+                        R.drawable.ic_ui_home_hardware, blue);
                 indexSetting(R.string.settings_camera,
                         "camera gpu permission 相机 摄像头 权限", Page.HARDWARE,
                         R.drawable.ic_ui_home_hardware, blue);
@@ -1621,6 +1625,9 @@ public final class SettingsActivity extends Activity {
             ui.switchRow(g, getString(R.string.settings_camera), getString(R.string.settings_camera_detail),
                     prefs.getBoolean(CameraLink.ENABLED, true),
                     (button, checked) -> prefs.edit().putBoolean(CameraLink.ENABLED, checked).apply());
+            ui.switchRow(g, getString(R.string.camera_full), getString(R.string.camera_full_detail),
+                    prefs.getBoolean(CameraLink.FULL_STILLS, false),
+                    (button, checked) -> prefs.edit().putBoolean(CameraLink.FULL_STILLS, checked).apply());
             if (prefs.getBoolean(CameraLink.HAS_WIDE, false))
                 ui.switchRow(g, getString(R.string.camera_wide), getString(R.string.camera_wide_detail),
                         prefs.getBoolean(CameraLink.PREFER_WIDE, false),
@@ -3230,6 +3237,11 @@ public final class SettingsActivity extends Activity {
             File app = new File(Kernel.home(c), "root/private/preboot/Cryptexes/App");
             s.append("- Local AuthenticationServicesAgent: ")
                     .append(AppCryptex.present(app) ? "present" : "missing or empty").append('\n');
+            s.append("- Camera permission granted: ")
+                    .append(c.checkSelfPermission(android.Manifest.permission.CAMERA)
+                            == android.content.pm.PackageManager.PERMISSION_GRANTED).append('\n');
+            s.append("- Camera bridge: ").append(CameraLink.lastStatus).append('\n');
+            s.append("- Camera setup: ").append(GuestFiles.cameraStatus).append('\n');
             s.append("- Refresh setting: ").append(Gpu.RefreshMode.current(c).name()).append('\n');
         }
         Setup.CpuCheck cpu = Setup.checkCpu();
