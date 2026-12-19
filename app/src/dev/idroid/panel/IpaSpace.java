@@ -44,11 +44,15 @@ final class IpaSpace {
         return bytes;
     }
 
+    interface Progress {
+        void copied(long bytes) throws IOException;
+    }
+
     static void copyArchive(java.io.InputStream input, java.io.RandomAccessFile tmp,
-                            long declared, IpaSpace space) throws IOException {
+                            long declared, IpaSpace space, Progress progress) throws IOException {
         space.check(Math.max(0, declared));
         byte[] buf = new byte[65536];
-        long remaining = declared;
+        long remaining = declared, total = 0;
         while (remaining != 0) {
             if (Thread.currentThread().isInterrupted()) throw new java.io.InterruptedIOException();
             int n = input.read(buf, 0, remaining < 0 ? buf.length : (int) Math.min(buf.length, remaining));
@@ -56,6 +60,8 @@ final class IpaSpace {
             if (n <= 0) throw new java.io.EOFException("Incomplete IPA");
             space.beforeWrite(n);
             tmp.write(buf, 0, n);
+            total += n;
+            progress.copied(total);
             if (remaining > 0) remaining -= n;
         }
     }

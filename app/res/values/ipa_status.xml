@@ -34,4 +34,6 @@
     <string name="ipa_wrong_platform">Choose an ARM64 build for a physical iPhone or iPad.</string>
     <string name="ipa_newer">This app needs a newer system. Try an earlier app version.</string>
     <string name="ipa_missing_framework">A required framework is missing. Request a complete IPA from the developer.</string>
+    <string name="ipa_copying">Reading the IPA from the file provider</string>
+    <string name="ipa_copied">%1$s copied to temporary storage</string>
 </resources>

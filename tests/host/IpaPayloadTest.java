@@ -320,10 +320,10 @@ public final class IpaPayloadTest {
             IpaSpace space = new IpaSpace(() -> 1L << 30);
             try (RandomAccessFile tmp = new RandomAccessFile(new File(home, "scratch"), "rw")) {
                 byte[] framed = java.util.Arrays.copyOf(relocBytes, relocBytes.length + 16);
-                IpaSpace.copyArchive(new ByteArrayInputStream(framed), tmp, relocBytes.length, space);
+                IpaSpace.copyArchive(new ByteArrayInputStream(framed), tmp, relocBytes.length, space, bytes -> check(bytes <= relocBytes.length));
                 check(tmp.length() == relocBytes.length);
                 tmp.setLength(0);
-                IpaSpace.copyArchive(new ByteArrayInputStream(relocBytes), tmp, -1, space);
+                IpaSpace.copyArchive(new ByteArrayInputStream(relocBytes), tmp, -1, space, bytes -> check(bytes > 0));
                 IpaPayload.CdEntries cd = new IpaPayload.CdEntries(tmp.getChannel());
                 for (IpaPayload.CdEntries.CdEntry ze : cd.list) {
                     File dst = new File(staging, ze.getName());
@@ -338,7 +338,7 @@ public final class IpaPayloadTest {
                     } else if (!ze.isDirectory()) write(dst, bytes.toByteArray());
                 }
                 try {
-                    IpaSpace.copyArchive(new ByteArrayInputStream(relocBytes), tmp, framed.length, space);
+                    IpaSpace.copyArchive(new ByteArrayInputStream(relocBytes), tmp, framed.length, space, bytes -> check(bytes < framed.length));
                     throw new AssertionError("accepted a short slice");
                 } catch (java.io.EOFException expected) { }
             }

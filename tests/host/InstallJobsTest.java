@@ -31,6 +31,10 @@ public final class InstallJobsTest {
         File file = store.claimShare(key);
         InstallJobs.Job job = store.resumeShare(key, file);
         check(job.name.equals(name) && job.id.endsWith(uuid));
+        store.save(job, "copying", "12 MiB");
+        store.recover();
+        check("interrupted".equals(store.list().get(0).stage));
+        check(store.resumeShare(key, file).id.equals(job.id));
         store.save(job, "unpacking", "");
         File partial = new File(store.inbox, job.id + ".part");
         write(new File(partial, "partial"), "x");

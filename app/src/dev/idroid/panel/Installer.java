@@ -312,7 +312,18 @@ final class Installer {
             try (java.io.RandomAccessFile tmp = new java.io.RandomAccessFile(scratch, "rw");
                  InputStream input = asset.createInputStream()) {
                 Files.delete(scratch.toPath());
-                IpaSpace.copyArchive(input, tmp, declared, space);
+                store.save(job, "copying", "");
+                IpaSpace.copyArchive(input, tmp, declared, space, new IpaSpace.Progress() {
+                    long last = android.os.SystemClock.elapsedRealtime();
+                    public void copied(long bytes) throws IOException {
+                        long now = android.os.SystemClock.elapsedRealtime();
+                        if (now - last >= 350) {
+                            store.save(job, "copying", c.getString(R.string.ipa_copied, Setup.bytes(bytes)));
+                            last = now;
+                        }
+                    }
+                });
+                store.save(job, "unpacking", "");
                 return extract(to, store, job, new IpaPayload.CdEntries(tmp.getChannel()), space);
             } finally {
                 scratch.delete();
@@ -338,7 +349,7 @@ final class Installer {
             File f = entries.entry(to, e.getName());
             if (f == null) continue;
             payload = true;
-            if (e.isDirectory()) {
+            if (e.isDirectory() && !e.symlink) {
                 pendingSymlinks.remove(f);
                 space.entry();
                 f.mkdirs();

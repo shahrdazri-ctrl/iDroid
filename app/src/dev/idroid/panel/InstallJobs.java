@@ -84,7 +84,7 @@ final class InstallJobs {
         String uuid = requestUuid(key);
         for (Job job : list()) {
             if (!job.id.endsWith(uuid)) continue;
-            if (published(job.id) || !("queued".equals(job.stage) || "unpacking".equals(job.stage)
+            if (published(job.id) || !("queued".equals(job.stage) || "copying".equals(job.stage) || "unpacking".equals(job.stage)
                     || "interrupted".equals(job.stage) || "waiting".equals(job.stage))) return null;
             deletePart(new File(inbox, job.id + ".part"));
             return new Job(job.id, job.name);
@@ -281,7 +281,7 @@ final class InstallJobs {
         int keep = 0;
         for (Job j : list()) {
             File part = new File(inbox, j.id + ".part");
-            if ("queued".equals(j.stage) || "unpacking".equals(j.stage) ||
+            if ("queued".equals(j.stage) || "copying".equals(j.stage) || "unpacking".equals(j.stage) ||
                     ("waiting".equals(j.stage) && part.isDirectory())) {
                 if (published(j.id)) save(j, "waiting", "");
                 else {
