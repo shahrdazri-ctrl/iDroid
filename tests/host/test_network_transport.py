@@ -162,6 +162,19 @@ public class TransportReplay {
         cm.links.put(next,link("9","192.0.2.1","192.0.2.53")); cm.caps.put(next,wifi);
         cm.primary.onAvailable(next); expect(0x0927);
         cm.caps.put(a,cell); cm.primary.onCapabilitiesChanged(a,cell); expect(0x0927);
+        // A stale synchronous reply may lag an actual Wi-Fi handoff or a
+        // DNS update. Only the live callback can supersede the current route.
+        LinkProperties fresh=link("11","203.0.113.1","203.0.113.53");
+        cm.primary.onLinkPropertiesChanged(next,fresh); expect(0x0b27);
+        if (!new String(Files.readAllBytes(home.resolve("network-dns")),"UTF-8").equals("203.0.113.53\n"))
+            throw new AssertionError("stale DNS during route handoff");
+        cm.primary.onLinkPropertiesChanged(a,p); expect(0x0b27);
+        cm.primary.onLost(a); expect(0x0b27);
+        vp.routes=java.util.Arrays.asList(new RouteInfo("0.0.0.0",0));
+        cm.vpn.onLinkPropertiesChanged(v,vp); expect(0x0b27);
+        cm.primary.onLost(next); expect();
+        if (Files.size(home.resolve("network-dns")) != 0)
+            throw new AssertionError("lost network retained a resolver");
         Network denied=new Network(); cm.active=denied;
         cm.links.put(denied,link("10","192.0.2.1","192.0.2.53"));
         int queries=cm.capabilityQueries;

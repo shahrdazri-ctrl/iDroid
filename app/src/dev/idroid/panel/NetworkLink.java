@@ -48,6 +48,22 @@ final class NetworkLink extends ConnectivityManager.NetworkCallback {
     private Network defaultNetwork;
     private final LinkedHashSet<Network> vpnNetworks = new LinkedHashSet<>();
     private final HashMap<Network, NetworkCapabilities> capabilities = new HashMap<>();
+    private final HashMap<Network, LinkProperties> links = new HashMap<>();
+
+    // The default and VPN subscriptions can refer to the same Network.
+    // Drop the old snapshot only when neither subscription still owns it.
+    private void forgetIfInactive(Network network) {
+        if (network != null && !network.equals(defaultNetwork) && !vpnNetworks.contains(network)) {
+            capabilities.remove(network);
+            links.remove(network);
+        }
+    }
+
+    private LinkProperties properties(Network network) {
+        // A synchronous query in a callback can return the old DNS, route or
+        // MTU. Use it only for the initial snapshot before the first callback.
+        return links.containsKey(network) ? links.get(network) : cm.getLinkProperties(network);
+    }
 
     private final ConnectivityManager.NetworkCallback vpnCallback = new ConnectivityManager.NetworkCallback() {
         @Override public void onAvailable(Network network) {
@@ -60,8 +76,8 @@ final class NetworkLink extends ConnectivityManager.NetworkCallback {
 
         @Override public void onLinkPropertiesChanged(Network network, LinkProperties properties) {
             synchronized (NetworkLink.class) {
-                if (current != NetworkLink.this) return;
-                vpnNetworks.add(network);
+                if (current != NetworkLink.this || !vpnNetworks.contains(network)) return;
+                links.put(network, properties);
                 refreshAll();
             }
         }
@@ -77,8 +93,8 @@ final class NetworkLink extends ConnectivityManager.NetworkCallback {
         @Override public void onLost(Network network) {
             synchronized (NetworkLink.class) {
                 if (current != NetworkLink.this) return;
-                vpnNetworks.remove(network);
-                capabilities.remove(network);
+                if (!vpnNetworks.remove(network)) return;
+                forgetIfInactive(network);
                 refreshAll();
             }
         }
@@ -149,16 +165,17 @@ final class NetworkLink extends ConnectivityManager.NetworkCallback {
     @Override public void onAvailable(Network network) {
         synchronized (NetworkLink.class) {
             if (current != this) return;
-            if (!network.equals(defaultNetwork)) capabilities.remove(network);
+            Network previous = defaultNetwork;
             defaultNetwork = network;
+            forgetIfInactive(previous);
             refreshAll();
         }
     }
 
     @Override public void onLinkPropertiesChanged(Network network, LinkProperties properties) {
         synchronized (NetworkLink.class) {
-            if (current != this) return;
-            defaultNetwork = network;
+            if (current != this || !network.equals(defaultNetwork)) return;
+            links.put(network, properties);
             refreshAll();
         }
     }
@@ -173,9 +190,9 @@ final class NetworkLink extends ConnectivityManager.NetworkCallback {
 
     @Override public void onLost(Network network) {
         synchronized (NetworkLink.class) {
-            if (current != this) return;
-            if (network.equals(defaultNetwork)) defaultNetwork = null;
-            capabilities.remove(network);
+            if (current != this || !network.equals(defaultNetwork)) return;
+            defaultNetwork = null;
+            forgetIfInactive(network);
             refreshAll();
         }
     }
@@ -219,7 +236,7 @@ final class NetworkLink extends ConnectivityManager.NetworkCallback {
         for (Network vpn : vpnNetworks) {
             if (vpn == null || seen.contains(vpn)) continue;
             try {
-                LinkProperties lp = cm.getLinkProperties(vpn);
+                LinkProperties lp = properties(vpn);
                 if (hasFullV4Default(lp)) {
                     seen.add(vpn);
                     out.add(snapshot(vpn, lp));
@@ -228,12 +245,9 @@ final class NetworkLink extends ConnectivityManager.NetworkCallback {
             }
         }
         Network def = defaultNetwork;
-        if (def == null) {
-            try { def = cm.getActiveNetwork(); } catch (RuntimeException ignored) { }
-        }
         if (def != null && !seen.contains(def)) {
             try {
-                LinkProperties lp = cm.getLinkProperties(def);
+                LinkProperties lp = properties(def);
                 if (lp != null) {
                     seen.add(def);
                     out.add(snapshot(def, lp));
