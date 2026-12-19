@@ -18,6 +18,9 @@ scripts/boot.sh [options]   # boot iOS as adb's shell user, outside the app (boo
 scripts/sym.sh 0x18053efd8  # resolve a guest address in the firmware's shared cache
 ```
 
+See [Reproducing an IPA launch failure](sideload-testing.md) for phone diagnostics,
+an interactive test app and repeatable installation, relaunch and update checks.
+
 ## Installing an unsigned IPA that needs an app group
 
 An unsigned IPA has no signed entitlements to tell the installer which shared container

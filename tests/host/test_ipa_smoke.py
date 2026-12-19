@@ -1,0 +1,66 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Host checks for the device fixture, including real Mach-O load commands with the NDK."""
+import json
+import os
+from pathlib import Path
+import plistlib
+import runpy
+import stat
+import subprocess
+import sys
+import tempfile
+import unittest
+import zipfile
+
+ROOT = Path(__file__).resolve().parents[2]
+SMOKE = ROOT / "scripts/ipa-smoke.py"
+PROBE = runpy.run_path(str(SMOKE))
+
+
+class Lifecycle(unittest.TestCase):
+    def test_trials(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            record = Path(tmp) / "LaunchTrials.json"
+            valid = [dict(build=version, taps=2, seconds=31, lateTap=True) for version in (1, 1, 2)]
+            for trials, ok in [(valid, True), (valid[:2], False), (valid[2:], False), ([], False)]:
+                record.write_text(json.dumps(trials), encoding="utf-8")
+                result = subprocess.run([sys.executable, SMOKE, "--check", record], capture_output=True)
+                self.assertEqual(result.returncode == 0, ok, result.stderr)
+            for change in (dict(build=1), dict(seconds=29), dict(taps=1), dict(lateTap=False)):
+                with self.assertRaises(ValueError):
+                    PROBE["check"](valid[:2] + [dict(valid[2], **change)])
+
+    @unittest.skipUnless(os.environ.get("ANDROID_NDK") and sys.platform.startswith("linux"), "Linux NDK")
+    def test_linked_image(self):
+        # A load-only specimen. It is never launched and does not need an Apple SDK.
+        tools = Path(os.environ["ANDROID_NDK"]) / "toolchains/llvm/prebuilt/linux-x86_64/bin"
+        cc = [tools / "clang", "-target", "arm64-apple-ios16.0", "-c"]
+        ld = [tools / "ld64.lld", "-arch", "arm64", "-platform_version", "ios", "16.0", "16.0"]
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            dylib, runner = root / "Version.dylib", root / "Runner"
+            subprocess.run([*cc, "-DPROBE_BUILD=1", ROOT / "tests/sideload/Version.c", "-o", root / "v.o"], check=True)
+            subprocess.run([*ld, "-dylib", root / "v.o", "-install_name",
+                            "@executable_path/Frameworks/Current.dylib", "-o", dylib], check=True)
+            subprocess.run([*cc, "-x", "c", "-", "-o", root / "m.o"], check=True,
+                           input=b"extern int probeBuild(void); int (*f)(void)=probeBuild; int main(void){return f();}")
+            subprocess.run([*ld, root / "m.o", dylib, "-o", runner], check=True)
+            app = "Payload/LaunchProbe.app/"
+            ipa = root / "Probe.ipa"
+            link = zipfile.ZipInfo(app + "Frameworks/Current.dylib")
+            link.create_system = 3
+            link.external_attr = (stat.S_IFLNK | 0o777) << 16
+            for complete in (False, True):
+                with zipfile.ZipFile(ipa, "w") as z:
+                    z.writestr(app + "Info.plist", plistlib.dumps(PROBE["metadata"](1)))
+                    z.write(runner, app + "Runner")
+                    z.write(dylib, app + "Frameworks/Version.dylib")
+                    if complete:
+                        z.writestr(link, "Version.dylib")
+                result = subprocess.run([sys.executable, ROOT / "scripts/ipa-preflight.py", ipa, "--extract", tmp],
+                                        capture_output=True)
+                self.assertEqual(result.returncode, 0 if complete else 3, result.stderr)
+                if complete:
+                    self.assertEqual((root / link.filename).read_bytes(), dylib.read_bytes())
+                else:
+                    self.assertFalse((root / "Payload").exists())
