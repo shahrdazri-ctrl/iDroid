@@ -1,0 +1,26 @@
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<resources>
+    <string name="launch_title">Khởi chạy và lỗi ứng dụng</string>
+    <string name="launch_detail">Xem lỗi tải, lần thoát và tín hiệu trong hai lần khởi động gần nhất</string>
+    <string name="launch_scope">Hiển thị tối đa %1$d nhóm sự kiện gần đây ở cuối nhật ký mỗi lần khởi động. Một lần mở ứng dụng có thể tạo nhiều sự kiện. Khi chia sẻ, tên được thay bằng số và nội dung nhật ký được lược bỏ.</string>
+    <string name="launch_current">Lần khởi động gần nhất</string>
+    <string name="launch_previous">Lần khởi động trước</string>
+    <string name="launch_empty">Không nhận ra sự kiện nào trong phần nhật ký này.</string>
+    <string name="launch_share">Chia sẻ ẩn tên</string>
+    <string name="launch_share_failed">Không có ứng dụng nào để chia sẻ báo cáo.</string>
+    <string name="launch_mapped">Hệ thống đã tải ứng dụng và trình liên kết động. Hãy kiểm tra xem màn hình đầu tiên đã hiện chưa.</string>
+    <string name="launch_load">Hệ thống không tải được tệp thực thi. Hãy kiểm tra xem IPA có phải là bản đầy đủ dành cho thiết bị thật không.</string>
+    <string name="launch_library">Liên kết động thất bại. Hãy kiểm tra xem có thiếu thành phần hoặc thư viện không tương thích không.</string>
+    <string name="launch_memory">Hệ thống khách đã dừng tiến trình do thiếu bộ nhớ. Hãy đóng các ứng dụng khác rồi thử lại.</string>
+    <string name="launch_watchdog">Bộ giám sát đã yêu cầu dừng tiến trình. Hãy kiểm tra xem ứng dụng có bị treo khi mở không.</string>
+    <string name="launch_signal">Một tín hiệu đã kết thúc tiến trình. Chỉ dựa vào tín hiệu từ máy chủ thì chưa thể biết nguyên nhân.</string>
+    <string name="launch_abort">Tiến trình đã dừng bất thường hoặc báo ngoại lệ chưa được xử lý. Hãy kiểm tra nhật ký cục bộ.</string>
+    <string name="launch_exit">Tiến trình đã thoát với mã khác 0. Hãy kiểm tra các sự kiện trước đó.</string>
+    <string name="launch_fault">Tiến trình đã gặp lỗi hoặc bẫy. Hãy gửi kèm tín hiệu này khi báo lỗi.</string>
+    <string name="ipa_wrong_type">Tệp chính không phải tệp thực thi. Hãy chọn bản ứng dụng đầy đủ.</string>
+    <string name="ipa_wrong_platform">Hãy chọn bản ARM64 cho iPhone hoặc iPad thật.</string>
+    <string name="ipa_newer">Ứng dụng này cần hệ thống mới hơn. Hãy thử phiên bản ứng dụng cũ hơn.</string>
+    <string name="ipa_missing_framework">Thiếu thành phần bắt buộc. Hãy yêu cầu nhà phát triển cung cấp IPA đầy đủ.</string>
+    <string name="ipa_copying">Đang đọc IPA từ nhà cung cấp tệp</string>
+    <string name="ipa_copied">Đã sao chép %1$s vào bộ nhớ tạm</string>
+</resources>

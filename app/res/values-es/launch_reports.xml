@@ -1,0 +1,26 @@
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<resources>
+    <string name="launch_title">Inicio y fallos de apps</string>
+    <string name="launch_detail">Consulta errores de carga, cierres y señales de los dos últimos arranques</string>
+    <string name="launch_scope">Hasta %1$d grupos recientes del final de cada registro. Un inicio puede generar varios eventos. Al compartir, se sustituyen los nombres por números y se omite el texto del registro.</string>
+    <string name="launch_current">Último arranque</string>
+    <string name="launch_previous">Arranque anterior</string>
+    <string name="launch_empty">No se reconocieron eventos en esta parte del registro.</string>
+    <string name="launch_share">Compartir sin nombres</string>
+    <string name="launch_share_failed">No hay ninguna app para compartir el informe.</string>
+    <string name="launch_mapped">Se cargaron la app y el enlazador dinámico. Comprueba si apareció la primera pantalla.</string>
+    <string name="launch_load">El sistema no pudo cargar el ejecutable. Comprueba que el IPA esté completo y sea para un dispositivo físico.</string>
+    <string name="launch_library">Falló el enlace dinámico. Comprueba si faltan componentes o hay versiones incompatibles de las bibliotecas.</string>
+    <string name="launch_memory">El sistema invitado detuvo el proceso por falta de memoria. Cierra otras apps e inténtalo de nuevo.</string>
+    <string name="launch_watchdog">El supervisor solicitó el cierre. Comprueba si la app se bloqueó al iniciar.</string>
+    <string name="launch_signal">Una señal terminó el proceso. Una señal del anfitrión por sí sola no indica el motivo.</string>
+    <string name="launch_abort">El proceso se interrumpió o notificó una excepción sin capturar. Consulta el registro local.</string>
+    <string name="launch_exit">El proceso terminó con un código distinto de cero. Consulta los eventos anteriores.</string>
+    <string name="launch_fault">El proceso sufrió un fallo o una interrupción. Incluye la señal al comunicar el problema.</string>
+    <string name="ipa_wrong_type">El archivo principal no es un ejecutable. Selecciona una compilación completa.</string>
+    <string name="ipa_wrong_platform">Elige una compilación ARM64 para un iPhone o iPad físico.</string>
+    <string name="ipa_newer">Esta app requiere un sistema más reciente. Prueba una versión anterior de la app.</string>
+    <string name="ipa_missing_framework">Falta un componente necesario. Pide al desarrollador el IPA completo.</string>
+    <string name="ipa_copying">Leyendo el IPA del proveedor de archivos</string>
+    <string name="ipa_copied">Se han copiado %1$s al almacenamiento temporal</string>
+</resources>
