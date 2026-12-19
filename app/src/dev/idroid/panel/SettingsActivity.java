@@ -3081,7 +3081,7 @@ public final class SettingsActivity extends Activity {
             case "MEMORY": return R.string.launch_memory;
             case "WATCHDOG": return R.string.launch_watchdog;
             case "HOST": case "GUEST": return R.string.launch_signal;
-            case "EXCEPTION": case "ABORT": return R.string.launch_abort;
+            case "EXCEPTION": case "ABORT": case "SIGABRT": return R.string.launch_abort;
             case "EXIT": return R.string.launch_exit;
             default: return R.string.launch_fault;
         }

@@ -97,15 +97,24 @@ final class AppCrashes {
         } else if ((m = EXIT.matcher(line)).matches()) {
             if (m.group(4).length() > 6) return;
             int status = Integer.decode(m.group(4));
-            if ((status & 127) != 0) return; // Signals already have their own reports.
-            signal = "EXIT " + ((status >> 8) & 255);
+            // Darwin wait status. A terminal signal can arrive without a fault
+            // report, for example SIGABRT from the process itself.
+            int number = status & 127;
+            if (number != 0) {
+                if (number > 31 || status > 255) return;
+                signal = number == 6 ? "SIGABRT" : "GUEST " + number;
+            } else {
+                if (status < 256 || (status & 255) != 0) return;
+                signal = "EXIT " + (status >> 8);
+            }
         } else return;
         if (signal == null) return;
         boolean extension = m.group(first + 1) != null;
         String name = m.group(extension ? first + 1 : first);
         // For user-installed apps use the bundle stem even for a generic executable
         // like Runner. Keep the stronger name match for system processes.
-        if (!name.equals(m.group(first + 2)) && !line.contains("/var/containers/Bundle/Application/")) return;
+        if (!name.equals(m.group(first + 2)) &&
+                line.lastIndexOf("/var/containers/Bundle/Application/", m.start(first)) < 0) return;
         if (name.endsWith(" ") || IDENTIFIER.matcher(name).find()) return;
         String key = (extension ? "e" : "a") + name + "/" + signal;
         Entry e = groups.get(key);

@@ -83,6 +83,14 @@ public class AppCrashesTest {
                     || shared.contains("private") || shared.contains("Runner") || shared.contains("Demo")
                     || shared.contains("/") || shared.contains("42")) throw new AssertionError(shared);
 
+            String exit = "ikernel: app exit " + pid + " status ";
+            groups = read(file, exit + "0x6\n" + exit + "0xf\n" + exit + "0\n" + exit + "0xffffffffffffffff\n");
+            if (groups.size() != 2) throw new AssertionError("expected signal-only exits");
+            expect(groups.get(0), "Demo", false, "GUEST 15", 1);
+            expect(groups.get(1), "Demo", false, "SIGABRT", 1);
+            String spoof = abort.replace(exe, APPS + "Other.app/Runner") + "0x1: " + exe + "\n";
+            if (!read(file, spoof).isEmpty()) throw new AssertionError("matched path in payload");
+
             String pad = String.join("", Collections.nCopies(AppCrashes.LIMIT - ext.length(), "x"));
             if (!read(file, app + "msg:" + ext + pad).isEmpty()) throw new AssertionError("partial first line");
             expect(read(file, app + ext + pad).get(0), "Test", true, "SIGTRAP", 1);
