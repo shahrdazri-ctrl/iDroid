@@ -1198,6 +1198,8 @@ void log_crash_messages() {
             read_guest_string(fields[f], text, sizeof text);
             read_guest_string(base + info.path_offset, path, sizeof path);
             const char* name = strrchr(path, '/');
+            if (text[0] && f == 1 && strstr(text, "uncaught exception"))
+              logf("ikernel: uncaught exception (pid %d %s)", proc::self_pid(), g_exe_path);
             if (text[0]) logf("  %s's %s: %s", name ? name + 1 : path, kNames[f], text);
           }
         }

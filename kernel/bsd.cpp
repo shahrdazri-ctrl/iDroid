@@ -3965,6 +3965,13 @@ Sys bsd(Ctx& c, int n, const uint64_t* a) {
         // another process (RunningBoard ending an app or extension): SIGKILL with a reason.
         ILOG(kMissing, "terminate_with_payload: pid %d ends pid %d: %s", proc::self_pid(),
              static_cast<int32_t>(a[0]), str ? gstr(str) : "");
+        // Report a request separately from a confirmed death. Do not log the
+        // caller's arbitrary payload or infer a watchdog from an ordinary SIGKILL.
+        if (a[2] == 0x8badf00d) {
+          char target[1024];
+          if (proc::path_of(static_cast<int32_t>(a[0]), target, sizeof target))
+            logf("ikernel: watchdog request (pid %d %s)", static_cast<int32_t>(a[0]), target);
+        }
         const uint64_t k[3] = {a[0], 9, 0};
         return proc::kill(c, k);
       }

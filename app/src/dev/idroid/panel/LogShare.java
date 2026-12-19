@@ -197,7 +197,7 @@ final class LogShare {
         }
     }
 
-    private static final String PREVIOUS = "ikernel.previous.log";
+    static final String PREVIOUS = "ikernel.previous.log";
     private static final int PREVIOUS_BYTES = 64 * 1024;
 
     // ProcessBuilder truncates ikernel.log even if the user only reopens the app to

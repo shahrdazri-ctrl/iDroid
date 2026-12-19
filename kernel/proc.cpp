@@ -1341,6 +1341,7 @@ static void publish_dyld(const loader::Image& dyld, bool notify_exec) {
   uint64_t sp = hdiutil ? 0 : stack();
   loader::Image dyld;
   if (int e = loader::map_dylinker("/usr/lib/dyld", &dyld)) {
+    logf("ikernel: cannot load dyld for %s: errno %d", resolved, e);
     {
       shm::Hold h(g->lock);
       self().spawn_err = e;
@@ -1350,6 +1351,9 @@ static void publish_dyld(const loader::Image& dyld, bool notify_exec) {
     fatal("cannot load dyld: errno %d", e);
   }
   publish_dyld(dyld, notify_exec);
+  // Mapping the interpreter does not imply that the app reached main or drew a frame.
+  if (strstr(resolved, "/var/containers/Bundle/Application/"))
+    logf("ikernel: app mapped (pid %d %s)", self_pid(), resolved);
 
   // posix_spawn with START_SUSPENDED: hold until task_resume/pid_resume.
   while (true) {
@@ -1416,6 +1420,8 @@ void on_exit(int status) {
   int none = 0;
   if (!g_ending.compare_exchange_strong(none, gettid(), std::memory_order_acq_rel)) stay_if_ending();
   if (g) {
+    if (status && strstr(self().path, "/var/containers/Bundle/Application/"))
+      logf("ikernel: app exit (pid %d %s) status %#x", self().pid, self().path, status);
     if (self().pid == 1 || log_on(Log::kLoad))
       logf("ikernel: pid %d (%s) exits, status %#x", self().pid, self().path, status);
     if (Table::TweakDaemon* daemon =

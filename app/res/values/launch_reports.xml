@@ -1,0 +1,20 @@
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<resources>
+    <string name="launch_title">App launches and crashes</string>
+    <string name="launch_detail">Check loading failures, exits and signals from the last two boots</string>
+    <string name="launch_scope">Up to %1$d recent groups per boot from the end of each log. One launch may produce several events. Sharing replaces names with numbers and omits log text.</string>
+    <string name="launch_current">Latest boot</string>
+    <string name="launch_previous">Previous boot</string>
+    <string name="launch_empty">No recognized events in this part of the log.</string>
+    <string name="launch_share">Share without names</string>
+    <string name="launch_share_failed">No app available for sharing.</string>
+    <string name="launch_mapped">The system loaded the app and dynamic linker. Check whether the app reached its first screen.</string>
+    <string name="launch_load">The system could not load the executable. Check that the IPA is a complete device build.</string>
+    <string name="launch_library">The dynamic linker failed. Check for missing frameworks or incompatible library versions.</string>
+    <string name="launch_memory">The guest stopped this process under memory pressure. Close other apps and retry.</string>
+    <string name="launch_watchdog">A watchdog requested termination. Check for a startup stall.</string>
+    <string name="launch_signal">A signal ended the process. A host signal alone does not explain why.</string>
+    <string name="launch_abort">The process reported an abort or uncaught exception. Check the exception in the local log.</string>
+    <string name="launch_exit">The process exited with a nonzero status. Check earlier events for a cause.</string>
+    <string name="launch_fault">The process hit a fault or trap. Include this signal when reporting the issue.</string>
+</resources>

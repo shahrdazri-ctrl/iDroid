@@ -31,6 +31,7 @@ import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
+import android.widget.Toast;
 import android.window.OnBackInvokedDispatcher;
 
 import java.io.ByteArrayOutputStream;
@@ -750,7 +751,7 @@ public final class SettingsActivity extends Activity {
         else if (titleRes == R.string.settings_logs) summaryRes = R.string.settings_logs_detail;
         else if (titleRes == R.string.logs_text) summaryRes = R.string.logs_text_detail;
         else if (titleRes == R.string.exit_title) summaryRes = R.string.exit_detail;
-        else if (titleRes == R.string.crashes_title) summaryRes = R.string.crashes_detail;
+        else if (titleRes == R.string.launch_title) summaryRes = R.string.launch_detail;
         else if (titleRes == R.string.settings_shutdown_all)
             summaryRes = R.string.settings_shutdown_all_detail;
         else if (titleRes == R.string.stop_on_remove) summaryRes = R.string.stop_on_remove_detail;
@@ -1164,7 +1165,7 @@ public final class SettingsActivity extends Activity {
                 "exit report crash 退出 崩溃 报告", Page.SUPPORT,
                 R.drawable.ic_ui_home_diagnostics, cyan);
         if (ios) {
-            indexSetting(R.string.crashes_title,
+            indexSetting(R.string.launch_title,
                     "launchd crash jetsam 崩溃 闪退", Page.SUPPORT,
                     R.drawable.ic_ui_home_diagnostics, cyan);
         }
@@ -1681,7 +1682,7 @@ public final class SettingsActivity extends Activity {
         row(g, getString(R.string.diag_title), null, v -> diagnostics.show(this));
         row(g, getString(R.string.exit_title), getString(R.string.exit_detail), v -> ExitReport.preview(this));
         if (Device.current(this).ios())
-            row(g, getString(R.string.crashes_title), getString(R.string.crashes_detail), v -> showCrashes());
+            row(g, getString(R.string.launch_title), getString(R.string.launch_detail), v -> showCrashes());
     }
 
     private void chooseLanguage() {
@@ -3072,35 +3073,65 @@ public final class SettingsActivity extends Activity {
         });
     }
 
-    /** Read only when opened. No archive, saved history or share intent. */
+    private int launchHint(String event) {
+        switch (event.split(" ")[0]) {
+            case "MAPPED": return R.string.launch_mapped;
+            case "LOAD": return R.string.launch_load;
+            case "LIBRARY": case "SYMBOL": case "DYLD": return R.string.launch_library;
+            case "MEMORY": return R.string.launch_memory;
+            case "WATCHDOG": return R.string.launch_watchdog;
+            case "HOST": case "GUEST": return R.string.launch_signal;
+            case "EXCEPTION": case "ABORT": return R.string.launch_abort;
+            case "EXIT": return R.string.launch_exit;
+            default: return R.string.launch_fault;
+        }
+    }
+
+    private void appendLaunchReports(StringBuilder message, int title, List<AppCrashes.Entry> entries) {
+        message.append("\n\n").append(getString(title));
+        if (entries.isEmpty()) message.append("\n").append(getString(R.string.launch_empty));
+        for (AppCrashes.Entry e : entries) {
+            message.append("\n\n").append(getString(e.extension ? R.string.crashes_extension
+                    : R.string.crashes_app, e.process, e.signal, e.count))
+                    .append("\n").append(getString(launchHint(e.signal)));
+        }
+    }
+
     private void showCrashes() {
         Device device = Device.current(this);
         if (!device.ios() || crashes != null) return;
-        Dialogs.Modal dialog = Dialogs.builder(this).setTitle(R.string.crashes_title)
-                .setMessage(R.string.crashes_reading).setPositiveButton(android.R.string.ok, null).show();
+        StringBuilder export = new StringBuilder();
+        Dialogs.Modal dialog = Dialogs.builder(this).setTitle(R.string.launch_title)
+                .setMessage(R.string.crashes_reading)
+                .setNeutralButton(R.string.launch_share, (d, which) -> {
+                    if (export.length() == 0 || device != Device.current(this)) return;
+                    Intent send = new Intent(Intent.ACTION_SEND).setType("text/plain")
+                            .putExtra(Intent.EXTRA_TEXT, export.toString());
+                    try { startActivity(Intent.createChooser(send, getString(R.string.launch_share))); }
+                    catch (ActivityNotFoundException unavailable) { Toast.makeText(this,
+                            R.string.launch_share_failed, Toast.LENGTH_SHORT).show(); }
+                }).setPositiveButton(android.R.string.ok, null).show();
         crashes = dialog;
         dialog.setOnDismissListener(d -> crashes = null);
         new Thread(() -> {
-            java.util.List<AppCrashes.Entry> entries;
+            java.io.File home = device.home(this);
             try {
-                entries = AppCrashes.read(new java.io.File(device.home(this), "ikernel.log"));
+                List<AppCrashes.Entry> current = AppCrashes.read(new java.io.File(home, "ikernel.log"));
+                List<AppCrashes.Entry> previous = AppCrashes.read(new java.io.File(home, LogShare.PREVIOUS));
+                runOnUiThread(() -> {
+                    if (isFinishing() || isDestroyed() || !dialog.isShowing()) return;
+                    if (device != Device.current(this)) { dialog.dismiss(); return; }
+                    StringBuilder message = new StringBuilder(getString(R.string.launch_scope, AppCrashes.GROUPS));
+                    appendLaunchReports(message, R.string.launch_current, current);
+                    appendLaunchReports(message, R.string.launch_previous, previous);
+                    export.append(AppCrashes.anonymous(current, previous));
+                    dialog.setMessage(message);
+                });
             } catch (IOException | SecurityException | UnsupportedOperationException e) {
-                entries = null;
+                runOnUiThread(() -> {
+                    if (dialog.isShowing()) dialog.setMessage(getString(R.string.crashes_failed));
+                });
             }
-            final java.util.List<AppCrashes.Entry> found = entries;
-            runOnUiThread(() -> {
-                if (isFinishing() || isDestroyed() || !dialog.isShowing()) return;
-                if (device != Device.current(this)) { dialog.dismiss(); return; }
-                if (found == null) { dialog.setMessage(getString(R.string.crashes_failed)); return; }
-                StringBuilder message = new StringBuilder(getString(R.string.crashes_scope,
-                        AppCrashes.GROUPS, AppCrashes.LIMIT / 1024));
-                if (found.isEmpty()) message.append("\n\n").append(getString(R.string.crashes_empty));
-                for (AppCrashes.Entry e : found) {
-                    message.append("\n\n").append(getString(e.extension ? R.string.crashes_extension
-                            : R.string.crashes_app, e.process, e.signal, e.count));
-                }
-                dialog.setMessage(message);
-            });
         }, "app-crashes").start();
     }
 

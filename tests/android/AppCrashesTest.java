@@ -60,6 +60,29 @@ public class AppCrashesTest {
                 invalid += report(APPS + name + ".app/" + name, 11);
             if (!read(file, invalid + app.trim()).isEmpty()) throw new AssertionError("unsafe or partial input");
 
+            String exe = INSTALLED + "Demo.app/Runner";
+            String pid = "(pid 42 " + exe + ")";
+            String abort = "ikernel: abort_with_payload " + pid + " namespace 6 code ";
+            String lines = report(exe, 11)
+                    + "ikernel: app mapped " + pid + "\n"
+                    + "ikernel: cannot load " + exe + ": errno 8\n"
+                    + abort + "0x1: private library path\n" + abort + "0x4: private symbol\n"
+                    + "ikernel: watchdog request " + pid + "\n"
+                    + "ikernel: uncaught exception " + pid + "\n"
+                    + "ikernel: app exit " + pid + " status 0x100\n"
+                    + "ikernel: jetsam: pid 42 (" + exe + ", host 93) shed at memory level 5 (available 42 of 99 kB)\n"
+                    + "ikernel: pid 42 (" + exe + ", host 93) ended without notice: host signal 9\n"
+                    + "ikernel: pid 42 (" + exe + ", host 93) ended by pid 1 (launchd): signal 9\n";
+            groups = read(file, lines);
+            String[] events = {"GUEST 9", "HOST 9", "MEMORY", "EXIT 1", "EXCEPTION", "WATCHDOG",
+                    "SYMBOL", "LIBRARY", "LOAD 8", "MAPPED", "SIGSEGV"};
+            if (groups.size() != events.length) throw new AssertionError(groups.size());
+            for (int i = 0; i < events.length; i++) expect(groups.get(i), "Demo", false, events[i], 1);
+            String shared = AppCrashes.anonymous(groups, read(file, abort + "0x2: private text\n"));
+            if (!shared.contains("app-1 LIBRARY x1") || !shared.contains("previous\napp-1 DYLD")
+                    || shared.contains("private") || shared.contains("Runner") || shared.contains("Demo")
+                    || shared.contains("/") || shared.contains("42")) throw new AssertionError(shared);
+
             String pad = String.join("", Collections.nCopies(AppCrashes.LIMIT - ext.length(), "x"));
             if (!read(file, app + "msg:" + ext + pad).isEmpty()) throw new AssertionError("partial first line");
             expect(read(file, app + ext + pad).get(0), "Test", true, "SIGTRAP", 1);
