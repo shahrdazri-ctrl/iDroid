@@ -229,6 +229,7 @@ public final class MainActivity extends Activity {
         if (now < nextMemorySample) return;
         nextMemorySample = now + PhonePerformance.MEMORY_SAMPLE_MS;
         PanelLink owner = link;
+        BootStats boot = Kernel.stats;
         android.app.ActivityManager.MemoryInfo m = new android.app.ActivityManager.MemoryInfo();
         memorySamplePending = m;
         java.util.concurrent.ForkJoinPool.commonPool().execute(() -> {
@@ -242,8 +243,12 @@ public final class MainActivity extends Activity {
             volumeHandler.post(() -> {
                 if (m != memorySamplePending) return;
                 memorySamplePending = null;
-                if (owner == link && resumed && panel.isPanelOn() && !isInPictureInPictureMode())
-                    phonePerformance.sampleMemory(m.totalMem, m.availMem, m.threshold, m.lowMemory);
+                if (owner != link || !resumed || !panel.isPanelOn() || isInPictureInPictureMode()) return;
+                boolean limited = phonePerformance.sampleMemory(m.totalMem, m.availMem, m.threshold, m.lowMemory);
+                syncDisplayRefreshRate();
+                if (boot != null && boot == Kernel.stats && m.totalMem > 0)
+                    boot.resources(m.availMem, limited, powerSave, thermalStatus,
+                            panel.performanceSnapshot().requestedHz);
             });
         });
     }

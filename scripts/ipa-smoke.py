@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Build launch and camera device IPAs on macOS, or check a device-exported lifecycle record anywhere."""
+"""Build app, camera and SwiftUI device IPAs on macOS, or check a device-exported lifecycle record anywhere."""
 import argparse
 import json
 from pathlib import Path
@@ -30,6 +30,34 @@ def camera_metadata():
     result.pop("UIFileSharingEnabled")
     result.pop("LSSupportsOpeningDocumentsInPlace")
     return result
+
+
+def developer_metadata():
+    result = metadata(1)
+    result.update(CFBundleIdentifier="dev.idroid.tests.developer", CFBundleName="DevProbe",
+                  CADisableMinimumFrameDurationOnPhone=True,
+                  UIApplicationSceneManifest={"UIApplicationSupportsMultipleScenes": False,
+                                              "UISceneConfigurations": {}})
+    result.pop("UIFileSharingEnabled")
+    result.pop("LSSupportsOpeningDocumentsInPlace")
+    return result
+
+
+def build_developer(out):
+    sdk = subprocess.check_output(["xcrun", "--sdk", "iphoneos", "--show-sdk-path"], text=True).strip()
+    with tempfile.TemporaryDirectory() as tmp:
+        app = Path(tmp) / "Payload/DevProbe.app"
+        app.mkdir(parents=True)
+        (app / "Info.plist").write_bytes(plistlib.dumps(developer_metadata()))
+        subprocess.run(["xcrun", "--sdk", "iphoneos", "swiftc", "-parse-as-library", "-swift-version", "5",
+                        "-target", "arm64-apple-ios16.0", "-sdk", sdk, "-O", "-module-name", "DevProbe",
+                        SRC / "DevProbe.swift", "-Xlinker", "-rpath", "-Xlinker", "/usr/lib/swift",
+                        "-o", app / "Runner"], check=True)
+        ipa = Path(tmp) / "DevProbe.ipa"
+        subprocess.run(["zip", "-qry", ipa, "Payload"], cwd=tmp, check=True)
+        subprocess.run([sys.executable, ROOT / "scripts/ipa-preflight.py", ipa], check=True)
+        out.mkdir(parents=True, exist_ok=True)
+        (out / ipa.name).write_bytes(ipa.read_bytes())
 
 
 def build_camera(out):
@@ -89,6 +117,7 @@ if __name__ == "__main__":
         for version in (1, 2):
             build_ipa(ROOT / "build/sideload", version)
         build_camera(ROOT / "build/sideload")
+        build_developer(ROOT / "build/sideload")
     else:
         try:
             check(json.loads(args.check.read_text(encoding="utf-8")))

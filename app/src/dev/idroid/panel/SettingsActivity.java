@@ -3268,6 +3268,8 @@ public final class SettingsActivity extends Activity {
                             == android.content.pm.PackageManager.PERMISSION_GRANTED).append('\n');
             s.append("- Camera bridge: ").append(CameraLink.report()).append('\n');
             s.append("- Camera setup: ").append(GuestFiles.cameraStatus).append('\n');
+            BootStats boot = Kernel.stats;
+            if (boot != null) s.append("- Foreground phone: ").append(boot.resourceReport()).append('\n');
             s.append("- Refresh setting: ").append(Gpu.RefreshMode.current(c).name()).append('\n');
         }
         Setup.CpuCheck cpu = Setup.checkCpu();

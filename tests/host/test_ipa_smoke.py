@@ -25,6 +25,15 @@ class Lifecycle(unittest.TestCase):
         self.assertNotIn("NSMicrophoneUsageDescription", meta)
         self.assertNotIn("UIFileSharingEnabled", meta)
 
+    def test_developer_probe(self):
+        meta = PROBE["developer_metadata"]()
+        self.assertNotIn(meta["CFBundleIdentifier"],
+                         {PROBE["metadata"](1)["CFBundleIdentifier"], PROBE["camera_metadata"]()["CFBundleIdentifier"]})
+        self.assertTrue(meta["CADisableMinimumFrameDurationOnPhone"])
+        self.assertNotIn("ProbeScene", str(meta["UIApplicationSceneManifest"]))
+        self.assertFalse(any(k.endswith("UsageDescription") for k in meta))
+        self.assertNotIn("UIFileSharingEnabled", meta)
+
     def test_trials(self):
         with tempfile.TemporaryDirectory() as tmp:
             record = Path(tmp) / "LaunchTrials.json"

@@ -43,7 +43,7 @@ Registration, loader mapping, and a working UI are distinct milestones.
 
 Download the **sideload-probes** artifact from the same GitHub Actions APK run,
 or on a Mac with Xcode run `python3 scripts/ipa-smoke.py --build`. This builds
-three unencrypted test IPAs in `build/sideload/`. The two LaunchProbe builds
+four unencrypted test IPAs in `build/sideload/`. The two LaunchProbe builds
 test installation and updates. Runner loads its build number from an
 embedded library via a relative symlink. It writes only test results in its own
 Documents directory. Use an isolated test guest with no existing LaunchProbe data.
@@ -84,6 +84,27 @@ Check for black input from Android and check the guest rendering path. Zero
 frames calls for checking camera setup, permissions and stream delivery.
 Compare with the stock Camera and [troubleshoot the bridge](../guest/camera/README.md).
 Never include private photos or unreviewed logs in a report.
+
+## SwiftUI developer probe
+
+Use `DevProbe.ipa` to check the same guest and graphics settings as your own
+build. Each check runs separately, so you can tell which one stopped responding.
+The test uses local resources and needs no Apple account or external service.
+
+1. Type in the text field, scroll the list and tap several times. Go to the
+   guest Home Screen and return. The return count should increase. Close the
+   app and launch it again to check that the launch count persisted.
+2. Run the storage check. A Swift task replaces a Unicode file atomically and
+   verifies a local SQLite transaction, then removes the temporary directory.
+3. Run the Metal check. A render pass clears a private texture and a blit copies
+   it into a shared buffer. The test compares all 4,096 pixels. This exercises
+   command completion and readback. It does not certify complex app shaders.
+4. Load the local WebKit page and check for **Local page · 42**. A process exit
+   or JavaScript error is separate from a failed internet connection.
+5. Measure five seconds in the foreground. Record the callback rate and the
+   95th percentile and maximum gap at 60 Hz, then repeat at 120 Hz. These
+   numbers reflect delivery of display link callbacks to this app. Use panel
+   metrics separately for actual presentation on the Android display.
 
 ## Comparing real applications
 
@@ -174,6 +195,23 @@ scrolling sequence. A refresh request alone cannot establish 120 FPS.
 - Repeat a Metal scene on a cold and warm cache. Compatible Mesa caches can
   survive translator updates. New shaders can still stall on first use.
   Check that a deferred replay runs on the next cool boot with RAM available.
+
+In the local diagnostics archive, `device.txt` includes a **Foreground phone**
+entry for the current boot. It lists the number of foreground readings, minimum
+Android available memory, readings under the RAM limit or power saving, peak
+Android thermal status and the last requested layer rate. Compare these with a
+slow run before changing the GPU driver. A layer request does not count frames.
+
+For a synthetic ten-minute check of the host logic, run these commands in Bash
+from the repository root. They replay high-rate drags, interrupted input reads,
+audio backpressure, motion samples and changing power, RAM and heat conditions
+on the development JVM. This does not exercise real Android services.
+
+```sh
+mkdir -p build/phone-soak
+javac --release 8 -d build/phone-soak app/src/dev/idroid/panel/{PanelOutbox,PanelOutput,PhonePerformance,MotionAxes,AudioProgress}.java tests/android/PhoneSessionSoak.java
+java -Xmx32m -cp build/phone-soak dev.idroid.panel.PhoneSessionSoak 600
+```
 
 ### 3. Prove launch and update reliability
 

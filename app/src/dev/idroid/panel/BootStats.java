@@ -8,6 +8,28 @@ final class BootStats {
     long launched = -1, connected = -1, ready = -1, first = -1, last = -1;
     long sampled = -1, fps = -1;
     int displayHz;
+    private int readings, memoryCaps, saverReadings, peakThermal, lastLayerHz;
+    private long lowestAvailable = Long.MAX_VALUE;
+
+    // Aggregate only foreground phone readings for this boot. The current
+    // memory level in Settings can be very different after leaving an app.
+    synchronized void resources(long available, boolean memoryCap, boolean saver, int thermal, int layerHz) {
+        if (available < 0 || ended()) return;
+        readings++;
+        lowestAvailable = Math.min(lowestAvailable, available);
+        if (memoryCap) memoryCaps++;
+        if (saver) saverReadings++;
+        peakThermal = Math.max(peakThermal, thermal);
+        lastLayerHz = layerHz;
+    }
+
+    synchronized String resourceReport() {
+        if (readings == 0) return "no foreground readings";
+        return "samples=" + readings + ", min available=" + (lowestAvailable >> 20)
+                + " MiB, RAM limited=" + memoryCaps + ", power saver=" + saverReadings
+                + ", peak Android thermal status=" + peakThermal
+                + ", last layer request=" + (lastLayerHz > 0 ? lastLayerHz + " Hz" : "unknown");
+    }
     boolean failed, gpu, serviceGpu;
     Process child;
 

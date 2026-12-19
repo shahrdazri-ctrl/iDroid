@@ -58,6 +58,17 @@ public class BootStatsTest {
 
     public static void main(String[] args) {
         slowBoot();
+        BootStats stats = new BootStats(0, 0);
+        stats.resources(-1, true, true, 5, 30);
+        if (!stats.resourceReport().equals("no foreground readings")) throw new AssertionError("invalid memory");
+        stats.resources(2100L << 20, false, false, 0, 120);
+        stats.resources(985L << 20, true, true, 3, 30);
+        stats.resources(2000L << 20, false, false, 1, 120);
+        stats.failed = true;
+        stats.resources(500L << 20, true, true, 5, 30);
+        for (String field : new String[]{"samples=3", "min available=985 MiB", "RAM limited=1",
+                "power saver=1", "thermal status=3", "last layer request=120 Hz"})
+            if (!stats.resourceReport().contains(field)) throw new AssertionError(field);
         java.util.List<String> filtered = BootStats.withoutPhonePackageFlags(java.util.Arrays.asList(
                 "--sileo", "--guest-env", "VALUE=--tweaks", "--tweaks", "--gpu", "@host",
                 "/bin/example", "--sileo"));
