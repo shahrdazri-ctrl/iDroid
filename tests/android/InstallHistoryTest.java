@@ -14,6 +14,8 @@ public final class InstallHistoryTest {
         check("It is encrypted by the App Store. Only decrypted IPA files can be installed.",
                 R.string.ipa_store_encrypted);
         check("It has no 64-bit ARM code. Extra diagnostic", 0);
+        check("This app requires App Store authorization. Choose an unencrypted iOS device build from the developer.",
+                R.string.ipa_store_encrypted);
         check("It is encrypted by the App Store. Extra diagnostic", 0);
         check("A required library is invalid.", R.string.ipa_invalid_library);
         check("A required embedded framework is missing.", R.string.ipa_missing_framework);

@@ -170,8 +170,10 @@ final class Installer {
             if (found != 0) {
                 failure = c.getString(found < 0 ? R.string.ipa_not_zip : R.string.ipa_no_payload, job.name);
             } else if (incomplete != null) {
-                // The daemon would refuse this too, but only after copying it into the inbox.
-                failure = incomplete;
+                // Validation failed before publication. Preserve any installed copy.
+                InstallJobs.deletePart(staging);
+                store.save(job, "invalid", incomplete);
+                return;
             } else {
                 // 先记录等待状态再发布完整目录，避免覆盖客体刚写回的结果。
                 store.save(job, "waiting", "");
@@ -334,7 +336,7 @@ final class Installer {
     private static int extract(File to, InstallJobs store, InstallJobs.Job job,
                                IpaPayload.CdEntries entries0, IpaSpace space) throws IOException {
         boolean any = false, payload = false;
-        space.check(IpaSpace.payloadBytes(entries0.list));
+        space.check(entries0.payloadBytes);
         InstallJobs.Payload entries = new InstallJobs.Payload();
         File payloadRoot = new File(to.getCanonicalFile(), "Payload");
         Map<File, String> pendingSymlinks = new LinkedHashMap<>();

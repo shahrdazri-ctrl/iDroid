@@ -98,9 +98,12 @@ public final class IpaPayloadTest {
         out.write(data, 0, data.length);
     }
 
-    static IpaPayload.CdEntries directory(File file) throws IOException {
+    static java.util.List<IpaPayload.CdEntries.CdEntry> directory(File file) throws IOException {
         try (RandomAccessFile input = new RandomAccessFile(file, "r")) {
-            return new IpaPayload.CdEntries(input.getChannel());
+            IpaPayload.CdEntries cd = new IpaPayload.CdEntries(input.getChannel());
+            java.util.List<IpaPayload.CdEntries.CdEntry> entries = new java.util.ArrayList<>();
+            for (IpaPayload.CdEntries.CdEntry e; (e = cd.next()) != null;) entries.add(e);
+            return entries;
         }
     }
 
@@ -242,16 +245,19 @@ public final class IpaPayloadTest {
                     {"Payload/Reader.app/Frameworks/Bar.framework/Bar", 3, 0120777, "Versions/Current/Bar"},
                     {"./Payload/Reader.app/Frameworks/Bar.framework/Versions/Current", 3, 0120777, "A"},
             }, false));
-            IpaPayload.CdEntries symlinks = directory(symlinkZip);
+            java.util.List<IpaPayload.CdEntries.CdEntry> symlinks = directory(symlinkZip);
             Set<String> symlinkNames = new java.util.HashSet<>();
-            for (IpaPayload.CdEntries.CdEntry e : symlinks.list) if (e.symlink) symlinkNames.add(e.getName());
+            for (IpaPayload.CdEntries.CdEntry e : symlinks) if (e.symlink) symlinkNames.add(e.getName());
             check(symlinkNames.size() == 2);
             check(symlinkNames.contains("Payload/Reader.app/Frameworks/Bar.framework/Bar"));
             check(symlinkNames.contains("./Payload/Reader.app/Frameworks/Bar.framework/Versions/Current"));
             check(!symlinkNames.contains("Payload/Reader.app/dos-mode"));
-            check(!symlinks.list.get(2).symlink);
-            check(symlinks.list.get(3).symlink);
-            check(symlinks.list.get(4).symlink);
+            check(!symlinks.get(2).symlink);
+            check(symlinks.get(3).symlink);
+            check(symlinks.get(4).symlink);
+
+            checkDirectoryOrder(home);
+            checkDirectoryWindows(home);
 
             // Mixed-type duplicate ZIP names track each occurrence in stream order.
             File dupZip = new File(home, "mixed-dups.ipa");
@@ -261,18 +267,18 @@ public final class IpaPayloadTest {
                     {"Payload/Reader.app/item2", 3, 0100644, "regular-first"},
                     {"Payload/Reader.app/item2", 3, 0120777, "Target"},
             }, false));
-            IpaPayload.CdEntries dupLinks = directory(dupZip);
-            check(dupLinks.next().symlink);
-            check(!dupLinks.next().symlink);
-            check(!dupLinks.next().symlink);
-            check(dupLinks.next().symlink);
+            java.util.List<IpaPayload.CdEntries.CdEntry> dupLinks = directory(dupZip);
+            check(dupLinks.get(0).symlink);
+            check(!dupLinks.get(1).symlink);
+            check(!dupLinks.get(2).symlink);
+            check(dupLinks.get(3).symlink);
 
             File zip64 = new File(home, "zip64.ipa");
             write(zip64, zipWithEntries(new Object[][]{
                     {"Payload/Reader.app/Link", 3, 0120777, "Target"},
             }, true));
-            IpaPayload.CdEntries z64Links = directory(zip64);
-            check(z64Links.list.size() == 1 && z64Links.next().symlink);
+            java.util.List<IpaPayload.CdEntries.CdEntry> z64Links = directory(zip64);
+            check(z64Links.size() == 1 && z64Links.get(0).symlink);
 
             File brokenZip = new File(home, "broken.ipa");
             write(brokenZip, "not a zip");
@@ -325,7 +331,7 @@ public final class IpaPayloadTest {
                 tmp.setLength(0);
                 IpaSpace.copyArchive(new ByteArrayInputStream(relocBytes), tmp, -1, space, bytes -> check(bytes > 0));
                 IpaPayload.CdEntries cd = new IpaPayload.CdEntries(tmp.getChannel());
-                for (IpaPayload.CdEntries.CdEntry ze : cd.list) {
+                for (IpaPayload.CdEntries.CdEntry ze; (ze = cd.next()) != null;) {
                     File dst = new File(staging, ze.getName());
                     ByteArrayOutputStream bytes = new ByteArrayOutputStream();
                     try (InputStream zin = cd.open(ze)) {
@@ -366,6 +372,65 @@ public final class IpaPayloadTest {
         File[] children = f.listFiles();
         if (children != null) for (File child : children) delete(child);
         f.delete();
+    }
+
+    private static void checkDirectoryOrder(File home) throws IOException {
+        String path = "Payload/Reader.app/same";
+        byte[] zip = zipWithEntries(new Object[][]{
+                {path, 3, 0100644, "ABC"}, {path, 3, 0120777, "DEF"}}, false);
+        int record = 46 + path.length(), first = zip.length - 22 - 2 * record;
+        for (int i = 0; i < record; ++i) {
+            byte b = zip[first+i];
+            zip[first+i] = zip[first+record+i];
+            zip[first+record+i] = b;
+        }
+        File file = new File(home, "reversed.ipa");
+        write(file, zip);
+        try (RandomAccessFile input = new RandomAccessFile(file, "r")) {
+            IpaPayload.CdEntries cd = new IpaPayload.CdEntries(input.getChannel());
+            IpaPayload.CdEntries.CdEntry one = cd.next(), two = cd.next();
+            check(cd.payloadBytes == 6 && cd.next() == null && !one.symlink && two.symlink);
+            try (InputStream a = cd.open(one); InputStream b = cd.open(two)) {
+                check(a.read() == 'A' && b.read() == 'D');
+                check(a.read() == 'B' && b.read() == 'E');
+                check(a.read() == 'C' && b.read() == 'F');
+                check(a.read() == -1 && b.read() == -1);
+            }
+        }
+        // Do not write the excess, even when a declared length is too small.
+        zip[first+record+24] = 2;
+        write(file, zip);
+        try (RandomAccessFile input = new RandomAccessFile(file, "r")) {
+            IpaPayload.CdEntries cd = new IpaPayload.CdEntries(input.getChannel());
+            try (InputStream in = cd.open(cd.next())) {
+                try { in.read(new byte[8]); throw new AssertionError("oversized entry"); }
+                catch (IOException e) { check(e.getMessage().contains("declared size")); }
+            }
+        }
+    }
+
+    private static void checkDirectoryWindows(File home) throws IOException {
+        File file = new File(home, "windows.ipa");
+        try (java.util.zip.ZipOutputStream zip = new java.util.zip.ZipOutputStream(
+                new java.io.BufferedOutputStream(new java.io.FileOutputStream(file)))) {
+            for (int i = 0; i < 4096; i++) {
+                zip.putNextEntry(new java.util.zip.ZipEntry("Payload/Reader.app/data/" + i));
+                zip.write(i);
+                zip.closeEntry();
+            }
+        }
+        try (RandomAccessFile input = new RandomAccessFile(file, "r")) {
+            IpaPayload.CdEntries cd = new IpaPayload.CdEntries(input.getChannel());
+            check(cd.payloadBytes == 4096);
+            for (int i = 0; i < 4096; i++) {
+                IpaPayload.CdEntries.CdEntry e = cd.next();
+                check(e.getName().equals("Payload/Reader.app/data/" + i));
+                try (InputStream in = cd.open(e)) {
+                    check(in.read() == (i & 255) && in.read() == -1);
+                }
+            }
+            check(cd.next() == null);
+        }
     }
 
     /** Builds a stored ZIP (or ZIP64 EOCD) central directory with configurable creator OS and mode. */

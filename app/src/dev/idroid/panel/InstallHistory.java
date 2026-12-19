@@ -171,7 +171,8 @@ final class InstallHistory {
         if (s.equals("The installer could not finish checking the required libraries.")) return R.string.ipa_library_limit;
         if (s.equals("A required embedded framework is missing.")) return R.string.ipa_missing_framework;
         if (s.equals("It has no 64-bit ARM code.")) return R.string.ipa_no_arm64;
-        if (s.equals("It is encrypted by the App Store. Only decrypted IPA files can be installed."))
+        if (s.equals("It is encrypted by the App Store. Only decrypted IPA files can be installed.")
+                || s.equals("This app requires App Store authorization. Choose an unencrypted iOS device build from the developer."))
             return R.string.ipa_store_encrypted;
         return 0;
     }

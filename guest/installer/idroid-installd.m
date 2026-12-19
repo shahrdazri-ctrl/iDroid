@@ -243,21 +243,6 @@ static void alert(NSString* title, NSString* message) {
                 (__bridge CFStringRef)message, CFSTR("OK"));
 }
 
-static NSString *imageReason(enum IpaIssue issue, BOOL library) {
-  switch (issue) {
-    case IPA_OK: return nil;
-    case IPA_ARCH: return @"It has no 64-bit ARM code.";
-    case IPA_TYPE: return library ? @"A required library is invalid." : @"The main binary is not an executable.";
-    case IPA_PLATFORM: return @"This is not an iOS device build.";
-    case IPA_NEWER: return @"Requires a newer iOS version.";
-    case IPA_LIBRARY: return library ? @"A required embedded framework is missing." : @"Its executable is missing.";
-    case IPA_ENCRYPTED: return @"It is encrypted by the App Store. Only decrypted IPA files can be installed.";
-    case IPA_SHORT: return library ? @"A required library is invalid." : @"Its executable is cut short.";
-    case IPA_LIMIT: return @"The installer could not finish checking the required libraries.";
-  }
-  return @"Its executable is cut short.";
-}
-
 static NSString* executableProblem(NSString* path, NSDictionary *info) {
   NSOperatingSystemVersion v = NSProcessInfo.processInfo.operatingSystemVersion;
   uint32_t os = (uint32_t)(v.majorVersion << 16 | v.minorVersion << 8 | v.patchVersion);
@@ -271,7 +256,9 @@ static NSString* executableProblem(NSString* path, NSDictionary *info) {
   struct IpaProblem problem;
   enum IpaIssue issue = ipaBundle(path.stringByDeletingLastPathComponent.fileSystemRepresentation,
                                  path.fileSystemRepresentation, os, &problem);
-  NSString *reason = imageReason(issue, problem.library[0] != 0);
+  const char *message = ipaReason(issue, problem.library[0] != 0);
+  if (!message) return nil;
+  NSString *reason = [NSString stringWithUTF8String:message];
   if (!problem.library[0]) return reason;
   NSString *owner = [NSString stringWithUTF8String:problem.owner];
   NSString *library = [NSString stringWithUTF8String:problem.library];

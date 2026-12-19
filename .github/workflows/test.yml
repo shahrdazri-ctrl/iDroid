@@ -214,6 +214,7 @@ jobs:
             app/src/dev/idroid/panel/TorchLinkState.java tests/host/TorchLinkTest.java \
             app/src/dev/idroid/panel/FirmwareChunkLog.java tests/host/FirmwareChunkLogTest.java \
             app/src/dev/idroid/panel/FirmwareConnections.java tests/host/FirmwareConnectionsTest.java \
+            app/src/dev/idroid/panel/IpaPreflight.java tests/host/IpaPreflightTest.java \
             app/src/dev/idroid/panel/IpaPayload.java app/src/dev/idroid/panel/IpaSpace.java \
             tests/host/IpaSpaceTest.java tests/host/IpaPayloadTest.java \
             app/src/dev/idroid/panel/InstallJobs.java tests/host/InstallJobsTest.java \
@@ -253,6 +254,10 @@ jobs:
                      UpdateSiteTest UpdateFeedTest NetworkSummaryTest MacKeyMapCharTest; do
             java -cp build/host/java-classes "dev.idroid.panel.$cls"
           done
+          JDK="$(dirname "$(dirname "$(readlink -f "$(command -v javac)")")")"
+          cc -O2 -Wall -Wextra -fPIC -shared -I"$JDK/include" -I"$JDK/include/linux" \
+            app/jni/ipa.c -o build/host/java-classes/libidroidpanel.so
+          java -Xcheck:jni -Djava.library.path=build/host/java-classes -cp build/host/java-classes dev.idroid.panel.IpaPreflightTest
           ANDROID_JAR="$(ls "$ANDROID_HOME"/platforms/android-*/android.jar | sort -V | tail -1)"
           mkdir -p build/host/hidden-classes
           javac --release 8 -encoding UTF-8 -Xlint:-options -cp "$ANDROID_JAR" -d build/host/hidden-classes \

@@ -29,19 +29,13 @@ final class IpaSpace {
         }
     }
 
-    static long payloadBytes(Iterable<? extends ZipEntry> entries) {
-        long bytes = 0;
-        for (ZipEntry e : entries) {
-            if (IpaPayload.sidecar(e.getName())) continue;
-            int start = 0;
-            while (e.getName().startsWith("./", start)) start += 2;
-            if (e.isDirectory() || !e.getName().startsWith("Payload/", start)) continue;
-            long size = e.getSize();
-            if (size < 0) return 0;
-            if (size > Long.MAX_VALUE - bytes) return Long.MAX_VALUE;
-            bytes += size;
-        }
-        return bytes;
+    static long addPayloadBytes(long bytes, ZipEntry e) {
+        if (IpaPayload.sidecar(e.getName())) return bytes;
+        int start = 0;
+        while (e.getName().startsWith("./", start)) start += 2;
+        if (e.isDirectory() || !e.getName().startsWith("Payload/", start)) return bytes;
+        long size = e.getSize();
+        return size > Long.MAX_VALUE - bytes ? Long.MAX_VALUE : bytes + size;
     }
 
     interface Progress {

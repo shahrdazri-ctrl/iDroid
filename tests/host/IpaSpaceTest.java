@@ -43,7 +43,7 @@ public final class IpaSpaceTest {
             long bytes;
             try (java.io.FileInputStream in = new java.io.FileInputStream(ipa)) {
                 IpaPayload.CdEntries cd = new IpaPayload.CdEntries(in.getChannel());
-                bytes = IpaSpace.payloadBytes(cd.list);
+                bytes = cd.payloadBytes;
                 try (java.io.InputStream data = cd.open(cd.next())) {
                     byte[] buf = new byte[65536];
                     int total = 0;

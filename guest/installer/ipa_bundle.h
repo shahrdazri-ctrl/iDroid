@@ -171,3 +171,19 @@ static inline enum IpaIssue ipaBundle(const char *app, const char *executable, u
   free(nodes);
   return issue;
 }
+
+// Stable receipt wording shared by Android preflight and the guest installer.
+static inline const char *ipaReason(enum IpaIssue issue, bool library) {
+  switch (issue) {
+    case IPA_OK: return NULL;
+    case IPA_ARCH: return "It has no 64-bit ARM code.";
+    case IPA_TYPE: return library ? "A required library is invalid." : "The main binary is not an executable.";
+    case IPA_PLATFORM: return "This is not an iOS device build.";
+    case IPA_NEWER: return "Requires a newer iOS version.";
+    case IPA_LIBRARY: return library ? "A required embedded framework is missing." : "Its executable is missing.";
+    case IPA_ENCRYPTED: return "This app requires App Store authorization. Choose an unencrypted iOS device build from the developer.";
+    case IPA_SHORT: return library ? "A required library is invalid." : "Its executable is cut short.";
+    case IPA_LIMIT: return "The installer could not finish checking the required libraries.";
+  }
+  return "Its executable is cut short.";
+}

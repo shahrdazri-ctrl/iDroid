@@ -9,11 +9,7 @@ import java.util.zip.ZipEntry;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.ArrayList;
-import java.util.Collections;
-import java.util.Comparator;
 import java.util.HashMap;
-import java.util.List;
 import java.util.Map;
 import javax.xml.parsers.DocumentBuilder;
 import javax.xml.parsers.DocumentBuilderFactory;
@@ -82,7 +78,7 @@ final class IpaPayload {
             return NO_NAMES;
         File binary = new File(app, exe);
         if (!binary.isFile() || binary.length() == 0) return NO_EXECUTABLE;
-        return null;
+        return IpaPreflight.check(app, binary);
     }
 
     /** The top-level dictionary of a property list, in either of the two formats. */
@@ -258,12 +254,26 @@ final class IpaPayload {
         }
 
         private final java.nio.channels.FileChannel channel;
-        final List<CdEntry> list = new ArrayList<>();
+        // Keep two offsets per record, not a ZipEntry and its decoded name for
+        // every asset while iOS and Camera2 are running. Re-read the records
+        // through a small sequential window during extraction.
+        private static final class Location {
+            final long at, local;
+            Location(long at, long local) { this.at = at; this.local = local; }
+        }
+        private final Location[] index;
+        private final long length, cdOffset, cdEnd;
+        final long payloadBytes;
+        private final byte[] window = new byte[65536];
+        private long windowStart = -1;
+        private int windowSize;
+        private boolean sequential = true;
         private int at;
 
         CdEntries(java.nio.channels.FileChannel channel) throws IOException {
             this.channel = channel;
-            long len = channel.size();
+            length = channel.size();
+            long len = length;
             if (len < 22) throw new IOException("not a zip");
             int tailLen = (int) Math.min(len, 22L + 65535L);
             byte[] tail = readAt(len - tailLen, tailLen);
@@ -281,9 +291,9 @@ final class IpaPayload {
             if (count != le16(tail, eocd + 8))
                 throw new IOException("multi-disk archive");
             long cdSize = le32(tail, eocd + 12);
-            long cdOffset = le32(tail, eocd + 16);
+            long start = le32(tail, eocd + 16);
             if (count == 0xffff || cdSize == 0xffffffffL
-                    || cdOffset == 0xffffffffL) {
+                    || start == 0xffffffffL) {
                 long locPos = len - tailLen + eocd - 20;
                 if (locPos < 0) throw new IOException("no zip64 locator");
                 byte[] loc = readAt(locPos, 20);
@@ -295,99 +305,118 @@ final class IpaPayload {
                     throw new IOException("multi-disk archive");
                 count = le64(z64, 32);
                 cdSize = le64(z64, 40);
-                cdOffset = le64(z64, 48);
+                start = le64(z64, 48);
             }
+            cdOffset = start;
             if (cdOffset < 0 || cdSize <= 0 || cdOffset > len || cdSize > len - cdOffset
                     || count <= 0 || count > cdSize / 46
                     // Bound retained metadata.
                     || count > 1_000_000)
                 throw new IOException("central directory out of range");
-            long nameBytes = 0;
-            // Parse entry by entry: a crafted directory must not force an
-            // allocation the size of the archive.
-            long pos = cdOffset;
-            long cdEnd = cdOffset + cdSize;
-            for (long i = 0; i < count; i++) {
-                if (pos + 46 > cdEnd) throw new IOException("bad central directory entry");
-                byte[] cd = readAt(pos, 46);
-                if (le32(cd, 0) != 0x02014b50L)
-                    throw new IOException("bad central directory entry");
-                int flags = le16(cd, 8);
-                if ((flags & 1) != 0 || le16(cd, 34) != 0)
-                    throw new IOException("encrypted or multi-disk entry");
-                int method = le16(cd, 10);
-                long crc = le32(cd, 16);
-                long compressed = le32(cd, 20);
-                long size = le32(cd, 24);
-                int nameLen = le16(cd, 28);
-                int extraLen = le16(cd, 30);
-                int commentLen = le16(cd, 32);
-                long localOffset = le32(cd, 42);
-                if (nameLen == 0 || pos + 46L + nameLen + extraLen + commentLen > cdEnd
-                        || (nameBytes += nameLen) > (64L << 20))
-                    throw new IOException("bad central directory entry");
-                byte[] rest = readAt(pos + 46, nameLen + extraLen + commentLen);
-                int nameAt = 0;
-                // ZIP64 extra field carries the real values, in order, for
-                // whichever of size/compressed/offset are 0xffffffff.
-                int extraAt = nameAt + nameLen;
-                int extraEnd = extraAt + extraLen;
-                for (int x = extraAt; x + 4 <= extraEnd; ) {
-                    int tag = le16(rest, x);
-                    int fieldLen = le16(rest, x + 2);
-                    int v = x + 4;
-                    if (fieldLen > extraEnd - v)
-                        throw new IOException("bad extra field");
-                    if (tag == 0x0001) {
-                        int end = v + fieldLen;
-                        if (size == 0xffffffffL) {
-                            if (end - v < 8) throw new IOException("bad zip64 extra");
-                            size = le64(rest, v); v += 8;
-                        }
-                        if (compressed == 0xffffffffL) {
-                            if (end - v < 8) throw new IOException("bad zip64 extra");
-                            compressed = le64(rest, v); v += 8;
-                        }
-                        if (localOffset == 0xffffffffL) {
-                            if (end - v < 8) throw new IOException("bad zip64 extra");
-                            localOffset = le64(rest, v);
-                        }
-                    }
-                    x += 4 + fieldLen;
-                }
-                if (size < 0 || compressed < 0 || localOffset < 0
-                        || localOffset > len - 30)
-                    throw new IOException("entry out of range");
-                String name = new String(rest, nameAt, nameLen, StandardCharsets.UTF_8);
-                // Unix mode lives only in the central directory. Keep it with this occurrence,
-                // even if the provider forbids reopening the descriptor or names repeat.
-                // ZIP creator 19 (macOS) also stores the POSIX mode in the high word.
-                int creator = cd[5] & 255;
-                boolean link = (creator == 3 || creator == 19) && (le16(cd, 40) & 0170000) == 0120000;
-                CdEntry e = new CdEntry(name, method, crc, size, compressed, localOffset, link);
-                e.setSize(size);
-                e.setCompressedSize(compressed);
-                e.setCrc(crc);
-                list.add(e);
-                pos += 46L + nameLen + extraLen + commentLen;
+            cdEnd = cdOffset + cdSize;
+            index = new Location[(int)count];
+            long nameBytes = 0, bytes = 0;
+            nextRecord = cdOffset;
+            for (int i = 0; i < index.length; i++) {
+                long pos = nextRecord;
+                CdEntry entry = record(pos);
+                if ((nameBytes += nameLength) > (64L << 20)) throw new IOException("bad central directory entry");
+                bytes = IpaSpace.addPayloadBytes(bytes, entry);
+                index[i] = new Location(pos, entry.localOffset);
+                if (i > 0 && entry.localOffset < index[i-1].local) sequential = false;
             }
-            // An understated count must not silently drop entries: any
-            // further directory record after the declared ones is a
-            // malformed archive, not padding.
-            if (pos + 4 <= cdEnd && le32(readAt(pos, 4), 0) == 0x02014b50L)
+            payloadBytes = bytes;
+            if (nextRecord <= cdEnd - 4 && le32(readAt(nextRecord, 4), 0) == 0x02014b50L)
                 throw new IOException("more entries than declared");
-            // Extract in
-            // local-header order, as the streaming reader did, so a later
-            // duplicate entry still wins over an earlier one.
-            Collections.sort(list, new Comparator<CdEntry>() {
-                @Override public int compare(CdEntry a, CdEntry b) {
-                    return Long.compare(a.localOffset, b.localOffset);
-                }
-            });
+            // Stable local-header order keeps the later duplicate authoritative.
+            if (!sequential) java.util.Arrays.sort(index, (a, b) -> Long.compare(a.local, b.local));
         }
 
-        CdEntry next() {
-            return at < list.size() ? list.get(at++) : null;
+        private long nextRecord;
+        private int nameLength;
+
+        private CdEntry record(long pos) throws IOException {
+            if (pos > cdEnd - 46) throw new IOException("bad central directory entry");
+            byte[] cd = directoryBytes(pos, 46);
+            if (le32(cd, 0) != 0x02014b50L)
+                throw new IOException("bad central directory entry");
+            int flags = le16(cd, 8);
+            if ((flags & 1) != 0 || le16(cd, 34) != 0)
+                throw new IOException("encrypted or multi-disk entry");
+            int method = le16(cd, 10);
+            long crc = le32(cd, 16);
+            long compressed = le32(cd, 20);
+            long size = le32(cd, 24);
+            int nameLen = le16(cd, 28);
+            int extraLen = le16(cd, 30);
+            int commentLen = le16(cd, 32);
+            long localOffset = le32(cd, 42);
+            if (nameLen == 0 || pos > cdEnd - 46L - nameLen - extraLen - commentLen)
+                throw new IOException("bad central directory entry");
+            byte[] rest = directoryBytes(pos + 46, nameLen + extraLen);
+            // ZIP64 extra field carries the real values, in order, for
+            // whichever of size/compressed/offset are 0xffffffff.
+            int extraAt = nameLen;
+            int extraEnd = extraAt + extraLen;
+            for (int x = extraAt; x + 4 <= extraEnd; ) {
+                int tag = le16(rest, x);
+                int fieldLen = le16(rest, x + 2);
+                int v = x + 4;
+                if (fieldLen > extraEnd - v)
+                    throw new IOException("bad extra field");
+                if (tag == 0x0001) {
+                    int end = v + fieldLen;
+                    if (size == 0xffffffffL) {
+                        if (end - v < 8) throw new IOException("bad zip64 extra");
+                        size = le64(rest, v); v += 8;
+                    }
+                    if (compressed == 0xffffffffL) {
+                        if (end - v < 8) throw new IOException("bad zip64 extra");
+                        compressed = le64(rest, v); v += 8;
+                    }
+                    if (localOffset == 0xffffffffL) {
+                        if (end - v < 8) throw new IOException("bad zip64 extra");
+                        localOffset = le64(rest, v);
+                    }
+                }
+                x += 4 + fieldLen;
+            }
+            if (size < 0 || compressed < 0 || localOffset < 0
+                    || localOffset > cdOffset - 30)
+                throw new IOException("entry out of range");
+            String name = new String(rest, 0, nameLen, StandardCharsets.UTF_8);
+            // Unix mode lives only in the central directory. Keep it with this occurrence,
+            // even if the provider forbids reopening the descriptor or names repeat.
+            // ZIP creator 19 (macOS) also stores the POSIX mode in the high word.
+            int creator = cd[5] & 255;
+            boolean link = (creator == 3 || creator == 19) && (le16(cd, 40) & 0170000) == 0120000;
+            CdEntry e = new CdEntry(name, method, crc, size, compressed, localOffset, link);
+            nextRecord = pos + 46L + nameLen + extraLen + commentLen;
+            nameLength = nameLen;
+            e.setSize(size);
+            e.setCompressedSize(compressed);
+            e.setCrc(crc);
+            return e;
+        }
+
+        private byte[] directoryBytes(long pos, int size) throws IOException {
+            // For a shuffled directory each access may jump to another window.
+            if (size > window.length || (!sequential && at > 0)) return readAt(pos, size);
+            if (windowStart < 0 || pos < windowStart || pos - windowStart > windowSize - size) {
+                windowSize = (int)Math.min(window.length, cdEnd - pos);
+                readFully(pos, window, windowSize);
+                windowStart = pos;
+            }
+            int offset = (int)(pos - windowStart);
+            return java.util.Arrays.copyOfRange(window, offset, offset + size);
+        }
+
+        CdEntry next() throws IOException {
+            if (at == index.length) return null;
+            Location loc = index[at++];
+            CdEntry entry = record(loc.at);
+            if (entry.localOffset != loc.local) throw new IOException("IPA changed during extraction");
+            return entry;
         }
 
         InputStream open(CdEntry e) throws IOException {
@@ -396,7 +425,7 @@ final class IpaPayload {
                     || (le16(hdr, 6) & 1) != 0)
                 throw new IOException("bad local header");
             long dataAt = e.localOffset + 30 + le16(hdr, 26) + le16(hdr, 28);
-            if (dataAt > channel.size() || e.compressedSize > channel.size() - dataAt)
+            if (dataAt > cdOffset || e.compressedSize > cdOffset - dataAt)
                 throw new IOException("truncated entry");
             InputStream bounded = new InputStream() {
                 private long pos = dataAt;
@@ -422,7 +451,8 @@ final class IpaPayload {
                     e.method == ZipEntry.DEFLATED ? new java.util.zip.Inflater(true) : null;
             if (e.method == ZipEntry.STORED) raw = bounded;
             else if (inflater != null)
-                raw = new java.util.zip.InflaterInputStream(bounded, inflater, 1 << 16);
+                raw = new java.util.zip.InflaterInputStream(bounded, inflater,
+                        (int)Math.min(65536, Math.max(512, e.compressedSize)));
             else throw new IOException("unsupported compression method " + e.method);
             // ZipInputStream verified CRC and size at entry end; keep that
             // check here so a corrupt entry cannot install silently.
@@ -432,18 +462,22 @@ final class IpaPayload {
                 private boolean done;
                 @Override public int read() throws IOException {
                     int n = super.read();
-                    if (n < 0) finish(); else { crc.update(n); total++; }
+                    if (n < 0) finish(); else { count(1); crc.update(n); }
                     return n;
                 }
                 @Override public int read(byte[] b, int off, int len) throws IOException {
                     int n = super.read(b, off, len);
                     if (n < 0) finish();
-                    else if (n > 0) { crc.update(b, off, n); total += n; }
+                    else if (n > 0) { count(n); crc.update(b, off, n); }
                     return n;
                 }
                 @Override public void close() throws IOException {
                     try { super.close(); }
                     finally { if (inflater != null) inflater.end(); }
+                }
+                private void count(int n) throws IOException {
+                    if (n > e.size - total) throw new IOException("entry exceeds declared size: " + e.getName());
+                    total += n;
                 }
                 private void finish() throws IOException {
                     if (done) return;
@@ -455,15 +489,19 @@ final class IpaPayload {
         }
 
         private byte[] readAt(long pos, int len) throws IOException {
-            if (pos < 0 || len < 0 || pos > channel.size() - len)
+            if (pos < 0 || len < 0 || pos > length - len)
                 throw new IOException("truncated archive");
             byte[] out = new byte[len];
-            java.nio.ByteBuffer buf = java.nio.ByteBuffer.wrap(out);
+            readFully(pos, out, len);
+            return out;
+        }
+
+        private void readFully(long pos, byte[] out, int len) throws IOException {
+            java.nio.ByteBuffer buf = java.nio.ByteBuffer.wrap(out, 0, len);
             while (buf.hasRemaining()) {
                 int n = channel.read(buf, pos + buf.position());
                 if (n <= 0) throw new IOException("truncated archive");
             }
-            return out;
         }
 
         private static int le16(byte[] b, int at) {
