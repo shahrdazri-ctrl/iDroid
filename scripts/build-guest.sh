@@ -31,6 +31,10 @@ for src in tests/guest/*.c tests/guest/*.m; do
   # csreplace reads its own signature (csops), so it needs one: the iOS link leaves none.
   if [ "$name" = csreplace ]; then codesign -f -s - "build/guest/$name"; fi
 done
+# Third-party developer apps use plain arm64 and older deployment targets.
+xcrun --sdk iphoneos swiftc -parse-as-library -swift-version 5 -target arm64-apple-ios16.0 \
+  -sdk "$(xcrun --sdk iphoneos --show-sdk-path)" -O -module-name SwiftAppTest \
+  tests/guest/swiftapp.swift -Xlinker -rpath -Xlinker /usr/lib/swift -o build/guest/swiftapp
 # location's reader: the same program, entitled to the host's fix (tests/guest/location.c).
 cp build/guest/location build/guest/location-reader
 codesign -f -s - --entitlements tests/guest/location-reader.entitlements build/guest/location-reader

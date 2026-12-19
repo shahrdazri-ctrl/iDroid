@@ -106,6 +106,18 @@ The test uses local resources and needs no Apple account or external service.
    numbers reflect delivery of display link callbacks to this app. Use panel
    metrics separately for actual presentation on the Android display.
 
+### Running the Swift guest checks without an iPhone
+
+The Test workflow builds `tests/guest/swiftapp.swift` as plain ARM64 with the
+iPhone SDK and runs it with ikernel on ARM64 Linux. It exercises Swift actor
+isolation, task groups and timers, Foundation file replacement, JSON, binary
+property lists, SQLite commit and rollback across a reopen, and an ImageIO PNG
+round trip through Core Graphics. On a prepared development installation,
+run `IDROID_TARGET=app scripts/test-guest.sh --no-host swiftapp` after
+`scripts/build-guest.sh` on a Mac. See [development](development.md) for setup.
+This runs as a guest command. Use the separate DevProbe app to test a real
+Home Screen launch, the scene lifecycle, Metal, WebKit and touch.
+
 ## Comparing real applications
 
 Use the same cohort on both revisions. Include UIKit, SwiftUI, Flutter, React Native,

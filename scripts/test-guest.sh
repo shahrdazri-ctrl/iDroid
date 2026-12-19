@@ -12,7 +12,7 @@
 cd "$(dirname "$0")/.." || exit 1
 HOST=1
 if [ "${1:-}" = --no-host ]; then HOST=0; shift; fi
-TESTS="${*:-foundation installtxn ipaimage iparunning spawn fork appfork xpcreply xpcburst manyports portsets surfacetiles bigdir volattr pwritev openlock punchrace setattrlist clone mementry mainpanel panelpower workloops workloop_sync bootfixes vmreclaim fileport killed terminate exitquiet mincore persona auditsession settid issetugid isa portchurn devid deviceid workgroup remapshare vmcopy sendonce machnotify rwlock condtarget decoderthreads semshare surfaceport network kqclear kqproc kqexec kqwatch kqkill hidmotion motionattitude hidkeyboard hidmouse hidgamepad timebase itimer aio torch quickactions csreplace once location remove shebang}"
+TESTS="${*:-foundation swiftapp installtxn ipaimage iparunning spawn fork appfork xpcreply xpcburst manyports portsets surfacetiles bigdir volattr pwritev openlock punchrace setattrlist clone mementry mainpanel panelpower workloops workloop_sync bootfixes vmreclaim fileport killed terminate exitquiet mincore persona auditsession settid issetugid isa portchurn devid deviceid workgroup remapshare vmcopy sendonce machnotify rwlock condtarget decoderthreads semshare surfaceport network kqclear kqproc kqexec kqwatch kqkill hidmotion motionattitude hidkeyboard hidmouse hidgamepad timebase itimer aio torch quickactions csreplace once location remove shebang}"
 # Android SELinux can deny the shell user pathname Unix sockets. The app and
 # local targets run this by default. A shell with permission can request it explicitly.
 if [ -z "$*" ] && [ "${IDROID_TARGET:-shell}" != shell ]; then TESTS="$TESTS loopdgram"; fi
@@ -34,6 +34,7 @@ for t in $TESTS; do
     echo "ok      $t"
   else
     echo "FAILED  $t"
+    if [ "$t" = swiftapp ]; then printf '%s\n' "$guest_out" | tail -40; fi
     failed=1
   fi
 done
