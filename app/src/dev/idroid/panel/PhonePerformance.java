@@ -6,7 +6,11 @@ import java.util.List;
 /** Policy for hardware-rendered phones. Android owns the physical mode and CPU masks. */
 final class PhonePerformance {
     static final long COOL_MS = 15_000;
+    static final long MEMORY_SAMPLE_MS = 5000;
+    private static final long MIB = 1L << 20;
     private int heatLimit;
+    private boolean memoryLimited;
+    private int lowSamples, goodSamples;
     private long releaseAt;
 
     // Android PowerManager thermal levels MODERATE and SEVERE. Reduce immediately.
@@ -54,9 +58,33 @@ final class PhonePerformance {
     // Android reserves different amounts for the camera and GPU on each model.
     // Use actual MemTotal and the system's low-memory threshold at admission.
     static boolean lowMemory(long total, long available, long threshold, boolean low) {
-        long mib = 1L << 20;
-        long reserve = total > 9L * 1024 * mib ? 1536 * mib : 1280 * mib;
+        long reserve = total > 9L * 1024 * MIB ? 1536 * MIB : 1280 * MIB;
         return low || (total > 0 && available >= 0
-                && (available < reserve || available - threshold < 384 * mib));
+                && (available < reserve || available - threshold < 384 * MIB));
+    }
+
+    // A large foreground app may use several GiB well after boot. React to
+    // Android warnings immediately, but ignore one transient asset upload.
+    // Require three consecutive readings with 256 MiB of extra headroom
+    // before restoring high refresh and the short input boost.
+    boolean sampleMemory(long total, long available, long threshold, boolean low) {
+        if (!low && (total <= 0 || available < 0 || threshold < 0)) return memoryLimited;
+        if (low || available - threshold < 128 * MIB) {
+            lowSamples = goodSamples = 0;
+            memoryLimited = true;
+        } else if (lowMemory(total, available, threshold, false)) {
+            goodSamples = 0;
+            if (!memoryLimited && ++lowSamples >= 2) memoryLimited = true;
+        } else {
+            lowSamples = 0;
+            if (lowMemory(total, available - 256 * MIB, threshold, false)) goodSamples = 0;
+            else if (memoryLimited && ++goodSamples >= 3) memoryLimited = false;
+        }
+        return memoryLimited;
+    }
+
+    int runtimeLimit(int thermal, boolean saver, long now) {
+        int limit = thermalLimit(thermal, now);
+        return limit == 0 && (saver || memoryLimited) ? 60 : limit;
     }
 }

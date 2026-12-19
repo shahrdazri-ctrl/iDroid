@@ -162,6 +162,15 @@ scrolling sequence. A refresh request alone cannot establish 120 FPS.
   or near Android's low-memory threshold, boot skips automatic CPU boosts
   and defers shader replay. Guest apps also get a more conservative estimate
   of available memory. Android still controls process eviction.
+- In a foreground session the phone samples available RAM off the UI thread
+  every five seconds. Two low samples, a system warning or less than 128 MiB
+  above the Android threshold limits the layer to 60 Hz and pauses optional
+  shader replay and touch boosting. Recovery needs three readings with at least
+  256 MiB of additional headroom. Power saving and temperature limits still apply.
+- Compare drags during normal use and during a long first launch. After 64
+  queued input records, consecutive single-finger moves with their own
+  timestamps can share the newest position. Verify that releasing, cancelling,
+  switching fingers, and S Pen pressure still reach the app.
 - Repeat a Metal scene on a cold and warm cache. Compatible Mesa caches can
   survive translator updates. New shaders can still stall on first use.
   Check that a deferred replay runs on the next cool boot with RAM available.

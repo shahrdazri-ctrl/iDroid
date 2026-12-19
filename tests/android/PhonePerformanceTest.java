@@ -51,6 +51,26 @@ public class PhonePerformanceTest {
         check(!PhonePerformance.lowMemory(11000*mib, 3000*mib, 900*mib, false), "12 GB normal");
         check(PhonePerformance.lowMemory(11000*mib, 1650*mib, 1400*mib, false), "near threshold");
         check(PhonePerformance.lowMemory(11000*mib, 3000*mib, 900*mib, true), "system warning");
+        long total = 7500*mib, threshold = 400*mib;
+        check(!p.sampleMemory(total, 1100*mib, threshold, false), "ignore temporary upload");
+        check(!p.sampleMemory(total, 1800*mib, threshold, false), "normal after upload");
+        check(!p.sampleMemory(total, 1200*mib, threshold, false)
+                && p.sampleMemory(total, 1200*mib, threshold, false), "persistent pressure");
+        check(p.runtimeLimit(0, false, 20000) == 60 && p.runtimeLimit(3, false, 21000) == 30,
+                "more restrictive thermal limit wins");
+        check(p.sampleMemory(0, 0, 0, false), "failed sample holds state");
+        for (int i=0; i<10; i++)
+            check(p.sampleMemory(total, 1400*mib, threshold, false), "reserve hysteresis");
+        check(p.sampleMemory(total, 1800*mib, threshold, false)
+                && p.sampleMemory(total, 1800*mib, threshold, false)
+                && !p.sampleMemory(total, 1800*mib, threshold, false), "sustained recovery");
+        check(p.runtimeLimit(0, false, 24000) == 60 && p.runtimeLimit(0, false, 39000) == 0
+                && p.runtimeLimit(0, true, 40000) == 60, "recover without overriding saver or heat");
+        check(p.sampleMemory(11000*mib, 1450*mib, 1400*mib, false), "near kill threshold");
+        PhonePerformance large = new PhonePerformance();
+        check(!large.sampleMemory(11000*mib, 1500*mib, threshold, false)
+                && large.sampleMemory(11000*mib, 1500*mib, threshold, false), "12 GB variant");
+        check(new PhonePerformance().sampleMemory(0, 0, 0, true), "legacy low memory callback");
         System.out.println("PhonePerformanceTest OK");
     }
 }

@@ -193,7 +193,12 @@ final class PanelLink {
             firstTouch = false;
             sensors.refreshOrientation();
         }
-        sample(nanos, trackpad ? TRACKPAD : TOUCH).putInt(finger).putInt(phase).putFloat(x).putFloat(y);
+        if (phase == MOVE && !trackpad) {
+            if (outgoing.size() == 0) notifyAll();
+            outgoing.touchMove(nanos, TOUCH, finger, phase, x, y);
+        } else {
+            sample(nanos, trackpad ? TRACKPAD : TOUCH).putInt(finger).putInt(phase).putFloat(x).putFloat(y);
+        }
     }
 
     /** An Apple Pencil stylus pose and sample (hostlink.h), taken at `nanos` of the monotonic clock. */

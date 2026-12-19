@@ -123,9 +123,62 @@ public final class PanelOutputTest {
         check(!current.hasRemaining() && out.size() == 0, "queued input crossed a reconnect");
     }
 
+    private static final int TOUCH = 0x43544449;
+
+    private static void contact(ByteBuffer b, int finger, int phase, float x) {
+        check(b.getInt() == TOUCH && b.getInt() == finger && b.getInt() == phase
+                && b.getFloat() == x && b.getFloat() == -x, "misordered contact");
+    }
+
+    private static void stalledTouch() throws IOException {
+        PanelOutput out = new PanelOutput();
+        out.sample(START, TOUCH).putInt(3).putInt(0).putFloat(0f).putFloat(-0f);
+        for (int i = 1; i <= 100000; ++i)
+            out.touchMove(START + i, TOUCH, 3, 1, i, -i);
+        check(out.size() == 64, "single-finger drag grew during a blocked write");
+        // Preserve contact boundaries and shared timestamps, even when full.
+        out.sample(START+100001, TOUCH).putInt(3).putInt(2).putFloat(5f).putFloat(-5f);
+        out.touchMove(START+100002, TOUCH, 1, 1, 6f, -6f);
+        out.touchMove(START+100002, TOUCH, 2, 1, 7f, -7f);
+        out.touchMove(START+100003, TOUCH, 2, 1, 8f, -8f);
+        out.touchMove(START+100004, TOUCH, 3, 1, 9f, -9f);
+        out.mouse(START+100005, MOUSE, 3, 1, 1, 2, 0, 0);
+        out.touchMove(START+100006, TOUCH, 3, 1, 10f, -10f);
+        out.sample(START+100007, TOUCH).putInt(3).putInt(3).putFloat(11f).putFloat(-11f);
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        while (out.size() != 0) out.removeFirst().writeTo(bytes);
+        ByteBuffer b = ByteBuffer.wrap(bytes.toByteArray()).order(ByteOrder.LITTLE_ENDIAN);
+        timestamp(b, START);
+        contact(b, 3, 0, 0f);
+        for (int i = 1; i <= 30; ++i) {
+            timestamp(b, START+i);
+            contact(b, 3, 1, i);
+        }
+        timestamp(b, START+100000);
+        contact(b, 3, 1, 100000f);
+        timestamp(b, START+100001);
+        contact(b, 3, 2, 5f);
+        timestamp(b, START+100002);
+        contact(b, 1, 1, 6f);
+        contact(b, 2, 1, 7f);
+        timestamp(b, START+100003);
+        contact(b, 2, 1, 8f);
+        timestamp(b, START+100004);
+        contact(b, 3, 1, 9f);
+        timestamp(b, START+100005);
+        check(b.getInt() == MOUSE, "mouse travel merged into touch");
+        b.position(b.position() + 28);
+        timestamp(b, START+100006);
+        contact(b, 3, 1, 10f);
+        timestamp(b, START+100007);
+        contact(b, 3, 3, 11f);
+        check(!b.hasRemaining(), "stale drag data");
+    }
+
     public static void main(String[] args) throws IOException {
         burst();
         stalledPointer();
+        stalledTouch();
         reconnect();
         System.out.println("PanelOutputTest: ok");
     }

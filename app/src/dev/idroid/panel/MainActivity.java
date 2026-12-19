@@ -58,6 +58,8 @@ public final class MainActivity extends Activity {
     private android.os.PowerManager powerManager;
     private Object thermalListener;
     private boolean powerSave;
+    private long nextMemorySample;
+    private android.app.ActivityManager.MemoryInfo memorySamplePending;
     private int thermalStatus;
     private final PhonePerformance phonePerformance = new PhonePerformance();
     private final Runnable cooled = this::syncDisplayRefreshRate;
@@ -180,11 +182,10 @@ public final class MainActivity extends Activity {
         if (panel != null && d.getDisplayId() == android.view.Display.DEFAULT_DISPLAY
                 && panel.isPhonePanel()) {
             long now = android.os.SystemClock.uptimeMillis();
-            int limit = phonePerformance.thermalLimit(thermalStatus, now);
+            int limit = phonePerformance.runtimeLimit(thermalStatus, powerSave, now);
             volumeHandler.removeCallbacks(cooled);
             long delay = phonePerformance.coolingDelay(now);
             if (delay > 0) volumeHandler.postDelayed(cooled, delay);
-            if (powerSave && limit == 0) limit = 60;
             panel.setRuntimeLimit(limit);
             if (limit != 0 && !replayLimited) pauseShaderReplay();
             replayLimited = limit != 0;
@@ -218,12 +219,45 @@ public final class MainActivity extends Activity {
         new Thread(() -> ShaderPrecompile.pause(dir), "shader-pause").start();
     }
 
+    // Modern Android versions no longer deliver the RUNNING_LOW callbacks.
+    // Piggyback on the foreground panel tick. Never block Choreographer on
+    // an ActivityManager binder call or let a late reading cross a restart.
+    private void sampleMemory() {
+        if (!panel.isPhonePanel() || !resumed || !panel.isPanelOn() || isInPictureInPictureMode()
+                || memorySamplePending != null) return;
+        long now = android.os.SystemClock.uptimeMillis();
+        if (now < nextMemorySample) return;
+        nextMemorySample = now + PhonePerformance.MEMORY_SAMPLE_MS;
+        PanelLink owner = link;
+        android.app.ActivityManager.MemoryInfo m = new android.app.ActivityManager.MemoryInfo();
+        memorySamplePending = m;
+        java.util.concurrent.ForkJoinPool.commonPool().execute(() -> {
+            try {
+                android.app.ActivityManager manager = getSystemService(android.app.ActivityManager.class);
+                if (manager != null) manager.getMemoryInfo(m);
+            } catch (RuntimeException e) {
+                // A missing reading must not clear a previous pressure warning.
+                m.totalMem = 0;
+            }
+            volumeHandler.post(() -> {
+                if (m != memorySamplePending) return;
+                memorySamplePending = null;
+                if (owner == link && resumed && panel.isPanelOn() && !isInPictureInPictureMode())
+                    phonePerformance.sampleMemory(m.totalMem, m.availMem, m.threshold, m.lowMemory);
+            });
+        });
+    }
+
     @Override
     public void onTrimMemory(int level) {
         super.onTrimMemory(level);
         // UI_HIDDEN and the background levels are lifecycle events.
         if (panel != null && panel.isPhonePanel() && level >= TRIM_MEMORY_RUNNING_LOW
-                && level <= TRIM_MEMORY_RUNNING_CRITICAL) pauseShaderReplay();
+                && level <= TRIM_MEMORY_RUNNING_CRITICAL && resumed) {
+            memorySamplePending = null;
+            phonePerformance.sampleMemory(0, 0, 0, true);
+            syncDisplayRefreshRate();
+        }
     }
 
     private Kernel.EndListener end;  // Kernel.onEnd while this activity is the one
@@ -1253,6 +1287,7 @@ public final class MainActivity extends Activity {
         @Override
         public void run() {
             panel.sampleFrames();
+            sampleMemory();
             syncDisplayRefreshRate();
             if (bootHelp != null && resumed && !isInPictureInPictureMode()) bootHelp.update();
             float v = audio.getStreamVolume(android.media.AudioManager.STREAM_MUSIC) / (float) maxVolume;
@@ -1409,6 +1444,8 @@ public final class MainActivity extends Activity {
         if (camera != null) camera.pause();
         if (haptics != null) { haptics.close(); haptics = null; }
         volumeHandler.removeCallbacks(volumePoll);
+        memorySamplePending = null;
+        nextMemorySample = 0;
         volumeAtHide = audio.getStreamVolume(android.media.AudioManager.STREAM_MUSIC);
         panel.sampleFrames();
         audio.unregisterAudioDeviceCallback(deviceCallback);

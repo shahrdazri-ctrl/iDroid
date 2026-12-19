@@ -30,15 +30,38 @@ final class PanelOutput {
     private int records;
     private int textPending;
     private long sampleTime;
-    private int motion = -1;  // start of a trailing, independently timestamped IDMR
+    private int motion = -1;  // start of a trailing, independently timestamped move
+    private static final int BACKLOG = 64;
+
+    // Keep full precision during normal input, including historical samples.
+    // If the guest stops reading, a long drag should not queue seconds of stale
+    // coordinates ahead of the release. A shared timestamp, another finger or
+    // any intervening event ends the run. Stylus pressure and trackpads stay exact.
+    void touchMove(long nanos, int magic, int finger, int phase, float x, float y) {
+        if (records >= BACKLOG && motion >= 0 && last != null && nanos > sampleTime) {
+            ByteBuffer b = last.data;
+            if (b.getInt(motion) == magic && b.getInt(motion + 4) == finger
+                    && b.getInt(motion + 8) == phase) {
+                b.putLong(motion - 16, nanos);
+                b.putFloat(motion + 12, x);
+                b.putFloat(motion + 16, y);
+                sampleTime = nanos;
+                return;
+            }
+        }
+        boolean stamped = nanos > 0 && nanos != sampleTime;
+        ByteBuffer b = sample(nanos, magic);
+        if (stamped) motion = b.position() - 4;
+        b.putInt(finger).putInt(phase).putFloat(x).putFloat(y);
+    }
 
     void mouse(long nanos, int magic, int slot, int buttons, float dx, float dy, float sx, float sy) {
         // Preserve normal sample cadence. Under backpressure only combine adjacent
         // travel, never cross another device, button edge, wheel or shared IDTM.
         boolean travel = sx == 0 && sy == 0 && (dx != 0 || dy != 0);
-        if (travel && records >= 64 && motion >= 0 && last != null) {
+        if (travel && records >= BACKLOG && motion >= 0 && last != null) {
             ByteBuffer b = last.data;
-            if (b.getInt(motion + 4) == slot && b.getInt(motion + 8) == buttons) {
+            if (b.getInt(motion) == magic && b.getInt(motion + 4) == slot && b.getInt(motion + 8) == buttons) {
                 b.putLong(motion - 16, nanos);
                 b.putFloat(motion + 12, b.getFloat(motion + 12) + dx);
                 b.putFloat(motion + 16, b.getFloat(motion + 16) + dy);
@@ -56,7 +79,7 @@ final class PanelOutput {
     int size() { return records; }
 
     // Another queue wrote to the same stream. Its timestamp is now in effect.
-    void requireTime() { sampleTime = Long.MIN_VALUE; }
+    void requireTime() { sampleTime = Long.MIN_VALUE; motion = -1; }
 
     void add(byte[] packet) {
         reserve(packet.length).put(packet);
@@ -159,6 +182,7 @@ final class PanelOutput {
 
     void clear() {
         first = last = null;
+        motion = -1;
         records = 0;
         textPending = 0;
         sampleTime = 0;  // a new server has no time for the samples yet
