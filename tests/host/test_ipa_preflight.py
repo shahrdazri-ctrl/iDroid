@@ -134,6 +134,31 @@ class Staging(Installer):
         info.external_attr = (stat.S_IFLNK | 0o777) << 16
         return info
 
+    def test_required_and_weak_frameworks(self):
+        def image(cmd, prefix):
+            name = prefix + b"/DemoKit.framework/DemoKit\0"
+            name += bytes(-len(name) % 8)
+            size = len(name) + 24
+            return (struct.pack("<8I", 0xFEEDFACF, ARM64, 0, MH_EXECUTE, 1, size, 0, 0)
+                    + struct.pack("<6I", cmd, size, 24, 0, 0, 0) + name)
+
+        for prefix in (b"@executable_path/Frameworks", b"@loader_path/Frameworks"):
+            required = image(12, prefix)
+            self.write_ipa(executable=required)
+            result = self.preflight()
+            self.assertEqual(result.returncode, 3, result.stderr)
+            self.assertIn("DemoKit", result.stderr)
+            self.write_ipa(executable=image(0x80000018, prefix))
+            self.assertEqual(self.preflight().returncode, 0)
+            root = "Payload/Demo.app/Frameworks/DemoKit.framework/"
+            self.write_ipa([(self.link(root + "DemoKit"), b"Versions/A/DemoKit"),
+                            (root + "Versions/A/DemoKit", thin(filetype=MH_DYLIB))], executable=required)
+            self.assertEqual(self.preflight().returncode, 0)
+        self.write_ipa(executable=image(12, b"@rpath"))
+        result = self.preflight()
+        self.assertEqual(result.returncode, 0)
+        self.assertIn("check run paths", result.stderr)
+
     def test_normalized_payload(self):
         executable = zipfile.ZipInfo("Payload/Demo.app/Resources/tool")
         executable.create_system = 3
@@ -375,6 +400,15 @@ class Preflight(unittest.TestCase):
     def test_valid(self):
         self.check(thin(), 77)
         self.check(fat((ARM, bytes(28)), (ARM64, thin())), 77, plistlib.FMT_XML)
+
+    def test_device_version(self):
+        def build(platform, major):
+            return (struct.pack("<8I", 0xFEEDFACF, ARM64, 0, MH_EXECUTE, 1, 24, 0, 0)
+                    + struct.pack("<6I", 0x32, 24, platform, major << 16, 0, 0))
+        self.check(build(2, 16), 77)
+        self.check(build(7, 16), 4)
+        self.check(build(2, 99), 4)
+        self.check(fat((ARM64, build(2, 16)), (ARM64, build(7, 16))), 77)
 
     def test_encrypted(self):
         self.check(thin(1), 2)

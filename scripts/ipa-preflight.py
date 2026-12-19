@@ -86,7 +86,11 @@ def read_at(stream, offset, size, end):
     return data
 
 
-def check_slice(stream, offset, size):
+# Device.PHONE and Device.PAD. The guest daemon checks its running version again.
+GUEST_IOS = (27, 2, 1)
+
+
+def check_slice(stream, offset, size, selected=True):
     end = offset + size
     header = read_at(stream, offset, 8, end)
     if struct.unpack("<II", header) != (MH_MAGIC_64, ARM64):
@@ -99,6 +103,9 @@ def check_slice(stream, offset, size):
     if command_bytes > end - offset or count > command_bytes // 8:
         fail("invalid Mach-O load command table")
     end = offset + command_bytes
+    platforms = set()
+    minimum = 0
+    dependencies = []
     for _ in range(count):
         cmd, length = struct.unpack("<II", read_at(stream, offset, 8, end))
         if length < 8 or length > end - offset:
@@ -108,15 +115,42 @@ def check_slice(stream, offset, size):
                 fail("truncated encryption command")
             if struct.unpack("<I", read_at(stream, offset + 16, 4, end))[0]:
                 fail("this app is encrypted. Use an unencrypted build from its developer.", 2)
+        elif cmd == 0x32:  # LC_BUILD_VERSION
+            if length < 24:
+                fail("truncated build version")
+            platform, version = struct.unpack("<II", read_at(stream, offset + 8, 8, end))
+            platforms.add(platform)
+            if platform == 2:
+                minimum = version
+        elif cmd in (0x24, 0x25, 0x2F, 0x30):
+            if length < 16:
+                fail("truncated minimum version")
+            platforms.add(2 if cmd == 0x25 else 0)
+            if cmd == 0x25:
+                minimum, = struct.unpack("<I", read_at(stream, offset + 8, 4, end))
+        elif cmd in (0xC, 0x8000001F, 0x80000023):
+            if length < 24:
+                fail("truncated library command")
+            start, = struct.unpack("<I", read_at(stream, offset + 8, 4, end))
+            if not 24 <= start < length:
+                fail("invalid library path")
+            name, sep, _ = read_at(stream, offset + start, min(4096, length - start), end).partition(b"\0")
+            if not sep:
+                fail("invalid library path")
+            dependencies.append(name.decode("utf-8", errors="surrogateescape"))
         offset += length
+    if selected and platforms and 2 not in platforms:
+        fail("expected an iOS device build", 4)
+    if selected and (minimum >> 16, minimum >> 8 & 255, minimum & 255) > GUEST_IOS:
+        fail("requires a newer iOS version", 4)
+    return dependencies
 
 
 def check_executable(stream, size):
     # Match the thin and universal formats handled by idroid-installd.
     magic, count = struct.unpack(">II", read_at(stream, 0, 8, size))
     if magic != FAT_MAGIC:
-        check_slice(stream, 0, size)
-        return
+        return check_slice(stream, 0, size)
     if count > (size - 8) // 20 or count > 4096:
         fail("invalid universal binary architecture table")
     slices = []
@@ -128,12 +162,17 @@ def check_executable(stream, size):
             slices.append((start, length))
     if not slices:
         fail("the executable has no 64-bit ARM code", 4)
+    dependencies = []
     previous_end = 0
     for start, length in sorted(slices):
         if start < previous_end:
             fail("overlapping arm64 slices")
-        check_slice(stream, start, length)
+        selected = (start, length) == slices[0]
+        found = check_slice(stream, start, length, selected)
+        if selected:
+            dependencies = found
         previous_end = start + length
+    return dependencies
 
 
 def payload(archive):
@@ -212,12 +251,31 @@ def preflight(archive, out=None):
     if not executable.file_size:
         fail("empty executable: " + exe, 3)
     with archive.open(executable) as stream:
-        check_executable(stream, executable.file_size)
+        dependencies = check_executable(stream, executable.file_size)
+    for name in dependencies:
+        if name.startswith(("@executable_path/Frameworks/", "@loader_path/Frameworks/")):
+            relative = name.split("/", 1)[1]
+            if ".." in relative.split("/"):
+                continue
+            path = resolve(archive, members, root, relative)
+            library = members.get(path)
+            if not library or is_directory(library) or not library.file_size:
+                fail(f"missing required embedded library: {relative!r}", 3)
+        elif name.startswith("@rpath/") and ".framework/" in name:
+            # Other run paths or a shared-cache image may satisfy the dependency.
+            path = resolve(archive, members, root, "Frameworks/" + name[7:])
+            if not path or path not in members:
+                print(f"warning: check run paths for {name!r}", file=sys.stderr)
     bundle = info.get("CFBundleIdentifier")
     if not isinstance(bundle, str) or not bundle:
         fail("missing CFBundleIdentifier in Info.plist")
     version = info.get("CFBundleShortVersionString", info.get("CFBundleVersion", "?"))
     minimum = info.get("MinimumOSVersion", "?")
+    if isinstance(minimum, str):
+        parts = minimum.split(".")
+        if 1 <= len(parts) <= 3 and all(x.isdecimal() and len(x) <= 5 for x in parts):
+            if tuple(map(int, parts)) > GUEST_IOS:
+                fail("requires a newer iOS version", 4)
     if out is not None:
         extract(archive, members, root, out)
         print(app)

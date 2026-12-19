@@ -391,6 +391,15 @@ static void exerciseJBSync(void) {
 int main(void) {
   @autoreleasepool {
     NSString *root = at(NSTemporaryDirectory(),NSUUID.UUID.UUIDString);
+    __block int reads = 0;
+    assert(awaitInstallRecord(^BOOL{ return ++reads == 2; }) && reads == 2);
+    assert(!awaitInstallRecord(^BOOL{ return NO; }));
+    NSString *app = at(root, @"Demo.app"), *child = at(app, @"PlugIns/Notes.appex");
+    makeDir(child);
+    makeDir(at(root, @"Elsewhere.appex"));
+    assert(ownedPlugin(@"dev.demo", app, @"dev.demo.notes", child));
+    assert(!ownedPlugin(@"dev.demo", app, @"dev.demo2.notes", child));
+    assert(!ownedPlugin(@"dev.demo", app, @"dev.demo.notes", at(root, @"Elsewhere.appex")));
     NSString *drop = at(root,@"drop"), *claim = at(root,@"claim");
     makeDir(at(drop,@"Payload"));
     assert(markInstall(drop,@".install.plist") && markInstall(drop,@".committed"));

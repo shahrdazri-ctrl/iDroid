@@ -57,6 +57,7 @@ extern int proc_pidinfo(int pid, int flavor, uint64_t arg, void* buffer, int buf
 extern int proc_listpids(uint32_t type, uint32_t typeinfo, void* buffer, int buffersize);
 
 #include "adhoc_sign.h"
+#include "ipa_image.h"
 #include "clipboard_restore.h"
 #import "install_transaction.h"
 #import "install_registration.h"
@@ -241,39 +242,43 @@ static void alert(NSString* title, NSString* message) {
                 (__bridge CFStringRef)message, CFSTR("OK"));
 }
 
-// What is wrong with the app's executable, or nil: no 64-bit ARM code, or code the App
-// Store encrypted (LC_ENCRYPTION_INFO_64 with a cryptid).
-static NSString* executableProblem(NSString* path) {
+// Only direct, bundle-relative loads are unambiguous here. dyld owns run-path
+// searches, system cache images and optional imports.
+static bool embeddedLibrary(void *context, const char *name) {
+  NSString *app = (__bridge NSString *)context;
+  NSString *load = [NSString stringWithUTF8String:name];
+  if (![load hasPrefix:@"@executable_path/Frameworks/"] && ![load hasPrefix:@"@loader_path/Frameworks/"])
+    return true;
+  NSString *relative = [load substringFromIndex:[load rangeOfString:@"/"].location + 1];
+  if ([relative.pathComponents containsObject:@".."]) return true;
+  NSString *path = [app stringByAppendingPathComponent:relative];
+  struct stat st;
+  return stat(path.fileSystemRepresentation, &st) == 0 && S_ISREG(st.st_mode) && st.st_size > 0;
+}
+
+static NSString* executableProblem(NSString* path, NSDictionary *info) {
   NSData* d = [NSData dataWithContentsOfFile:path options:NSDataReadingMappedIfSafe error:nil];
-  if (d.length < sizeof(struct mach_header_64)) return @"Its executable is missing.";
-  const uint8_t* base = (const uint8_t*)d.bytes;
-  NSMutableArray<NSNumber*>* slices = [NSMutableArray array];  // offsets of arm64 Mach-Os
-  uint32_t magic = *(const uint32_t*)base;
-  if (magic == FAT_CIGAM) {
-    uint32_t n = OSSwapBigToHostInt32(((const struct fat_header*)base)->nfat_arch);
-    const struct fat_arch* a = (const struct fat_arch*)(base + sizeof(struct fat_header));
-    for (uint32_t i = 0; i < n && (const uint8_t*)(a + i + 1) <= base + d.length; ++i)
-      if ((cpu_type_t)OSSwapBigToHostInt32(a[i].cputype) == CPU_TYPE_ARM64) [slices addObject:@(OSSwapBigToHostInt32(a[i].offset))];
-  } else if (magic == MH_MAGIC_64 && ((const struct mach_header_64*)base)->cputype == CPU_TYPE_ARM64) {
-    [slices addObject:@0];
+  if (d.length < 32) return @"Its executable is missing.";
+  NSOperatingSystemVersion v = NSProcessInfo.processInfo.operatingSystemVersion;
+  uint32_t os = (uint32_t)(v.majorVersion << 16 | v.minorVersion << 8 | v.patchVersion);
+  NSString *minimum = info[@"MinimumOSVersion"];
+  if ([minimum isKindOfClass:NSString.class] && minimum.length) {
+    NSArray *parts = [minimum componentsSeparatedByString:@"."];
+    NSOperatingSystemVersion required = {[parts[0] integerValue], parts.count > 1 ? [parts[1] integerValue] : 0,
+                                         parts.count > 2 ? [parts[2] integerValue] : 0};
+    if (![NSProcessInfo.processInfo isOperatingSystemAtLeastVersion:required]) return @"Requires a newer iOS version.";
   }
-  if (!slices.count) return @"It has no 64-bit ARM code.";
-  for (NSNumber* o in slices) {
-    uint64_t at = o.unsignedLongLongValue;
-    if (at + sizeof(struct mach_header_64) > d.length) return @"Its executable is cut short.";
-    const struct mach_header_64* mh = (const struct mach_header_64*)(base + at);
-    uint64_t end = at + sizeof *mh + mh->sizeofcmds;
-    if (end > d.length) return @"Its executable is cut short.";
-    at += sizeof *mh;
-    for (uint32_t i = 0; i < mh->ncmds && at + sizeof(struct encryption_info_command_64) <= end; ++i) {
-      const struct load_command* lc = (const struct load_command*)(base + at);
-      if (lc->cmdsize < sizeof *lc) break;
-      if (lc->cmd == LC_ENCRYPTION_INFO_64 && ((const struct encryption_info_command_64*)lc)->cryptid)
-        return @"It is encrypted by the App Store. Only decrypted IPA files can be installed.";
-      at += lc->cmdsize;
-    }
+  switch (ipaImage(d.bytes, d.length, os, embeddedLibrary, (__bridge void *)path.stringByDeletingLastPathComponent)) {
+    case IPA_OK: return nil;
+    case IPA_ARCH: return @"It has no 64-bit ARM code.";
+    case IPA_TYPE: return @"The main binary is not an executable.";
+    case IPA_PLATFORM: return @"This is not an iOS device build.";
+    case IPA_NEWER: return @"Requires a newer iOS version.";
+    case IPA_LIBRARY: return @"A required embedded framework is missing.";
+    case IPA_ENCRYPTED: return @"It is encrypted by the App Store. Only decrypted IPA files can be installed.";
+    case IPA_SHORT: return @"Its executable is cut short.";
   }
-  return nil;
+  return @"Its executable is cut short.";
 }
 
 static NSURL* container(NSString* cls, NSString* bundleID, NSError** err) {
@@ -398,10 +403,35 @@ static RegisterBundle const rebuildRegistration = ^BOOL(NSString* ident, NSStrin
   LSApplicationWorkspace* ws = [NSClassFromString(@"LSApplicationWorkspace") defaultWorkspace];
   NSDate* t0 = [NSDate date];
   BOOL rebuilt = [ws _LSPrivateRebuildApplicationDatabasesForSystemApps:YES internal:NO user:NO];
-  BOOL present = [ws applicationIsInstalled:ident];
-  NSLog(@"%@ LaunchServices rebuilt=%d present=%d in %.1f s", ident, rebuilt, present, -t0.timeIntervalSinceNow);
-  return rebuilt && (present ? path && registeredAt(ident, path, info) : !required);
+  BOOL matched = rebuilt && awaitInstallRecord(^BOOL{
+    if (![ws applicationIsInstalled:ident]) return !required;
+    return path && registeredAt(ident, path, info);
+  });
+  NSLog(@"%@ LaunchServices rebuilt=%d matched=%d in %.1f s", ident, rebuilt, matched, -t0.timeIntervalSinceNow);
+  return matched;
 };
+
+static void prepareRegisteredPlugins(NSString *ident, NSString *app) {
+  Class cls = NSClassFromString(@"LSApplicationProxy");
+  if (![cls respondsToSelector:@selector(applicationProxyForIdentifier:)]) return;
+  LSApplicationProxy *proxy = [cls applicationProxyForIdentifier:ident];
+  if (![proxy respondsToSelector:@selector(plugInKitPlugins)]) return;
+  NSArray *plugins = proxy.plugInKitPlugins;
+  if (![plugins isKindOfClass:NSArray.class]) return;
+  for (LSApplicationProxy *plugin in plugins) {
+    if (![plugin respondsToSelector:@selector(bundleURL)] ||
+        ![plugin respondsToSelector:@selector(bundleIdentifier)]) continue;
+    NSURL *url = plugin.bundleURL;
+    NSString *child = plugin.bundleIdentifier;
+    if (!url.isFileURL || !ownedPlugin(ident, app, child, url.path)) continue;
+    NSDictionary *info = installDictionary([url.path stringByAppendingPathComponent:@"Info.plist"]);
+    if (![info[@"CFBundleIdentifier"] isEqual:child] ||
+        ![info[@"NSExtension"] isKindOfClass:NSDictionary.class]) continue;
+    NSError *err = nil;
+    if (!container(@"MCMPluginKitPluginDataContainer", child, &err))
+      NSLog(@"Cannot prepare registered extension data container (%ld)", (long)err.code);
+  }
+}
 
 // A data container can outlive its app. Only a registered, clipboard-capable
 // client may receive transfers. Assistant builds before 3 only handled sharing.
@@ -590,7 +620,7 @@ static NSString* installEntry(NSString* entry, NSString** name, NSString** insta
   }
   id shown = info[@"CFBundleDisplayName"] ?: info[@"CFBundleName"];
   if ([shown isKindOfClass:NSString.class]) *name = shown;
-  NSString* problem = executableProblem([app stringByAppendingPathComponent:exe]);
+  NSString* problem = executableProblem([app stringByAppendingPathComponent:exe], info);
   if (problem) return problem;
   chmod(app.fileSystemRepresentation, 0755);
   NSArray<NSString*>* entries = [[fm enumeratorAtPath:app] allObjects];
@@ -643,6 +673,9 @@ static NSString* installEntry(NSString* entry, NSString** name, NSString** insta
   pthread_mutex_unlock(&g_install_lock);
   if (!failure) {
     *installedID = bundleID;
+    // Optional extensions cannot roll back a working parent. Only initialize
+    // their private storage once LaunchServices confirms the installed bundle.
+    prepareRegisteredPlugins(bundleID, [bundle.path stringByAppendingPathComponent:apps[0]]);
     if ([bundleID isEqual:@"dev.idroid.install"] && clipboardContainer(ws, bundleID) &&
         [ws applicationIsInstalled:@"dev.idroid.clip"] &&
         !removeHelper(@"dev.idroid.clip", @"Clip.app"))

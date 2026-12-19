@@ -163,6 +163,10 @@ final class InstallHistory {
     static int executableProblem(String s) {
         if (s.startsWith("Its executable is missing") || s.equals("Its executable is cut short."))
             return R.string.ipa_bad_executable;
+        if (s.equals("The main binary is not an executable.")) return R.string.ipa_wrong_type;
+        if (s.equals("This is not an iOS device build.")) return R.string.ipa_wrong_platform;
+        if (s.equals("Requires a newer iOS version.")) return R.string.ipa_newer;
+        if (s.equals("A required embedded framework is missing.")) return R.string.ipa_missing_framework;
         if (s.equals("It has no 64-bit ARM code.")) return R.string.ipa_no_arm64;
         if (s.equals("It is encrypted by the App Store. Only decrypted IPA files can be installed."))
             return R.string.ipa_store_encrypted;
