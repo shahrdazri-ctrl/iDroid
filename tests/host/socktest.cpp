@@ -789,6 +789,22 @@ static void socket_buffer_sizes() {
     auto r = call(B_getsockopt, {static_cast<uint64_t>(fd), 0xffff, opt, G(buf), G(buf + 8)});
     return r.err ? -static_cast<int64_t>(r.err) : *P<int32_t>(buf);
   };
+  int pair[2];
+  if (socketpair(AF_UNIX, SOCK_STREAM, 0, pair)) {
+    check("local IPC socket pair", false);
+    return;
+  }
+  int peer = get(pair[1], kSndBuf);
+  check("IPC buffer sizes start positive", peer > 0 && get(pair[0], kRcvBuf) > 0);
+  check("IPC buffer negotiation affects just one endpoint",
+        !set(pair[0], kSndBuf, 50000) && get(pair[0], kSndBuf) == 50000 &&
+        !set(pair[0], kRcvBuf, 60000) && get(pair[0], kRcvBuf) == 60000 && get(pair[1], kSndBuf) == peer);
+  check("IPC invalid size preserves negotiated size",
+        set(pair[0], kSndBuf, 0) == darwin::EINVAL_ && get(pair[0], kSndBuf) == 50000);
+  for (int fd : pair) {
+    close(fd);
+    trap::net_fd_closed(fd);
+  }
   int u = static_cast<int>(call(B_socket, {2, SOCK_DGRAM, 0}).v0);
   check("SO_RCVBUF INT_MAX reads back kern.ipc.maxsockbuf (8 MiB)",
         u >= 0 && set(u, kRcvBuf, INT32_MAX) == 0 && get(u, kRcvBuf) == kSbMax);

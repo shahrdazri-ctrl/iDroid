@@ -2994,19 +2994,12 @@ Sys socket_option(int fd, const uint64_t* a, bool get) {
   // such as libuv use it to decide how those descriptors carry stdio.
   const bool type_query = get && level == 0xffff && opt == 0x1008 && domain == AF_UNIX;
   const bool route_type = type_query && net_route_fd(fd);
-  // A local socket's buffer sizes are real: Firefox's IPC channel (ipc_channel_posix.cc
-  // SetPipe) asks SO_SNDBUF of its socket pair and aborts on an answer of 0.
-  if (get && domain == AF_UNIX && level == 0xffff && (opt == 0x1001 || opt == 0x1002)) {
-    int value = 0;
-    socklen_t size = sizeof value;
-    if (getsockopt(fd, SOL_SOCKET, opt == 0x1001 ? SO_SNDBUF : SO_RCVBUF, &value, &size) < 0)
-      return Sys::fail(d::err(errno));
-    return option_result(a, value);
-  }
-  // Local sockets also have real send/receive deadlines and readable data.
-  // Use the same Darwin timeval and SO_NREAD conversions as Internet sockets.
+  // IPC clients negotiate buffer sizes on socket pairs at startup. Use the same
+  // read/write semantics as Internet sockets, including Darwin size bookkeeping.
+  // Previously a set succeeded without reaching Linux, then a get returned defaults.
   const bool local_io = domain == AF_UNIX && level == 0xffff &&
-                        (opt == 0x1005 || opt == 0x1006 || (get && opt == 0x1020));
+                        (opt == 0x1001 || opt == 0x1002 || opt == 0x1005 || opt == 0x1006 ||
+                         (get && (opt == 0x1007 || opt == 0x1020)));
   if (domain != AF_INET && domain != AF_INET6 && !local_io &&
       !(domain == AF_UNIX && level == 0xffff && lo_bound_port(fd) >= 0) && !type_query) {
     // Local socket pairs and inert control sockets have advisory options.
