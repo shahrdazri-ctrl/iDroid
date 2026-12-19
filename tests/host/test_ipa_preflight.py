@@ -433,6 +433,11 @@ class Preflight(unittest.TestCase):
         self.check(arm, 4)
         self.check(fat((ARM, arm)), 4)
 
+    def test_overlapping_arm64(self):
+        image = bytearray(fat((ARM64, thin()), (ARM64, thin())))
+        image[36:40] = image[16:20]
+        self.check(bytes(image), 1)
+
     def test_truncated(self):
         self.check(thin()[:-1], 1)
         self.check(fat((ARM64, thin()))[:-1], 1)

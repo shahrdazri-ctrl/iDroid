@@ -71,6 +71,15 @@ static inline enum IpaIssue ipaImage(const uint8_t *p, size_t size, uint32_t os,
     uint32_t start = __builtin_bswap32(ipaWord(arch + 8));
     uint32_t length = __builtin_bswap32(ipaWord(arch + 12));
     if (start < 8 + 20 * count || start > size || length > size - start) return IPA_SHORT;
+    // Match the CLI rejection of overlapping ARM64 ranges. The table may
+    // list slices in a different order from their data in the file.
+    for (uint32_t j = 0; j < i; ++j) {
+      const uint8_t *previous = p + 8 + 20 * j;
+      if (__builtin_bswap32(ipaWord(previous)) != 0x100000c) continue;
+      size_t at = __builtin_bswap32(ipaWord(previous + 8));
+      size_t bytes = __builtin_bswap32(ipaWord(previous + 12));
+      if (start < at + bytes && at < (size_t)start + length) return IPA_SHORT;
+    }
     // The iOS loader uses the first ARM64 slice. Check structural integrity and
     // encryption on every ARM64 slice, even those that won't execute.
     enum IpaIssue issue = ipaSlice(p + start, length, found ? 0 : os, found ? NULL : dependency, context);

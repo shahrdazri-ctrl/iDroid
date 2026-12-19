@@ -38,5 +38,17 @@ int main(void) {
   assert(ipaImage(fat, sizeof fat, os, available, NULL) == IPA_OK);
   fat[23] = 40;
   assert(ipaImage(fat, sizeof fat, os, available, NULL) == IPA_SHORT);
+  // Both records must describe independent slices, in either file order.
+  uint8_t pair[48 + 176] = {0xca, 0xfe, 0xba, 0xbe, 0, 0, 0, 2};
+  fat[23] = 88;
+  memcpy(pair + 8, fat + 8, 20);
+  memcpy(pair + 28, fat + 8, 20);
+  pair[19] = 136;
+  pair[39] = 48;
+  memcpy(pair + 48, p, 88);
+  memcpy(pair + 136, p, 88);
+  assert(ipaImage(pair, sizeof pair, os, available, NULL) == IPA_OK);
+  pair[39] = 136;
+  assert(ipaImage(pair, sizeof pair, os, available, NULL) == IPA_SHORT);
   puts("done");
 }
