@@ -31,8 +31,12 @@ final class CameraStream {
         return 300L << failures++;
     }
 
+    // When the consumer blocks, Camera2 can still be producing valid frames.
+    // Reopening the hardware in that case would pile up full frames on the writer.
+    void received(long now) { previewDue = now + FRAME_MS; }
+
     void preview(long now) {
-        previewDue = now + FRAME_MS;
+        received(now);
         if (stableFrames < 15 && ++stableFrames == 15) failures = 0;
     }
 
@@ -53,13 +57,16 @@ final class CameraStream {
 
     // Sensor timestamps may restart at zero after a HAL restart. Re-anchor only
     // at a discontinuity, preserving real spacing between subsequent frames.
-    private long offset;
+    private long offset, lastClock;
     long timestamp(long sensor, long nowNanos) {
         long time = sensor > 0 ? sensor + offset : nowNanos;
         if (lastTimestamp != 0 && (time <= lastTimestamp || time - lastTimestamp > 5_000_000_000L)) {
-            time = Math.max(lastTimestamp + 1, nowNanos);
+            // Sensor timestamps may use elapsedRealtime (includes suspend)
+            // while nanoTime does not. Use only a delta across clock changes.
+            time = lastTimestamp + Math.max(1, nowNanos - lastClock);
             if (sensor > 0) offset = time - sensor;
         }
+        lastClock = nowNanos;
         lastTimestamp = time;
         return time;
     }
@@ -77,6 +84,7 @@ final class CameraStream {
                     && (frame[uv + 1] & 255) == 128;
         }
         blackFrames = black ? blackFrames + 1 : 0;
-        return warned = blackFrames >= 60;
+        warned = blackFrames >= 60;
+        return warned;
     }
 }

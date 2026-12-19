@@ -238,6 +238,10 @@
     <string name="settings_camera">iPhone kamerası</string>
     <string name="settings_camera_detail">Kameraya ihtiyacınız olmadığında belleği ve GPU kullanımını azaltmak için kapatın. Bir sonraki iOS başlatmasında etkili olur.</string>
     <string name="bluetooth_permission_off">iOS’ta Bluetooth cihazlarını bulmak için Android’de iDroid uygulama izinlerinden Yakındaki cihazlar iznini verin ve iOS’ta Bluetooth’u tekrar açın.</string>
+    <string name="camera_full">Yüksek çözünürlüklü fotoğraflar</string>
+    <string name="camera_full_detail">Bellek yeterliyse ayrı bir fotoğraf akışı dene. Daha kararlı bir önizleme için kapalı bırakın. Değişiklikten sonra iOS’u yeniden başlatın.</string>
+    <string name="camera_black">Kamera siyah kareler gönderiyor. Android Hızlı Ayarlar’da kamera erişimini ve lensin açık olduğunu kontrol edin.</string>
+    <string name="camera_retry">Kamera kullanılamıyor. Diğer kamera uygulamalarını kapatın, Android kamera erişimini kontrol edin ve iDroid’a dönün.</string>
     <string name="camera_permission_off">Android\'de iDroid uygulamasının ayarlarından kamera erişimine izin verin.</string>
     <string name="camera_wide">Ultra geniş açıyı tercih et</string>
     <string name="camera_wide_detail">iPhone\'un arka kamerası bir sonraki açılışında en geniş görüş açısını kullanır. iOS\'taki yakınlaştırma etiketleri değişmez.</string>

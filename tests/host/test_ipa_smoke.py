@@ -18,6 +18,13 @@ PROBE = runpy.run_path(str(SMOKE))
 
 
 class Lifecycle(unittest.TestCase):
+    def test_camera_probe(self):
+        meta = PROBE["camera_metadata"]()
+        self.assertNotEqual(meta["CFBundleIdentifier"], PROBE["metadata"](1)["CFBundleIdentifier"])
+        self.assertIn("NSCameraUsageDescription", meta)
+        self.assertNotIn("NSMicrophoneUsageDescription", meta)
+        self.assertNotIn("UIFileSharingEnabled", meta)
+
     def test_trials(self):
         with tempfile.TemporaryDirectory() as tmp:
             record = Path(tmp) / "LaunchTrials.json"

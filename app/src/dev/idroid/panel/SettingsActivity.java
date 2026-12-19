@@ -3240,7 +3240,7 @@ public final class SettingsActivity extends Activity {
             s.append("- Camera permission granted: ")
                     .append(c.checkSelfPermission(android.Manifest.permission.CAMERA)
                             == android.content.pm.PackageManager.PERMISSION_GRANTED).append('\n');
-            s.append("- Camera bridge: ").append(CameraLink.lastStatus).append('\n');
+            s.append("- Camera bridge: ").append(CameraLink.report()).append('\n');
             s.append("- Camera setup: ").append(GuestFiles.cameraStatus).append('\n');
             s.append("- Refresh setting: ").append(Gpu.RefreshMode.current(c).name()).append('\n');
         }

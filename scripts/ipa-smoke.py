@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Build two device IPAs on macOS, or check a device-exported lifecycle record anywhere."""
+"""Build launch and camera device IPAs on macOS, or check a device-exported lifecycle record anywhere."""
 import argparse
 import json
 from pathlib import Path
@@ -21,6 +21,32 @@ def metadata(build):
                 UIDeviceFamily=[1, 2], MinimumOSVersion="16.0", LSRequiresIPhoneOS=True,
                 UIFileSharingEnabled=True, LSSupportsOpeningDocumentsInPlace=True, UILaunchScreen={},
                 UIApplicationSceneManifest={"UISceneConfigurations": {"UIWindowSceneSessionRoleApplication": [scene]}})
+
+
+def camera_metadata():
+    result = metadata(1)
+    result.update(CFBundleIdentifier="dev.idroid.tests.camera", CFBundleName="CameraProbe",
+                  NSCameraUsageDescription="Show a local preview and count incoming frames. No media is saved.")
+    result.pop("UIFileSharingEnabled")
+    result.pop("LSSupportsOpeningDocumentsInPlace")
+    return result
+
+
+def build_camera(out):
+    with tempfile.TemporaryDirectory() as tmp:
+        app = Path(tmp) / "Payload/CameraProbe.app"
+        app.mkdir(parents=True)
+        (app / "Info.plist").write_bytes(plistlib.dumps(camera_metadata()))
+        subprocess.run(["xcrun", "--sdk", "iphoneos", "clang", "-arch", "arm64",
+                        "-miphoneos-version-min=16.0", "-Wall", "-fobjc-arc", SRC / "CameraProbe.m",
+                        "-framework", "UIKit", "-framework", "Foundation", "-framework", "AVFoundation",
+                        "-framework", "CoreMedia", "-framework", "CoreVideo", "-framework", "QuartzCore",
+                        "-o", app / "Runner"], check=True)
+        ipa = Path(tmp) / "CameraProbe.ipa"
+        subprocess.run(["zip", "-qry", ipa, "Payload"], cwd=tmp, check=True)
+        subprocess.run([sys.executable, ROOT / "scripts/ipa-preflight.py", ipa], check=True)
+        out.mkdir(parents=True, exist_ok=True)
+        (out / ipa.name).write_bytes(ipa.read_bytes())
 
 
 def build_ipa(out, build):
@@ -62,6 +88,7 @@ if __name__ == "__main__":
     if args.build:
         for version in (1, 2):
             build_ipa(ROOT / "build/sideload", version)
+        build_camera(ROOT / "build/sideload")
     else:
         try:
             check(json.loads(args.check.read_text(encoding="utf-8")))

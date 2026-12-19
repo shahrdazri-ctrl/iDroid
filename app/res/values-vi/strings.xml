@@ -238,6 +238,10 @@
     <string name="settings_camera">Camera iPhone</string>
     <string name="settings_camera_detail">Tắt để giảm sử dụng RAM và GPU khi không cần camera. Áp dụng từ lần khởi động iOS tiếp theo.</string>
     <string name="bluetooth_permission_off">Để tìm thiết bị Bluetooth trong iOS, hãy cấp quyền Thiết bị lân cận cho iDroid trong cài đặt Android, rồi bật lại Bluetooth trong iOS.</string>
+    <string name="camera_full">Ảnh độ phân giải cao</string>
+    <string name="camera_full_detail">Thử dùng luồng ảnh riêng khi đủ bộ nhớ. Để tắt nếu cần xem trước ổn định hơn. Khởi động lại iOS sau khi thay đổi.</string>
+    <string name="camera_black">Camera đang gửi khung hình đen. Kiểm tra quyền truy cập camera trong phần Cài đặt nhanh của Android và đảm bảo ống kính không bị che.</string>
+    <string name="camera_retry">Camera không khả dụng. Đóng các ứng dụng camera khác, kiểm tra quyền truy cập camera trên Android rồi quay lại iDroid.</string>
     <string name="camera_permission_off">Hãy cấp quyền camera cho iDroid trong cài đặt ứng dụng Android.</string>
     <string name="camera_wide">Ưu tiên góc siêu rộng</string>
     <string name="camera_wide_detail">Dùng góc rộng nhất ở lần mở camera sau iPhone tiếp theo. Nhãn mức thu phóng trong iOS giữ nguyên.</string>

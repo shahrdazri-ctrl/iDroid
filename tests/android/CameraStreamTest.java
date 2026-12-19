@@ -20,6 +20,8 @@ public final class CameraStreamTest {
         stream.opening(10000);
         stream.preview(11000);
         check(stream.ready() && stream.nextTimeout(14000) == 0, "stalled preview");
+        stream.received(14000);
+        check(stream.nextTimeout(14100) == 2900, "slow socket with healthy reader");
         check(stream.failed(true) < 0, "one frame cannot cause a retry loop");
         stream.resume();
         stream.opening(16000);
@@ -54,11 +56,11 @@ public final class CameraStreamTest {
         CameraStream stream = new CameraStream();
         check(stream.timestamp(0, 100) == 100, "unavailable clock");
         check(stream.timestamp(500, 600) == 500, "camera clock");
-        check(stream.timestamp(500, 630) == 630, "duplicate");
-        check(stream.timestamp(533, 700) == 663, "keep cadence");
+        check(stream.timestamp(500, 630) == 530, "duplicate");
+        check(stream.timestamp(533, 700) == 563, "keep cadence");
         stream.opening(100);
-        check(stream.timestamp(10, 900) == 900 && stream.timestamp(43, 933) == 933, "clock reset");
-        check(stream.timestamp(50000000000L, 966) == 966, "forward jump");
+        check(stream.timestamp(10, 900) == 763 && stream.timestamp(43, 933) == 796, "clock reset");
+        check(stream.timestamp(50000000000L, 966) == 829, "forward jump");
     }
 
     private static void privacy() {

@@ -68,6 +68,7 @@ jobs:
       - id: key
         run: |
           INPUTS=$(git ls-files -s -- guest tests/host/CameraOutputsTest.m site/idroid-logo.svg scripts/build-camera.sh \
+            tests/sideload scripts/ipa-smoke.py scripts/ipa-preflight.py \
             scripts/build-audio.sh scripts/build-gamepad.sh scripts/build-installer.sh scripts/build-dns.sh \
             scripts/build-location.sh \
             scripts/build-gpu.sh gpu/env.sh gpu/sources.lock gpu/patches/reims-vgpu gpu/bundle)
@@ -110,6 +111,8 @@ jobs:
             -framework Foundation -framework CoreMedia -framework CoreVideo -framework Accelerate \
             -o "$RUNNER_TEMP/camera-outputs"
           "$RUNNER_TEMP/camera-outputs"
+      - name: Build and check the unencrypted test IPAs
+        run: python3 scripts/ipa-smoke.py --build
 
       - name: Camera provider, speaker driver, IPA installer, DNS bridge and location daemon
         run: |
@@ -130,7 +133,7 @@ jobs:
         run: |
           mkdir -p build/ios
           tar -cf build/ios/ios.tar -C build camera guest-audio guest-audio-mac guest-gamepad guest-installer guest-dns \
-            guest-location \
+            guest-location sideload \
             gpu/bundle/reims-graphics.bundle gpu/bundle-watch/reims-graphics.bundle \
             gpu/bundle-mac/reims-graphics.bundle
           ls -l build/ios
@@ -270,6 +273,12 @@ jobs:
         run: |
           tar -xf build/ios/ios.tar -C build
           tar -tf build/ios/ios.tar | cut -d/ -f1-3 | sort -u
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: sideload-probes
+          path: build/sideload/*.ipa
+          if-no-files-found: error
 
       - name: GPU library
         if: steps.gpu-dist.outputs.cache-hit != 'true'

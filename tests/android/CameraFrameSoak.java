@@ -61,7 +61,7 @@ public final class CameraFrameSoak {
         Random rng = new Random(740);
         long started = System.nanoTime(), next = started;
         long frames = 0, total = 0;
-        int opens = 0, stills = 0;
+        int opens = 0, stills = 0, resized = 0;
         while (System.nanoTime() - started < seconds * SECOND) {
             boolean still = opens % 19 == 18;
             int[] size = still ? new int[]{4032,3024} : SIZES[opens % SIZES.length];
@@ -82,13 +82,47 @@ public final class CameraFrameSoak {
             expected(ref, HEADER, 1, y, w, h, angle);
             expected(ref, HEADER + w*h, 2, u, w/2, h/2, angle);
             expected(ref, HEADER + w*h + 1, 2, v, w/2, h/2, angle);
+            // Model a restarted stream that has fallen back to VGA or 960x720.
+            // Both are 4:3. Test the full resampled buffer against a separate
+            // calculation, including quarter turns and UV alignment.
+            boolean fallback = !still && (w == 640 || w == 960);
+            boolean swap = angle == 90 || angle == 270;
+            int outW = swap ? 1080 : 1440, outH = swap ? 1440 : 1080;
+            int inW = swap ? h : w, inH = swap ? w : h;
+            CameraScale scale = fallback ? new CameraScale(inW, inH, outW, outH, HEADER) : null;
+            byte[] wire = fallback ? new byte[HEADER + outW*outH*3/2] : null;
+            if (fallback) {
+                System.arraycopy(ref, 0, wire, 0, HEADER);
+                for (int oy = 0; oy < outH; oy++) {
+                    int iy = (int)((oy + 0.5) * inH / outH);
+                    for (int ox = 0; ox < outW; ox++) {
+                        int ix = (int)((ox + 0.5) * inW / outW);
+                        wire[HEADER + oy*outW + ox] = ref[HEADER + iy*inW + ix];
+                        if (((oy | ox) & 1) == 0) {
+                            int at = HEADER + outW*outH + oy/2*outW + ox;
+                            int src = HEADER + inW*inH + iy/2*inW + ix/2*2;
+                            wire[at] = ref[src];
+                            wire[at+1] = ref[src+1];
+                        }
+                    }
+                }
+            }
             for (int i = 0; i < (still ? 2 : 150) && System.nanoTime()-started < seconds*SECOND; ++i) {
                 // Change the same source pixel on every frame to catch stale output.
                 int x = angle == 180 || angle == 270 ? w-1 : 0;
                 int sy = angle == 90 || angle == 180 ? h-1 : 0;
                 luma.put(y.at(x, sy), ref[HEADER] = (byte)i);
-                converter.copy(frame, HEADER, y.rewind(), yPitch, 1,
-                        u.rewind(), pitch, pixel, v.rewind(), pitch, pixel);
+                converter.copy(frame, HEADER, CameraYuv.cropped(y.rewind(), yPitch, 1, 0, 0, w, h), yPitch, 1,
+                        CameraYuv.cropped(u.rewind(), pitch, pixel, 0, 0, w/2, h/2), pitch, pixel,
+                        CameraYuv.cropped(v.rewind(), pitch, pixel, 0, 0, w/2, h/2), pitch, pixel);
+                if (fallback) {
+                    for (int oy = 0; (oy+0.5)*inH < outH; oy++)
+                        for (int ox = 0; (ox+0.5)*inW < outW; ox++)
+                            wire[HEADER + oy*outW + ox] = (byte)i;
+                    if (!Arrays.equals(scale.fit(frame, HEADER), wire))
+                        throw new AssertionError("wire data at open " + opens);
+                    resized++;
+                }
                 if (!Arrays.equals(frame, ref)) throw new AssertionError("frame " + frames + " at open " + opens);
                 if (still) stills++;
                 frames++;
@@ -96,9 +130,9 @@ public final class CameraFrameSoak {
                 next = Math.max(System.nanoTime(), next + SECOND / 30);
                 LockSupport.parkNanos(next - System.nanoTime());
             }
-            if (++opens % 64 == 0) System.out.println("frames=" + frames + " opens=" + opens + " stills=" + stills);
+            if (++opens % 64 == 0) System.out.println("frames=" + frames + " opens=" + opens + " stills=" + stills + " resized=" + resized);
         }
         System.out.println("PASS seconds=" + seconds + " frames=" + frames + " bytes=" + total
-                + " opens=" + opens + " stills=" + stills);
+                + " opens=" + opens + " stills=" + stills + " resized=" + resized);
     }
 }

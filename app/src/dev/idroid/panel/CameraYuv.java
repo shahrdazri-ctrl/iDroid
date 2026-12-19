@@ -17,6 +17,18 @@ final class CameraYuv {
         scratch = new byte[width * (rotation == 90 || rotation == 270 ? ROWS : 2)];
     }
 
+    // Camera2 may return a larger backing image with a crop the size of
+    // the stream. Plane buffers need not include padding on the last row.
+    static ByteBuffer cropped(ByteBuffer src, int row, int pixel, int left, int top, int w, int h) {
+        long offset = (long)top * row + (long)left * pixel;
+        long end = offset + (long)(h - 1) * row + (long)(w - 1) * pixel + 1;
+        if (left < 0 || top < 0 || row <= 0 || pixel <= 0 || w <= 0 || h <= 0 ||
+                (left + (long)w - 1) * pixel >= row || offset < 0 || end <= offset || end > src.remaining())
+            throw new IllegalArgumentException("Invalid Camera2 plane bounds");
+        src.position(src.position() + (int)offset);
+        return src;
+    }
+
     void copy(byte[] dst, int start, ByteBuffer y, int yRow, int yPixel,
               ByteBuffer u, int uRow, int uPixel, ByteBuffer v, int vRow, int vPixel) {
         int uv = start + width * height;

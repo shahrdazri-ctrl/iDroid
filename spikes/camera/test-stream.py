@@ -1,59 +1,104 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Read previews and stills from each Camera2 stream of a foreground iDroid app."""
+"""Test the foreground Camera2 bridge. No frames are saved."""
 import argparse
 import json
 import struct
 import subprocess
+import time
 
 
-def check_stream(run_as, name, mode, shots):
-    with subprocess.Popen([*run_as, "toybox", "nc", "-W", "8", "-U", "files/camera.sock"],
+def read_exact(stream, size, what):
+    data = stream.read(size)
+    if len(data) != size:
+        raise EOFError(f"{what} stopped after {len(data)} of {size} bytes")
+    return data
+
+
+def uniform_black(data, n):
+    # Sample both luma and chroma. A dark scene alone is inconclusive.
+    y = data[0]
+    if y not in (0, 16):
+        return False
+    for i in range(1, 32):
+        at = n * i // 32
+        uv = n + (at // 4) * 2
+        if data[at] != y or data[uv:uv+2] != b'\x80\x80':
+            return False
+    return True
+
+
+def receive(stream, command, name, shots, seconds):
+    pw, ph, sw, sh = struct.unpack("<4I", read_exact(stream, 16, name + " header"))
+    for w, h in ((pw, ph), (sw, sh)):
+        if min(w, h) < 2 or (w | h) & 1 or w * h > 4096 * 3072:
+            raise ValueError(f"{name} announced invalid dimensions {w} × {h}")
+    previews, previous, stills = 0, None, 0
+    start = time.monotonic()
+    first, gap, dark = None, 0, 0
+    while time.monotonic() - start < seconds + 20:
+        kind, timestamp = struct.unpack("<BQ", read_exact(stream, 9, name + " frame tag"))
+        if kind not in (0, 1):
+            raise ValueError(f"{name} sent unknown frame kind {kind}")
+        w, h = (sw, sh) if kind else (pw, ph)
+        data = read_exact(stream, w * h * 3 // 2, name + " frame")
+        if kind:
+            stills += 1
+            if previews < 6 or stills > shots:
+                raise RuntimeError(f"{name} sent an unrequested still")
+        else:
+            if previous is None:
+                first = timestamp
+            elif timestamp <= previous:
+                raise ValueError(f"{name} preview timestamp did not advance")
+            else:
+                gap = max(gap, timestamp - previous)
+            previous = timestamp
+            previews += 1
+            dark = dark + 1 if uniform_black(data, w*h) else 0
+            if dark >= 10:
+                raise RuntimeError(f"{name} produced uniform black frames. Check Android camera access and lighting.")
+            if previews == 6:
+                command.write(b"\x01" * shots)
+                command.flush()
+        if stills == shots and previews >= 10 and time.monotonic() - start >= seconds:
+            fps = (previews - 1) * 1e9 / (previous - first)
+            print(f"{name} delivered {previews} previews at {pw} × {ph}, {stills} still(s) at {sw} × {sh}, "
+                  f"{fps:.1f} FPS over the bridge, longest gap {gap / 1e6:.1f} ms")
+            return
+    raise RuntimeError(f"{name} delivered {stills}/{shots} stills and {previews} previews")
+
+
+def check_stream(run_as, name, mode, shots, seconds):
+    with subprocess.Popen([*run_as, "toybox", "nc", "-W", "25", "-U", "files/camera.sock"],
                           stdin=subprocess.PIPE, stdout=subprocess.PIPE) as link:
         try:
             link.stdin.write(bytes([mode]))
             link.stdin.flush()
-            pw, ph, sw, sh = struct.unpack("<4I", link.stdout.read(16))
-            for w, h in ((pw, ph), (sw, sh)):
-                if min(w, h) < 2 or (w | h) & 1 or w * h > 4096 * 3072:
-                    raise ValueError(f"{name} announced invalid dimensions {w} × {h}")
-            previews, previous, stills = 0, None, 0
-            for _ in range(80):
-                kind, timestamp = struct.unpack("<BQ", link.stdout.read(9))
-                if kind not in (0, 1):
-                    raise ValueError(f"{name} sent unknown frame kind {kind}")
-                w, h = (sw, sh) if kind else (pw, ph)
-                length = w * h * 3 // 2
-                if len(link.stdout.read(length)) != length:
-                    raise EOFError(f"{name} closed mid-frame")
-                if kind:
-                    stills += 1
-                    if previews < 6 or stills > shots:
-                        raise RuntimeError(f"{name} sent an unrequested still")
-                else:
-                    if previous is not None and timestamp <= previous:
-                        raise ValueError(f"{name} preview timestamp did not advance")
-                    previous = timestamp
-                    previews += 1
-                    if previews == 6:
-                        link.stdin.write(b"\x01" * shots)
-                        link.stdin.flush()
-                if stills == shots and previews >= 10:
-                    print(f"{name}: {previews} previews at {pw} × {ph}, {stills} still(s) at {sw} × {sh}")
-                    return
-            raise RuntimeError(f"{name}: {stills}/{shots} stills and {previews} previews")
+            receive(link.stdout, link.stdin, name, shots, seconds)
         finally:
             link.terminate()
 
 
-parser = argparse.ArgumentParser(description=__doc__)
-parser.add_argument("--package", default="dev.idroid.panel")
-parser.add_argument("--burst", action="store_true", help="request two stills in one write")
-args = parser.parse_args()
-run_as = ["adb", "shell", "-T", "run-as", args.package]
-inventory = json.loads(subprocess.check_output([*run_as, "cat", "files/camera-capabilities.json"]))
-lenses = [(name, mode) for name, mode in (("Back Camera", 5), ("Front Camera", 7)) if name in inventory]
-if not lenses:
-    parser.exit(message="No front or rear YUV camera in the inventory.\n")
-for name, mode in [*lenses, lenses[0]]:
-    check_stream(run_as, name, mode, 2 if args.burst else 1)
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--package", default="dev.idroid.panel")
+    parser.add_argument("--burst", action="store_true", help="request two stills in one write")
+    parser.add_argument("--seconds", type=int, default=0, help="minimum duration per lens")
+    parser.add_argument("--rounds", type=int, default=1, help="repeat switching and reopening")
+    args = parser.parse_args()
+    if args.seconds < 0 or args.rounds < 1:
+        parser.error("use a positive number of rounds and a non-negative duration")
+    run_as = ["adb", "shell", "-T", "run-as", args.package]
+    inventory = json.loads(subprocess.check_output([*run_as, "cat", "files/camera-capabilities.json"]))
+    available = (("Back Camera", 5), ("Front Camera", 7), ("Back Ultra Wide Camera", 6))
+    lenses = [(name, mode) for name, mode in available if name in inventory]
+    if not lenses:
+        parser.error("No YUV camera in the inventory.")
+    for _ in range(args.rounds):
+        for name, mode in [*lenses, lenses[0]]:
+            check_stream(run_as, name, mode, 2 if args.burst else 1, args.seconds)
+
+
+if __name__ == "__main__":
+    main()

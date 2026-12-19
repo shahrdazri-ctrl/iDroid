@@ -44,7 +44,12 @@ import dev.idroid.panel.CameraSelection.Request;
 final class CameraLink implements Closeable {
     private static final String TAG = "iDroidCamera";
     static final String FULL_STILLS = "iphone_full_stills";
-    static volatile String lastStatus = "no stream requested";
+    private static volatile int sentPreviews, sentStills;
+    static String report() {
+        return lastStatus + ", sent previews=" + sentPreviews + ", stills=" + sentStills;
+    }
+
+    private static volatile String lastStatus = "no stream requested";
     static final String ENABLED = "iphone_camera_enabled";
     static final String HAS_WIDE = "camera_has_ultra_wide";
     static final String PREFER_WIDE = "iphone_prefer_ultra_wide";
@@ -164,6 +169,7 @@ final class CameraLink implements Closeable {
                 if (closed) return;
                 previous = current;
                 current = client;
+                sentPreviews = sentStills = 0;
             }
             if (previous != null) {
                 // The replacement may leave before open() releases the old camera.
@@ -445,9 +451,9 @@ final class CameraLink implements Closeable {
         JSONObject lenses = new JSONObject();
         if (manager == null) return lenses;
         CameraSelection<Source> cameras = sources(context, manager, Request.INVENTORY, null);
-        if (cameras.front != null) lenses.put("Front Camera", lens(cameras.front));
-        if (cameras.back != null) lenses.put("Back Camera", lens(cameras.back));
-        if (!noUltraWide && cameras.wide != null) {
+        if (cameras.front != null) lenses.put("Front Camera", describe(cameras.front));
+        if (cameras.back != null) lenses.put("Back Camera", describe(cameras.back));
+        if (!noUltraWide && cameras.wide != null) try {
             CameraCharacteristics info = cameras.wide.info;
             Size still = cameras.wide.still;
             float[] focal = info.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS);
@@ -471,15 +477,29 @@ final class CameraLink implements Closeable {
                 if (uFocus != null) wide.put("hasAutoFocus", uFocus > 0);
             }
             lenses.put(ULTRA_WIDE, wide);
+        } catch (JSONException | RuntimeException e) {
+            Log.w(TAG, "Skipping optional ultrawide calibration", e);
+            lenses.put(ULTRA_WIDE, geometry(cameras.wide));
         }
         return lenses;
     }
 
+    private static JSONObject describe(Source source) throws JSONException {
+        try { return lens(source); }
+        catch (JSONException | RuntimeException e) {
+            Log.w(TAG, "Skipping optional camera calibration", e);
+            return geometry(source);
+        }
+    }
+
+    private static JSONObject geometry(Source source) throws JSONException {
+        Size still = source.still;
+        return new JSONObject().put("width", still.getWidth()).put("height", still.getHeight());
+    }
+
     private static JSONObject lens(Source source) throws JSONException {
         CameraCharacteristics info = source.info;
-        Size still = source.still;
-        JSONObject lens = new JSONObject();
-        lens.put("width", still.getWidth()).put("height", still.getHeight());
+        JSONObject lens = geometry(source);
         float[] focal = info.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS);
         float[] apertures = info.get(CameraCharacteristics.LENS_INFO_AVAILABLE_APERTURES);
         SizeF physical = info.get(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE);
@@ -615,6 +635,10 @@ final class CameraLink implements Closeable {
         return header.array();
     }
 
+    private static ByteBuffer pixels(Image.Plane plane, int x, int y, int w, int h) {
+        return CameraYuv.cropped(plane.getBuffer(), plane.getRowStride(), plane.getPixelStride(), x, y, w, h);
+    }
+
     private ImageReader makeReader(Client client, OutputStream out, Size size, int tag) {
         int width = size.getWidth(), height = size.getHeight(), rotation = copyRotation;
         int payload = 1 + Long.BYTES;
@@ -642,6 +666,7 @@ final class CameraLink implements Closeable {
                     boolean shot = tag == 1 || stillReader == null && client.stream.ready()
                             && client.stream.wantsShot();
                     if (sending) {
+                        client.stream.received(now());
                         if (pending != null) pending.close();
                         pending = next;
                         pendingShot = shot;
@@ -667,15 +692,24 @@ final class CameraLink implements Closeable {
 
             private void send(ImageReader source, Image next, boolean shot) {
                 try (Image image = next) {
-                    if (image.getWidth() != width || image.getHeight() != height
-                            || image.getFormat() != ImageFormat.YUV_420_888)
-                        throw new IllegalArgumentException("Unexpected Camera2 geometry or format");
+                    if (image.getFormat() != ImageFormat.YUV_420_888)
+                        throw new IllegalArgumentException("Unexpected Camera2 format");
+                    int left = 0, top = 0;
+                    if (image.getWidth() != width || image.getHeight() != height) {
+                        android.graphics.Rect crop = image.getCropRect();
+                        if (crop.width() != width || crop.height() != height || crop.left < 0 || crop.top < 0
+                                || ((crop.left | crop.top) & 1) != 0
+                                || crop.right > image.getWidth() || crop.bottom > image.getHeight())
+                            throw new IllegalArgumentException("Unexpected Camera2 crop");
+                        left = crop.left;
+                        top = crop.top;
+                    }
                     Image.Plane[] planes = image.getPlanes();
                     Image.Plane y = planes[0], u = planes[1], v = planes[2];
                     yuv.copy(frame, payload,
-                            y.getBuffer(), y.getRowStride(), y.getPixelStride(),
-                            u.getBuffer(), u.getRowStride(), u.getPixelStride(),
-                            v.getBuffer(), v.getRowStride(), v.getPixelStride());
+                            pixels(y, left, top, width, height), y.getRowStride(), y.getPixelStride(),
+                            pixels(u, left/2, top/2, width/2, height/2), u.getRowStride(), u.getPixelStride(),
+                            pixels(v, left/2, top/2, width/2, height/2), v.getRowStride(), v.getPixelStride());
                     header.putLong(1, client.stream.timestamp(image.getTimestamp(), System.nanoTime()));
                 } catch (RuntimeException e) {
                     Log.w(TAG, "Invalid YUV frame", e);
@@ -700,6 +734,10 @@ final class CameraLink implements Closeable {
                     try {
                         if (first != null) out.write(first);
                         out.write(data);
+                        if (current == client) {
+                            if (shot) sentStills++;
+                            else sentPreviews++;
+                        }
                     } catch (IOException e) {
                         disconnect(client.socket);
                         return;

@@ -235,6 +235,10 @@
     <string name="settings_audio_effects_off">Ruta de baja latencia (predeterminada); mantiene sincronizados el tono de llamada y la vibración</string>
     <string name="settings_camera">Cámara del iPhone</string>
     <string name="settings_camera_detail">Desactívala para reducir el uso de memoria y GPU cuando no necesites la cámara. Se aplica la próxima vez que se inicie iOS.</string>
+    <string name="camera_full">Fotos de alta resolución</string>
+    <string name="camera_full_detail">Usa un flujo de fotos separado si hay memoria suficiente. Déjalo desactivado para una vista previa más estable. Reinicia iOS después del cambio.</string>
+    <string name="camera_black">La cámara envía imágenes negras. Revisa el acceso a la cámara en los ajustes rápidos de Android y comprueba que el objetivo esté despejado.</string>
+    <string name="camera_retry">Cámara no disponible. Cierra otras apps de cámara, comprueba el acceso a la cámara en Android y vuelve a iDroid.</string>
     <string name="camera_permission_off">Permite el acceso a la cámara en los ajustes de la app iDroid en Android.</string>
     <string name="camera_wide">Preferir el ultra gran angular</string>
     <string name="camera_wide_detail">Usa el ángulo más amplio la próxima vez que se abra la cámara trasera del iPhone. Las etiquetas de zoom de iOS no cambian.</string>

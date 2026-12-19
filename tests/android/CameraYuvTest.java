@@ -102,6 +102,20 @@ public final class CameraYuvTest {
 
     public static void main(String[] args) {
         separateChroma();
+        ByteBuffer padded = ByteBuffer.allocateDirect(43);
+        padded.position(2);
+        if (CameraYuv.cropped(padded, 10, 2, 1, 1, 3, 3).position() != 14)
+            throw new AssertionError("nonzero origin");
+        padded.position(2);
+        padded.limit(38);
+        try {
+            CameraYuv.cropped(padded, 10, 2, 1, 1, 3, 3);
+            throw new AssertionError("short cropped plane");
+        } catch (IllegalArgumentException expected) { }
+        try {
+            CameraYuv.cropped(padded, 6, 2, 1, 1, 3, 3);
+            throw new AssertionError("overlapping rows");
+        } catch (IllegalArgumentException expected) { }
         for (int rotation : new int[]{0, 90, 180, 270}) {
             for (int[] size : new int[][]{{2, 2}, {4, 4}, {18, 14}, {32, 32}, {34, 38}, {640, 480}}) {
                 int w = size[0], h = size[1];
