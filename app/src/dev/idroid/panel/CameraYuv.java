@@ -57,11 +57,9 @@ final class CameraYuv {
         plane(y, yRow, yPixel, dst, start, width, height, 1);
         if ((rotation == 0 || rotation == 180) && uPixel == vPixel && (uPixel == 1 || uPixel == 2)) {
             int layout = uPixel == 2 && uRow == vRow && uRow >= width ? order(u, v) : 0;
-            if (layout != 0) {
-                // NV21 needs a pair swap. A half-turn also reverses pair order.
-                if (layout == 1) packed(dst, uv, u, uRow, v, vRow);
-                else packed(dst, uv, v, vRow, u, uRow);
-                reorder(dst, uv, width * height / 2, layout < 0, rotation == 180);
+            if (layout == 1) {
+                packed(dst, uv, u, uRow, v, vRow);
+                if (rotation == 180) reversePairs(dst, uv, width * height / 2);
             } else {
                 chroma(u, uRow, v, vRow, uPixel, dst, uv);
             }
@@ -71,22 +69,15 @@ final class CameraYuv {
         }
     }
 
-    private static void reorder(byte[] data, int start, int size, boolean swap, boolean turn) {
-        int step = swap ? 1 : 0;
-        if (turn) {
-            for (int lo = start, hi = start + size - 2; lo <= hi; lo += 2, hi -= 2) {
-                byte a = data[lo], b = data[lo + 1];
-                data[lo] = data[hi + step];
-                data[lo + 1] = data[hi + 1 - step];
-                data[hi + step] = a;
-                data[hi + 1 - step] = b;
-            }
-        } else if (swap) {
-            for (int i = start; i < start + size; i += 2) {
-                byte a = data[i];
-                data[i] = data[i + 1];
-                data[i + 1] = a;
-            }
+    // A half-turn reverses pair order, keeping each CbCr pair intact.
+    // NV21 stays on the original fused row conversion to avoid a second pass.
+    private static void reversePairs(byte[] data, int start, int size) {
+        for (int lo = start, hi = start + size - 2; lo < hi; lo += 2, hi -= 2) {
+            byte a = data[lo], b = data[lo + 1];
+            data[lo] = data[hi];
+            data[lo + 1] = data[hi + 1];
+            data[hi] = a;
+            data[hi + 1] = b;
         }
     }
 
