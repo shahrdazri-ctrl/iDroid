@@ -62,3 +62,4 @@ bundle-retain-command-buffer-handlers-via-_Block_cop.patch
 Android-give-the-Vulkan-platform-a-pipeline-answers-.patch
 precompile-yield-to-pressure-during-foreground-compi.patch
 compile-cap-parallel-pipeline-builds-to-the-host-mem.patch
+precompile-stop-cache-scans-early-and-retire-replay-.patch

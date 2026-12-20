@@ -5,6 +5,7 @@ Subject: [PATCH] precompile: yield to pressure during foreground compilation
  and defer interrupted replay
 
 Signed-off-by: shahrd Azri <shahrdazri@gmail.com>
+Upstream-Status: Pending
 ---
  crates/reims-vgpu/src/graphics.rs            | 11 ++++++++++-
  crates/reims-vgpu/src/graphics/precompile.rs |  7 +++++++

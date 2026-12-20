@@ -5,6 +5,7 @@ Subject: [PATCH] compile: cap parallel pipeline builds to the host memory
  budget
 
 Signed-off-by: shahrd Azri <shahrdazri@gmail.com>
+Upstream-Status: Pending
 ---
  crates/reims-vgpu/src/graphics/compile.rs | 9 ++++++++-
  1 file changed, 8 insertions(+), 1 deletion(-)

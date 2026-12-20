@@ -1,0 +1,141 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: shahrd Azri <shahrdazri@gmail.com>
+Date: Sat, 19 Dec 2026 23:44:46 -0400
+Subject: [PATCH] precompile: stop cache scans early and retire replay data as
+ each pipeline finishes
+
+Signed-off-by: shahrd Azri <shahrdazri@gmail.com>
+Upstream-Status: Pending
+---
+ crates/reims-vgpu/src/graphics.rs            | 12 +++-
+ crates/reims-vgpu/src/graphics/precompile.rs | 70 +++++++++++++++++---
+ 2 files changed, 70 insertions(+), 12 deletions(-)
+
+diff --git a/crates/reims-vgpu/src/graphics.rs b/crates/reims-vgpu/src/graphics.rs
+index 6c6d1e84ed12b79893d90471f5ee719cc4a0c53c..6671cc15885366c8a3f6940ab6aedc6e45eaf311 100644
+--- a/crates/reims-vgpu/src/graphics.rs
++++ b/crates/reims-vgpu/src/graphics.rs
+@@ -5248,7 +5248,11 @@ impl<P: ApiPlatform> GraphicsControl<P> {
+         const BATCH: usize = 32;
+         // Publish admission before scanning a large cache.
+         precompile::progress("running", 0, 0, 0);
+-        let entries = precompile::entries();
++        let Some(entries) = precompile::entries() else {
++            precompile::defer();
++            precompile::progress("stopped", 0, 0, 0);
++            return;
++        };
+         let total = entries.len();
+         log::warn!(target: "reims_vgpu::graphics", "precompile: {total} entries");
+         let started = Instant::now();
+@@ -5258,7 +5262,9 @@ impl<P: ApiPlatform> GraphicsControl<P> {
+         let base = u64::from(precompile::CONTEXT) << RGFX_CONTEXT_OBJ_ID_SHIFT;
+         let mut stopped = false;
+         precompile::progress("running", 0, total, 0);
+-        'replay: for kept in &entries {
++        // Release each decoded form as it finishes, including before a
++        // prolonged wait on foreground pipelines later in the replay.
++        'replay: for kept in entries {
+             if matches!(precompile::take_request(), Some(precompile::Request::Stop)) {
+                 stopped = true;
+                 break;
+@@ -5278,7 +5284,7 @@ impl<P: ApiPlatform> GraphicsControl<P> {
+                 let decoder = me
+                     .decoders
+                     .sender(Some(precompile::CONTEXT), Sinks::default());
+-                let outcome = me.precompile_one(&decoder, kept, &mut libraries, base, &mut next_id);
++                let outcome = me.precompile_one(&decoder, &kept, &mut libraries, base, &mut next_id);
+                 precompile::making(None);
+                 outcome
+             });
+diff --git a/crates/reims-vgpu/src/graphics/precompile.rs b/crates/reims-vgpu/src/graphics/precompile.rs
+index baf6abdebd1a9d26cc739a144444ee6c742838e1..452f32a59e2b56193060ac333a5c8df1d1bb270c 100644
+--- a/crates/reims-vgpu/src/graphics/precompile.rs
++++ b/crates/reims-vgpu/src/graphics/precompile.rs
+@@ -255,18 +255,44 @@ pub(crate) fn note_pipeline(form: &[u8], libraries: &[(u32, LibraryKey)]) {
+     let _ = store.writes.send(Write::Entry { hash, bytes, keys });
+ }
+ 
+-/// Every entry kept, the first seen first.
+-pub(crate) fn entries() -> Vec<Entry> {
++/// Every entry kept, the first seen first. None means Android stopped the
++/// scan under pressure. Drop the partial list before compiling anything.
++pub(crate) fn entries() -> Option<Vec<Entry>> {
+     let Some(store) = store() else {
+-        return Vec::new();
++        return Some(Vec::new());
+     };
+-    let mut out: Vec<Entry> = names(&store.dir.join("entries"))
+-        .into_iter()
+-        .filter(|h| !store.quarantined.contains(h))
+-        .filter_map(|h| parse(h, &fs::read(entry_path(&store.dir, &h)).ok()?))
+-        .collect();
++    scan(&store.dir, &store.quarantined, || {
++        fs::remove_file(store.dir.join("stop")).is_ok()
++    })
++}
++
++fn scan(
++    dir: &Path,
++    quarantined: &HashSet<Hash>,
++    mut stop: impl FnMut() -> bool,
++) -> Option<Vec<Entry>> {
++    let mut out = Vec::new();
++    let files = fs::read_dir(dir.join("entries")).into_iter().flatten();
++    for (i, file) in files.enumerate() {
++        if i % 32 == 0 && stop() {
++            return None;
++        }
++        let Ok(file) = file else { continue };
++        let Some(hash) = file.file_name().to_str().and_then(unhex) else {
++            continue;
++        };
++        if quarantined.contains(&hash) {
++            continue;
++        }
++        let Ok(bytes) = fs::read(entry_path(dir, &hash)) else {
++            continue;
++        };
++        if let Some(entry) = parse(hash, &bytes) {
++            out.push(entry);
++        }
++    }
+     out.sort_by_key(|e| e.first_seen);
+-    out
++    Some(out)
+ }
+ 
+ fn parse(hash: Hash, bytes: &[u8]) -> Option<Entry> {
+@@ -536,6 +562,32 @@ mod tests {
+         (hash, bytes)
+     }
+ 
++    #[test]
++    fn interrupted_scan_keeps_entries_for_a_later_boot() {
++        let dir = scratch("scan");
++        let mut excluded = HashSet::new();
++        for i in 0..70u8 {
++            let (hash, mut bytes) = entry_bytes(&[i], &[]);
++            let end = bytes.len();
++            bytes[end - 8..].copy_from_slice(&u64::from(70 - i).to_le_bytes());
++            fs::write(entry_path(&dir, &hash), bytes).unwrap();
++            if i == 30 {
++                excluded.insert(hash);
++            }
++        }
++        let mut polls = 0;
++        let interrupted = scan(&dir, &excluded, || {
++            polls += 1;
++            polls == 2
++        });
++        assert!(interrupted.is_none());
++        let replay = scan(&dir, &excluded, || false).unwrap();
++        assert_eq!(replay.len(), 69);
++        assert!(replay.windows(2).all(|pair| pair[0].first_seen < pair[1].first_seen));
++        assert!(replay.iter().all(|entry| !excluded.contains(&entry.hash)));
++        fs::remove_dir_all(dir).unwrap();
++    }
++
+     fn held(dir: &Path) -> u64 {
+         ["entries", "blobs"]
+             .iter()
