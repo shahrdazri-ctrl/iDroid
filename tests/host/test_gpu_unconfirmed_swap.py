@@ -54,6 +54,7 @@ static std::function<void()> recovery_probe;
 namespace hostlink {
 struct Picture { unsigned surface=0; };
 int g_refresh_hz=120;
+int pacing_hz() { return g_refresh_hz; }
 void changed(){++scans;}
 template<class A,class B> void set_scanout(A,B){++scanouts;}
 }

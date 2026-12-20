@@ -1,0 +1,33 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: shahrd Azri <shahrdazri@gmail.com>
+Date: Sat, 19 Dec 2026 20:49:22 -0400
+Subject: [PATCH] compile: cap parallel pipeline builds to the host memory
+ budget
+
+Signed-off-by: shahrd Azri <shahrdazri@gmail.com>
+---
+ crates/reims-vgpu/src/graphics/compile.rs | 9 ++++++++-
+ 1 file changed, 8 insertions(+), 1 deletion(-)
+
+diff --git a/crates/reims-vgpu/src/graphics/compile.rs b/crates/reims-vgpu/src/graphics/compile.rs
+index 675eafdbe9882c836fef34b74aed5a13d30cef23..a83515368827b6bc9e5c7bc758b933d965908e3b 100644
+--- a/crates/reims-vgpu/src/graphics/compile.rs
++++ b/crates/reims-vgpu/src/graphics/compile.rs
+@@ -514,9 +514,16 @@ impl CompilePool {
+     /// the most. A thread the host refuses is not started; with none, compiles run where they
+     /// are handed over. `now` reads the platform's monotonic clock.
+     pub(crate) fn new(now: Now) -> CompilePool {
++        // The Android launcher samples physical RAM and pressure before
++        // admission. Keep the spare thread even on a constrained phone.
++        let ceiling = std::env::var("REIMS_VGPU_COMPILE_WORKERS")
++            .ok()
++            .and_then(|value| value.parse::<usize>().ok())
++            .unwrap_or(MAX_THREADS)
++            .clamp(2, MAX_THREADS);
+         let threads = std::thread::available_parallelism()
+             .map_or(2, |n| n.get())
+-            .clamp(2, MAX_THREADS);
++            .clamp(2, ceiling);
+         CompilePool::with_threads(threads, now)
+     }
+ 

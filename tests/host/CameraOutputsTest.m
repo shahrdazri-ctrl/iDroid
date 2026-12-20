@@ -175,6 +175,14 @@ static void test_bgra(void) {
 
 int main(void) {
   @autoreleasepool {
+    assert(metering_command(CFSTR("ExposureTargetBias"), @0) == 32);
+    assert(metering_command(CFSTR("ExposureTargetBias"), @(-7)) == 20);
+    assert(metering_command(CFSTR("ExposureTargetBias"), @(NAN)) == 0);
+    assert(metering_command(CFSTR("FocusPointOfInterest"), @{@"X": @0, @"Y": @0}) == 64);
+    assert(metering_command(CFSTR("FocusPointOfInterest"), @{@"x": @1, @"y": @1}) == 127);
+    assert(metering_command(CFSTR("ExposurePointOfInterest"), @{@"x": @0.5, @"y": @0.5}) == 164);
+    assert(metering_command(CFSTR("ExposurePointOfInterest"), @{@"X": @1}) == 0);
+    assert(metering_command(CFSTR("FocusPointOfInterest"), @{@"x": @2, @"y": @0}) == 0);
     test_bgra();
     test_dynamic_outputs();
     test_zero_timestamps();

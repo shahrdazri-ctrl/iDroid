@@ -245,6 +245,7 @@ public final class MainActivity extends Activity {
                 memorySamplePending = null;
                 if (owner != link || !resumed || !panel.isPanelOn() || isInPictureInPictureMode()) return;
                 boolean limited = phonePerformance.sampleMemory(m.totalMem, m.availMem, m.threshold, m.lowMemory);
+                if (limited && camera != null) camera.memoryPressure();
                 syncDisplayRefreshRate();
                 if (boot != null && boot == Kernel.stats && m.totalMem > 0)
                     boot.resources(m.availMem, limited, powerSave, thermalStatus,
@@ -261,6 +262,7 @@ public final class MainActivity extends Activity {
                 && level <= TRIM_MEMORY_RUNNING_CRITICAL && resumed) {
             memorySamplePending = null;
             phonePerformance.sampleMemory(0, 0, 0, true);
+            if (camera != null) camera.memoryPressure();
             syncDisplayRefreshRate();
         }
     }

@@ -1,0 +1,67 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Check the final, signed full APK. Developer builds may omit components."""
+
+import argparse
+import struct
+import zipfile
+
+
+LIBS = """ikernel idroidpanel idroidrelay fwprep gpuhost reims_vgpu reims_vgpu_compile
+idroid_vulkan vulkan_freedreno vulkan_panfrost file_redirect_hook gsl_alloc_hook hook_impl main_hook"""
+ASSETS = """LICENSE NOTICES.txt camera/ISP.mediacapture
+gpu/reims-graphics.bundle/reims-graphics gpu-watch/reims-graphics.bundle/reims-graphics
+gpu-mac/reims-graphics.bundle/Contents/MacOS/reims-graphics
+audio/iDroidAudio.driver/iDroidAudio audio-mac/iDroidAudio.driver/Contents/MacOS/iDroidAudio
+gamepad/GamepadOutput.plugin/GamepadOutput
+daemons/idroid-dns daemons/idroid-sensors.dylib daemons/idroid-pkgclient daemons/idroid-location
+daemons/idroid-map-snapshot.dylib daemons/idroid-installd daemons-mac/idroid-dns daemons-mac/idroid-mac-input
+share/Payload/Install.app/Install share/Payload/Install.app/PlugIns/Folder.appex/Folder
+share/Payload/Install.app/PlugIns/Share.appex/Share"""
+
+
+def check_library(name, data):
+    if len(data) < 64 or data[:6] != b'\x7fELF\x02\x01' or struct.unpack_from('<H', data, 18)[0] != 183:
+        raise ValueError(f'{name} is not an arm64 ELF')
+    start, = struct.unpack_from('<Q', data, 32)
+    size, count = struct.unpack_from('<HH', data, 54)
+    if size < 56 or start + count * size > len(data):
+        raise ValueError(f'{name} has invalid program headers')
+    loads = 0
+    for i in range(count):
+        kind, _, offset, addr, _, length, _, align = struct.unpack_from('<II6Q', data, start + i * size)
+        if kind == 1:  # PT_LOAD
+            loads += 1
+            if offset + length > len(data) or align < 16384 or (addr - offset) % 16384:
+                raise ValueError(f'{name} has a truncated or misaligned load segment')
+    if not loads:
+        raise ValueError(f'{name} has no load segment')
+
+
+def verify(path):
+    required = {'AndroidManifest.xml', 'classes.dex', 'resources.arsc'}
+    required.update('assets/' + part for part in ASSETS.split())
+    required.update('lib/arm64-v8a/lib' + lib + '.so' for lib in LIBS.split())
+    with zipfile.ZipFile(path) as apk:
+        names = apk.namelist()
+        if len(names) != len(set(names)):
+            raise ValueError('duplicate APK entries')
+        missing = required - {entry.filename for entry in apk.infolist() if entry.file_size}
+        if missing:
+            raise ValueError('missing or empty: ' + ', '.join(sorted(missing)))
+        bad = apk.testzip()
+        if bad:
+            raise ValueError('corrupt entry: ' + bad)
+        libs = [name for name in names if name.startswith('lib/') and name.endswith('.so')]
+        for name in libs:
+            check_library(name, apk.read(name))
+        print(f'Full APK payload verified, {len(libs)} arm64 libraries with 16 KiB load alignment')
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('apk')
+    try:
+        verify(parser.parse_args().apk)
+    except (ValueError, OSError, zipfile.BadZipFile) as exc:
+        parser.error(str(exc))

@@ -193,7 +193,7 @@ public final class IosFiles extends DocumentsProvider {
         MatrixCursor.RowBuilder row = c.newRow();
         row.add(Root.COLUMN_ROOT_ID, id);
         row.add(Root.COLUMN_DOCUMENT_ID, id + ":");
-        row.add(Root.COLUMN_TITLE, d.words(text.getString(title)).toString());
+        row.add(Root.COLUMN_TITLE, "S23 Lab · " + d.words(text.getString(title)));
         row.add(Root.COLUMN_SUMMARY, d.words(text.getString(summary)).toString());
         row.add(Root.COLUMN_FLAGS, Root.FLAG_SUPPORTS_CREATE | Root.FLAG_LOCAL_ONLY | Root.FLAG_SUPPORTS_IS_CHILD);
         row.add(Root.COLUMN_ICON, R.mipmap.ic_launcher);

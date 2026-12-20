@@ -36,6 +36,21 @@ final class AvcProtocol {
         return table;
     }
 
+    // Some decoders expose only a linear output buffer. Never assume that
+    // arbitrary flexible or vendor-tiled YUV is NV12. Skip all row padding.
+    void packLinearNv12(byte[] dst, ByteBuffer src, int stride, int rows) throws IOException {
+        long last = ((long) rows + height / 2 - 1) * stride + width;
+        if (src == null || stride < width || rows < height || ((rows | stride) & 1) != 0
+                || last > src.remaining() || dst.length < width * height * 3 / 2)
+            throw new IOException("Invalid linear NV12 layout");
+        ByteBuffer data = src.duplicate();
+        for (int i = 0; i < height + height / 2; i++) {
+            int row = i < height ? i : rows + i - height;
+            data.position(src.position() + row * stride);
+            data.get(dst, i * width, width);
+        }
+    }
+
     // P010's Cb plane is interleaved Cb/Cr, but its view can end at the last Cb.
     // Read the last pair's Cr from its own view. No row padding crosses the wire.
     void packP010(byte[] dst, ByteBuffer y, int yRow, ByteBuffer u, int uRow,

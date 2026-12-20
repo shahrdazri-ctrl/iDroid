@@ -357,11 +357,8 @@ jobs:
           "$BT/aapt2" dump badging build/apk/idroid.apk > build/package.txt
           grep -q "^package: name='dev.shahrdazri.s23lab'" build/package.txt
           if grep '^build-apk.sh: no' build/apk.log; then exit 1; fi
-          unzip -l build/apk/idroid.apk > build/apk-contents.txt
-          for lib in libidroid_vulkan.so libvulkan_freedreno.so libvulkan_panfrost.so; do
-            grep -q "lib/arm64-v8a/$lib\$" build/apk-contents.txt ||
-              { echo "::error::APK has no lib/arm64-v8a/$lib"; exit 1; }
-          done
+          "$BT/zipalign" -c -P 16 4 build/apk/idroid.apk
+          python3 scripts/verify-full-apk.py build/apk/idroid.apk
           echo "version=$(sed -n 's/^build-apk.sh: version \([^ ]*\) .*/\1/p' build/apk.log)" >> "$GITHUB_OUTPUT"
           NAME=iDroid-${GITHUB_REF_NAME//\//-}
           [[ "$GITHUB_REF" == refs/tags/* ]] || NAME=iDroid-$(git rev-parse --short HEAD)

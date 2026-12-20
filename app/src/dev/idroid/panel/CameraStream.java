@@ -62,6 +62,11 @@ final class CameraStream {
     // Remember shutters arriving before the camera is ready or during recovery.
     // Only one hardware still at a time. The next reader retries an interrupted shot.
     void shutter() { if (pending < Integer.MAX_VALUE) pending++; }
+    boolean trimStill() {
+        if (pending != 0 || stillDue != 0 || profile != DEFAULT || !ready()) return false;
+        profile = SINGLE;
+        return true;
+    }
     boolean wantsShot() { return pending > 0 && stillDue == 0; }
     boolean ready() { return stableFrames > 0; }
     void submitted(long now) { stillDue = now + SHOT_MS; }

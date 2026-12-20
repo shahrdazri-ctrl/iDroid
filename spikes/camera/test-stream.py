@@ -82,7 +82,7 @@ def check_stream(run_as, name, mode, shots, seconds):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--package", default="dev.idroid.panel")
+    parser.add_argument("--package", default="dev.shahrdazri.s23lab")
     parser.add_argument("--burst", action="store_true", help="request two stills in one write")
     parser.add_argument("--seconds", type=int, default=0, help="minimum duration per lens")
     parser.add_argument("--rounds", type=int, default=1, help="repeat switching and reopening")

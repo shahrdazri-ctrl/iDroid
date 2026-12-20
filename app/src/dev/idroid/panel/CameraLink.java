@@ -838,6 +838,18 @@ final class CameraLink implements Closeable {
 
     private static long now() { return android.os.SystemClock.uptimeMillis(); }
 
+    // Retire the large still reader at an idle shutter boundary only. The
+    // guest retains its negotiated dimensions until this connection ends.
+    void memoryPressure() {
+        handler.post(() -> {
+            Client client = activeClient;
+            if (client == null || !usable(client) || stillReader == null || writingSince != 0
+                    || !client.stream.trimStill()) return;
+            releaseCamera();
+            open(client);
+        });
+    }
+
     private Client draining;
     private void checkFrames() {
         Client client = activeClient;

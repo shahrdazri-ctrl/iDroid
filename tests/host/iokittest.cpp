@@ -224,6 +224,7 @@ static struct {
 
 namespace hostlink {
 int g_refresh_hz = 60;
+int pacing_hz() { return g_refresh_hz; }
 static InputSink deliver_input;
 DeviceInfo boot_keyboards[kKeyboards], boot_mice[kMice], boot_gamepads[kGamepads];
 void keyboard_leds(unsigned, int, uint32_t) {}

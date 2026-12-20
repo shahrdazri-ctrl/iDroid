@@ -9,6 +9,21 @@ installer checks the staged bundle before handing it to iOS. App Store protected
 executables require official authorization and cannot run here. For an app you
 maintain, export an unencrypted ARM64 iOS device build from Xcode.
 
+## Keeping the previous installation
+
+S23 Lab installs as `dev.shahrdazri.s23lab` alongside the original iDroid.
+Keep both installations. Check free space for a second guest before setup.
+Each app has its own guest, permissions and settings. Reopen the guest Files
+app in each installation to initialize local storage. To bring over documents,
+use Android Files to **copy** a small test file from **On My iPhone** to
+**S23 Lab · On My iPhone**. Verify the copy in the new guest before copying
+more files. Keep the originals. This copies documents only. Reinstall your
+development IPAs separately and use app-specific exports for private data.
+
+Check the signing certificate digest in an APK artifact before updating. A
+different signer cannot update an existing S23 Lab installation. Preserve
+any data you need before switching test builds.
+
 ## On the phone
 
 1. In **Settings → Apps and files**, select the IPA. Wait for **Registered in iOS**
@@ -75,12 +90,17 @@ Install `CameraProbe.ipa` in the guest. This test app uses AVFoundation and
 displays a live preview and a frame counter. It saves no photos or video.
 Choose **Back** and **NV12**, tap **Start camera**, and allow access in both
 iOS and Android. Tap **Stop camera** before changing the camera or format. Repeat with
-**Front**, then try **BGRA** on both sides if offered. Repeat after bringing
+**Front** and **Ultra wide** when available, then try **BGRA**. Tap a
+high-contrast subject in the preview to request focus and exposure. These
+controls depend on the capabilities reported by the guest and Android. Repeat after bringing
 the app back to the foreground and tapping **Start camera** again.
 
 Record the lens, format, frame count and whether the preview tracks movement
 for 30 seconds. A rising count with a black view means the app received buffers.
-Check for black input from Android and check the guest rendering path. Zero
+Point at a well-lit scene and move the camera. A changing brightness range
+with a black preview suggests a rendering issue. Constant values near 0 or
+16 may indicate black input. Check Android's global camera privacy switch
+and app permission. The sampled brightness is displayed locally only. Zero
 frames calls for checking camera setup, permissions and stream delivery.
 Compare with the stock Camera and [troubleshoot the bridge](../guest/camera/README.md).
 Never include private photos or unreviewed logs in a report.
@@ -96,7 +116,12 @@ The test uses local resources and needs no Apple account or external service.
    app and launch it again to check that the launch count persisted.
 2. Run the storage check. A Swift task replaces a Unicode file atomically and
    verifies a local SQLite transaction, then removes the temporary directory.
-3. Run the Metal check. A render pass clears a private texture and a blit copies
+   Separately save and fetch an in-memory Core Data record. Check the Keychain
+   marker, close and reopen the app, then check for **Existing marker read**.
+   This leaves one nonsecret local test value. Record a failed operation and
+   status code separately. It does not test iCloud or Apple sign-in.
+3. Run the Metal check with shader compilation disabled and enabled. A render
+   pass clears a private texture or draws a triangle and a blit copies
    it into a shared buffer. The test compares all 4,096 pixels. This exercises
    command completion and readback. It does not certify complex app shaders.
 4. Load the local WebKit page and check for **Local page · 42**. A process exit
@@ -105,6 +130,26 @@ The test uses local resources and needs no Apple account or external service.
    95th percentile and maximum gap at 60 Hz, then repeat at 120 Hz. These
    numbers reflect delivery of display link callbacks to this app. Use panel
    metrics separately for actual presentation on the Android display.
+
+### Repeating tests with your own builds
+
+Use the same fixture and record the first launch separately from three warm
+launches. Start on a cool device. Repeat after a sustained workload, rotation,
+background and return, and a Wi-Fi to mobile data switch. Keep normal Android
+thermal and privacy controls enabled. Record requested and observed rates
+separately. Compare panel frame gaps, guest display link gaps and memory
+pressure events with the action that triggered them.
+
+| Workload | What to verify |
+| --- | --- |
+| UIKit, SwiftUI, Flutter and React Native | First interactive screen, keyboard, Unicode editing, multi-touch, deep link and navigation after resume |
+| Unity and Metal | Cold shader compilation, warm scene load, correct pixels and sustained frame pacing |
+| WebKit and networking | Local page first, then a developer-controlled HTTPS endpoint, redirect, offline error and recovery |
+| Audio, camera and video | Permission denial and regrant, microphone playback, interrupted recording, both cameras and a known H.264 clip |
+| Storage and extensions | Save before update, reopen after update, local Keychain access, app-group document and extension launch where supported |
+
+These are device checks. An APK build, a passed preflight or an app icon on
+the Home Screen cannot establish compatibility with a framework or service.
 
 ### Running the Swift guest checks without an iPhone
 

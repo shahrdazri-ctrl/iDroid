@@ -183,6 +183,31 @@ public final class AvcProtocolTest {
         return copy;
     }
 
+    private static void linearNv12() throws IOException {
+        AvcProtocol stream = open(header());
+        int stride = 336, rows = 208, offset = 11;
+        int length = offset + (rows + 95) * stride + 320;
+        ByteBuffer src = ByteBuffer.allocateDirect(length);
+        byte[] pixels = new byte[320 * 288];
+        byte[] expected = new byte[pixels.length];
+        for (int i = 0; i < 288; i++) {
+            int base = offset + (i < 192 ? i : rows + (i - 192)) * stride;
+            for (int x = 0; x < 320; x++) {
+                byte value = (byte)(i + x + 1);
+                src.put(base + x, value);
+                expected[i * 320 + x] = value;
+            }
+        }
+        src.position(offset);
+        stream.packLinearNv12(pixels, src.asReadOnlyBuffer(), stride, rows);
+        if (!Arrays.equals(pixels, expected)) throw new AssertionError("NV12 padding or plane offset");
+        reject("missing stride", IOException.class, () -> stream.packLinearNv12(pixels, src, 0, rows));
+        reject("absent slice height", IOException.class, () -> stream.packLinearNv12(pixels, src, stride, 0));
+        reject("overflow", IOException.class, () -> stream.packLinearNv12(pixels, src, 1 << 30, 1 << 30));
+        src.limit(length - 1);
+        reject("short chroma", IOException.class, () -> stream.packLinearNv12(pixels, src, stride, rows));
+    }
+
     private static void croppedP010() throws IOException {
         AvcProtocol stream = open(hevc(SPS10));
         int row = stream.width * 2, h = stream.height, top = 4, left = 6;
@@ -357,6 +382,7 @@ public final class AvcProtocolTest {
         packets();
         aerial();
         p010();
+        linearNv12();
         croppedP010();
         trailingNonVcl();
         ByteBuffer data = header();

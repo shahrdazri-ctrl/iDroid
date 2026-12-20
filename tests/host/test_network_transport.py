@@ -34,7 +34,7 @@ STUBS.update({
             public void onCapabilitiesChanged(Network n, NetworkCapabilities c) {}
         }
         public Network active;
-        public boolean deny;
+        public boolean deny, denyVpn;
         public int capabilityQueries;
         public NetworkCallback primary, vpn;
         public java.util.Map<Network,LinkProperties> links = new java.util.HashMap<>();
@@ -48,8 +48,11 @@ STUBS.update({
             return caps.get(n);
         }
         public void registerDefaultNetworkCallback(NetworkCallback c) { primary=c; }
-        public void registerNetworkCallback(NetworkRequest r, NetworkCallback c) { vpn=c; }
-        public void unregisterNetworkCallback(NetworkCallback c) {}
+        public void registerNetworkCallback(NetworkRequest r, NetworkCallback c) { if (denyVpn) throw new SecurityException(); vpn=c; }
+        public void unregisterNetworkCallback(NetworkCallback c) {
+            if (c==primary) primary=null;
+            if (c==vpn) vpn=null;
+        }
     """,
     "android.net.LinkAddress": """
         public java.net.InetAddress address;
@@ -124,7 +127,16 @@ public class TransportReplay {
         Network a=new Network(); cm.active=a;
         LinkProperties p=link("7","192.0.2.1","192.0.2.53"); cm.links.put(a,p);
         NetworkCapabilities wifi=new NetworkCapabilities(1<<1); cm.caps.put(a,wifi);
+        cm.denyVpn = args.length > 1;
         NetworkLink.start(c,home.toFile()); expect(0x0727);
+        if (cm.denyVpn) {
+            if (cm.primary == null || cm.vpn != null) throw new AssertionError("lost default network");
+            cm.primary.onLinkPropertiesChanged(a,link("11","203.0.113.1","203.0.113.53"));
+            expect(0x0b27);
+            if (!new String(Files.readAllBytes(home.resolve("network-dns")),"UTF-8").equals("203.0.113.53\n"))
+                throw new AssertionError("lost DNS after callback failure");
+            return;
+        }
         NetworkCapabilities cell=new NetworkCapabilities(1); cell.metered=true; cm.caps.put(a,cell);
         cm.caps.put(a,wifi); // Deliberately stale synchronous service reply.
         cm.primary.onCapabilitiesChanged(a,cell); expect(0x076d);
@@ -198,5 +210,6 @@ class NetworkTransportTest(unittest.TestCase):
             (folder/'TransportReplay.java').write_text(DRIVER)
             subprocess.run(['javac','--release','8','-d',str(folder),*map(str,folder.glob('*.java')),
                             str(PANEL/'NetworkLink.java')],check=True)
-            subprocess.run(['java','-cp',str(folder),'dev.idroid.panel.TransportReplay',str(folder)],check=True)
+            for options in ([], ["deny-vpn"]):
+                subprocess.run(['java','-cp',str(folder),'dev.idroid.panel.TransportReplay',str(folder),*options],check=True)
 """No real network service, application permissions or physical route is exercised."""

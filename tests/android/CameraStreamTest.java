@@ -38,6 +38,24 @@ public final class CameraStreamTest {
         check(stream.availabilityDelay(50) == 50, "working stream resets availability budget");
     }
 
+    private static void memoryPressure() {
+        CameraStream stream = new CameraStream();
+        stream.opening(100);
+        check(!stream.trimStill(), "do not restart during setup");
+        stream.preview(200);
+        stream.shutter();
+        check(!stream.trimStill(), "keep queued shutter");
+        stream.submitted(220);
+        check(!stream.trimStill(), "keep in-flight shutter");
+        stream.delivered();
+        check(stream.trimStill() && stream.profile == CameraStream.SINGLE, "retire second reader");
+        check(!stream.trimStill(), "no repeated restarts");
+        stream.opening(300);
+        stream.shutter();
+        stream.preview(350);
+        check(stream.wantsShot(), "shutter during low-memory restart");
+    }
+
     private static void shutters() {
         CameraStream stream = new CameraStream();
         stream.shutter();
@@ -114,6 +132,7 @@ public final class CameraStreamTest {
     public static void main(String[] args) {
         recovery();
         shutters();
+        memoryPressure();
         timestamps();
         privacy();
         scale();

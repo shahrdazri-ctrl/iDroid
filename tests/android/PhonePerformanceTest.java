@@ -75,6 +75,10 @@ public class PhonePerformanceTest {
                 && large.sampleMemory(11000*mib, 2500*mib, threshold, false)
                 && large.sampleMemory(0, 0, 0, false)
                 && large.sampleMemory(11000*mib, 2500*mib, threshold, false), "interrupted recovery");
+        check(PhonePerformance.compileWorkers(7400*mib, false) == 3
+                && PhonePerformance.compileWorkers(11000*mib, false) == 4
+                && PhonePerformance.compileWorkers(11000*mib, true) == 2
+                && PhonePerformance.compileWorkers(0, false) == 2, "compile concurrency bounds");
         System.out.println("PhonePerformanceTest OK");
     }
 }

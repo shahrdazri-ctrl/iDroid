@@ -3,7 +3,33 @@
 #import <AVFoundation/AVFoundation.h>
 
 // Compare an ordinary AVCaptureVideoPreviewLayer with a video-data consumer.
-// The counter displays metadata only. There is no recording or network access.
+// Only the live frame count and a sparse brightness range leave the callback.
+// No pictures are stored or sent over the network.
+static NSString *brightnessRange(CVPixelBufferRef pixel) {
+  OSType format = CVPixelBufferGetPixelFormatType(pixel);
+  BOOL bgra = format == kCVPixelFormatType_32BGRA;
+  if (!bgra && format != kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange &&
+      format != kCVPixelFormatType_420YpCbCr8BiPlanarFullRange) return @"Unknown format";
+  if (!bgra && !CVPixelBufferGetPlaneCount(pixel)) return @"Missing luma";
+  if (CVPixelBufferLockBaseAddress(pixel, kCVPixelBufferLock_ReadOnly)) return @"Unreadable";
+  const uint8_t *base = bgra ? CVPixelBufferGetBaseAddress(pixel) : CVPixelBufferGetBaseAddressOfPlane(pixel, 0);
+  size_t stride = bgra ? CVPixelBufferGetBytesPerRow(pixel) : CVPixelBufferGetBytesPerRowOfPlane(pixel, 0);
+  size_t w = CVPixelBufferGetWidth(pixel), h = CVPixelBufferGetHeight(pixel);
+  int low = 255, high = 0;
+  if (base && stride >= w * (bgra ? 4 : 1)) {
+    for (size_t y = 0; y < h; y += MAX(1, h / 12)) {
+      for (size_t x = 0; x < w; x += MAX(1, w / 16)) {
+        const uint8_t *p = base + y * stride + x * (bgra ? 4 : 1);
+        int value = bgra ? (29*p[0] + 150*p[1] + 77*p[2]) / 256 : p[0];
+        low = MIN(low, value);
+        high = MAX(high, value);
+      }
+    }
+  }
+  CVPixelBufferUnlockBaseAddress(pixel, kCVPixelBufferLock_ReadOnly);
+  return low <= high ? [NSString stringWithFormat:@"Brightness %d–%d", low, high] : @"Unreadable";
+}
+
 @interface CameraProbe : UIViewController <AVCaptureVideoDataOutputSampleBufferDelegate>
 @property(nonatomic, strong) UIView *viewfinder;
 @property(nonatomic, strong) UILabel *status;
@@ -27,6 +53,7 @@
   self.viewfinder = [UIView new];
   self.viewfinder.backgroundColor = UIColor.blackColor;
   self.viewfinder.clipsToBounds = YES;
+  [self.viewfinder addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(meter:)]];
   self.viewfinder.layer.cornerRadius = 14;
   self.lens = [[UISegmentedControl alloc] initWithItems:@[@"Back", @"Front", @"Ultra wide"]];
   self.format = [[UISegmentedControl alloc] initWithItems:@[@"NV12", @"BGRA"]];
@@ -59,6 +86,27 @@
 - (void)viewDidLayoutSubviews {
   [super viewDidLayoutSubviews];
   self.preview.frame = self.viewfinder.bounds;
+}
+
+- (void)meter:(UITapGestureRecognizer *)tap {
+  if (!self.active || !self.preview) return;
+  CGPoint point = [self.preview captureDevicePointOfInterestForPoint:[tap locationInView:self.viewfinder]];
+  if (!(point.x >= 0 && point.x <= 1 && point.y >= 0 && point.y <= 1)) return;
+  AVCaptureSession *session = self.session;
+  dispatch_async(self.queue, ^{
+    AVCaptureDeviceInput *input = (AVCaptureDeviceInput *)session.inputs.firstObject;
+    AVCaptureDevice *camera = input.device;
+    if (!session.running || ![camera lockForConfiguration:NULL]) return;
+    if (camera.focusPointOfInterestSupported && [camera isFocusModeSupported:AVCaptureFocusModeAutoFocus]) {
+      camera.focusPointOfInterest = point;
+      camera.focusMode = AVCaptureFocusModeAutoFocus;
+    }
+    if (camera.exposurePointOfInterestSupported && [camera isExposureModeSupported:AVCaptureExposureModeContinuousAutoExposure]) {
+      camera.exposurePointOfInterest = point;
+      camera.exposureMode = AVCaptureExposureModeContinuousAutoExposure;
+    }
+    [camera unlockForConfiguration];
+  });
 }
 
 - (void)background:(NSNotification *)note {
@@ -159,9 +207,9 @@
   if (++self.frames == 1) self.started = now;
   else if (now - self.reported < 0.5) return;
   self.reported = now;
-  self.status.text = [NSString stringWithFormat:@"%zu × %zu · %lu frames\n%.1f FPS received",
+  self.status.text = [NSString stringWithFormat:@"%zu × %zu · %lu frames\n%.1f FPS received\n%@",
       CVPixelBufferGetWidth(pixel), CVPixelBufferGetHeight(pixel), (unsigned long)self.frames,
-      (self.frames-1) / MAX(0.001, now-self.started)];
+      (self.frames-1) / MAX(0.001, now-self.started), brightnessRange(pixel)];
 }
 @end
 

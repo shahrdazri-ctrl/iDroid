@@ -229,7 +229,9 @@ final class Gpu {
                 if (!hasMacBundle) return Collections.emptyList();
             }
             invalidateStaleCache(c, dir, host, bundleDst);
-            if (device == Device.PHONE) ShaderPrecompile.prepare(ShaderPrecompile.dir(dir), constrained(c));
+            boolean limited = device == Device.PHONE && constrained(c);
+            int compileWorkers = device == Device.PHONE ? workers(c, limited) : 0;
+            if (device == Device.PHONE) ShaderPrecompile.prepare(ShaderPrecompile.dir(dir), limited);
             // Inspect the previous boot's log before clearing it (preferTurnip).
             List<Attempt> order = attempts(c, home, policy);
             log.delete();
@@ -265,7 +267,7 @@ final class Gpu {
                 String socket = newSocket(false);
                 cmd.add(socket);
                 long from = log.length();
-                Process p = launch(cmd, dir, log, a.small, true);
+                Process p = launch(cmd, dir, log, a.small, true, compileWorkers);
                 // It listens once it has its device: a moment where there is one.
                 if (listens(p, log, from, socket)) {
                     Probe probe = a.effectiveProbe(policy.device, policy.appsOnly, log, from);
@@ -384,7 +386,7 @@ final class Gpu {
                 String socket = newSocket(true);
                 Collections.addAll(cmd, "-v", socket);
                 long from = log.length();
-                Process p = launch(cmd, dir, log, a.small, false);
+                Process p = launch(cmd, dir, log, a.small, false, 0);
                 boolean up = listens(p, log, from, socket);
                 if (!up && p.isAlive()) timedOut = true;
                 boolean ended = end(p);
@@ -687,7 +689,7 @@ final class Gpu {
     }
 
     /** The host started in `dir`, its output added to `log`, its caches (compiled pipelines) under HOME. */
-    private static Process launch(List<String> cmd, File dir, File log, boolean small, boolean replay) throws IOException {
+    private static Process launch(List<String> cmd, File dir, File log, boolean small, boolean replay, int workers) throws IOException {
         File mesaCache = new File(dir, ".cache/mesa");
         mesaCache.mkdirs();
         ProcessBuilder b = new ProcessBuilder(cmd)
@@ -701,6 +703,7 @@ final class Gpu {
         if (small) b.environment().put("M2V_SMALL_FLOOR", "1");
         b.environment().put("TMPDIR", new File(dir, "tmp").getPath());
         // A short-lived capability probe must never consume a pending replay.
+        if (workers > 0) b.environment().put("REIMS_VGPU_COMPILE_WORKERS", Integer.toString(workers));
         if (replay) b.environment().put(ShaderPrecompile.ENV, ShaderPrecompile.dir(dir).getPath());
         return b.start();
     }
@@ -889,6 +892,17 @@ final class Gpu {
                 allowed = PhonePerformance.candidate(allowed, m.getRefreshRate(), peak);
         if (allowed == 0) allowed = peak == 0 ? active : Math.min(active, peak);
         return allowed;
+    }
+
+    private static int workers(Context c, boolean limited) {
+        if (limited) return 2;
+        try {
+            android.app.ActivityManager am = c.getSystemService(android.app.ActivityManager.class);
+            if (am == null) return 2;
+            android.app.ActivityManager.MemoryInfo info = new android.app.ActivityManager.MemoryInfo();
+            am.getMemoryInfo(info);
+            return PhonePerformance.compileWorkers(info.totalMem, info.lowMemory);
+        } catch (RuntimeException unavailable) { return 2; }
     }
 
     static boolean constrained(Context c) {

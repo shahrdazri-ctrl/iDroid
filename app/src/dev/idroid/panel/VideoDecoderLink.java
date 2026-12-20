@@ -512,7 +512,9 @@ final class VideoDecoderLink implements Closeable {
                 if (stream.aerial && info.presentationTimeUs == 0) return true;
                 tag = stream.takeTag(info.presentationTimeUs);
                 try (Image image = codec.getOutputImage(index)) {
-                    if (sendOrPack(out, tag, image)) {
+                    if (image == null && !p010) {
+                        packLinear(index);
+                    } else if (sendOrPack(out, tag, image)) {
                         delivered++;
                         return true;
                     }
@@ -526,6 +528,21 @@ final class VideoDecoderLink implements Closeable {
                     ByteBuffer.wrap(pixels, luma, luma / 2), null);
             delivered++;
             return true;
+        }
+
+        private void packLinear(int index) throws IOException {
+            MediaFormat format = codec.getOutputFormat(index);
+            if (!isSemiPlanar(format)
+                    || format.getInteger(MediaFormat.KEY_WIDTH, -1) != stream.width
+                    || format.getInteger(MediaFormat.KEY_HEIGHT, -1) != stream.height
+                    || format.getInteger("crop-left", 0) != 0 || format.getInteger("crop-top", 0) != 0
+                    || format.getInteger("crop-right", stream.width - 1) != stream.width - 1
+                    || format.getInteger("crop-bottom", stream.height - 1) != stream.height - 1)
+                throw new IOException("No readable decoder image or linear NV12 layout");
+            // getOutputBuffer already sets position and limit to the valid range.
+            if (pixels == null) pixels = new byte[stream.width * stream.height * 3 / 2];
+            stream.packLinearNv12(pixels, codec.getOutputBuffer(index),
+                    format.getInteger(MediaFormat.KEY_STRIDE, 0), format.getInteger(MediaFormat.KEY_SLICE_HEIGHT, 0));
         }
 
         private boolean sendOrPack(DataOutputStream out, int tag, Image image) throws IOException, ErrnoException {

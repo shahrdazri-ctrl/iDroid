@@ -6,6 +6,8 @@ import QuartzCore
 import Metal
 import SQLite3
 import WebKit
+import CoreData
+import Security
 
 // Opt-in checks for a developer guest. No external URLs, accounts, sensor data
 // or media files. Keep each framework separate so a failing test is identifiable.
@@ -24,6 +26,8 @@ private struct ProbeView: View {
     @State private var appeared = false
     @AppStorage("launches") private var launches = 0
     @State private var storage = ""
+    @State private var records = ""
+    @State private var marker = ""
     @State private var metal = ""
     @State private var web = ""
     @State private var webRun = 0
@@ -51,6 +55,22 @@ private struct ProbeView: View {
                         }
                     }.disabled(storage == "Running…")
                     if !storage.isEmpty { Text(storage) }
+                }
+                Section("Core Data and Keychain") {
+                    Button("Save and fetch a Core Data record") {
+                        records = "Running…"
+                        Task {
+                            records = await Task.detached { coreDataCheck() }.value
+                        }
+                    }.disabled(records == "Running…")
+                    if !records.isEmpty { Text(records) }
+                    Button("Check a local Keychain test marker") {
+                        marker = "Running…"
+                        Task {
+                            marker = await Task.detached { markerCheck() }.value
+                        }
+                    }.disabled(marker == "Running…")
+                    if !marker.isEmpty { Text(marker) }
                 }
                 Section("Metal") {
                     Toggle("Compile shaders and draw", isOn: $draw)
@@ -96,6 +116,63 @@ private struct ProbeView: View {
             .onDisappear { cadence.cancel() }
         }
     }
+}
+
+private func coreDataCheck() -> String {
+    let field = NSAttributeDescription()
+    field.name = "sampleValue"
+    field.attributeType = .integer64AttributeType
+    field.isOptional = false
+    let entity = NSEntityDescription()
+    entity.name = "Probe"
+    entity.managedObjectClassName = NSStringFromClass(NSManagedObject.self)
+    entity.properties = [field]
+    let model = NSManagedObjectModel()
+    model.entities = [entity]
+    let coordinator = NSPersistentStoreCoordinator(managedObjectModel: model)
+    do {
+        _ = try coordinator.addPersistentStore(ofType: NSInMemoryStoreType,
+                                                configurationName: nil, at: nil, options: nil)
+        let context = NSManagedObjectContext(concurrencyType: .privateQueueConcurrencyType)
+        return try context.performAndWait {
+            context.persistentStoreCoordinator = coordinator
+            let record = NSManagedObject(entity: entity, insertInto: context)
+            record.setValue(NSNumber(value: 42), forKey: "sampleValue")
+            try context.save()
+            context.reset()
+            let result = try context.fetch(NSFetchRequest<NSManagedObject>(entityName: "Probe"))
+            guard result.count == 1, (result[0].value(forKey: "sampleValue") as? NSNumber)?.intValue == 42
+            else { return "Core Data value changed." }
+            return "Passed · Core Data save, reset and fetch"
+        }
+    } catch {
+        return "Core Data failed · \((error as NSError).code)"
+    }
+}
+
+private func markerCheck() -> String {
+    // Use a single app-local test item, never enumerate or update other entries.
+    let item: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
+                               kSecAttrService as String: "dev.idroid.tests.developer.marker",
+                               kSecAttrAccount as String: "probe-v1"]
+    let expected = Data("DevProbe marker".utf8)
+    var read = item
+    read[kSecReturnData as String] = true
+    read[kSecMatchLimit as String] = kSecMatchLimitOne
+    var bytes: CFTypeRef?
+    var status = SecItemCopyMatching(read as CFDictionary, &bytes)
+    let create = status == errSecItemNotFound
+    if create {
+        var addition = item
+        addition[kSecValueData as String] = expected
+        addition[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+        status = SecItemAdd(addition as CFDictionary, nil)
+        guard status == errSecSuccess else { return "Keychain add failed · \(status)" }
+        status = SecItemCopyMatching(read as CFDictionary, &bytes)
+    }
+    guard status == errSecSuccess else { return "Keychain read failed · \(status)" }
+    guard (bytes as? Data) == expected else { return "Keychain marker differs." }
+    return create ? "Marker created and read. Reopen and check again." : "Existing marker read."
 }
 
 private func storageCheck() -> String {

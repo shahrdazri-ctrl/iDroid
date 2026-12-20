@@ -63,6 +63,13 @@ final class PhonePerformance {
                 && (available < reserve || available - threshold < 384 * MIB));
     }
 
+    // The pool needs two workers to make progress when a slow pipeline
+    // occupies one. Leave more headroom on smaller phones during cold launch.
+    static int compileWorkers(long total, boolean limited) {
+        if (limited || total <= 0) return 2;
+        return total <= 9L * 1024 * MIB ? 3 : 4;
+    }
+
     // A large foreground app may use several GiB well after boot. React to
     // Android warnings immediately, but ignore one transient asset upload.
     // Require three consecutive readings with 256 MiB of extra headroom
