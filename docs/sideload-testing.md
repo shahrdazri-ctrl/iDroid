@@ -58,7 +58,7 @@ Registration, loader mapping, and a working UI are distinct milestones.
 
 Download the **sideload-probes** artifact from the same GitHub Actions APK run,
 or on a Mac with Xcode run `python3 scripts/ipa-smoke.py --build`. This builds
-four unencrypted test IPAs in `build/sideload/`. The two LaunchProbe builds
+seven unencrypted test IPAs in `build/sideload/`. The two LaunchProbe builds
 test installation and updates. Runner loads its build number from an
 embedded library via a relative symlink. It writes only test results in its own
 Documents directory. Use an isolated test guest with no existing LaunchProbe data.
@@ -83,6 +83,22 @@ Make a separate negative update by removing the library from a **copy** of build
 Confirm that validation fails before replacement and that the prior app and data
 remain available. The guest tests `ipaimage`, `iparunning` and `installtxn` cover image validation,
 process matching and transaction recovery.
+
+## Group container and share extension
+
+In an isolated guest, install `GroupProbe-1.ipa` and open it. Confirm **Build 1 · Run 1**.
+From guest Files, share a disposable file with **Read GroupProbe**. The extension
+ignores the attachment and reads the marker through the shared file and shared
+preferences. Its displayed build and run must match the parent. Record missing
+extension registration separately from any on-screen error.
+
+Close and reopen the parent, then repeat the share for **Build 1 · Run 2**.
+Install `GroupProbe-2.ipa` over it and repeat for **Build 2 · Run 3**.
+For a rollback check, try an invalid update on a disposable test guest and
+verify that the previous build and its run counter remain available. Install
+`IsolationProbe-1.ipa` to check that a separate app without the group entitlement
+gets **Group unavailable as expected**. This checks only the fixture's own
+test group. An unexpected result requires investigation before using real data.
 
 ## Camera probe
 

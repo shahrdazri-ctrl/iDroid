@@ -34,6 +34,23 @@ class Lifecycle(unittest.TestCase):
         self.assertFalse(any(k.endswith("UsageDescription") for k in meta))
         self.assertNotIn("UIFileSharingEnabled", meta)
 
+    def test_group_pair(self):
+        entitlements = PROBE["probe_entitlements"]
+        key = "com.apple.security.application-groups"
+        for version in (1, 2):
+            child, parent = PROBE["group_parts"](version)
+            self.assertEqual(child[0], "PlugIns/Reader.appex")
+            self.assertIn("-fapplication-extension", child[2])
+            self.assertEqual(child[1]["CFBundleVersion"], str(version))
+            self.assertEqual(child[1]["CFBundleIdentifier"], parent[1]["CFBundleIdentifier"] + ".share")
+            app, ext = [entitlements(part[1]["CFBundleIdentifier"], False) for part in (parent, child)]
+            self.assertEqual(app[key], ext[key])
+            self.assertNotEqual(app["keychain-access-groups"], ext["keychain-access-groups"])
+            self.assertEqual(plistlib.loads(plistlib.dumps(child[1])), child[1])
+        control, = PROBE["group_parts"](1, isolated=True)
+        self.assertNotIn(key, entitlements(control[1]["CFBundleIdentifier"], True))
+        self.assertIn("-DISOLATION_PROBE", control[2])
+
     def test_trials(self):
         with tempfile.TemporaryDirectory() as tmp:
             record = Path(tmp) / "LaunchTrials.json"

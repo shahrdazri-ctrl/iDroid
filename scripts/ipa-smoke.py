@@ -43,6 +43,61 @@ def developer_metadata():
     return result
 
 
+def group_parts(build, isolated=False):
+    name = "IsolationProbe" if isolated else "GroupProbe"
+    parent = metadata(build)
+    parent.update(CFBundleIdentifier="dev.idroid.tests." + name.lower(), CFBundleName=name)
+    parent.pop("UIFileSharingEnabled")
+    parent.pop("LSSupportsOpeningDocumentsInPlace")
+    if not isolated:
+        extension = dict(parent)
+        extension.pop("UIApplicationSceneManifest")
+        extension.pop("UILaunchScreen")
+        extension.pop("LSRequiresIPhoneOS")
+        extension.update(CFBundleIdentifier=parent["CFBundleIdentifier"] + ".share",
+                         CFBundleExecutable="Reader", CFBundleName="Read GroupProbe", CFBundlePackageType="XPC!",
+                         NSExtension=dict(NSExtensionPointIdentifier="com.apple.share-services",
+                                          NSExtensionPrincipalClass="GroupController",
+                                          NSExtensionAttributes=dict(NSExtensionActivationRule=dict(
+                                              NSExtensionActivationSupportsFileWithMaxCount=1))))
+        yield "PlugIns/Reader.appex", extension, ["-DSHARE_PROBE", "-fapplication-extension", "-e", "_NSExtensionMain"]
+    yield ".", parent, ["-DISOLATION_PROBE"] if isolated else []
+
+
+def probe_entitlements(identifier, isolated):
+    # Use the test team's distinct application IDs. Only the two participating
+    # targets declare the test group. No user or production identifiers.
+    app_id = "IDROIDAPPS." + identifier
+    entitlements = {"application-identifier": app_id, "com.apple.developer.team-identifier": "IDROIDAPPS",
+                    "keychain-access-groups": [app_id]}
+    if not isolated:
+        entitlements["com.apple.security.application-groups"] = ["group.dev.idroid.tests.sharedprobe"]
+    return entitlements
+
+
+def build_group(out, build, isolated=False):
+    parts = list(group_parts(build, isolated))
+    name = parts[-1][1]["CFBundleName"]
+    with tempfile.TemporaryDirectory() as tmp:
+        app = Path(tmp) / "Payload" / (name + ".app")
+        for relative, info, flags in parts:  # sign nested code before the containing app
+            bundle = app / relative
+            bundle.mkdir(parents=True, exist_ok=True)
+            (bundle / "Info.plist").write_bytes(plistlib.dumps(info))
+            subprocess.run(["xcrun", "--sdk", "iphoneos", "clang", "-arch", "arm64",
+                            "-miphoneos-version-min=16.0", "-Wall", "-fobjc-arc", *flags, SRC / "GroupProbe.m",
+                            "-framework", "Foundation", "-framework", "UIKit", "-o",
+                            bundle / info["CFBundleExecutable"]], check=True)
+            entitlements = Path(tmp) / "probe.entitlements"
+            entitlements.write_bytes(plistlib.dumps(probe_entitlements(info["CFBundleIdentifier"], isolated)))
+            subprocess.run(["codesign", "-f", "-s", "-", "--entitlements", entitlements, bundle], check=True)
+        ipa = Path(tmp) / f"{name}-{build}.ipa"
+        subprocess.run(["zip", "-qry", ipa, "Payload"], cwd=tmp, check=True)
+        subprocess.run([sys.executable, ROOT / "scripts/ipa-preflight.py", ipa], check=True)
+        out.mkdir(parents=True, exist_ok=True)
+        (out / ipa.name).write_bytes(ipa.read_bytes())
+
+
 def build_developer(out):
     sdk = subprocess.check_output(["xcrun", "--sdk", "iphoneos", "--show-sdk-path"], text=True).strip()
     with tempfile.TemporaryDirectory() as tmp:
@@ -116,6 +171,8 @@ if __name__ == "__main__":
     if args.build:
         for version in (1, 2):
             build_ipa(ROOT / "build/sideload", version)
+            build_group(ROOT / "build/sideload", version)
+        build_group(ROOT / "build/sideload", 1, isolated=True)
         build_camera(ROOT / "build/sideload")
         build_developer(ROOT / "build/sideload")
     else:
