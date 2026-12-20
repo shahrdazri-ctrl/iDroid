@@ -36,7 +36,7 @@ final class AppCrashes {
 
     private static final String WORD = "(?:0|0x[0-9a-f]{1,16})";
     private static final String UUID = "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}";
-    private static final String NAME = "[\\p{L}\\p{Nd}_][\\p{L}\\p{M}\\p{Nd}_. -]{0,63}";
+    private static final String NAME = "[\\p{L}\\p{Nd}_][\\p{L}\\p{M}\\p{Nd}_. +()-]{0,63}";
     private static final String PID = "[1-9][0-9]{0,9}";
     private static final String PATH = "(?:/Applications|/System/Applications|/(?:private/)?var/containers/Bundle/Application/"
             + UUID + ")/(" + NAME + ")\\.app/(?:PlugIns/(" + NAME + ")\\.appex/)?(" + NAME + ")";
@@ -52,6 +52,10 @@ final class AppCrashes {
     private static final Pattern EXIT = Pattern.compile("ikernel: app exit \\(pid " + PID + " " + PATH + "\\) status (" + WORD + ")");
     private static final Pattern JETSAM = Pattern.compile("ikernel: jetsam: pid " + PID + " \\(" + PATH
             + ", host " + PID + "\\) shed at memory level [0-9]+ .*");
+    // The parent may reap a failed launch before the guest publishes a
+    // Darwin wait status. Linux reports a plain exit code in this record.
+    private static final Pattern REAPED = Pattern.compile("ikernel: pid " + PID + " \\(" + PATH + ", host "
+            + PID + "\\) ended without notice: exit status ([1-9][0-9]{0,2})");
     private static final Pattern KILL = Pattern.compile("ikernel: pid " + PID + " \\(" + PATH + ", host " + PID
             + "\\) (ended without notice: host signal|ended by pid " + PID + " \\([^\\r\\n]{1,64}\\): signal) ([0-9]{1,2})");
     private static final Pattern IDENTIFIER = Pattern.compile("0[xX]|[0-9]{7}|[0-9a-fA-F]{12}");
@@ -88,6 +92,9 @@ final class AppCrashes {
             }
         } else if ((m = JETSAM.matcher(line)).matches()) {
             signal = "MEMORY";
+        } else if ((m = REAPED.matcher(line)).matches()) {
+            if (Integer.parseInt(m.group(4)) > 255) return;
+            signal = "EXIT " + m.group(4);
         } else if ((m = KILL.matcher(line)).matches()) {
             signal = (m.group(4).startsWith("ended by") ? "GUEST " : "HOST ") + m.group(5);
         } else if ((m = EVENT.matcher(line)).matches()) {

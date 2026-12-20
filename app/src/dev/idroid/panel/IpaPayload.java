@@ -280,20 +280,22 @@ final class IpaPayload {
         }
 
         private final java.nio.channels.FileChannel channel;
-        // Keep two offsets per record, not a ZipEntry and its decoded name for
-        // every asset while iOS and Camera2 are running. Re-read the records
-        // through a small sequential window during extraction.
+        // Ordinary archives need one primitive offset per asset to verify
+        // the second pass. Only shuffled directories need random access.
         private static final class Location {
             final long at, local;
             Location(long at, long local) { this.at = at; this.local = local; }
         }
-        private final Location[] index;
+        private final long[] offsets;
+        private final Location[] sorted;
         private final long length, cdOffset, cdEnd;
         final long payloadBytes;
         private final byte[] window = new byte[65536];
         private long windowStart = -1;
         private int windowSize;
-        private boolean sequential = true;
+        private final byte[] local = new byte[65536];
+        private long localStart = -1;
+        private int localSize;
         private int at;
 
         CdEntries(java.nio.channels.FileChannel channel) throws IOException {
@@ -318,9 +320,11 @@ final class IpaPayload {
                 throw new IOException("multi-disk archive");
             long cdSize = le32(tail, eocd + 12);
             long start = le32(tail, eocd + 16);
-            if (count == 0xffff || cdSize == 0xffffffffL
-                    || start == 0xffffffffL) {
-                long locPos = len - tailLen + eocd - 20;
+            // Exactly 65535 records can fit in a classic ZIP (e.g. Python zipfile).
+            long locPos = len - tailLen + eocd - 20;
+            if (cdSize == 0xffffffffL || start == 0xffffffffL ||
+                    (count == 0xffff && locPos >= 0 && locPos >= start + cdSize
+                            && le32(readAt(locPos, 4), 0) == 0x07064b50L)) {
                 if (locPos < 0) throw new IOException("no zip64 locator");
                 byte[] loc = readAt(locPos, 20);
                 if (le32(loc, 0) != 0x07064b50L) throw new IOException("bad zip64 locator");
@@ -340,22 +344,37 @@ final class IpaPayload {
                     || count > 1_000_000)
                 throw new IOException("central directory out of range");
             cdEnd = cdOffset + cdSize;
-            index = new Location[(int)count];
+            long[] locals = new long[(int)count];
+            boolean sequential = true;
             long nameBytes = 0, bytes = 0;
             nextRecord = cdOffset;
-            for (int i = 0; i < index.length; i++) {
+            for (int i = 0; i < locals.length; i++) {
                 long pos = nextRecord;
                 CdEntry entry = record(pos);
                 if ((nameBytes += nameLength) > (64L << 20)) throw new IOException("bad central directory entry");
                 bytes = IpaSpace.addPayloadBytes(bytes, entry);
-                index[i] = new Location(pos, entry.localOffset);
-                if (i > 0 && entry.localOffset < index[i-1].local) sequential = false;
+                locals[i] = entry.localOffset;
+                if (i > 0 && entry.localOffset < locals[i-1]) sequential = false;
             }
             payloadBytes = bytes;
             if (nextRecord <= cdEnd - 4 && le32(readAt(nextRecord, 4), 0) == 0x02014b50L)
                 throw new IOException("more entries than declared");
-            // Stable local-header order keeps the later duplicate authoritative.
-            if (!sequential) java.util.Arrays.sort(index, (a, b) -> Long.compare(a.local, b.local));
+            nextRecord = cdOffset;
+            windowStart = -1;
+            if (sequential) {
+                offsets = locals;
+                sorted = null;
+            } else {
+                offsets = null;
+                sorted = new Location[locals.length];
+                for (int i = 0; i < locals.length; i++) {
+                    long pos = nextRecord;
+                    if (record(pos).localOffset != locals[i]) throw new IOException("IPA changed during extraction");
+                    sorted[i] = new Location(pos, locals[i]);
+                }
+                // Stable local-header order keeps the later duplicate authoritative.
+                java.util.Arrays.sort(sorted, (a, b) -> Long.compare(a.local, b.local));
+            }
         }
 
         private long nextRecord;
@@ -427,7 +446,7 @@ final class IpaPayload {
 
         private byte[] directoryBytes(long pos, int size) throws IOException {
             // For a shuffled directory each access may jump to another window.
-            if (size > window.length || (!sequential && at > 0)) return readAt(pos, size);
+            if (size > window.length || (sorted != null && at > 0)) return readAt(pos, size);
             if (windowStart < 0 || pos < windowStart || pos - windowStart > windowSize - size) {
                 windowSize = (int)Math.min(window.length, cdEnd - pos);
                 readFully(pos, window, windowSize);
@@ -438,15 +457,31 @@ final class IpaPayload {
         }
 
         CdEntry next() throws IOException {
-            if (at == index.length) return null;
-            Location loc = index[at++];
-            CdEntry entry = record(loc.at);
-            if (entry.localOffset != loc.local) throw new IOException("IPA changed during extraction");
+            if (at == (sorted == null ? offsets.length : sorted.length)) return null;
+            long expected = sorted == null ? offsets[at] : sorted[at].local;
+            CdEntry entry = record(sorted == null ? nextRecord : sorted[at].at);
+            if (entry.localOffset != expected) throw new IOException("IPA changed during extraction");
+            at++;
             return entry;
         }
 
+        // A directory full of tiny assets otherwise needs at least two
+        // positional reads per file. Keep this window separate from the CD.
+        // Streams have independent positions, even when open concurrently.
+        private void localRead(long pos, byte[] dst, int off, int size) throws IOException {
+            if (localStart < 0 || pos < localStart || pos - localStart > localSize - size) {
+                localSize = (int)Math.min(local.length, cdOffset - pos);
+                readFully(pos, local, localSize);
+                localStart = pos;
+            }
+            System.arraycopy(local, (int)(pos - localStart), dst, off, size);
+        }
+
         InputStream open(CdEntry e) throws IOException {
-            byte[] hdr = readAt(e.localOffset, 30);
+            boolean small = e.compressedSize <= 8192;
+            byte[] hdr = new byte[30];
+            if (small) localRead(e.localOffset, hdr, 0, hdr.length);
+            else readFully(e.localOffset, hdr, hdr.length);
             if (le32(hdr, 0) != 0x04034b50L || le16(hdr, 8) != e.method
                     || (le16(hdr, 6) & 1) != 0)
                 throw new IOException("bad local header");
@@ -462,10 +497,16 @@ final class IpaPayload {
                     return n < 0 ? -1 : one[0] & 0xff;
                 }
                 @Override public int read(byte[] b, int off, int len) throws IOException {
+                    if (len == 0) return 0;
                     if (left <= 0) return -1;
                     int want = (int) Math.min(len, left);
-                    java.nio.ByteBuffer buf = java.nio.ByteBuffer.wrap(b, off, want);
-                    int n = channel.read(buf, pos);
+                    int n;
+                    if (small) {
+                        localRead(pos, b, off, want);
+                        n = want;
+                    } else {
+                        n = channel.read(java.nio.ByteBuffer.wrap(b, off, want), pos);
+                    }
                     if (n <= 0) throw new IOException("truncated entry");
                     pos += n;
                     left -= n;

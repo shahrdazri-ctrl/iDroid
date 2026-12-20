@@ -50,7 +50,7 @@ public class AppCrashesTest {
             expect(groups.get(1), "Some App", false, "SIGBUS", 1);
             expect(groups.get(2), "Some App", false, "SIGILL", 1);
 
-            for (String name : new String[]{"3DViewer", "Client.Dev", "Εφαρμογή", "测试"}) {
+            for (String name : new String[]{"3DViewer", "Client.Dev", "Client (Debug)", "Client++", "Εφαρμογή", "测试"}) {
                 if (read(file, report(INSTALLED + name + ".app/Runner", 11)).size() != 1)
                     throw new AssertionError("unreported application");
             }
@@ -92,6 +92,12 @@ public class AppCrashesTest {
             if (groups.size() != 2) throw new AssertionError("expected signal-only exits");
             expect(groups.get(0), "Demo", false, "GUEST 15", 1);
             expect(groups.get(1), "Demo", false, "SIGABRT", 1);
+            String reaped = "ikernel: pid 42 (" + exe + ", host 93) ended without notice: exit status ";
+            groups = read(file, reaped + "127\n" + reaped + "0\n" + reaped + "256\n"
+                    + reaped + "2 untrusted text\n" + reaped + "134\n");
+            if (groups.size() != 2) throw new AssertionError("reaped exit");
+            expect(groups.get(0), "Demo", false, "EXIT 134", 1);
+            expect(groups.get(1), "Demo", false, "EXIT 127", 1);
             String spoof = abort.replace(exe, APPS + "Other.app/Runner") + "0x1: " + exe + "\n";
             if (!read(file, spoof).isEmpty()) throw new AssertionError("matched path in payload");
 

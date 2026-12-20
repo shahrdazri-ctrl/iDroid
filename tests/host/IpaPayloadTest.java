@@ -263,6 +263,7 @@ public final class IpaPayloadTest {
 
             checkDirectoryOrder(home);
             checkDirectoryWindows(home);
+            checkClassicLimit(home);
 
             // Mixed-type duplicate ZIP names track each occurrence in stream order.
             File dupZip = new File(home, "mixed-dups.ipa");
@@ -411,6 +412,31 @@ public final class IpaPayloadTest {
                 try { in.read(new byte[8]); throw new AssertionError("oversized entry"); }
                 catch (IOException e) { check(e.getMessage().contains("declared size")); }
             }
+        }
+    }
+
+    // Classic ZIPs can have exactly 65535 entries and no ZIP64 locator.
+    private static void checkClassicLimit(File home) throws IOException {
+        File file = new File(home, "classic.ipa");
+        byte[] single = zipWithEntries(new Object[][]{{"x", 3, 0100644, ""}}, false);
+        try (RandomAccessFile input = new RandomAccessFile(file, "rw")) {
+            // One-byte names, no extras or comments, empty stored entries.
+            int n = 65535, header = 31, record = 47;
+            check(single.length == header + record + 22);
+            byte[] entry = java.util.Arrays.copyOfRange(single, header, header + record);
+            java.nio.ByteBuffer values = java.nio.ByteBuffer.wrap(entry).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+            for (int i = 0; i < n; i++) input.write(single, 0, header);
+            for (int i = 0; i < n; i++) {
+                values.putInt(42, i * header);
+                input.write(entry);
+            }
+            byte[] end = java.util.Arrays.copyOfRange(single, header + record, single.length);
+            java.nio.ByteBuffer.wrap(end).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+                    .putInt(8, -1).putInt(12, n * record).putInt(16, n * header);
+            input.write(end);
+            IpaPayload.CdEntries cd = new IpaPayload.CdEntries(input.getChannel());
+            for (int i = 0; i < n; i++) check(cd.next().localOffset == i * header);
+            check(cd.next() == null);
         }
     }
 
