@@ -257,7 +257,8 @@ jobs:
           done
           JDK="$(dirname "$(dirname "$(readlink -f "$(command -v javac)")")")"
           cc -O2 -Wall -Wextra -fPIC -shared -I"$JDK/include" -I"$JDK/include/linux" \
-            app/jni/ipa.c -o build/host/java-classes/libidroidpanel.so
+            app/jni/ipa.c app/jni/chroma.c -o build/host/java-classes/libidroidpanel.so
+          java -Xcheck:jni -Djava.library.path=build/host/java-classes -cp build/host/java-classes dev.idroid.panel.CameraYuvTest native
           java -Xcheck:jni -Djava.library.path=build/host/java-classes -cp build/host/java-classes dev.idroid.panel.IpaPreflightTest
           ANDROID_JAR="$(ls "$ANDROID_HOME"/platforms/android-*/android.jar | sort -V | tail -1)"
           mkdir -p build/host/hidden-classes
