@@ -47,6 +47,7 @@ any data you need before switching test builds.
 | LOAD with an errno | Check the selected ARM64 executable and device platform. Error 8 is an executable format error. |
 | MAPPED followed by LIBRARY, SYMBOL or DYLD | dyld has been mapped. Compare the required libraries and symbols with the guest version. Check the staged Frameworks folder, including relative links. |
 | ABORT, EXCEPTION, SIGTRAP, SIGSEGV or SIGILL | Match the process and time to the exception or fault in the local log. Use matching developer symbols. A signal alone does not identify the cause. |
+| EXIT with a number | A process ended with a nonzero status. Early exits detected by the parent are included. Compare preceding LOAD or DYLD events. |
 | WATCHDOG | A termination was requested. Check whether startup was waiting on IPC, rendering or a service. |
 | MEMORY, GUEST or HOST | MEMORY records guest memory pressure. HOST 9 alone does not identify the sender. |
 | MAPPED with no further events | Check for an interactive frame. Compare CPU and GPU separately on supported devices and inspect gpu-host.log. |
@@ -247,6 +248,12 @@ uses Android frame deadlines and short boosts for SpringBoard input. Check
 delivered frames and the 95th percentile gap between them during the same
 scrolling sequence. A refresh request alone cannot establish 120 FPS.
 
+- In the diagnostics report, compare changes in **Display fences** over
+  the same scroll. Intervals under 12.5 ms are consistent with 120 Hz,
+  those from 12.5 to 20.83 ms with 60 Hz. Longer intervals also include
+  intentional slow content. Gaps above 250 ms are excluded. The late
+  count uses only frames with an Android timeline target. Reconnecting
+  the display resets these counters.
 - Toggle power saving during a session. The Android layer request should drop
   to at most 60 Hz. Moderate thermal pressure imposes the same limit and
   severe pressure lowers it to 30 Hz. Allow 15 seconds below moderate for
@@ -257,7 +264,8 @@ scrolling sequence. A refresh request alone cannot establish 120 FPS.
   and defers shader replay. Guest apps also get a more conservative estimate
   of available memory. Android still controls process eviction.
 - In a foreground session the phone samples available RAM off the UI thread
-  every five seconds. Two low samples, a system warning or less than 128 MiB
+  every five seconds. The first low reading triggers a second check at
+  the next one-second tick. Two low samples, a system warning or less than 128 MiB
   above the Android threshold limits the layer to 60 Hz and pauses optional
   shader replay and touch boosting. Recovery needs three readings with at least
   256 MiB of additional headroom. Power saving and temperature limits still apply.

@@ -93,7 +93,8 @@ static float g_alpha = 0;                     // how much the layer shows (Java'
 // Actual presentation intervals from the current display connection. Ignore
 // long idle/background gaps and frames without a signalled present fence.
 static int64_t last_present_ns, worst_gap_ns, presented, gaps_over_25ms;
-static uint32_t measured_generation;
+static int64_t fast_intervals, medium_intervals, long_intervals;
+static int64_t late_presents, timed_targets;
 static int64_t g_frames;                      // frames the host has sent, all told
 static int g_client = -1;                     // the host's connection
 static uint32_t g_generation;                 // of g_client
@@ -627,15 +628,20 @@ static void* glass_main(void* arg) {
                                    (uint32_t)lead_ns};
     pthread_mutex_lock(&g_client_lock);
     if (frame.generation == g_generation && g_client >= 0) {
-      if (measured_generation != frame.generation) {
-        measured_generation = frame.generation;
-        last_present_ns = worst_gap_ns = presented = gaps_over_25ms = 0;
-      }
       if (glass_ns > last_present_ns) {
         int64_t gap = glass_ns - last_present_ns;
         if (last_present_ns && gap <= 250000000) {
           if (gap > worst_gap_ns) worst_gap_ns = gap;
+          // Midpoints between one, two and three 120 Hz refreshes.
+          // Count actual intervals independently of app/idle cadence.
+          if (gap < 12500000) ++fast_intervals;
+          else if (gap < 20833333) ++medium_intervals;
+          else ++long_intervals;
           if (gap > 25000000) ++gaps_over_25ms;
+        }
+        if (frame.timing.expected > 0 && frame.timing.period > 0) {
+          ++timed_targets;
+          if (glass_ns - frame.timing.expected > frame.timing.period / 2) ++late_presents;
         }
         last_present_ns = glass_ns;
         ++presented;
@@ -1023,6 +1029,8 @@ static void serve(int fd) {
   pthread_mutex_lock(&g_client_lock);
   g_client = fd;
   ++g_generation;
+  last_present_ns = worst_gap_ns = presented = gaps_over_25ms = 0;
+  fast_intervals = medium_intervals = long_intervals = late_presents = timed_targets = 0;
   g_timeline.count = 0;
   g_display_sent_ns = 0;
   memset(g_frame_times, 0, sizeof g_frame_times);
@@ -1257,7 +1265,9 @@ static void pin_to_perf_cores(void) {
   cpu_set_t cur, eff;
   if (sched_getaffinity(0, sizeof cur, &cur) != 0) return;
   CPU_AND(&eff, &want, &cur);
-  if (CPU_COUNT(&eff) > 0) sched_setaffinity(0, sizeof eff, &eff);
+  // A restricted Android cpuset can leave only the prime core. In that
+  // case let the scheduler balance the relay with the camera and renderer.
+  if (CPU_COUNT(&eff) >= 2 && !CPU_EQUAL(&eff, &cur)) sched_setaffinity(0, sizeof eff, &eff);
 }
 
 static void* listen_main(void* arg) {
@@ -1496,10 +1506,12 @@ JNIEXPORT void JNICALL Java_dev_idroid_panel_DisplayLink_setAlpha(JNIEnv* env, j
 JNIEXPORT jlongArray JNICALL Java_dev_idroid_panel_DisplayLink_presentationStats(JNIEnv* env, jclass cls) {
   (void)cls;
   pthread_mutex_lock(&g_client_lock);
-  jlong values[] = {presented, gaps_over_25ms, worst_gap_ns / 1000};
+  jlong values[] = {presented, gaps_over_25ms, worst_gap_ns / 1000, fast_intervals,
+                    medium_intervals, long_intervals, late_presents, timed_targets};
   pthread_mutex_unlock(&g_client_lock);
-  jlongArray result = (*env)->NewLongArray(env, 3);
-  if (result) (*env)->SetLongArrayRegion(env, result, 0, 3, values);
+  const jsize count = sizeof(values) / sizeof(values[0]);
+  jlongArray result = (*env)->NewLongArray(env, count);
+  if (result) (*env)->SetLongArrayRegion(env, result, 0, count, values);
   return result;
 }
 

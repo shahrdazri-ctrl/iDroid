@@ -60,7 +60,7 @@ public final class MainActivity extends Activity {
     private boolean powerSave;
     private long nextMemorySample;
     private android.app.ActivityManager.MemoryInfo memorySamplePending;
-    private int thermalStatus;
+    private volatile int thermalStatus;
     private final PhonePerformance phonePerformance = new PhonePerformance();
     private final Runnable cooled = this::syncDisplayRefreshRate;
     private boolean replayLimited;
@@ -119,22 +119,35 @@ public final class MainActivity extends Activity {
                         syncDisplayRefreshRate();
                     }
                 };
-        powerManager.addThermalStatusListener(getMainExecutor(), l);
-        thermalListener = l;
+        try {
+            thermalListener = l;
+            powerManager.addThermalStatusListener(getMainExecutor(), l);
+        } catch (RuntimeException unavailable) {
+            thermalListener = null;
+            android.util.Log.w("iDroid", "Thermal callbacks unavailable", unavailable);
+        }
     }
 
     @android.annotation.TargetApi(29)
     private void unregisterThermalListener() {
         if (powerManager != null && thermalListener != null) {
-            powerManager.removeThermalStatusListener(
-                    (android.os.PowerManager.OnThermalStatusChangedListener) thermalListener);
+            try {
+                powerManager.removeThermalStatusListener(
+                        (android.os.PowerManager.OnThermalStatusChangedListener) thermalListener);
+            } catch (RuntimeException unavailable) {
+                android.util.Log.w("iDroid", "Thermal callback cleanup", unavailable);
+            }
         }
         thermalListener = null;
     }
 
     @android.annotation.TargetApi(29)
     private int currentThermalStatus() {
-        return powerManager != null ? powerManager.getCurrentThermalStatus() : 0;
+        try {
+            return powerManager != null ? powerManager.getCurrentThermalStatus() : 0;
+        } catch (RuntimeException unavailable) {
+            return thermalStatus;
+        }
     }
 
     @android.annotation.TargetApi(29)
@@ -232,6 +245,7 @@ public final class MainActivity extends Activity {
         BootStats boot = Kernel.stats;
         android.app.ActivityManager.MemoryInfo m = new android.app.ActivityManager.MemoryInfo();
         memorySamplePending = m;
+        boolean pollHeat = Build.VERSION.SDK_INT >= 29 && thermalListener == null && powerManager != null;
         java.util.concurrent.ForkJoinPool.commonPool().execute(() -> {
             try {
                 android.app.ActivityManager manager = getSystemService(android.app.ActivityManager.class);
@@ -240,11 +254,14 @@ public final class MainActivity extends Activity {
                 // A missing reading must not clear a previous pressure warning.
                 m.totalMem = 0;
             }
+            int heat = pollHeat ? currentThermalStatus() : -1;
             volumeHandler.post(() -> {
                 if (m != memorySamplePending) return;
                 memorySamplePending = null;
                 if (owner != link || !resumed || !panel.isPanelOn() || isInPictureInPictureMode()) return;
                 boolean limited = phonePerformance.sampleMemory(m.totalMem, m.availMem, m.threshold, m.lowMemory);
+                nextMemorySample = now + phonePerformance.memoryDelay();
+                if (heat >= 0 && thermalListener == null) thermalStatus = heat;
                 if (limited && camera != null) camera.memoryPressure();
                 syncDisplayRefreshRate();
                 if (boot != null && boot == Kernel.stats && m.totalMem > 0)

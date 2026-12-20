@@ -88,8 +88,11 @@ final class DisplayLink {
         if (!LOADED) return "unavailable";
         long[] s = presentationStats();
         if (s == null || s[0] == 0) return "no timed presents";
+        String timing = s.length < 8 ? "" : ", intervals (<12.5 / 12.5–20.83 / ≥20.83 ms)="
+                + s[3] + "/" + s[4] + "/" + s[5]
+                + (s[7] > 0 ? ", over half a refresh late=" + s[6] + "/" + s[7] : "");
         return s[0] + " unique timed presents, " + s[1] + " gaps over 25 ms, longest "
-                + s[2] + " us (excludes gaps over 250 ms)";
+                + s[2] + " us (excludes gaps over 250 ms)" + timing;
     }
 
     static long frames() {

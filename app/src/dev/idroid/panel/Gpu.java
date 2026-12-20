@@ -879,15 +879,19 @@ final class Gpu {
         if (now == null) return 0;
         float active = now.getRefreshRate();
         if (external) return saver ? Math.min(active, 60f) : active;
-        float peak = Settings.System.getFloat(c.getContentResolver(), "peak_refresh_rate", 0);
-        if (!Float.isFinite(peak) || peak <= 0) peak = 0;
-        if (limit == 120 && (peak == 0 || peak > limit)) peak = limit;
-        if (saver) peak = Math.min(peak == 0 ? 60 : peak, 60);
+        float setting = 0;
+        try {
+            setting = Settings.System.getFloat(c.getContentResolver(), "peak_refresh_rate", 0);
+        } catch (RuntimeException unavailable) {
+            // Keep the current mode when vendor settings are inaccessible.
+            setting = active;
+        }
+        float peak = PhonePerformance.peak(setting, limit, saver);
         float allowed = 0;
         // No known cap (no setting): keep the fastest mode at this resolution, as
         // before. With a cap but no mode fitting under it, clamp to the cap.
         for (Display.Mode m : d.getSupportedModes())
-            if (m.getPhysicalWidth() == now.getPhysicalWidth()
+            if (m != null && m.getPhysicalWidth() == now.getPhysicalWidth()
                     && m.getPhysicalHeight() == now.getPhysicalHeight())
                 allowed = PhonePerformance.candidate(allowed, m.getRefreshRate(), peak);
         if (allowed == 0) allowed = peak == 0 ? active : Math.min(active, peak);

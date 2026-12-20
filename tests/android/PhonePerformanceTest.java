@@ -31,6 +31,11 @@ public class PhonePerformanceTest {
                     Collections.emptyList(), 36, false);
             check(cmd.isEmpty(), "software compositor");
         }
+        check(PhonePerformance.peak(1, 120, false) == 120
+                && PhonePerformance.peak(Float.NaN, 0, true) == 60
+                && PhonePerformance.peak(1, 0, false) == 0
+                && PhonePerformance.peak(59.94f, 120, false) == 59.94f
+                && PhonePerformance.peak(120, 120, true) == 60, "peak settings and saver");
         check(PhonePerformance.candidate(60, 119.88f, 120) == 119.88f, "fractional display");
         check(PhonePerformance.candidate(60, 120, 60) == 60, "Android cap");
         check(PhonePerformance.candidate(90, 144, 120) == 90, "unsupported 120");
@@ -53,9 +58,12 @@ public class PhonePerformanceTest {
         check(PhonePerformance.lowMemory(11000*mib, 3000*mib, 900*mib, true), "system warning");
         long total = 7500*mib, threshold = 400*mib;
         check(!p.sampleMemory(total, 1100*mib, threshold, false), "ignore temporary upload");
+        check(p.memoryDelay() == 1000, "quick confirmation");
         check(!p.sampleMemory(total, 1800*mib, threshold, false), "normal after upload");
+        check(p.memoryDelay() == 5000, "stop quick confirmation");
         check(!p.sampleMemory(total, 1200*mib, threshold, false)
                 && p.sampleMemory(total, 1200*mib, threshold, false), "persistent pressure");
+        check(p.memoryDelay() == 5000, "do not accelerate recovery");
         check(p.runtimeLimit(0, false, 20000) == 60 && p.runtimeLimit(3, false, 21000) == 30,
                 "more restrictive thermal limit wins");
         check(p.sampleMemory(0, 0, 0, false), "failed sample holds state");

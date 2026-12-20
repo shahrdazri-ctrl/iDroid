@@ -37,6 +37,14 @@ final class PhonePerformance {
         return limit > 0 ? Math.min(guest, limit) : guest;
     }
 
+    static float peak(float reported, int limit, boolean saver) {
+        // Vendor settings may contain sentinels such as 1 instead of a rate.
+        float peak = Float.isFinite(reported) && reported >= 10 ? reported : 0;
+        if (limit == 120 && (peak == 0 || peak > limit)) peak = limit;
+        if (saver) peak = Math.min(peak == 0 ? 60 : peak, 60);
+        return peak;
+    }
+
     static float candidate(float best, float rate, float peak) {
         if (rate < 10 || rate > 240 || !Float.isFinite(rate)) return best;
         return peak > 0 && rate > peak + 0.5f ? best : Math.max(best, rate);
@@ -91,6 +99,12 @@ final class PhonePerformance {
             else if (memoryLimited && ++goodSamples >= 3) memoryLimited = false;
         }
         return memoryLimited;
+    }
+
+    // Confirm a first low reading at the next one-second panel tick. Keep
+    // the normal cadence for recovery, including all three healthy samples.
+    long memoryDelay() {
+        return !memoryLimited && lowSamples == 1 ? 1000 : MEMORY_SAMPLE_MS;
     }
 
     int runtimeLimit(int thermal, boolean saver, long now) {
