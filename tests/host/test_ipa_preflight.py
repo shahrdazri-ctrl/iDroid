@@ -57,7 +57,7 @@ class Installer(unittest.TestCase):
         adb.write_text("""#!/bin/sh
 case "$4" in
   "su -c true") exit 1 ;;
-  "run-as dev.idroid.panel true") exit 0 ;;
+  "run-as dev.shahrdazri.s23lab true") exit 0 ;;
   *) cat > "$OUTPUT" ;;
 esac
 """)
@@ -127,6 +127,18 @@ class Staging(Installer):
     def preflight(self, *args):
         return subprocess.run([sys.executable, INSTALL.with_name("ipa-preflight.py"),
                                self.ipa, *args], capture_output=True, text=True)
+
+    def test_broken_widget_warns_without_blocking_parent(self):
+        root = "Payload/Demo.app/PlugIns/Widget.appex/"
+        info = plistlib.dumps(dict(CFBundleExecutable="Widget"))
+        self.write_ipa([(root + "Info.plist", info)])
+        result = self.preflight()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("warning: incomplete or incompatible extension", result.stderr)
+        self.write_ipa([(root + "Info.plist", info), (root + "Widget", thin())])
+        result = self.preflight()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("warning:", result.stderr)
 
     def test_usage_without_arguments(self):
         result = subprocess.run([sys.executable, INSTALL.with_name("ipa-preflight.py")],

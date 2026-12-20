@@ -36,7 +36,7 @@ final class AppCrashes {
 
     private static final String WORD = "(?:0|0x[0-9a-f]{1,16})";
     private static final String UUID = "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}";
-    private static final String NAME = "[A-Za-z][A-Za-z0-9_ -]{0,63}";
+    private static final String NAME = "[\\p{L}\\p{Nd}_][\\p{L}\\p{M}\\p{Nd}_. -]{0,63}";
     private static final String PID = "[1-9][0-9]{0,9}";
     private static final String PATH = "(?:/Applications|/System/Applications|/(?:private/)?var/containers/Bundle/Application/"
             + UUID + ")/(" + NAME + ")\\.app/(?:PlugIns/(" + NAME + ")\\.appex/)?(" + NAME + ")";

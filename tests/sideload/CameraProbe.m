@@ -28,7 +28,7 @@
   self.viewfinder.backgroundColor = UIColor.blackColor;
   self.viewfinder.clipsToBounds = YES;
   self.viewfinder.layer.cornerRadius = 14;
-  self.lens = [[UISegmentedControl alloc] initWithItems:@[@"Back", @"Front"]];
+  self.lens = [[UISegmentedControl alloc] initWithItems:@[@"Back", @"Front", @"Ultra wide"]];
   self.format = [[UISegmentedControl alloc] initWithItems:@[@"NV12", @"BGRA"]];
   self.lens.selectedSegmentIndex = self.format.selectedSegmentIndex = 0;
   self.toggle = [UIButton buttonWithType:UIButtonTypeSystem];
@@ -101,13 +101,15 @@
 }
 
 - (void)configure:(NSUInteger)attempt {
-  AVCaptureDevicePosition pos = self.lens.selectedSegmentIndex == 0 ?
+  AVCaptureDevicePosition pos = self.lens.selectedSegmentIndex != 1 ?
       AVCaptureDevicePositionBack : AVCaptureDevicePositionFront;
+  AVCaptureDeviceType type = self.lens.selectedSegmentIndex == 2 ?
+      AVCaptureDeviceTypeBuiltInUltraWideCamera : AVCaptureDeviceTypeBuiltInWideAngleCamera;
   OSType requested = self.format.selectedSegmentIndex == 0 ?
       kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange : kCVPixelFormatType_32BGRA;
   self.status.text = @"Starting camera…";
   dispatch_async(self.queue, ^{
-    AVCaptureDevice *device = [AVCaptureDevice defaultDeviceWithDeviceType:AVCaptureDeviceTypeBuiltInWideAngleCamera
+    AVCaptureDevice *device = [AVCaptureDevice defaultDeviceWithDeviceType:type
         mediaType:AVMediaTypeVideo position:pos];
     NSError *error = nil;
     AVCaptureDeviceInput *input = device ? [AVCaptureDeviceInput deviceInputWithDevice:device error:&error] : nil;

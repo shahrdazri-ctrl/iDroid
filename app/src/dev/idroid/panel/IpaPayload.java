@@ -81,6 +81,32 @@ final class IpaPayload {
         return IpaPreflight.check(app, binary);
     }
 
+    // Extension executables launch independently and may use the parent's
+    // Frameworks directory. Keep the parent installable and report a warning.
+    static String extensionWarning(File staging) {
+        File[] apps = new File(staging, "Payload").listFiles(f -> f.getName().endsWith(".app"));
+        if (apps == null || apps.length != 1) return "";
+        File plugins = new File(apps[0], "PlugIns");
+        if (Files.isSymbolicLink(plugins.toPath())) return "extension_incomplete";
+        File[] children = plugins.listFiles(f -> f.getName().endsWith(".appex"));
+        if (children == null) return "";
+        for (File child : children) {
+            File plist = new File(child, "Info.plist");
+            try {
+                if (Files.isSymbolicLink(child.toPath()) || Files.isSymbolicLink(plist.toPath())
+                        || !plist.isFile() || plist.length() > MAX_INFO) return "extension_incomplete";
+                Map<String, String> info = read(Files.readAllBytes(plist.toPath()));
+                String exe = info == null ? null : info.get("CFBundleExecutable");
+                if (exe == null || exe.isEmpty() || exe.contains("/") || exe.equals(".") || exe.equals(".."))
+                    return "extension_incomplete";
+                File binary = new File(child, exe);
+                if (!binary.isFile() || binary.length() == 0 || IpaPreflight.check(apps[0], binary) != null)
+                    return "extension_incomplete";
+            } catch (IOException | RuntimeException error) { return "extension_incomplete"; }
+        }
+        return "";
+    }
+
     /** The top-level dictionary of a property list, in either of the two formats. */
     private static Map<String, String> read(byte[] data) {
         byte[] binary = {'b', 'p', 'l', 'i', 's', 't', '0', '0'};

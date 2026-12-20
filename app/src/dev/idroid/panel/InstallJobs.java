@@ -257,7 +257,8 @@ final class InstallJobs {
                     String[] receipt = read(new File(results, id)).split("\n", 2);
                     if (receipt.length == 2) {
                         j.stage = receipt[0];
-                        j.detail = clean(receipt[1]);
+                        if (!"installed".equals(j.stage) || !"extension_incomplete".equals(j.detail))
+                            j.detail = clean(receipt[1]);
                     }
                     // The guest writes the final receipt before retiring its entry.
                     if (!pending && !j.finished()) j.stage = "unknown";

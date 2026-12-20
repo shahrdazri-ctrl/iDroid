@@ -351,6 +351,11 @@ jobs:
           fi
           scripts/build-apk.sh | tee build/apk.log
           # Every part is in it: build-apk.sh only warns about a missing one.
+          if ! grep -q '^build-apk.sh: version ' build/apk.log; then exit 1; fi
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          "$BT/apksigner" verify --print-certs build/apk/idroid.apk > build/signer.txt
+          "$BT/aapt2" dump badging build/apk/idroid.apk > build/package.txt
+          grep -q "^package: name='dev.shahrdazri.s23lab'" build/package.txt
           if grep '^build-apk.sh: no' build/apk.log; then exit 1; fi
           unzip -l build/apk/idroid.apk > build/apk-contents.txt
           for lib in libidroid_vulkan.so libvulkan_freedreno.so libvulkan_panfrost.so; do
@@ -361,6 +366,7 @@ jobs:
           NAME=iDroid-${GITHUB_REF_NAME//\//-}
           [[ "$GITHUB_REF" == refs/tags/* ]] || NAME=iDroid-$(git rev-parse --short HEAD)
           mkdir -p out && cp build/apk/idroid.apk "out/$NAME.apk"
+          grep -i 'certificate SHA-256 digest:' build/signer.txt > "out/$NAME.signer.txt"
           (cd out && sha256sum "$NAME.apk" | tee "$NAME.apk.sha256")
           echo "NAME=$NAME" >> "$GITHUB_ENV"
 

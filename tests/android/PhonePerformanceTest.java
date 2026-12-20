@@ -71,6 +71,10 @@ public class PhonePerformanceTest {
         check(!large.sampleMemory(11000*mib, 1500*mib, threshold, false)
                 && large.sampleMemory(11000*mib, 1500*mib, threshold, false), "12 GB variant");
         check(new PhonePerformance().sampleMemory(0, 0, 0, true), "legacy low memory callback");
+        check(large.sampleMemory(11000*mib, 2500*mib, threshold, false)
+                && large.sampleMemory(11000*mib, 2500*mib, threshold, false)
+                && large.sampleMemory(0, 0, 0, false)
+                && large.sampleMemory(11000*mib, 2500*mib, threshold, false), "interrupted recovery");
         System.out.println("PhonePerformanceTest OK");
     }
 }

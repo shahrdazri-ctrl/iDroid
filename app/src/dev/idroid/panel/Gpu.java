@@ -892,15 +892,20 @@ final class Gpu {
     }
 
     static boolean constrained(Context c) {
+        try { return underPressure(c); }
+        catch (RuntimeException unavailable) { return true; }
+    }
+
+    private static boolean underPressure(Context c) {
         android.os.PowerManager power = c.getSystemService(android.os.PowerManager.class);
         if (power != null && (power.isPowerSaveMode() || Build.VERSION.SDK_INT >= 29
                 && power.getCurrentThermalStatus() >= android.os.PowerManager.THERMAL_STATUS_MODERATE))
             return true;
         android.app.ActivityManager am = c.getSystemService(android.app.ActivityManager.class);
-        if (am == null) return false;
+        if (am == null) return true;
         android.app.ActivityManager.MemoryInfo m = new android.app.ActivityManager.MemoryInfo();
         am.getMemoryInfo(m);
-        return PhonePerformance.lowMemory(m.totalMem, m.availMem, m.threshold, m.lowMemory);
+        return m.totalMem <= 0 || PhonePerformance.lowMemory(m.totalMem, m.availMem, m.threshold, m.lowMemory);
     }
 
     /** An APK reinstall can change all the timestamps without changing any GPU code. */

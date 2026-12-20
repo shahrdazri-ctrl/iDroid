@@ -179,6 +179,22 @@ public final class PanelOutputTest {
         burst();
         stalledPointer();
         stalledTouch();
+        for (int contacts : new int[]{2, 5, 10}) {
+            PanelOutput q = new PanelOutput();
+            for (int i = 1; i <= 14400; i++)
+                for (int f = 0; f < contacts; f++)
+                    q.touchMove(START + i, TOUCH, f, 1, i + f, -i - f);
+            check(q.size() < 128, "blocked pinch backlog");
+            q.sample(START + 14401, TOUCH).putInt(0).putInt(3).putFloat(7).putFloat(-7);
+            ByteArrayOutputStream data = new ByteArrayOutputStream();
+            while (q.size() != 0) q.removeFirst().writeTo(data);
+            ByteBuffer wire = ByteBuffer.wrap(data.toByteArray()).order(ByteOrder.LITTLE_ENDIAN);
+            wire.position(wire.limit() - 40 - 20 * (contacts + 1));
+            timestamp(wire, START + 14400);
+            for (int f = 0; f < contacts; f++) contact(wire, f, 1, 14400 + f);
+            timestamp(wire, START + 14401);
+            contact(wire, 0, 3, 7);
+        }
         reconnect();
         System.out.println("PanelOutputTest: ok");
     }

@@ -339,6 +339,28 @@ def preflight(archive, out=None):
     if not executable.file_size:
         fail("empty executable: " + exe, 3)
     check_bundle(archive, members, root, exe)
+    plugins = root + "PlugIns/"
+    children = {key[len(plugins):].partition("/")[0] for key in members if key.startswith(plugins)}
+    for child in sorted(children):
+        if not child.endswith(".appex"):
+            continue
+        folder = plugins + child + "/"
+        try:
+            metadata = members.get(folder + "Info.plist")
+            if not metadata or metadata.file_size > 16 * 1024 * 1024:
+                raise ValueError("missing or oversized metadata")
+            extension = plistlib.loads(archive.read(metadata))
+            name = extension.get("CFBundleExecutable") if isinstance(extension, dict) else None
+            if not isinstance(name, str) or not name or "/" in name or name in (".", ".."):
+                raise ValueError("missing executable name")
+            binary = members.get(folder + name)
+            if not binary or not binary.file_size:
+                raise ValueError("missing executable")
+            with archive.open(binary) as stream:
+                check_image(stream, binary.file_size, MH_EXECUTE)
+        except (SystemExit, ValueError, OSError, EOFError, struct.error, plistlib.InvalidFileException,
+                xml.parsers.expat.ExpatError, zipfile.BadZipFile):
+            print(f"warning: incomplete or incompatible extension {child!r}", file=sys.stderr)
     bundle = info.get("CFBundleIdentifier")
     if not isinstance(bundle, str) or not bundle:
         fail("missing CFBundleIdentifier in Info.plist")

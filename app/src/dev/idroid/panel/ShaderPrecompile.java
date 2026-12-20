@@ -24,6 +24,7 @@ final class ShaderPrecompile {
     static synchronized void prepare(File dir, boolean constrained) {
         File now = new File(dir, "force"), later = new File(dir, "deferred");
         File from = constrained ? now : later, to = constrained ? later : now;
+        if (!constrained) new File(dir, "stop").delete();
         if (from.isFile()) from.renameTo(to);
     }
 
@@ -32,12 +33,16 @@ final class ShaderPrecompile {
     static synchronized void pause(File dir) {
         prepare(dir, true);
         File progress = new File(dir, "progress");
+        // The GPU worker can consume force before it publishes progress.
+        // Arm stop independently. An idle worker consumes it harmlessly.
+        if (!dir.isDirectory()) return;
+        try { new File(dir, "stop").createNewFile(); }
+        catch (IOException ignored) { return; }
         if (!progress.isFile()) return;
         try (BufferedReader reader = new BufferedReader(new FileReader(progress))) {
             String state = reader.readLine();
             if (state != null && state.startsWith("running ")) {
                 new File(dir, "deferred").createNewFile();
-                new File(dir, "stop").createNewFile();
             }
         } catch (IOException ignored) {
             // An exiting GPU host may already have retired the replay.

@@ -68,7 +68,10 @@ final class PhonePerformance {
     // Require three consecutive readings with 256 MiB of extra headroom
     // before restoring high refresh and the short input boost.
     boolean sampleMemory(long total, long available, long threshold, boolean low) {
-        if (!low && (total <= 0 || available < 0 || threshold < 0)) return memoryLimited;
+        if (!low && (total <= 0 || available < 0 || threshold < 0)) {
+            goodSamples = lowSamples = 0;
+            return memoryLimited;
+        }
         if (low || available - threshold < 128 * MIB) {
             lowSamples = goodSamples = 0;
             memoryLimited = true;

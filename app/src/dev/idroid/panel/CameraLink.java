@@ -44,9 +44,12 @@ import dev.idroid.panel.CameraSelection.Request;
 final class CameraLink implements Closeable {
     private static final String TAG = "iDroidCamera";
     static final String FULL_STILLS = "iphone_full_stills";
+    private static volatile long writingSince;
     private static volatile int sentPreviews, sentStills;
     static String report() {
-        return lastStatus + ", sent previews=" + sentPreviews + ", stills=" + sentStills;
+        long started = writingSince;
+        return lastStatus + (started > 0 && now() - started >= 3000
+                ? ", guest reader stalled for " + (now() - started) + " ms" : "") + ", sent previews=" + sentPreviews + ", stills=" + sentStills;
     }
 
     private static volatile String lastStatus = "no stream requested";
@@ -65,6 +68,9 @@ final class CameraLink implements Closeable {
         /** The back camera at its widest zoom ratio, the guest's "Back Ultra Wide Camera". */
         final boolean wide;
         final CameraStream stream = new CameraStream();
+        final CameraControls controls = new CameraControls();
+        CameraCharacteristics info;
+        boolean controlsRejected;
         boolean asked; // UI thread only, once per guest connection
         // The guest reads the frame sizes once, at the start of its connection: what it was
         // told, as the streams deliver them (before rotation), for every camera opened after.
@@ -179,12 +185,25 @@ final class CameraLink implements Closeable {
             }
             Client active = client;
             activity.runOnUiThread(() -> startWhenAllowed(active));
-            while (in.read() == 1)
+            for (int n; (n = in.read()) >= 0;) {
+                final int command = n;
                 handler.post(() -> {
                     if (current != active) return;
-                    active.stream.shutter();
-                    captureStill(active);
+                    if (command == 1) {
+                        active.stream.shutter();
+                        captureStill(active);
+                    } else if (!active.controlsRejected && active.controls.change(command)
+                            && activeClient == active && session != null && usable(active)) {
+                        try {
+                            session.setRepeatingRequest(request(CameraDevice.TEMPLATE_PREVIEW,
+                                    reader.getSurface()), null, handler);
+                        } catch (CameraAccessException | RuntimeException rejected) {
+                            active.controlsRejected = true;
+                            Log.w(TAG, "Metering unavailable, keeping previous request", rejected);
+                        }
+                    }
                 });
+            }
         } catch (IOException e) {
             if (!closed) Log.w("iDroidCamera", "Capture connection closed", e);
         } finally {
@@ -253,6 +272,9 @@ final class CameraLink implements Closeable {
                     && activity.getSharedPreferences("panel", Context.MODE_PRIVATE).getBoolean(PREFER_WIDE, false);
             Request request = client.front ? Request.FRONT : client.wide ? Request.WIDE
                     : preferWide && client.stream.profile == CameraStream.DEFAULT ? Request.PREFER_WIDE : Request.BACK;
+            // Once the guest knows our geometry, keep the very same logical
+            // device even if its optional sub-1x range disappears on resume.
+            if (request == Request.WIDE && client.sentCameraId != null) request = Request.PREFER_WIDE;
             Source source = sources(activity, manager, request, client.sentCameraId).selected();
             if (source == null) { fail(client, "lens unavailable", false); return; }
             CameraCharacteristics info = source.info;
@@ -269,6 +291,7 @@ final class CameraLink implements Closeable {
                     }
                     camera = device;
                     cameraRotation = rotation;
+                    client.info = info;
                     // A logical rear camera may advertise a zoom ratio that the
                     // HAL rejects. Try it with a single stream before dropping the
                     // optional zoom control on the two smaller fallback profiles.
@@ -324,9 +347,11 @@ final class CameraLink implements Closeable {
 
     private static boolean constrainedMemory(Context context) {
         ActivityManager am = context.getSystemService(ActivityManager.class);
-        if (am == null) return false;
+        if (am == null) return true;
         ActivityManager.MemoryInfo info = new ActivityManager.MemoryInfo();
-        am.getMemoryInfo(info);
+        try { am.getMemoryInfo(info); }
+        catch (RuntimeException unavailable) { return true; }
+        if (info.totalMem <= 0) return true;
         // 8 GB phones expose ~7.3–7.8 GiB totalMem; 12 GB+ phones expose >10.5 GiB.
         return (info.totalMem > 0 && info.totalMem <= 9L * 1024 * 1024 * 1024)
                 || PhonePerformance.lowMemory(info.totalMem, info.availMem, info.threshold, info.lowMemory);
@@ -338,8 +363,8 @@ final class CameraLink implements Closeable {
         // pools to spike hundreds of megabytes and trigger Android LMK seconds after
         // opening Camera. Reuse the preview stream for stills on 8 GB phones, falling
         // back to the smallest valid YUV size if no preview size fits the display.
-        if (constrainedMemory(context) || Device.current(context) == Device.PHONE
-                && !context.getSharedPreferences("panel", Context.MODE_PRIVATE).getBoolean(FULL_STILLS, false)) {
+        if ((Device.current(context) == Device.PHONE
+                && !context.getSharedPreferences("panel", Context.MODE_PRIVATE).getBoolean(FULL_STILLS, false)) || constrainedMemory(context)) {
             Size preview = previewSize(context, sizes);
             if (preview != null) return preview;
             return selectSmallestSize(sizes, 4096, 3072);
@@ -569,6 +594,14 @@ final class CameraLink implements Closeable {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && zoomRatio != null)
             builder.set(CaptureRequest.CONTROL_ZOOM_RATIO, zoomRatio);
         if (torchOn) builder.set(CaptureRequest.FLASH_MODE, CaptureRequest.FLASH_MODE_TORCH);
+        Client client = activeClient;
+        if (client != null && !client.controlsRejected && client.stream.profile == CameraStream.DEFAULT) {
+            try { client.controls.apply(client.info, builder); }
+            catch (RuntimeException rejected) {
+                client.controlsRejected = true;
+                return request(template, target);
+            }
+        }
         builder.addTarget(target);
         return builder.build();
     }
@@ -744,6 +777,7 @@ final class CameraLink implements Closeable {
                 sending = true;
                 sender.post(() -> {
                     try {
+                        writingSince = now();
                         if (first != null) out.write(first);
                         out.write(data);
                         if (current == client) {
@@ -753,7 +787,7 @@ final class CameraLink implements Closeable {
                     } catch (IOException e) {
                         disconnect(client.socket);
                         return;
-                    }
+                    } finally { writingSince = 0; }
                     handler.post(() -> {
                         sending = false;
                         if (!live()) return; // ImageReader.close released its acquired images.
@@ -804,9 +838,25 @@ final class CameraLink implements Closeable {
 
     private static long now() { return android.os.SystemClock.uptimeMillis(); }
 
+    private Client draining;
     private void checkFrames() {
         Client client = activeClient;
         if (client == null || !usable(client)) return;
+        long start = writingSince;
+        if (start != 0 && now() - start >= 15000) {
+            // Never cut a partial frame or stack another capture session
+            // behind a blocked writer. Resume only once the sender drains.
+            releaseCamera();
+            draining = client;
+            status(client, "waiting for guest reader");
+            sender.post(() -> handler.post(() -> {
+                if (draining == client && usable(client)) {
+                    draining = null;
+                    open(client);
+                }
+            }));
+            return;
+        }
         long delay = client.stream.nextTimeout(now());
         if (delay > 0) handler.postDelayed(watchdog, delay);
         else fail(client, "frame timeout", true);
@@ -863,7 +913,7 @@ final class CameraLink implements Closeable {
         generation++;
         handler.removeCallbacks(watchdog);
         handler.removeCallbacks(retry);
-        waiting = activeClient = null;
+        draining = waiting = activeClient = null;
         torchOn = false;
         TorchLink.cameraClosed(torch);
         closeResource(session);

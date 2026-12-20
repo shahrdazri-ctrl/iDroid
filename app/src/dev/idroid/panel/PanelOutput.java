@@ -33,6 +33,28 @@ final class PanelOutput {
     private int motion = -1;  // start of a trailing, independently timestamped move
     private static final int BACKLOG = 64;
 
+    // Under pressure retain the newest complete multi-contact sample, plus
+    // the sample being built. Never merge across a batch, edge or other source.
+    private int previousGroup = -1, group = -1;
+    private void finishGroup() {
+        if (group < 0 || last == null) return;
+        ByteBuffer b = last.data;
+        int length = b.position() - group;
+        if (previousGroup >= 0 && length >= 60 && group - previousGroup == length) {
+            for (int i = 20; i < length; i += 20) {
+                if (b.getLong(previousGroup + i) != b.getLong(group + i)
+                        || b.getInt(previousGroup + i + 8) != b.getInt(group + i + 8)) {
+                    previousGroup = group;
+                    return;
+                }
+            }
+            System.arraycopy(b.array(), group, b.array(), previousGroup, length);
+            b.position(group);
+            records -= length / 20;
+            last.records -= length / 20;
+        } else previousGroup = group;
+    }
+
     // Keep full precision during normal input, including historical samples.
     // If the guest stops reading, a long drag should not queue seconds of stale
     // coordinates ahead of the release. A shared timestamp, another finger or
@@ -50,8 +72,16 @@ final class PanelOutput {
             }
         }
         boolean stamped = nanos > 0 && nanos != sampleTime;
+        if (stamped && nanos > sampleTime && records >= BACKLOG) finishGroup();
+        int prev = previousGroup, active = group;
+        Batch tail = last;
         ByteBuffer b = sample(nanos, magic);
         if (stamped) motion = b.position() - 4;
+        if (records >= BACKLOG && nanos > 0) {
+            if (tail == last) previousGroup = prev;
+            if (stamped) group = b.position() - 24;
+            else if (tail == last) group = active;
+        }
         b.putInt(finger).putInt(phase).putFloat(x).putFloat(y);
     }
 
@@ -79,7 +109,7 @@ final class PanelOutput {
     int size() { return records; }
 
     // Another queue wrote to the same stream. Its timestamp is now in effect.
-    void requireTime() { sampleTime = Long.MIN_VALUE; motion = -1; }
+    void requireTime() { sampleTime = Long.MIN_VALUE; previousGroup = group = motion = -1; }
 
     void add(byte[] packet) {
         reserve(packet.length).put(packet);
@@ -141,7 +171,7 @@ final class PanelOutput {
     }
 
     private ByteBuffer reserve(int bytes) {
-        motion = -1;
+        previousGroup = group = motion = -1;
         if (last == null || last.text != PanelOutbox.Text.NONE || last.data.remaining() < bytes) append();
         ++records;
         ++last.records;
@@ -149,6 +179,7 @@ final class PanelOutput {
     }
 
     private Batch append() {
+        previousGroup = group = -1;
         Batch batch;
         if (available == 0) {
             batch = new Batch();
@@ -165,7 +196,10 @@ final class PanelOutput {
     Batch removeFirst() {
         Batch batch = first;
         first = batch.next;
-        if (first == null) last = null;
+        if (first == null) {
+            last = null;
+            previousGroup = group = motion = -1;
+        }
         batch.next = null;
         records -= batch.records;
         if (batch.text != PanelOutbox.Text.NONE) --textPending;
@@ -182,7 +216,7 @@ final class PanelOutput {
 
     void clear() {
         first = last = null;
-        motion = -1;
+        previousGroup = group = motion = -1;
         records = 0;
         textPending = 0;
         sampleTime = 0;  // a new server has no time for the samples yet

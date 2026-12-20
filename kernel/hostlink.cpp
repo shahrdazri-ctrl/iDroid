@@ -50,6 +50,12 @@ const char* g_panel_socket = nullptr;
 const char* g_audio_socket = nullptr;
 DeviceInfo boot_keyboards[kKeyboards], boot_mice[kMice], boot_gamepads[kGamepads];
 int g_refresh_hz = 60;
+static std::atomic<int> pacing_limit{0};
+static int policy_owner = -1;  // under g_lock
+int pacing_hz() {
+  const int limit = pacing_limit.load(std::memory_order_relaxed);
+  return limit ? std::min(limit, g_refresh_hz) : g_refresh_hz;
+}
 
 void ensure_brightness_watch();
 
@@ -287,6 +293,10 @@ void* touch_main(void* arg) {
       limit_boost = w[1] != 0;
       pthread_mutex_lock(&g_lock);
       client->host_shown = w[0] == 0;
+      if (!client->host_shown) {
+        policy_owner = fd;
+        pacing_limit.store(limit_boost && (w[2] == 30 || w[2] == 60) ? w[2] : 0, std::memory_order_relaxed);
+      }
       pthread_mutex_unlock(&g_lock);
       continue;
     } else if (magic == kCursorOptInMagic) {
@@ -311,6 +321,10 @@ void* touch_main(void* arg) {
   ended.source = fd;
   if (InputSink sink = g_sink.load()) sink(ended);
   pthread_mutex_lock(&g_lock);
+  if (policy_owner == fd) {
+    policy_owner = -1;
+    pacing_limit.store(0, std::memory_order_relaxed);
+  }
   client->gone = true;
   pthread_cond_broadcast(&g_cond);
   pthread_mutex_unlock(&g_lock);

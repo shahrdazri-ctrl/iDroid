@@ -50,6 +50,10 @@ public class AppCrashesTest {
             expect(groups.get(1), "Some App", false, "SIGBUS", 1);
             expect(groups.get(2), "Some App", false, "SIGILL", 1);
 
+            for (String name : new String[]{"3DViewer", "Client.Dev", "Εφαρμογή", "测试"}) {
+                if (read(file, report(INSTALLED + name + ".app/Runner", 11)).size() != 1)
+                    throw new AssertionError("unreported application");
+            }
             String invalid = "a message: " + app + report("/usr/libexec/helper", 11)
                     + report("/tmp/Test.app/Test", 7) + report(APPS + "Test.app/other", 11)
                     + app.replace("fault 0", "fault 0 extra") + ext.replace("signal 5", "signal 11")

@@ -44,7 +44,7 @@
 
     <application
         android:name=".IdroidApp"
-        android:label="iDroid"
+        android:label="S23 Lab"
         android:icon="@mipmap/ic_launcher"
         android:allowBackup="false"
         android:extractNativeLibs="true"
@@ -72,7 +72,7 @@
             android:exported="false"
             android:label="@string/settings_title"
             android:theme="@style/Theme.Idroid"
-            android:taskAffinity="dev.idroid.panel.settings"
+            android:taskAffinity="dev.shahrdazri.s23lab.settings"
             android:screenOrientation="portrait" />
         <activity
             android:name=".SetupActivity"
@@ -82,16 +82,16 @@
         <!-- The logs' archives, to the app they are shared with (LogShare). -->
         <provider
             android:name=".LogProvider"
-            android:authorities="dev.idroid.panel.logs"
+            android:authorities="dev.shahrdazri.s23lab.logs"
             android:exported="false"
             android:grantUriPermissions="true" />
         <provider
             android:name=".PrivilegeBinderProvider"
-            android:authorities="dev.idroid.panel.privilege"
+            android:authorities="dev.shahrdazri.s23lab.privilege"
             android:exported="false" />
         <provider
             android:name="rikka.shizuku.ShizukuProvider"
-            android:authorities="dev.idroid.panel.shizuku"
+            android:authorities="dev.shahrdazri.s23lab.shizuku"
             android:enabled="true"
             android:exported="true"
             android:multiprocess="false"
@@ -170,7 +170,7 @@
         <!-- iOS's files in Android's Files app and file pickers (IosFiles). -->
         <provider
             android:name=".IosFiles"
-            android:authorities="dev.idroid.panel.files"
+            android:authorities="dev.shahrdazri.s23lab.files"
             android:exported="true"
             android:grantUriPermissions="true"
             android:permission="android.permission.MANAGE_DOCUMENTS">

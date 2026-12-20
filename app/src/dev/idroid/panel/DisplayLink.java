@@ -82,6 +82,16 @@ final class DisplayLink {
     }
 
     /** How many frames the layer has been given, all told (0 where there is no layer). */
+    private static native long[] presentationStats();
+
+    static String presentationReport() {
+        if (!LOADED) return "unavailable";
+        long[] s = presentationStats();
+        if (s == null || s[0] == 0) return "no timed presents";
+        return s[0] + " unique timed presents, " + s[1] + " gaps over 25 ms, longest "
+                + s[2] + " us (excludes gaps over 250 ms)";
+    }
+
     static long frames() {
         return LOADED ? frameCount() : 0;
     }

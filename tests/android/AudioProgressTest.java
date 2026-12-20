@@ -44,6 +44,16 @@ public final class AudioProgressTest {
         } catch (IOException expected) {
             check(calls[0] > 1 && calls[0] < 300, "stalled track busy loop");
         }
+        try {
+            AudioProgress.write(buf -> {
+                java.util.concurrent.locks.LockSupport.parkNanos(100_000_000L);
+                buf.get();
+                return 1;
+            }, pcm, bytes, 64);
+            throw new AssertionError("trickle prevented audio recovery");
+        } catch (IOException expected) {
+            check(pcm.hasRemaining(), "deadline after completion");
+        }
         Thread.currentThread().interrupt();
         try {
             AudioProgress.write(buf -> 0, pcm, bytes, 8);

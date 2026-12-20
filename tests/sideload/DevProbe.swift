@@ -28,6 +28,7 @@ private struct ProbeView: View {
     @State private var web = ""
     @State private var webRun = 0
     @State private var gpuRun = 0
+    @State private var draw = true
 
     var body: some View {
         NavigationStack {
@@ -52,13 +53,15 @@ private struct ProbeView: View {
                     if !storage.isEmpty { Text(storage) }
                 }
                 Section("Metal") {
-                    Button("Clear a texture and read it back") {
+                    Toggle("Compile shaders and draw", isOn: $draw)
+                    Button("Render and check pixels") {
+                        let usePipeline = draw
                         gpuRun += 1
                         let current = gpuRun
                         metal = "Running…"
                         Task {
                             let result = await Task.detached(priority: .userInitiated) {
-                                metalCheck()
+                                metalCheck(draw: usePipeline)
                             }.value
                             if current == gpuRun { metal = result }
                         }
@@ -124,7 +127,7 @@ private func storageCheck() -> String {
     }
 }
 
-private func metalCheck() -> String {
+private func metalCheck(draw: Bool) -> String {
     guard let device = MTLCreateSystemDefaultDevice() else { return "Metal device unavailable." }
     let spec = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm, width: 64,
                                                        height: 64, mipmapped: false)
@@ -135,13 +138,38 @@ private func metalCheck() -> String {
           let buffer = device.makeBuffer(length: bytes, options: .storageModeShared),
           let queue = device.makeCommandQueue(), let command = queue.makeCommandBuffer()
     else { return "GPU resources unavailable." }
+    var pipeline: MTLRenderPipelineState?
+    let start = CACurrentMediaTime()
+    if draw {
+        let msl = """
+        #include <metal_stdlib>
+        using namespace metal;
+        vertex float4 corners(uint id [[vertex_id]]) {
+            return float4(id == 1 ? 3.0 : -1.0, id == 2 ? 3.0 : -1.0, 0.0, 1.0);
+        }
+        fragment float4 solid() { return float4(1.0, 0.0, 0.0, 1.0); }
+        """
+        do {
+            let library = try device.makeLibrary(source: msl, options: nil)
+            let descriptor = MTLRenderPipelineDescriptor()
+            descriptor.vertexFunction = library.makeFunction(name: "corners")
+            descriptor.fragmentFunction = library.makeFunction(name: "solid")
+            descriptor.colorAttachments[0].pixelFormat = .rgba8Unorm
+            pipeline = try device.makeRenderPipelineState(descriptor: descriptor)
+        } catch { return "Shader or pipeline failed · \((error as NSError).code)" }
+    }
+    let compileTime = (CACurrentMediaTime() - start) * 1000
     let pass = MTLRenderPassDescriptor()
     pass.colorAttachments[0].texture = texture
-    pass.colorAttachments[0].clearColor = MTLClearColorMake(1, 0, 0, 1)
+    pass.colorAttachments[0].clearColor = MTLClearColorMake(draw ? 0 : 1, 0, 0, 1)
     pass.colorAttachments[0].loadAction = .clear
     pass.colorAttachments[0].storeAction = .store
     guard let render = command.makeRenderCommandEncoder(descriptor: pass)
     else { return "Render encoder unavailable." }
+    if let pipeline = pipeline {
+        render.setRenderPipelineState(pipeline)
+        render.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+    }
     render.endEncoding()
     guard let copy = command.makeBlitCommandEncoder() else { return "Blit encoder unavailable." }
     copy.copy(from: texture, sourceSlice: 0, sourceLevel: 0,
@@ -161,7 +189,8 @@ private func metalCheck() -> String {
             return "Unexpected pixel at index \(i/4)."
         }
     }
-    return "Passed · 4,096 RGBA pixels verified"
+    return "Passed · 4,096 RGBA pixels verified" +
+        (draw ? String(format: " · pipeline %.2f ms", compileTime) : "")
 }
 
 private struct LocalPage: UIViewRepresentable {

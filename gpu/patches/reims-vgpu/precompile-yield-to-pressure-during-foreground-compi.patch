@@ -1,0 +1,73 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: shahrd Azri <shahrdazri@gmail.com>
+Date: Sat, 19 Dec 2026 20:38:50 -0400
+Subject: [PATCH] precompile: yield to pressure during foreground compilation
+ and defer interrupted replay
+
+Signed-off-by: shahrd Azri <shahrdazri@gmail.com>
+---
+ crates/reims-vgpu/src/graphics.rs            | 11 ++++++++++-
+ crates/reims-vgpu/src/graphics/precompile.rs |  7 +++++++
+ 2 files changed, 17 insertions(+), 1 deletion(-)
+
+diff --git a/crates/reims-vgpu/src/graphics.rs b/crates/reims-vgpu/src/graphics.rs
+index 56cda1d1360742cad94f1854b7f517c72789569d..6c6d1e84ed12b79893d90471f5ee719cc4a0c53c 100644
+--- a/crates/reims-vgpu/src/graphics.rs
++++ b/crates/reims-vgpu/src/graphics.rs
+@@ -5246,6 +5246,8 @@ impl<P: ApiPlatform> GraphicsControl<P> {
+     /// lowerings and the driver's cache.
+     fn precompile(weak: &Weak<Self>) {
+         const BATCH: usize = 32;
++        // Publish admission before scanning a large cache.
++        precompile::progress("running", 0, 0, 0);
+         let entries = precompile::entries();
+         let total = entries.len();
+         log::warn!(target: "reims_vgpu::graphics", "precompile: {total} entries");
+@@ -5256,7 +5258,7 @@ impl<P: ApiPlatform> GraphicsControl<P> {
+         let base = u64::from(precompile::CONTEXT) << RGFX_CONTEXT_OBJ_ID_SHIFT;
+         let mut stopped = false;
+         precompile::progress("running", 0, total, 0);
+-        for kept in &entries {
++        'replay: for kept in &entries {
+             if matches!(precompile::take_request(), Some(precompile::Request::Stop)) {
+                 stopped = true;
+                 break;
+@@ -5264,6 +5266,10 @@ impl<P: ApiPlatform> GraphicsControl<P> {
+             let Some(me) = weak.upgrade() else { return };
+             while me.pool.busy() {
+                 std::thread::sleep(Duration::from_millis(50));
++                if matches!(precompile::take_request(), Some(precompile::Request::Stop)) {
++                    stopped = true;
++                    break 'replay;
++                }
+             }
+             // The marker is written and cleared inside the admitted entry: a host that is
+             // quiescing for its exit waits for both, and one that refuses the entry writes none.
+@@ -5298,6 +5304,9 @@ impl<P: ApiPlatform> GraphicsControl<P> {
+         if let Some(me) = weak.upgrade() {
+             me.precompile_let_go();
+         }
++        if stopped {
++            precompile::defer();
++        }
+         precompile::progress(
+             if stopped { "stopped" } else { "done" },
+             done,
+diff --git a/crates/reims-vgpu/src/graphics/precompile.rs b/crates/reims-vgpu/src/graphics/precompile.rs
+index 6df4b8cf2a0c3cf2fd04f3df8022f90a4d53b58d..baf6abdebd1a9d26cc739a144444ee6c742838e1 100644
+--- a/crates/reims-vgpu/src/graphics/precompile.rs
++++ b/crates/reims-vgpu/src/graphics/precompile.rs
+@@ -317,6 +317,13 @@ pub(crate) fn remove(hash: &Hash) {
+     }
+ }
+ 
++/// Retain the interrupted replay for the next unconstrained boot.
++pub(crate) fn defer() {
++    if let Some(store) = store() {
++        let _ = fs::write(store.dir.join("deferred"), b"");
++    }
++}
++
+ /// The app's `force` or `stop`, taken.
+ pub(crate) fn take_request() -> Option<Request> {
+     let dir = &store()?.dir;

@@ -90,6 +90,10 @@ static int32_t g_transform = ANATIVEWINDOW_TRANSFORM_IDENTITY;
 static int g_shown = 1;                       // the panel is on
 static int g_has_surface;                     // Android currently gave us a Surface (even if layer setup failed)
 static float g_alpha = 0;                     // how much the layer shows (Java's boot animation is under it)
+// Actual presentation intervals from the current display connection. Ignore
+// long idle/background gaps and frames without a signalled present fence.
+static int64_t last_present_ns, worst_gap_ns, presented, gaps_over_25ms;
+static uint32_t measured_generation;
 static int64_t g_frames;                      // frames the host has sent, all told
 static int g_client = -1;                     // the host's connection
 static uint32_t g_generation;                 // of g_client
@@ -623,6 +627,19 @@ static void* glass_main(void* arg) {
                                    (uint32_t)lead_ns};
     pthread_mutex_lock(&g_client_lock);
     if (frame.generation == g_generation && g_client >= 0) {
+      if (measured_generation != frame.generation) {
+        measured_generation = frame.generation;
+        last_present_ns = worst_gap_ns = presented = gaps_over_25ms = 0;
+      }
+      if (glass_ns > last_present_ns) {
+        int64_t gap = glass_ns - last_present_ns;
+        if (last_present_ns && gap <= 250000000) {
+          if (gap > worst_gap_ns) worst_gap_ns = gap;
+          if (gap > 25000000) ++gaps_over_25ms;
+        }
+        last_present_ns = glass_ns;
+        ++presented;
+      }
       ssize_t sent;
       if (ready && glass_ns > ready && glass_ns - ready <= UINT32_MAX) {
         int64_t due = frame.timing.deadline;
@@ -1474,6 +1491,16 @@ JNIEXPORT void JNICALL Java_dev_idroid_panel_DisplayLink_setAlpha(JNIEnv* env, j
     }
   }
   pthread_mutex_unlock(&g_lock);
+}
+
+JNIEXPORT jlongArray JNICALL Java_dev_idroid_panel_DisplayLink_presentationStats(JNIEnv* env, jclass cls) {
+  (void)cls;
+  pthread_mutex_lock(&g_client_lock);
+  jlong values[] = {presented, gaps_over_25ms, worst_gap_ns / 1000};
+  pthread_mutex_unlock(&g_client_lock);
+  jlongArray result = (*env)->NewLongArray(env, 3);
+  if (result) (*env)->SetLongArrayRegion(env, result, 0, 3, values);
+  return result;
 }
 
 // How many frames the host has sent: the panel tells from them when iOS's screen moves.

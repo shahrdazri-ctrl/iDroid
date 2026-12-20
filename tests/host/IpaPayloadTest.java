@@ -119,6 +119,11 @@ public final class IpaPayloadTest {
                         : xml("com.example.reader", "Reader").getBytes(StandardCharsets.UTF_8));
                 write(new File(app, "Reader"), "Mach-O");
                 check(IpaPayload.check(staging) == null);
+                check(IpaPayload.extensionWarning(staging).isEmpty());
+                File widget = new File(app, "PlugIns/Widget.appex");
+                write(new File(widget, "Info.plist"), xml("com.example.reader.widget", "Widget"));
+                check("extension_incomplete".equals(IpaPayload.extensionWarning(staging)));
+                check(IpaPayload.check(staging) == null);
             }
 
             // An archive that ended early: Payload/Reader.app is there, its Info.plist is not.

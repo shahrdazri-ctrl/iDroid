@@ -83,7 +83,7 @@
 //     (radians a second, without the gyro's bias), f32 user acceleration x, y, z (g, without
 //     gravity, as the accelerometer's), u32 0;
 //   display policy: u32 'IDNP', u32 omit GPU pictures, u32 suppress touch boost, then
-//     two zero words. The app sets the first flag when the display link delivers GPU
+//     u32 temporary frame pacing ceiling (30/60 or 0) and a zero word. The app sets the first flag when the display link delivers GPU
 //     pictures, the second under a refresh cap. Both flags default to zero per client;
 //   hardware cursor layer opt-in: u32 'IDCU', u32 enable (1: send 'IDCB'/'IDCP' cursor
 //     packets to this client, 0: omit them), then zeros. Clients that never send 'IDCU'
@@ -135,6 +135,7 @@ inline constexpr int kDefaultPort = 27042;
 extern int g_port;        // --panel-port; 0: no socket
 extern const char* g_panel_socket;  // --panel-socket: the panel's Unix socket, or nullptr
 extern const char* g_audio_socket;  // --audio-socket: the speaker's Unix socket, or nullptr
+int pacing_hz();  // current swap budget, leaving the boot display identity unchanged
 extern int g_refresh_hz;  // --refresh: the panel's refresh rate
 
 // The host's sensors, by their number in 'IDSR' and 'IDSN'. The ambient light sensor's samples

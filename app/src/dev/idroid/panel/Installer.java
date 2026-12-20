@@ -176,7 +176,7 @@ final class Installer {
                 return;
             } else {
                 // 先记录等待状态再发布完整目录，避免覆盖客体刚写回的结果。
-                store.save(job, "waiting", "");
+                store.save(job, "waiting", IpaPayload.extensionWarning(part));
                 if (!part.renameTo(new File(inbox, job.id))) throw new IOException("Cannot publish IPA");
             }
         } catch (IpaSpace.Full e) {

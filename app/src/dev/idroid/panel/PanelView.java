@@ -410,7 +410,7 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
         }
         if (link != null) {
             link.setDisplayQuarterTurns(q);
-            link.limitBoost(boostLimited());
+            link.limitBoost(boostLimited(), isPhonePanel() && boostLimited() ? appliedHz : 0);
         }
         onConnection(link, 0);
     }
@@ -1516,13 +1516,13 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
 
     private void updateBoostLimit() {
         PanelLink current = link;
-        if (current != null) current.limitBoost(boostLimited());
+        if (current != null) current.limitBoost(boostLimited(), isPhonePanel() && boostLimited() ? appliedHz : 0);
     }
 
     void setRuntimeLimit(int limit) {
         if (runtimeLimit == limit) return;
         runtimeLimit = limit;
-        if (link != null) link.limitBoost(limit != 0 || saverOn);
+        if (link != null) link.limitBoost(limit != 0 || saverOn, limit);
         if (limit > 0) DisplayLink.fling(this, false);
         if (requestedHz > 0) applyRateNow();
     }

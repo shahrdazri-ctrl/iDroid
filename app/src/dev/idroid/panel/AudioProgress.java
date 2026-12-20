@@ -15,9 +15,14 @@ final class AudioProgress {
         pcm.clear();
         pcm.put(samples, 0, length);
         pcm.flip();
+        // Even a route which accepts a few bytes every few hundred
+        // milliseconds must finish a packet or allow the worker to reconnect.
+        long start = System.nanoTime();
         long blocked = 0;
         while (pcm.hasRemaining()) {
             if (Thread.currentThread().isInterrupted()) throw new InterruptedIOException("Audio stopped");
+            if (System.nanoTime() - start >= 750_000_000L)
+                throw new IOException("AudioTrack packet deadline exceeded");
             int n = sink.write(pcm);
             if (n < 0) throw new IOException("AudioTrack write: " + n);
             if (n > 0) {

@@ -29,7 +29,12 @@ private func concurrentWork() async -> Int {
     await withTaskGroup(of: Void.self) { group in
         for n in 1...32 {
             group.addTask {
-                if n.isMultiple(of: 4) { try? await Task.sleep(nanoseconds: 2_000_000) }
+                if n.isMultiple(of: 4) {
+                    let began = DispatchTime.now().uptimeNanoseconds
+                    do { try await Task.sleep(nanoseconds: 2_000_000) }
+                    catch { failed("task sleep interrupted") }
+                    guard DispatchTime.now().uptimeNanoseconds >= began + 1_000_000 else { failed("early timer") }
+                }
                 await Task.yield()
                 await counter.append(n)
             }
@@ -68,6 +73,11 @@ private func transaction(at root: URL) {
     ROLLBACK;
     """
     guard sqlite3_exec(db, sql, nil, nil, nil) == SQLITE_OK else { failed("sqlite transaction") }
+    var journal: OpaquePointer?
+    guard sqlite3_prepare_v2(db, "PRAGMA journal_mode", -1, &journal, nil) == SQLITE_OK,
+          sqlite3_step(journal) == SQLITE_ROW, let mode = sqlite3_column_text(journal, 0),
+          String(cString: mode).lowercased() == "wal" else { failed("WAL unavailable") }
+    sqlite3_finalize(journal)
     guard sqlite3_close(db) == SQLITE_OK else { failed("sqlite close") }
     db = nil
     guard sqlite3_open(path, &db) == SQLITE_OK else { failed("sqlite reopen") }

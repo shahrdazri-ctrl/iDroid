@@ -383,6 +383,24 @@ static int stream_copy(CFTypeRef o, CFStringRef k, CFAllocatorRef a,
   }
   return *out ? 0 : -12784;
 }
+// Optional normalized metering hints. Use one byte alongside the shutter
+// command so even a congested non-blocking stream retains command boundaries.
+static uint8_t metering_command(CFStringRef key, id value) {
+  if (!value) return 0;
+  if (CFEqual(key, CFSTR("ExposureTargetBias")) && [value isKindOfClass:[NSNumber class]]) {
+    double bias = [value doubleValue];
+    if (isfinite(bias)) return (uint8_t)(32 + lround(fmax(-4, fmin(4, bias)) * 3));
+  }
+  bool focus = CFEqual(key, CFSTR("FocusPointOfInterest"));
+  if (!focus && !CFEqual(key, CFSTR("ExposurePointOfInterest"))) return 0;
+  if (![value isKindOfClass:[NSDictionary class]]) return 0;
+  id x = value[@"X"] ?: value[@"x"], y = value[@"Y"] ?: value[@"y"];
+  if (![x isKindOfClass:[NSNumber class]] || ![y isKindOfClass:[NSNumber class]]) return 0;
+  double u = [x doubleValue], v = [y doubleValue];
+  if (!(u >= 0 && u <= 1 && v >= 0 && v <= 1)) return 0;
+  return (uint8_t)((focus ? 64 : 128) + MIN(7, (int)(u * 8)) + 8 * MIN(7, (int)(v * 8)));
+}
+
 static int set(CFTypeRef o, CFStringRef k, CFTypeRef v) {
   if (CFEqual(k, CFSTR("FormatIndex")))
     return [(NSNumber *)v intValue] == 0 ? 0 : -12784;
@@ -403,8 +421,11 @@ static int set(CFTypeRef o, CFStringRef k, CFTypeRef v) {
     pthread_mutex_unlock(&state->lock);
     return err;
   }
+  uint8_t command = metering_command(k, (id)v);
   id old = nil;
   pthread_mutex_lock(&state->lock);
+  if (command && state->control)
+    (void)send(state->control - 1, &command, 1, MSG_DONTWAIT);
   if (!state->properties)
     state->properties = [[NSMutableDictionary alloc] init];
   if (CFEqual(k, CFSTR("VideoOutputsEnabled")) ||

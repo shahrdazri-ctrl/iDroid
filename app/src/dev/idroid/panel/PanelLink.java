@@ -162,15 +162,17 @@ final class PanelLink {
     }
 
     private boolean limitBoost;
+    private int rateLimit;
 
     // The second IDNP word was reserved and ignored by older kernels.
     // Resend the policy on reconnect, without changing the picture subscription.
     private void displayPolicy() {
-        packet(NO_PICTURES).putInt(1).putInt(limitBoost ? 1 : 0).putInt(0).putInt(0);
+        packet(NO_PICTURES).putInt(1).putInt(limitBoost ? 1 : 0).putInt(rateLimit).putInt(0);
     }
 
-    synchronized void limitBoost(boolean limited) {
-        if (limitBoost == limited) return;
+    synchronized void limitBoost(boolean limited, int cap) {
+        if (limitBoost == limited && rateLimit == cap) return;
+        rateLimit = cap;
         limitBoost = limited;
         if (running && socket != null && DisplayLink.LOADED) displayPolicy();
     }

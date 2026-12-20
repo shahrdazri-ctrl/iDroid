@@ -148,7 +148,13 @@ final class NetworkLink extends ConnectivityManager.NetworkCallback {
                     .addTransportType(NetworkCapabilities.TRANSPORT_VPN)
                     .removeCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
                     .build();
-            cm.registerNetworkCallback(vpnReq, current.vpnCallback);
+            try {
+                cm.registerNetworkCallback(vpnReq, current.vpnCallback);
+            } catch (RuntimeException unavailable) {
+                // Keep Android's UID-scoped default (which may itself be a
+                // VPN). Never substitute another transport or public resolver.
+                Log.w("iDroid", "Additional VPN monitoring unavailable", unavailable);
+            }
             current.refreshAll();
             current.acquireLock();
         } catch (RuntimeException e) {

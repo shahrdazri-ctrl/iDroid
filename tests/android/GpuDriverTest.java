@@ -296,6 +296,11 @@ public class GpuDriverTest {
         if (!force.isFile() || new File(records, "deferred").exists()) throw new AssertionError("lost replay");
         File progress = new File(records, "progress"), stop = new File(records, "stop");
         Files.delete(force.toPath());
+        Files.write(progress.toPath(), Arrays.asList("idle 0 0 0"));
+        ShaderPrecompile.pause(records);
+        if (!stop.isFile()) throw new AssertionError("pressure lost during indexing");
+        ShaderPrecompile.prepare(records, false);
+        if (stop.exists()) throw new AssertionError("stale stop at next boot");
         Files.write(progress.toPath(), Arrays.asList("running 1 20 0"));
         ShaderPrecompile.pause(records);
         if (!stop.exists() || !new File(records, "deferred").exists()) throw new AssertionError("hot replay");
