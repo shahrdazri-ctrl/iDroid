@@ -14,6 +14,7 @@
 // remain dyld's responsibility. Never map two images at once.
 struct IpaProblem {
   char owner[96], library[96];
+  uint32_t audio;
 };
 
 struct IpaNames {
@@ -25,6 +26,7 @@ struct IpaNode {
   char *path;
   struct IpaNode *parent;
   struct IpaNames paths, loads;
+  uint32_t audio;
 };
 
 static inline void ipaFreeNames(struct IpaNames *list) {
@@ -35,7 +37,18 @@ static inline void ipaFreeNames(struct IpaNames *list) {
 
 static inline bool ipaCollect(void *context, const char *name, bool runPath) {
   struct IpaNode *node = (struct IpaNode *)context;
-  if (!runPath && name[0] != '@') return true;
+  if (!runPath && name[0] != '@') {
+    // Only report known framework names. Never retain arbitrary paths
+    // from the IPA. Bit order matches IpaPreflight.AUDIO.
+    static const char *const frameworks[] = {
+        "AVFAudio", "AudioToolbox", "AudioUnit", "CoreAudio", "CoreMIDI", "AVFoundation"};
+    const char *leaf = strrchr(name, '/');
+    if (leaf && !strncmp(name, "/System/Library/Frameworks/", 27)) {
+      for (unsigned i = 0; i < sizeof frameworks / sizeof *frameworks; ++i)
+        if (!strcmp(leaf + 1, frameworks[i])) node->audio |= 1u << i;
+    }
+    return true;
+  }
   struct IpaNames *list = runPath ? &node->paths : &node->loads;
   if (list->count >= (runPath ? 128u : 4096u)) return false;
   if (list->count == list->capacity) {
@@ -77,12 +90,15 @@ static inline bool ipaInside(const char *root, const char *file) {
 // Return 1 for an existing local candidate, 0 for a definite miss and -1
 // where the path may resolve outside the bundle. Expand relative to the image
 // declaring the run path, which may be an ancestor of the importing library.
-static inline int ipaCandidate(const char *root, const char *loader, const char *base,
+static inline int ipaCandidate(const char *root, const char *executable, const char *loader,
+                               const char *base,
                                const char *suffix, char *resolved) {
   size_t n;
   if (!strncmp(base, "@executable_path", 16) && (!base[16] || base[16] == '/')) {
-    loader = root;
-    n = strlen(root);
+    // An extension runs from PlugIns/*.appex. The app remains the
+    // containment boundary for shared frameworks in ../../Frameworks.
+    loader = executable;
+    n = (size_t)(strrchr(loader, '/') - loader);
     base += 16;
   } else if (!strncmp(base, "@loader_path", 12) && (!base[12] || base[12] == '/')) {
     n = (size_t)(strrchr(loader, '/') - loader);
@@ -95,12 +111,13 @@ static inline int ipaCandidate(const char *root, const char *loader, const char 
   return ipaInside(root, resolved) ? 1 : -1;
 }
 
-static inline int ipaResolveLoad(const char *root, const struct IpaNode *node, const char *load,
+static inline int ipaResolveLoad(const char *root, const char *executable,
+                                const struct IpaNode *node, const char *load,
                                 char *resolved, unsigned *remaining) {
   if (strncmp(load, "@rpath/", 7)) {
     if (!*remaining) return -2;
     --*remaining;
-    return ipaCandidate(root, node->path, load, "", resolved);
+    return ipaCandidate(root, executable, node->path, load, "", resolved);
   }
   bool searched = false;
   for (; node; node = node->parent) {
@@ -108,7 +125,7 @@ static inline int ipaResolveLoad(const char *root, const struct IpaNode *node, c
       if (!*remaining) return -2;
       --*remaining;
       searched = true;
-      int found = ipaCandidate(root, node->path, node->paths.items[i], load + 6, resolved);
+      int found = ipaCandidate(root, executable, node->path, node->paths.items[i], load + 6, resolved);
       if (found) return found;
     }
   }
@@ -138,6 +155,7 @@ static inline enum IpaIssue ipaBundle(const char *app, const char *executable, u
   for (size_t i = 0; i < count && issue == IPA_OK; ++i) {
     struct IpaNode *node = &nodes[i];
     issue = ipaReadNode(node, os);
+    problem->audio |= node->audio;
     // Each retained run path is at most 4 KiB. Loads are freed per image.
     retainedPaths += node->paths.count;
     if (retainedPaths > 4096) issue = IPA_LIMIT;
@@ -147,7 +165,7 @@ static inline enum IpaIssue ipaBundle(const char *app, const char *executable, u
     }
     for (size_t j = 0; j < node->loads.count && issue == IPA_OK; ++j) {
       const char *load = node->loads.items[j];
-      int found = ipaResolveLoad(root, node, load, path, &remaining);
+      int found = ipaResolveLoad(root, nodes[0].path, node, load, path, &remaining);
       if (found == -1) continue;
       if (found == -2) { issue = IPA_LIMIT; break; }
       if (!found) {

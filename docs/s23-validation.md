@@ -80,3 +80,33 @@ important test data outside the guest.
   installation, launch, late interaction and resume separately. App groups,
   background services, remote sign-in, push, purchases and iCloud each need
   independent tests. Protected App Store executables remain unsupported.
+
+## Instrument loading and playback
+
+Test with an unencrypted app and local content first. A successful installation
+does not establish that a sound pack is present or that a remote catalog works.
+IPA installation history shows numeric app and minimum iOS versions from the
+plist plus recognized audio and media frameworks in the required launch graph.
+The summary omits optional and dynamically loaded frameworks. A question mark
+means no numeric version was available.
+
+1. Back up projects before changing APK signers. Select **Music recording**
+   in Hardware, use wired headphones, and restart iOS. The switch replaces
+   System audio effects. Microphone access remains a separate opt-in.
+2. Create a local project with the built-in piano, play a sustained note and
+   switch to drums. Test a second launch and a saved project. Compare that
+   with a downloaded instrument separately. Try microphone recording only
+   after granting access and restarting iOS.
+3. If the instrument stalls, open **App launches and crashes** before
+   restarting iDroid. The AudioLink line describes the latest music session
+   in the Android process. Starts count playback bursts, recoveries count
+   empty queues that needed refilling, and errors count failures with a
+   track open. Last PCM is the age of the latest successful audio write.
+   Silence counts as PCM and other apps can feed the same link. A dash
+   means no completed audio packet was observed. Sharing includes these
+   counters without recording any sound.
+
+The 48 kHz music setting requests 576 initial silent frames instead of
+1,200 and restores the longer cushion after starvation, subject to track
+capacity. These are software buffering targets, not measured latency.
+Android controls scheduling privileges and the physical audio route.

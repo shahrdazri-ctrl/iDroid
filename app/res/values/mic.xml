@@ -5,4 +5,6 @@
     <string name="mic_enabled">On · Available from the next iOS startup while iDroid has focus.</string>
     <string name="mic_denied">Allow microphone access for iDroid in Android settings, then return here and turn on the microphone.</string>
     <string name="mic_revoked">On, permission missing. Tap to turn off.</string>
+    <string name="music_recording">Music recording</string>
+    <string name="music_recording_help">Keep playback pitch fixed and reduce startup buffering. Request raw microphone input when available and turn off echo cancellation. Use wired headphones to avoid feedback. Replaces System audio effects. Restart iOS after changing this setting.</string>
 </resources>

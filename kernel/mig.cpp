@@ -1808,24 +1808,48 @@ uint64_t serve(trap::Ctx& c, Kobj kind, const Request& rq, uint8_t* out, uint32_
       return 0;
     }
     case gen::MIG_thread_policy_get: {
-      // (flavor, count, get_default) -> policy_info[count], get_default. Policies set
-      // are not kept (thread_policy_set is a hint here), so every thread is a timeshare
-      // thread with nothing set. get_default comes back true where XNU sets it: for a
-      // policy the thread does not have (CoreAudio reads "this is a real-time thread"
-      // from THREAD_EXTENDED_POLICY coming back as a default).
+      // CoreAudio checks THREAD_EXTENDED_POLICY's default flag to tell
+      // whether its I/O thread already has a time constraint. Reflect the
+      // guest request, independently of host scheduling privileges.
+      if (kind != Kobj::kThread || (rq.bits & MACH_MSGH_BITS_COMPLEX) || rq.data_size != 12) {
+        n = r.simple(KERN_INVALID_ARGUMENT);
+        return 0;
+      }
       uint32_t flavor = arg<uint32_t>(rq, 0), want = arg<uint32_t>(rq, 4), get_default = arg<uint32_t>(rq, 8);
+      struct Snapshot {
+        bool realtime = false;
+        qos_nice::TimeConstraint timing{};
+      } policy;
+      if (!get_default && (flavor == 1 || flavor == 2 || flavor == 10)) {
+        thread_with_port(rq.remote, [](ThreadHost* th, void* ctx) {
+          // Never wait for a suspended peer. A concurrent update can
+          // fall back to the ordinary default for this observation.
+          if (__atomic_exchange_n(&th->nice_lock, 1, __ATOMIC_ACQUIRE)) return;
+          auto& snapshot = *static_cast<Snapshot*>(ctx);
+          if (th->qos_policy_state & qos_nice::kStateRealtimeBit) {
+            snapshot.realtime = true;
+            snapshot.timing = th->timing;
+          }
+          __atomic_store_n(&th->nice_lock, 0, __ATOMIC_RELEASE);
+        }, &policy);
+      }
       uint32_t info[5] = {};
       uint32_t cnt;
       switch (flavor) {
-        case 1: cnt = 1; info[0] = 1; break;  // THREAD_EXTENDED_POLICY: timeshare
-        case 2: case 10:  // THREAD_TIME_CONSTRAINT(_WITH_PRIORITY)_POLICY: not real-time, the defaults
-          cnt = flavor == 2 ? 4 : 5;
-          get_default = 1;
-          info[1] = 120000;  // half a quantum (10 ms) of computation, in timebase units
-          info[2] = 240000;
-          info[3] = 1;  // preemptible
-          info[4] = 97;  // BASEPRI_RTQUEUES
+        case 1:
+          cnt = 1;
+          info[0] = 1;
+          if (policy.realtime) get_default = 1;
           break;
+        case 2: case 10: {
+          cnt = flavor == 2 ? 4 : 5;
+          get_default = !policy.realtime;
+          const auto timing = policy.realtime ? policy.timing
+              : qos_nice::TimeConstraint{0, 120000, 240000, 1, 97};
+          static_assert(sizeof timing == sizeof info);
+          memcpy(info, &timing, sizeof info);
+          break;
+        }
         case 3: case 4: case 5: case 7: case 8: cnt = 1; break;  // PRECEDENCE, AFFINITY, BACKGROUND, LATENCY_QOS, THROUGHPUT_QOS
         case 9: cnt = 2; break;  // THREAD_QOS_POLICY: unspecified
         default: cnt = 0; break;

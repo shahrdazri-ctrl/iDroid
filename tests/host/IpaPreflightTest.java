@@ -56,6 +56,30 @@ public final class IpaPreflightTest {
             expect(stage, AUTH);
             IpaPayloadTest.write(dylib, image(6, 2, false, ""));
             expect(stage, null);
+            File plugin = new File(app, "PlugIns/Synth.appex");
+            File synth = new File(plugin, "Synth");
+            IpaPayloadTest.write(new File(plugin, "Info.plist"), IpaPayloadTest.xml("org.example.reader.synth", "Synth"));
+            IpaPayloadTest.write(synth, image(2, 2, false, "@executable_path/Frameworks/Shared"));
+            if (IpaPayload.extensionWarning(stage).isEmpty())
+                throw new AssertionError("parent library masked missing extension library");
+            File local = new File(plugin, "Frameworks/Shared");
+            IpaPayloadTest.write(local, image(6, 2, false, "@executable_path/../../Frameworks/Shared"));
+            if (!IpaPayload.extensionWarning(stage).isEmpty())
+                throw new AssertionError("extension cannot share parent framework");
+            IpaPayloadTest.write(dylib, image(6, 7, false, ""));
+            if (IpaPayload.extensionWarning(stage).isEmpty())
+                throw new AssertionError("invalid nested dependency ignored");
+            IpaPayloadTest.write(new File(app, "Info.plist"), IpaPayloadTest.xml("org.example.reader", exe.getName())
+                    .replace("</dict>", "<key>MinimumOSVersion</key><string>17.4</string></dict>"));
+            IpaPayloadTest.write(dylib, image(6, 2, false, "/System/Library/Frameworks/CoreMIDI.framework/CoreMIDI"));
+            InstallJobs.Job job = new InstallJobs.Job(InstallJobs.newId(), "test.ipa");
+            if (IpaPayload.check(stage, job) != null || !"v1.0 · iOS ≥ 17.4 · CoreMIDI".equals(job.summary))
+                throw new AssertionError("unexpected summary " + job.summary);
+            InstallJobs store = new InstallJobs(stage);
+            store.save(job, "waiting", "extension_incomplete");
+            InstallJobs.Job saved = store.list().get(0);
+            if (!job.summary.equals(saved.summary) || !job.detail.equals(saved.detail))
+                throw new AssertionError("lost history fields");
             System.out.println("IpaPreflightTest OK");
         } finally {
             InstallJobs.deletePart(stage);

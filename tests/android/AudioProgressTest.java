@@ -13,6 +13,16 @@ public final class AudioProgressTest {
     }
 
     public static void main(String[] args) throws Exception {
+        check(AudioProgress.primeFrames(48000, 2880, true, false) == 576, "music attack");
+        check(AudioProgress.primeFrames(48000, 2880, true, true) == 1200, "music recovery");
+        check(AudioProgress.primeFrames(48000, 2880, false, false) == 1200, "ordinary playback");
+        for (int rate : new int[]{8000, 44100, 48000, 192000}) {
+            for (int size : new int[]{2, 127, 192, 512, 4096, 16384}) {
+                int prime = AudioProgress.primeFrames(rate, size, true, false);
+                int recovery = AudioProgress.primeFrames(rate, size, true, true);
+                check(prime > 0 && prime <= recovery && recovery <= size / 2, "bounded cushion");
+            }
+        }
         AudioProgress mic = new AudioProgress();
         mic.recording(100);
         check(!mic.stalled(3099, 0) && mic.stalled(3100, 0), "recorder warmup");

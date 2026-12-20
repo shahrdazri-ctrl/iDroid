@@ -6,6 +6,7 @@ import android.app.Activity;
 import android.content.Context;
 import android.content.pm.PackageManager;
 import android.media.AudioFormat;
+import android.media.AudioManager;
 import android.media.AudioRecord;
 import android.media.MediaRecorder;
 import android.media.audiofx.AcousticEchoCanceler;
@@ -196,6 +197,38 @@ final class MicLink {
         return null;
     }
 
+    // Ask for an unprocessed input only when the device advertises it.
+    // A route can still reject that source after a headset change.
+    private AudioRecord startRecorder(boolean music, int bytes) throws IOException {
+        if (music) {
+            AudioManager audio = panel.getSystemService(AudioManager.class);
+            if (audio != null && Boolean.parseBoolean(audio.getProperty(
+                    AudioManager.PROPERTY_SUPPORT_AUDIO_SOURCE_UNPROCESSED))) {
+                try {
+                    return startSource(MediaRecorder.AudioSource.UNPROCESSED, bytes);
+                } catch (IllegalArgumentException | IllegalStateException | UnsupportedOperationException ignored) {
+                    // Retry the standard source while the same foreground request is live.
+                }
+            }
+        }
+        return startSource(MediaRecorder.AudioSource.VOICE_RECOGNITION, bytes);
+    }
+
+    private AudioRecord startSource(int source, int bytes) throws IOException {
+        AudioRecord input = new AudioRecord(source, 48000, AudioFormat.CHANNEL_IN_MONO,
+                AudioFormat.ENCODING_PCM_16BIT, bytes);
+        try {
+            if (worker != Thread.currentThread() || !enabled(panel)) throw new IOException("Mic stopped");
+            input.startRecording();
+            if (input.getRecordingState() != AudioRecord.RECORDSTATE_RECORDING)
+                throw new IllegalStateException("AudioRecord did not start");
+            return input;
+        } catch (IOException | RuntimeException e) {
+            input.release();
+            throw e;
+        }
+    }
+
     private void serveDemand() throws Exception {
         FileDescriptor demand = null, pcm = null;
         AudioRecord recorder = null;
@@ -248,14 +281,11 @@ final class MicLink {
                     fade = 0;
                     int min = AudioRecord.getMinBufferSize(48000, AudioFormat.CHANNEL_IN_MONO,
                             AudioFormat.ENCODING_PCM_16BIT);
-                    recorder = new AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, 48000,
-                            AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, Math.max(min, 7680));
+                    boolean music = AudioLink.musicMode(panel);
+                    recorder = startRecorder(music, Math.max(min, 7680));
                     if (worker != Thread.currentThread() || !enabled(panel)) return;
                     nextCheck = SystemClock.elapsedRealtime() + 100;
-                    recorder.startRecording();
-                    if (recorder.getRecordingState() != AudioRecord.RECORDSTATE_RECORDING)
-                        throw new IOException("AudioRecord did not start");
-                    echo = echoCanceller(recorder);
+                    if (!music) echo = echoCanceller(recorder);
                     progress.recording(SystemClock.elapsedRealtime());
                 }
                 // 设备暂时没有数据时也要响应失焦和客体停止录音，不能阻塞在 read。

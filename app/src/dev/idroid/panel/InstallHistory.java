@@ -121,7 +121,7 @@ final class InstallHistory {
 
     private void render(List<InstallJobs.Job> all) {
         StringBuilder state = new StringBuilder();
-        for (InstallJobs.Job j : all) state.append(j.id).append(j.stage).append(j.bytes).append(j.detail);
+        for (InstallJobs.Job j : all) state.append(j.id).append(j.stage).append(j.bytes).append(j.detail).append(j.summary);
         if (state.toString().equals(last)) return;
         last = state.toString();
         rows.removeAllViews();
@@ -145,6 +145,8 @@ final class InstallHistory {
                     + ":" + j.id.substring(11,13) + ":" + j.id.substring(13,15);
             if (j.bytes > 0) time += "   ·   " + activity.getString(R.string.ipa_unpacked, Setup.bytes(j.bytes));
             label(item, time, 12, ui.textSecondary);
+            if (!j.summary.isEmpty())
+                label(item, j.summary, 12, ui.textSecondary).setTextIsSelectable(true);
             if ("extension_incomplete".equals(j.detail))
                 label(item, activity.getString(R.string.ipa_extension_warning), 13, ui.warn);
             else if (!j.detail.isEmpty() && !"installed".equals(j.stage))

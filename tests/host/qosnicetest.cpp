@@ -77,6 +77,11 @@ int main() {
   const int32_t qos_ui[2] = {6, 0}, qos_zero[2] = {0, 0}, qos_bad[2] = {0, -1}, qos_oob[2] = {7, 0};
   const auto a_rt = qn::decode_thread_policy_set(qn::kPolicyTimeConstraint, 4, tc_ok);
   const auto a_rt2 = qn::decode_thread_policy_set(qn::kPolicyTimeConstraintWithPriority, 5, tc_pri);
+  const int32_t audio[5] = {128000, 24000, 96000, 0, 98};
+  const auto timing = qn::decode_thread_policy_set(qn::kPolicyTimeConstraintWithPriority, 5, audio).timing;
+  check(timing.period == 128000 && timing.computation == 24000 && timing.constraint == 96000 &&
+            timing.preemptible == 0 && timing.priority == 98 && a_rt.timing.priority == 97,
+        "audio thread timing and optional priority survive decoding");
   const auto a_std = qn::decode_thread_policy_set(qn::kPolicyStandard, 0, nullptr);
   const auto a_ext_ts = qn::decode_thread_policy_set(qn::kPolicyStandard, 1, ext_ts);
   const auto a_ext_fp = qn::decode_thread_policy_set(qn::kPolicyStandard, 1, ext_fp);

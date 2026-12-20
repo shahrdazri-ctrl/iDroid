@@ -34,8 +34,24 @@ final class AudioLink {
     private static final int FORMAT = 0x55414449;  // 'IDAU'
     /** Silence after the last received PCM chunk before stopping the track to avoid underruns. */
     private static final int IDLE_MS = 50;
-    /** Target jitter cushion ahead of the playback head: absorbs a 21.3 ms guest IO cycle. */
-    private static final int TARGET_MS = 25;
+    static final String MUSIC = "music-recording";
+
+    // Latest music session in this process. No samples, names or paths.
+    private static volatile MusicStats latest;
+
+    private static final class MusicStats {
+        volatile long lastPacket;
+        volatile int starts, recoveries, failures;
+    }
+
+    static String musicReport() {
+        MusicStats stats = latest;
+        if (stats == null) return "";
+        long last = stats.lastPacket;
+        long age = last == 0 ? -1 : Math.max(0, android.os.SystemClock.elapsedRealtime() - last);
+        return "AudioLink · starts=" + stats.starts + " · recoveries=" + stats.recoveries
+                + " · errors=" + stats.failures + " · last PCM=" + (age < 0 ? "—" : age + " ms ago");
+    }
     /** Requested track capacity, subject to Android's minimum. */
     private static final int BUFFER_MS = 60;
     /** Discard oldest queued stream frames if total lag exceeds this threshold. */
@@ -100,6 +116,11 @@ final class AudioLink {
         }
     }
 
+    static boolean musicMode(Context c) {
+        return c != null && Device.current(c) == Device.PHONE
+                && c.getSharedPreferences("panel", 0).getBoolean(MUSIC, false);
+    }
+
     /** Whether the user opted in to system audio effects (normal mixer) for guest audio. */
     private boolean systemAudioEffects() {
         return app != null && Device.current(app) == Device.PHONE
@@ -152,6 +173,9 @@ final class AudioLink {
         byte[] header = new byte[16];
         AudioTimestamp ts = new AudioTimestamp();
         int attempt = 0;
+        boolean music = musicMode(app);
+        MusicStats stats = music ? new MusicStats() : null;
+        latest = stats;
         while (running) {
             AudioTrack track = null;
             try (HostSocket s = HostSocket.connect(path)) {
@@ -184,10 +208,16 @@ final class AudioLink {
                                 .setEncoding(encoding).build())
                         .setBufferSizeInBytes(bufBytes)
                         .setTransferMode(AudioTrack.MODE_STREAM);
-                if (!systemAudioEffects()) {
-                    builder.setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY);
+                if (music || !systemAudioEffects()) {
+                    try {
+                        track = builder.setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY).build();
+                    } catch (UnsupportedOperationException | IllegalArgumentException rejected) {
+                        // Some USB/headphone routes only accept the regular mixer.
+                        track = builder.setPerformanceMode(AudioTrack.PERFORMANCE_MODE_NONE).build();
+                    }
+                } else {
+                    track = builder.build();
                 }
-                track = builder.build();
                 AudioTrack output = track;
                 AudioProgress.Sink sink = data -> running
                         ? output.write(data, data.remaining(), AudioTrack.WRITE_NON_BLOCKING)
@@ -198,7 +228,8 @@ final class AudioLink {
                     route();
                 }
                 int bufFrames = Math.max(1, track.getBufferSizeInFrames());
-                int target = Math.min(rate * TARGET_MS / 1000, Math.max(1, bufFrames / 2));
+                int target = AudioProgress.primeFrames(rate, bufFrames, music, false);
+                int recovery = AudioProgress.primeFrames(rate, bufFrames, music, true);
                 // Start as soon as the cushion is queued. A short alert may never fill the
                 // whole track, which is the default start threshold on streaming tracks.
                 if (Build.VERSION.SDK_INT >= 31) track.setStartThresholdInFrames(target);
@@ -207,7 +238,7 @@ final class AudioLink {
                 int maxLagBytes = Math.max(bufBytes, rate * MAX_LAG_MS / 1000 * frame);
                 int keepBytes = (target + rate * 15 / 1000) * frame;
                 byte[] buf = new byte[Math.max(frame, rate / 100 * frame)];  // up to 10 ms per read
-                byte[] cushion = new byte[target * frame];
+                byte[] cushion = new byte[recovery * frame];
                 // AudioTrack's byte[] overload rejects PCM_FLOAT. Reuse one native buffer for both formats.
                 ByteBuffer pcm = ByteBuffer.allocateDirect(Math.max(buf.length, cushion.length));
                 int carry = 0;
@@ -216,7 +247,9 @@ final class AudioLink {
                 long played = 0;
                 int lastHead = 0;
                 int playing = rate;
-                boolean rateAdjustable = true;
+                // Even a small rate correction detunes a sustained note and
+                // makes overdubs drift against the original project.
+                boolean rateAdjustable = !music;
                 boolean trackActive = false;
                 long drainDeadline = 0;
                 int halLatencyMs = DEFAULT_HAL_MS;
@@ -312,10 +345,11 @@ final class AudioLink {
                         played = 0;
                         // Prime <= half the track buffer before play() so start never blocks
                         // and AudioFlinger sees data on its first mixer cycle (zero startup underrun).
-                        int cw = AudioProgress.write(sink, pcm, cushion, cushion.length);
+                        int cw = AudioProgress.write(sink, pcm, cushion, target * frame);
                         written += cw / frame;
                         latencyMs = clampSyncMs(halLatencyMs + target * 1000 / rate);
                         track.play();
+                        if (stats != null) ++stats.starts;
                         trackActive = true;
                         int w = AudioProgress.write(sink, pcm, buf, usable);
                         written += w / frame;
@@ -331,7 +365,11 @@ final class AudioLink {
                         }
                         long ahead = written - played;
                         if (ahead <= 0) {
-                            // Underrun after a host stall: re-prime a short jitter cushion.
+                            // Keep the longer cushion for the rest of this
+                            // connection after a starvation event.
+                            target = recovery;
+                            keepBytes = (target + rate * 15 / 1000) * frame;
+                            if (stats != null) ++stats.recoveries;
                             int cw = AudioProgress.write(sink, pcm, cushion, cushion.length);
                             written += cw / frame;
                             ahead = cw / frame;
@@ -364,10 +402,12 @@ final class AudioLink {
                             latencyMs = clampSyncMs(halLatencyMs + queuedMs);
                         }
                     }
+                    if (stats != null) stats.lastPacket = android.os.SystemClock.elapsedRealtime();
                     if (rem > 0) System.arraycopy(buf, usable, buf, 0, rem);
                     carry = rem;
                 }
             } catch (IOException | RuntimeException e) {
+                if (running && stats != null && track != null) ++stats.failures;
                 if (running) Log.d(TAG, "audio link reconnect", e);
             } finally {
                 latencyMs = 0;

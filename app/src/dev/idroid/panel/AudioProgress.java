@@ -42,6 +42,13 @@ final class AudioProgress {
         return length;
     }
 
+    // The phone sends up to a 21.3 ms mix per cycle. Keep the usual
+    // recovery cushion if scheduling cannot sustain the shorter attack.
+    static int primeFrames(int rate, int capacity, boolean music, boolean recovery) {
+        int ms = music && !recovery ? 12 : 25;
+        return Math.min(rate * ms / 1000, Math.max(1, capacity / 2));
+    }
+
     private long due;
     void recording(long nowMs) { due = nowMs + 3000; }
 

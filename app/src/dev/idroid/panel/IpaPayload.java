@@ -51,6 +51,14 @@ final class IpaPayload {
 
     /** What the daemon would say about the app in `staging`, or null when it can install it. */
     static String check(File staging) {
+        return check(staging, null);
+    }
+
+    private static String version(String value) {
+        return value != null && value.length() <= 32 && value.matches("[0-9]+([.][0-9]+)*") ? value : "?";
+    }
+
+    static String check(File staging, InstallJobs.Job job) {
         File payload = new File(staging, "Payload");
         String[] names = payload.list();
         if (names == null) return ONE_APP;
@@ -78,7 +86,16 @@ final class IpaPayload {
             return NO_NAMES;
         File binary = new File(app, exe);
         if (!binary.isFile() || binary.length() == 0) return NO_EXECUTABLE;
-        return IpaPreflight.check(app, binary);
+        int[] audio = new int[1];
+        String issue = IpaPreflight.check(app, binary, audio);
+        if (job != null) {
+            String linked = IpaPreflight.linkedAudio(audio[0]);
+            String appVersion = version(info.get("CFBundleShortVersionString"));
+            if ("?".equals(appVersion)) appVersion = version(info.get("CFBundleVersion"));
+            job.summary = "v" + appVersion + " · iOS ≥ " + version(info.get("MinimumOSVersion"))
+                    + (linked.isEmpty() ? "" : " · " + linked);
+        }
+        return issue;
     }
 
     // Extension executables launch independently and may use the parent's
@@ -100,7 +117,7 @@ final class IpaPayload {
                 if (exe == null || exe.isEmpty() || exe.contains("/") || exe.equals(".") || exe.equals(".."))
                     return "extension_incomplete";
                 File binary = new File(child, exe);
-                if (!binary.isFile() || binary.length() == 0 || IpaPreflight.check(apps[0], binary) != null)
+                if (!binary.isFile() || binary.length() == 0 || IpaPreflight.check(apps[0], binary, null) != null)
                     return "extension_incomplete";
             } catch (IOException | RuntimeException error) { return "extension_incomplete"; }
         }

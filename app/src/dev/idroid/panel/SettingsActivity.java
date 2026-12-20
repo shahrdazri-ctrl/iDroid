@@ -1113,6 +1113,9 @@ public final class SettingsActivity extends Activity {
                 indexSetting(R.string.mic_input,
                         "microphone audio input 麦克风 录音 语音", Page.HARDWARE,
                         R.drawable.ic_ui_home_hardware, blue);
+                indexSetting(R.string.music_recording,
+                        "music garageband pitch microphone latency audio 音乐 录音 延迟", Page.HARDWARE,
+                        R.drawable.ic_ui_home_hardware, blue);
                 indexSetting(R.string.settings_audio_effects,
                         "audio effects sound equalizer 音效 声音 均衡器", Page.HARDWARE,
                         R.drawable.ic_ui_home_hardware, blue);
@@ -1658,12 +1661,20 @@ public final class SettingsActivity extends Activity {
                         MicLink.toggle(this, checked);
                         button.post(this::render);
                     });
+            boolean music = prefs.getBoolean(AudioLink.MUSIC, false);
+            ui.switchRow(g, getString(R.string.music_recording), getString(R.string.music_recording_help), music,
+                    (button, checked) -> {
+                        prefs.edit().putBoolean(AudioLink.MUSIC, checked)
+                                .putBoolean(MainActivity.AUDIO_EFFECTS, false).apply();
+                        button.post(this::render);
+                    });
             boolean on = prefs.getBoolean(MainActivity.AUDIO_EFFECTS, false);
             ui.switchRow(g, getString(R.string.settings_audio_effects),
                     getString(on ? R.string.settings_audio_effects_on
                             : R.string.settings_audio_effects_off), on,
                     (button, checked) -> {
-                        prefs.edit().putBoolean(MainActivity.AUDIO_EFFECTS, checked).apply();
+                        prefs.edit().putBoolean(MainActivity.AUDIO_EFFECTS, checked)
+                                .putBoolean(AudioLink.MUSIC, false).apply();
                         button.post(this::render);
                     });
         }
@@ -3159,6 +3170,13 @@ public final class SettingsActivity extends Activity {
                     appendLaunchReports(message, R.string.launch_current, current);
                     appendLaunchReports(message, R.string.launch_previous, previous);
                     export.append(AppCrashes.anonymous(current, previous));
+                    if (AudioLink.musicMode(this)) {
+                        String audio = AudioLink.musicReport();
+                        if (!audio.isEmpty()) {
+                            message.append("\n\n").append(audio);
+                            export.append(audio).append('\n');
+                        }
+                    }
                     dialog.setMessage(message);
                 });
             } catch (IOException | SecurityException | UnsupportedOperationException e) {

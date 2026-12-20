@@ -122,7 +122,10 @@ bool qos_nice_apply_policy(uint32_t port, qos_nice::PolicyAction act) {
   return thread_with_port(port, [](ThreadHost* th, void* ctx) {
     const auto a = *static_cast<const qos_nice::PolicyAction*>(ctx);
     update_thread_nice(th, th == self_thread() ? self_tid() : th->host_tid,
-                       [a](uint32_t st) { return qos_nice::apply_policy_state(st, a); });
+                       [th, a](uint32_t st) {
+                         if (a.op == qos_nice::PolicyOp::kSetRealtime) th->timing = a.timing;
+                         return qos_nice::apply_policy_state(st, a);
+                       });
   }, &act);
 }
 

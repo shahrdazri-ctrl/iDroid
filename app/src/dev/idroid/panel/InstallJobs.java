@@ -95,7 +95,7 @@ final class InstallJobs {
 
     static final class Job {
         final String id, name;
-        String stage, detail;
+        String stage, detail, summary = "";
         long bytes;
         Job(String id, String name) {
             this.id = id;
@@ -137,6 +137,7 @@ final class InstallJobs {
         job.detail = clean(detail);
         File tmp = new File(jobs, job.id + ".tmp");
         String value = clean(job.name) + "\n" + job.bytes + "\n" + stage + "\n" + job.detail;
+        if (!job.summary.isEmpty()) value += "\n" + clean(job.summary);
         Files.deleteIfExists(tmp.toPath());
         Files.write(tmp.toPath(), value.getBytes(StandardCharsets.UTF_8), java.nio.file.StandardOpenOption.CREATE_NEW);
         Files.move(tmp.toPath(), new File(jobs, job.id).toPath(), StandardCopyOption.ATOMIC_MOVE);
@@ -246,12 +247,13 @@ final class InstallJobs {
         for (String id : ids) {
             if (!id.matches(ID)) continue;
             try {
-                String[] row = read(new File(jobs, id)).split("\n", 4);
-                if (row.length != 4) continue;
+                String[] row = read(new File(jobs, id)).split("\n", 5);
+                if (row.length < 4) continue;
                 Job j = new Job(id, row[0]);
                 j.bytes = Long.parseLong(row[1]);
                 j.stage = row[2];
                 j.detail = row[3];
+                if (row.length == 5) j.summary = clean(row[4]);
                 if ("waiting".equals(j.stage)) {
                     boolean pending = new File(inbox, id + ".part").isDirectory() || published(id);
                     String[] receipt = read(new File(results, id)).split("\n", 2);

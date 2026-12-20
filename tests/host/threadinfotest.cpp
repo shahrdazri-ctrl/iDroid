@@ -754,6 +754,40 @@ int main() {
     check(find_with_port(kSelfPort) == self && find_with_port(0x5999) == pth && !find_with_port(0x5998),
           "thread_with_port resolves self and remapped thread_port_key, rejects unowned port");
 
+    // Read through the remapped port as an audio client checking its
+    // render thread. Only this test controls the peer's policy fields.
+    auto policy_get = [](uint32_t flavor, uint32_t count, uint32_t defaults, uint32_t* out) {
+      uint32_t body[5] = {0, 1, flavor, count, defaults};
+      mig::Request rq{};
+      rq.size = 24 + sizeof body;
+      rq.remote = 0x5999;
+      rq.local = 0x2003;
+      rq.id = 3618;
+      rq.body = reinterpret_cast<uint8_t*>(body);
+      if (!mig::parse(rq)) return false;
+      trap::Ctx ctx{};
+      uint8_t reply[128] = {};
+      uint32_t size = 0;
+      uint64_t notifier = 0;
+      mig::serve(ctx, mig::Kobj::kThread, rq, reply, sizeof reply, &size, &notifier);
+      if (size != 44 + 4 * count) return false;
+      memcpy(out, reply + 36, 8 + 4 * count);
+      return out[0] == count;
+    };
+    uint32_t policy[7] = {};
+    pth->timing = {128000, 24000, 96000, 1, 98};
+    pth->qos_policy_state = qos_nice::kStateRealtimeBit;
+    check(policy_get(1, 1, 0, policy) && policy[2] == 1,
+          "extended policy reports default on an audio thread");
+    check(policy_get(10, 5, 0, policy) && policy[1] == 128000 && policy[2] == 24000 &&
+              policy[3] == 96000 && policy[4] == 1 && policy[5] == 98 && !policy[6],
+          "read audio policy through a remapped thread right");
+    check(policy_get(2, 4, 1, policy) && policy[1] == 0 && policy[5] == 1,
+          "explicit default request ignores a live constraint");
+    pth->qos_policy_state = 0;
+    check(policy_get(2, 4, 0, policy) && policy[1] == 0 && policy[5] == 1,
+          "worker reuse hides previous audio timing");
+
     // MIG_thread_policy_set (3617) wire parsing, flavor dispatch, and rejection paths.
     auto call_policy_set = [](uint32_t port, mig::Kobj kind, uint32_t bits, uint32_t flavor, uint32_t count,
                               const int32_t* words, uint32_t payload_bytes, int32_t* ret_out) {

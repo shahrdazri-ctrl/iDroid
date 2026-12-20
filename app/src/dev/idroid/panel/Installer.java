@@ -166,7 +166,7 @@ final class Installer {
             if (!part.mkdir()) throw new IOException("Cannot create staging directory");
             staging = part;
             int found = unpack(c, uri, part, store, job);
-            String incomplete = found == 0 ? IpaPayload.check(part) : null;
+            String incomplete = found == 0 ? IpaPayload.check(part, job) : null;
             if (found != 0) {
                 failure = c.getString(found < 0 ? R.string.ipa_not_zip : R.string.ipa_no_payload, job.name);
             } else if (incomplete != null) {

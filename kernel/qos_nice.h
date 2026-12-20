@@ -36,7 +36,17 @@ inline constexpr int kMinRelpri = -15, kDarwinEinval = 22;
 inline constexpr int32_t kPolicyDarwinBg = 0x1000, kKernSuccess = 0, kKernInvalidArgument = 4;
 
 enum class PolicyOp : uint8_t { kNoop = 0, kSetRealtime, kResetStandard, kSetFixed, kSetQos, kSetBackground };
-struct PolicyAction { int32_t kr = kKernSuccess; PolicyOp op = PolicyOp::kNoop; uint32_t value = 0; };
+// Mach time constraint fields, in guest clock ticks. Keep all fields
+// even when Android permits only a best-effort nice adjustment.
+struct TimeConstraint {
+  uint32_t period, computation, constraint, preemptible, priority;
+};
+struct PolicyAction {
+  int32_t kr = kKernSuccess;
+  PolicyOp op = PolicyOp::kNoop;
+  uint32_t value = 0;
+  TimeConstraint timing{};
+};
 struct DecodedPriority { uint32_t qos = 0, override_qos = 0; int relpri = 0; bool relpri_valid = false, has_override_bits = false; };
 struct WorkqRequestQos { uint32_t upcall_qos = kQosDefault, sched_qos = kQosDefault; };
 struct SetSelfAction { int err = 0; uint32_t qos = 0; bool update_qos = false, clear_rt = false, opt_out_qos = false; };
@@ -134,8 +144,12 @@ inline PolicyAction decode_thread_policy_set(uint32_t flavor, uint32_t count, co
     case kPolicyTimeConstraint:
     case kPolicyTimeConstraintWithPriority: {
       const uint32_t need = flavor == kPolicyTimeConstraint ? 4u : 5u;
-      return (count < need || static_cast<uint32_t>(words[2]) < static_cast<uint32_t>(words[1]))
-                 ? PolicyAction{kKernInvalidArgument} : PolicyAction{kKernSuccess, PolicyOp::kSetRealtime};
+      if (count < need || static_cast<uint32_t>(words[2]) < static_cast<uint32_t>(words[1]))
+        return {kKernInvalidArgument};
+      return {kKernSuccess, PolicyOp::kSetRealtime, 0,
+              {static_cast<uint32_t>(words[0]), static_cast<uint32_t>(words[1]),
+               static_cast<uint32_t>(words[2]), words[3] ? 1u : 0u,
+               need == 5 ? static_cast<uint32_t>(words[4]) : 97u}};
     }
     case kPolicyBackground:
       return count < 1 ? PolicyAction{kKernInvalidArgument}

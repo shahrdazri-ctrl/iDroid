@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <pthread.h>
 #include <ucontext.h>
+#include "qos_nice.h"
 
 namespace idroid {
 
@@ -88,6 +89,7 @@ struct ThreadHost {
   uint32_t qos_policy_state;
   int32_t nice_delta;
   int32_t nice_lock;
+  qos_nice::TimeConstraint timing;  // under nice_lock, valid only with kStateRealtimeBit
 };
 static_assert(__builtin_offsetof(ThreadHost, host_x18) == 8);
 static_assert(__builtin_offsetof(ThreadHost, host_tpidr) == 48);

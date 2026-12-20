@@ -5,4 +5,6 @@
     <string name="mic_enabled">已开启 · 下次启动 iOS 后，仅在 iDroid 窗口获得焦点时可用。</string>
     <string name="mic_denied">请在 Android 设置中允许 iDroid 使用麦克风，然后返回这里打开麦克风开关。</string>
     <string name="mic_revoked">已开启，缺少录音权限。点按关闭。</string>
+    <string name="music_recording">音乐录制</string>
+    <string name="music_recording_help">保持播放音高稳定，缩短启动缓冲时间。尽可能使用未经处理的麦克风输入，并关闭回声消除。建议使用有线耳机以免产生啸叫。与系统音效互斥。更改后请重新启动 iOS。</string>
 </resources>

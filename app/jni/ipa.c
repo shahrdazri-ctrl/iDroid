@@ -17,12 +17,17 @@ static bool ipaPath(JNIEnv *env, jbyteArray input, char *path) {
 // Read-only preflight while the job is still private to the installer.
 // The live guest checks again, including its own system version.
 JNIEXPORT jbyteArray JNICALL Java_dev_idroid_panel_IpaPreflight_inspect(
-    JNIEnv *env, jclass type, jbyteArray app, jbyteArray executable) {
+    JNIEnv *env, jclass type, jbyteArray app, jbyteArray executable, jintArray audio) {
   (void)type;
   char root[PATH_MAX], binary[PATH_MAX];
   if (!ipaPath(env, app, root) || !ipaPath(env, executable, binary)) return NULL;
   struct IpaProblem problem;
   enum IpaIssue issue = ipaBundle(root, binary, 0, &problem);
+  if (audio && (*env)->GetArrayLength(env, audio) == 1) {
+    jint mask = (jint)problem.audio;
+    (*env)->SetIntArrayRegion(env, audio, 0, 1, &mask);
+    if ((*env)->ExceptionCheck(env)) return NULL;
+  }
   // Leave resource limits to the authoritative check in the guest.
   if (issue == IPA_OK || issue == IPA_LIMIT) return NULL;
   const char *reason = ipaReason(issue, problem.library[0] != 0);

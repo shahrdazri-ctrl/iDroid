@@ -637,7 +637,10 @@ static NSString* installEntry(NSString* entry, NSString** name, NSString** insta
     }
   }
   chmod(app.fileSystemRepresentation, 0755);
-  NSArray<NSString*>* entries = [[fm enumeratorAtPath:app] allObjects];
+  // Sample libraries can contain tens of thousands of files. Drain each
+  // relative path in its own pool and bound the per-directory plist cache.
+  NSDirectoryEnumerator<NSString*>* entries = [fm enumeratorAtPath:app];
+  if (!entries) return @"Invalid application directory.";
   NSMutableDictionary<NSString*, id>* infoCache = [NSMutableDictionary dictionary];
   infoCache[app] = info;
   unsigned signedCount = 0;
@@ -645,8 +648,14 @@ static NSString* installEntry(NSString* entry, NSString** name, NSString** insta
   // kernel/bsd.cpp's folder_provider() and GuestFiles.differs() compare the bundled Assistant's
   // binaries byte-for-byte with the APK copy, so keep existing signatures intact for it.
   BOOL allowResign = ![bundleID isEqual:@"dev.idroid.install"];
-  for (NSString* rel in entries) {
+  for (;;) {
     @autoreleasepool {
+      NSString *rel = [entries nextObject];
+      if (!rel) break;
+      if (infoCache.count >= 256) {
+        [infoCache removeAllObjects];
+        infoCache[app] = info;
+      }
       NSString* full = [app stringByAppendingPathComponent:rel];
       chmod(full.fileSystemRepresentation, 0755);
       enum AdhocSignResult sr = signBinary(full, infoCache, allowResign);

@@ -60,6 +60,27 @@ int main(void) {
   kr = thread_policy_get(self, THREAD_TIME_CONSTRAINT_POLICY, (thread_policy_t)&tc, &n, &is_default);
   check(kr == KERN_SUCCESS && n == THREAD_TIME_CONSTRAINT_POLICY_COUNT && is_default && tc.period == 0 && tc.preemptible == 1,
         "time constraint: the default");
+  thread_time_constraint_policy_data_t requested = {128000, 24000, 96000, 1};
+  kr = thread_policy_set(self, THREAD_TIME_CONSTRAINT_POLICY, (thread_policy_t)&requested,
+                         THREAD_TIME_CONSTRAINT_POLICY_COUNT);
+  check(kr == KERN_SUCCESS, "request audio thread policy");
+  is_default = FALSE;
+  n = THREAD_EXTENDED_POLICY_COUNT;
+  kr = thread_policy_get(self, THREAD_EXTENDED_POLICY, (thread_policy_t)&ex, &n, &is_default);
+  check(kr == KERN_SUCCESS && is_default, "real-time thread has no extended policy");
+  is_default = FALSE;
+  n = THREAD_TIME_CONSTRAINT_POLICY_COUNT;
+  kr = thread_policy_get(self, THREAD_TIME_CONSTRAINT_POLICY, (thread_policy_t)&tc, &n, &is_default);
+  check(kr == KERN_SUCCESS && !is_default && tc.period == requested.period &&
+        tc.computation == requested.computation && tc.constraint == requested.constraint && tc.preemptible,
+        "audio constraint round trip");
+  ex.timeshare = TRUE;
+  kr = thread_policy_set(self, THREAD_EXTENDED_POLICY, (thread_policy_t)&ex, THREAD_EXTENDED_POLICY_COUNT);
+  check(kr == KERN_SUCCESS, "reset timeshare");
+  is_default = FALSE;
+  n = THREAD_TIME_CONSTRAINT_POLICY_COUNT;
+  kr = thread_policy_get(self, THREAD_TIME_CONSTRAINT_POLICY, (thread_policy_t)&tc, &n, &is_default);
+  check(kr == KERN_SUCCESS && is_default && tc.period == 0, "time constraint cleared");
   n = 4;
   int words[4];
   check(thread_policy_get(self, 99, (thread_policy_t)words, &n, &is_default) == KERN_INVALID_ARGUMENT, "unknown flavor refused");
