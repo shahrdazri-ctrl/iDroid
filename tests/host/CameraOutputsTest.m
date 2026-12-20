@@ -155,6 +155,26 @@ static void test_bgra(void) {
     pixels[i] = 90;
     pixels[i+1] = 240;
   }
+  CVPixelBufferRef direct = NULL, reference = NULL, source = NULL;
+  assert(!CVPixelBufferCreate(NULL, 64, 48, kCVPixelFormatType_32BGRA, NULL, &direct));
+  assert(!CVPixelBufferCreate(NULL, 64, 48, kCVPixelFormatType_32BGRA, NULL, &reference));
+  assert(!CVPixelBufferCreate(NULL, 64, 48, kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange, NULL, &source));
+  uint8_t frame[8 + sizeof(pixels)];
+  for (size_t j = 8; j < sizeof(frame); ++j) frame[j] = (uint8_t)(j * 71 + j / 64);
+  assert(fill_output(direct, frame + 8, 64, 48, &scratch) && !scratch);
+  assert(fill_nv12(source, frame + 8, 64, 48) && camera_bgra(source, reference));
+  assert(!CVPixelBufferLockBaseAddress(direct, kCVPixelBufferLock_ReadOnly));
+  assert(!CVPixelBufferLockBaseAddress(reference, kCVPixelBufferLock_ReadOnly));
+  for (size_t y = 0; y < 48; ++y) {
+    const uint8_t *a = CVPixelBufferGetBaseAddress(direct), *b = CVPixelBufferGetBaseAddress(reference);
+    assert(!memcmp(a + y * CVPixelBufferGetBytesPerRow(direct),
+                   b + y * CVPixelBufferGetBytesPerRow(reference), 64 * 4));
+  }
+  CVPixelBufferUnlockBaseAddress(reference, kCVPixelBufferLock_ReadOnly);
+  CVPixelBufferUnlockBaseAddress(direct, kCVPixelBufferLock_ReadOnly);
+  CVPixelBufferRelease(direct);
+  CVPixelBufferRelease(reference);
+  CVPixelBufferRelease(source);
   for (int i = 0; i < 3; ++i) {
     CVPixelBufferRef bgra = NULL;
     size_t side = i < 2 ? 32 : 16;

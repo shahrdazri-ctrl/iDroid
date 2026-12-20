@@ -34,8 +34,6 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.TimeUnit;
 import org.json.JSONObject;
 import org.json.JSONException;
 import dev.idroid.panel.CameraSelection.Request;
@@ -126,8 +124,8 @@ final class CameraLink implements Closeable {
         listener = new LocalServerSocket(bound.getFileDescriptor());
         thread.start();
         handler = new Handler(thread.getLooper());
-        CameraManager manager = activity.getSystemService(CameraManager.class);
         try {
+            CameraManager manager = activity.getSystemService(CameraManager.class);
             if (manager != null) manager.registerAvailabilityCallback(availability, handler);
         } catch (RuntimeException e) { Log.w(TAG, "Camera availability callbacks unavailable", e); }
         socketThread.start();
@@ -145,7 +143,10 @@ final class CameraLink implements Closeable {
                 }
                 new Thread(() -> handleClient(peer), "camera-peer").start();
             } catch (IOException e) {
-                if (!closed) Log.w("iDroidCamera", "Capture listener closed", e);
+                if (closed) return;
+                Log.w(TAG, "Camera accept failed, retrying", e);
+                try { Thread.sleep(250); }
+                catch (InterruptedException stop) { Thread.currentThread().interrupt(); return; }
             }
         }
     }
@@ -354,11 +355,12 @@ final class CameraLink implements Closeable {
     }
 
     private static boolean constrainedMemory(Context context) {
-        ActivityManager am = context.getSystemService(ActivityManager.class);
-        if (am == null) return true;
         ActivityManager.MemoryInfo info = new ActivityManager.MemoryInfo();
-        try { am.getMemoryInfo(info); }
-        catch (RuntimeException unavailable) { return true; }
+        try {
+            ActivityManager am = context.getSystemService(ActivityManager.class);
+            if (am == null) return true;
+            am.getMemoryInfo(info);
+        } catch (RuntimeException unavailable) { return true; }
         if (info.totalMem <= 0) return true;
         // 8 GB phones expose ~7.3–7.8 GiB totalMem; 12 GB+ phones expose >10.5 GiB.
         return (info.totalMem > 0 && info.totalMem <= 9L * 1024 * 1024 * 1024)
@@ -975,7 +977,9 @@ final class CameraLink implements Closeable {
     void pause() {
         paused = true;
         Log.i("iDroidCamera", "paused, " + (current != null ? "iOS connected" : "no stream"));
-        releaseNow();
+        // paused stops delivery immediately. The same handler orders
+        // teardown before any following resume, even during a fast switch.
+        handler.post(this::releaseCamera);
     }
 
     void resume() {
@@ -993,21 +997,6 @@ final class CameraLink implements Closeable {
         startWhenAllowed(client);
     }
 
-    private void releaseNow() {
-        if (Thread.currentThread() == thread) {
-            releaseCamera();
-        } else {
-            CountDownLatch released = new CountDownLatch(1);
-            if (handler.post(() -> {
-                try { releaseCamera(); }
-                finally { released.countDown(); }
-            })) {
-                try { released.await(1, TimeUnit.SECONDS); }
-                catch (InterruptedException e) { Thread.currentThread().interrupt(); }
-            }
-        }
-    }
-
     @Override public void close() {
         Client peer;
         synchronized (this) {
@@ -1020,11 +1009,13 @@ final class CameraLink implements Closeable {
         try { listener.close(); } catch (IOException ignored) {}
         try { bound.close(); } catch (IOException ignored) {}
         path.delete();
-        CameraManager manager = activity.getSystemService(CameraManager.class);
         try {
+            CameraManager manager = activity.getSystemService(CameraManager.class);
             if (manager != null) manager.unregisterAvailabilityCallback(availability);
         } catch (RuntimeException e) { Log.w(TAG, "Camera availability callback cleanup", e); }
-        releaseNow();
+        // quitSafely drains already posted work. Never wait for a slow
+        // CameraDevice.close() on the Activity thread.
+        handler.post(this::releaseCamera);
         thread.quitSafely();
         socketThread.quitSafely();
     }

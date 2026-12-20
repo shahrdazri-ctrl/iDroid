@@ -15,9 +15,11 @@ final class CameraControls {
     // Single bytes on the existing shutter channel. A partial write cannot
     // turn a control parameter into a shutter. Coordinates are in sensor space.
     boolean change(int command) {
-        if (command >= 64 && command < 128) focus = command - 64;
-        else if (command >= 128 && command < 192) exposure = command - 128;
-        else if (command >= 20 && command <= 44) thirds = command - 32;
+        // Repeated metering points during a drag can quantize to the same
+        // region. Avoid rebuilding and resubmitting the repeating request.
+        if (command >= 64 && command < 128 && focus != command - 64) focus = command - 64;
+        else if (command >= 128 && command < 192 && exposure != command - 128) exposure = command - 128;
+        else if (command >= 20 && command <= 44 && thirds != command - 32) thirds = command - 32;
         else return false;
         return true;
     }

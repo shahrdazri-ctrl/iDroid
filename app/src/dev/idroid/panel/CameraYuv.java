@@ -7,6 +7,28 @@ import java.nio.ByteBuffer;
 /** Packs Camera2 YUV_420_888 into the guest's NV12 frame. One scratch buffer per reader. */
 final class CameraYuv {
     private static final int ROWS = 16;
+    private static volatile boolean nativeOrder = load();
+
+    private static boolean load() {
+        try {
+            System.loadLibrary("idroidpanel");
+            return true;
+        } catch (UnsatisfiedLinkError unavailable) { return false; }
+    }
+    private static native int chromaOrder(ByteBuffer u, int up, ByteBuffer v, int vp);
+
+    // Pixel stride 2 also occurs on separate buffers. Only take the packed
+    // shortcut if the two direct views really overlap in the required order.
+    static int order(ByteBuffer u, ByteBuffer v) {
+        if (!nativeOrder || !u.isDirect() || !v.isDirect()) return 0;
+        try {
+            return chromaOrder(u, u.position(), v, v.position());
+        } catch (UnsatisfiedLinkError partialBuild) {
+            nativeOrder = false;
+            return 0;
+        }
+    }
+
     private final int width, height, rotation;
     private final byte[] scratch;
 
@@ -34,10 +56,37 @@ final class CameraYuv {
         int uv = start + width * height;
         plane(y, yRow, yPixel, dst, start, width, height, 1);
         if ((rotation == 0 || rotation == 180) && uPixel == vPixel && (uPixel == 1 || uPixel == 2)) {
-            chroma(u, uRow, v, vRow, uPixel, dst, uv);
+            int layout = uPixel == 2 && uRow == vRow && uRow >= width ? order(u, v) : 0;
+            if (layout != 0) {
+                // NV21 needs a pair swap. A half-turn also reverses pair order.
+                if (layout == 1) packed(dst, uv, u, uRow, v, vRow);
+                else packed(dst, uv, v, vRow, u, uRow);
+                reorder(dst, uv, width * height / 2, layout < 0, rotation == 180);
+            } else {
+                chroma(u, uRow, v, vRow, uPixel, dst, uv);
+            }
         } else {
             plane(u, uRow, uPixel, dst, uv, width / 2, height / 2, 2);
             plane(v, vRow, vPixel, dst, uv + 1, width / 2, height / 2, 2);
+        }
+    }
+
+    private static void reorder(byte[] data, int start, int size, boolean swap, boolean turn) {
+        int step = swap ? 1 : 0;
+        if (turn) {
+            for (int lo = start, hi = start + size - 2; lo <= hi; lo += 2, hi -= 2) {
+                byte a = data[lo], b = data[lo + 1];
+                data[lo] = data[hi + step];
+                data[lo + 1] = data[hi + 1 - step];
+                data[hi + step] = a;
+                data[hi + 1 - step] = b;
+            }
+        } else if (swap) {
+            for (int i = start; i < start + size; i += 2) {
+                byte a = data[i];
+                data[i] = data[i + 1];
+                data[i + 1] = a;
+            }
         }
     }
 
@@ -46,7 +95,10 @@ final class CameraYuv {
     void copyNv12Direct(byte[] dst, int start, ByteBuffer y, int yRow,
                         ByteBuffer u, int uRow, ByteBuffer v, int vRow) {
         plane(y, yRow, 1, dst, start, width, height, 1);
-        int uv = start + width * height;
+        packed(dst, start + width * height, u, uRow, v, vRow);
+    }
+
+    private void packed(byte[] dst, int uv, ByteBuffer u, int uRow, ByteBuffer v, int vRow) {
         int pu = u.position(), pv = v.position();
         int halfH = height / 2;
         if (uRow == width && vRow == width) {
@@ -72,6 +124,7 @@ final class CameraYuv {
             return false;
         long span = (long) (height / 2 - 1) * uRow + width - 1;
         if (span > u.remaining() || span > v.remaining()) return false;
+        if (order(u, v) == 1) return true;
         ByteBuffer fromU = u.duplicate(), fromV = v.duplicate();
         fromU.position(u.position() + 1);
         fromU.limit(u.position() + (int) span);

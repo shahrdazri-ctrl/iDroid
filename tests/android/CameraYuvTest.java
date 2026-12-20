@@ -8,6 +8,7 @@ import java.util.Random;
 
 public final class CameraYuvTest {
     private static final Random random = new Random(42);
+    private static boolean withNative;
     private static final int HEADER = 9;
 
     private static ByteBuffer samples(int size) {
@@ -48,6 +49,8 @@ public final class CameraYuvTest {
         ByteBuffer v = plane(order == 0 ? samples(8 + h / 2 * vRow) : chroma,
                 4 + order, w / 2, h / 2, vRow, pixel);
 
+        if (withNative && CameraYuv.order(u, v) != order)
+            throw new AssertionError("wrong native plane order");
         byte[] actual = new byte[HEADER + w * h * 3 / 2 + 5];
         random.nextBytes(actual);
         byte[] expected = actual.clone();  // Includes the frame tag, timestamp and a guard at the end.
@@ -101,6 +104,10 @@ public final class CameraYuvTest {
     }
 
     public static void main(String[] args) {
+        if (args.length > 0) {
+            System.loadLibrary("idroidpanel");
+            withNative = true;
+        }
         separateChroma();
         ByteBuffer padded = ByteBuffer.allocateDirect(43);
         padded.position(2);
@@ -117,7 +124,7 @@ public final class CameraYuvTest {
             throw new AssertionError("overlapping rows");
         } catch (IllegalArgumentException expected) { }
         for (int rotation : new int[]{0, 90, 180, 270}) {
-            for (int[] size : new int[][]{{2, 2}, {4, 4}, {18, 14}, {32, 32}, {34, 38}, {640, 480}}) {
+            for (int[] size : new int[][]{{2, 2}, {4, 4}, {6, 6}, {18, 14}, {32, 32}, {34, 38}, {640, 480}}) {
                 int w = size[0], h = size[1];
                 CameraYuv converter = new CameraYuv(w, h, rotation);
                 for (int pad : new int[]{0, 7}) {

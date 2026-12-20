@@ -502,8 +502,12 @@ static bool fill_nv12(CVPixelBufferRef pixel, uint8_t *bytes, size_t width,
                          CVPixelBufferGetWidthOfPlane(pixel, p),
                          CVPixelBufferGetBytesPerRowOfPlane(pixel, p)};
     if (src.width == dst.width && src.height == dst.height) {
-      for (size_t y = 0; y < src.height; ++y)
-        memcpy((uint8_t *)dst.data + y * dst.rowBytes, start + y * width, cropWidth);
+      if (width == cropWidth && dst.rowBytes == width) {
+        memcpy(dst.data, start, width * src.height);
+      } else {
+        for (size_t y = 0; y < src.height; ++y)
+          memcpy((uint8_t *)dst.data + y * dst.rowBytes, start + y * width, cropWidth);
+      }
     } else {
       err = p ? vImageScale_CbCr8(&src, &dst, NULL, kvImageNoFlags)
               : vImageScale_Planar8(&src, &dst, NULL, kvImageNoFlags);
@@ -530,6 +534,14 @@ static bool fill_output(CVPixelBufferRef pixel, uint8_t *bytes, size_t width, si
   size_t w = CVPixelBufferGetWidth(pixel), h = CVPixelBufferGetHeight(pixel);
   if (!w || !h || ((w | h) & 1) || w > 4096 || h > 4096 || w * h > 4096 * 3072)
     return false;
+  // The wire buffer belongs to the pump until conversion finishes. A
+  // matching BGRA output needs no intermediate NV12 buffer or plane copy.
+  if (w == width && h == height) {
+    vImage_Buffer planes[2] = {{bytes, h, w, w}, {bytes + w * h, h / 2, w / 2, w}};
+    if (camera_bgra_planes(planes, pixel, kvImage_YpCbCrToARGBMatrix_ITU_R_601_4, false))
+      return true;
+    // Retain the aligned Core Video path for platforms that require it.
+  }
   if (*scratch && (CVPixelBufferGetWidth(*scratch) != w || CVPixelBufferGetHeight(*scratch) != h)) {
     CVPixelBufferRelease(*scratch);
     *scratch = NULL;

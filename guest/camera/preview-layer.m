@@ -4,6 +4,7 @@
 #import <Foundation/Foundation.h>
 #import <VideoToolbox/VideoToolbox.h>
 #import <objc/runtime.h>
+#import <dispatch/dispatch.h>
 
 // The D27 camera graph uses this helper to copy timing and sample metadata when
 // a node replaces an image. It also updates the caller's cached format description.
@@ -19,7 +20,8 @@ extern OSStatus BWCMSampleBufferCreateCopyWithNewPixelBuffer(
   double _lastPreview;
 }
 - (BOOL)shouldSkipPreview:(CMSampleBufferRef)sample;
-- (CMSampleBufferRef)copyPreview:(CMSampleBufferRef)sample image:(CVPixelBufferRef)source;
+- (CMSampleBufferRef)copyPreview:(CMSampleBufferRef)sample image:(CVPixelBufferRef)source
+                          busy:(BOOL *)busy;
 @end
 
 #include "bgra.h"
@@ -35,7 +37,8 @@ extern OSStatus BWCMSampleBufferCreateCopyWithNewPixelBuffer(
   return NO;
 }
 
-- (CMSampleBufferRef)copyPreview:(CMSampleBufferRef)sample image:(CVPixelBufferRef)source {
+- (CMSampleBufferRef)copyPreview:(CMSampleBufferRef)sample image:(CVPixelBufferRef)source
+                          busy:(BOOL *)busy {
   size_t width = CVPixelBufferGetWidth(source), height = CVPixelBufferGetHeight(source);
   if (!_pool || width != _width || height != _height) {
     NSDictionary *attributes = @{(id)kCVPixelBufferWidthKey: @(width),
@@ -51,7 +54,17 @@ extern OSStatus BWCMSampleBufferCreateCopyWithNewPixelBuffer(
   }
 
   CVPixelBufferRef image = NULL;
-  if (CVPixelBufferPoolCreatePixelBuffer(NULL, _pool, &image)) return NULL;
+  // A stalled compositor must not accumulate BGRA surfaces. Skip just
+  // this preview when six are retained. Capture and recording continue.
+  static NSDictionary *limits;
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{
+    limits = [@{(id)kCVPixelBufferPoolAllocationThresholdKey: @6} retain];
+  });
+  CVReturn status = CVPixelBufferPoolCreatePixelBufferWithAuxAttributes(
+      NULL, _pool, (CFDictionaryRef)limits, &image);
+  if (status == kCVReturnWouldExceedAllocationThreshold) *busy = YES;
+  if (status) return NULL;
   CMSampleBufferRef copy = NULL;
   bool converted = camera_bgra(source, image);
   if (!converted && (_transfer || !VTPixelTransferSessionCreate(NULL, &_transfer)))
@@ -90,7 +103,9 @@ static void renderPreview(id sink, SEL selector, CMSampleBufferRef sample, id in
         [converter release];
       }
       if ([converter shouldSkipPreview:sample]) return;
-      copy = [converter copyPreview:sample image:source];
+      BOOL busy = NO;
+      copy = [converter copyPreview:sample image:source busy:&busy];
+      if (busy) return;
     }
   }
   renderSample(sink, selector, copy ?: sample, input);
