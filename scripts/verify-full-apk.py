@@ -3,6 +3,8 @@
 """Check the final, signed full APK. Developer builds may omit components."""
 
 import argparse
+from pathlib import PurePosixPath
+import plistlib
 import struct
 import zipfile
 
@@ -38,6 +40,39 @@ def check_library(name, data):
         raise ValueError(f'{name} has no load segment')
 
 
+def check_bundles(apk, names):
+    # A missing or stale Info.plist leaves the binary present but prevents
+    # guest discovery. Mac bundles keep their binary under Contents/MacOS.
+    versions = set()
+    for part in ASSETS.split():
+        if not part.startswith(('gpu', 'audio', 'gamepad/', 'share/')):
+            continue
+        binary = PurePosixPath('assets', part)
+        mac = binary.parent.name == 'MacOS'
+        folder = binary.parent.parent if mac else binary.parent
+        metadata = str(folder / 'Info.plist')
+        if metadata not in names:
+            raise ValueError(f'missing {metadata}')
+        data = apk.read(metadata)
+        try:
+            # The XML plists for the IPA installer start with a license comment.
+            fmt = plistlib.FMT_BINARY if data.startswith(b'bplist') else plistlib.FMT_XML
+            info = plistlib.loads(data, fmt=fmt)
+        except Exception as exc:
+            raise ValueError(f'cannot read {metadata}') from exc
+        if not isinstance(info, dict) or info.get('CFBundleExecutable') != binary.name:
+            raise ValueError(f'{metadata} does not name {binary.name}')
+        if part.startswith('gpu'):
+            resources = folder / 'Resources' if mac else folder
+            prefix = str(resources / 'wire-version-')
+            markers = [name[len(prefix):] for name in names if name.startswith(prefix)]
+            if len(markers) != 1 or not markers[0].isdigit():
+                raise ValueError(f'missing or ambiguous graphics wire version in {folder}')
+            versions.add(markers[0])
+    if len(versions) != 1:
+        raise ValueError('guest graphics wire versions disagree')
+
+
 def verify(path):
     required = {'AndroidManifest.xml', 'classes.dex', 'resources.arsc'}
     required.update('assets/' + part for part in ASSETS.split())
@@ -52,6 +87,7 @@ def verify(path):
         bad = apk.testzip()
         if bad:
             raise ValueError('corrupt entry: ' + bad)
+        check_bundles(apk, names)
         libs = [name for name in names if name.startswith('lib/') and name.endswith('.so')]
         for name in libs:
             check_library(name, apk.read(name))

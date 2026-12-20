@@ -4,6 +4,7 @@ from pathlib import Path
 import runpy
 import struct
 import unittest
+from unittest.mock import patch
 
 receive = runpy.run_path(str(Path(__file__).resolve().parents[2] / "spikes/camera/test-stream.py"))["receive"]
 
@@ -23,6 +24,17 @@ class CameraStreamTest(unittest.TestCase):
         command = io.BytesIO()
         receive(io.BytesIO(stream()), command, "Camera", 2, 0)
         self.assertEqual(command.getvalue(), bytes([1, 1]))
+
+    def test_pause_after_header(self):
+        reader = io.BytesIO(stream())
+        command = io.BytesIO()
+        with patch("time.sleep") as sleep:
+            sleep.side_effect = lambda _: self.assertEqual(reader.tell(), 16)
+            receive(reader, command, "Camera", 2, 0, 20)
+            sleep.assert_called_once_with(20)
+        self.assertEqual(command.getvalue(), bytes([1, 1]))
+        with patch("time.sleep"), self.assertRaises(EOFError):
+            receive(io.BytesIO(stream()[:16]), io.BytesIO(), "Camera", 2, 0, 20)
 
     def test_black(self):
         for y in (16, 0):

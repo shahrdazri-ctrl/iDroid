@@ -38,16 +38,39 @@ public final class CameraStreamTest {
         check(stream.availabilityDelay(50) == 50, "working stream resets availability budget");
     }
 
+    private static void blockedReader() {
+        CameraStream stream = new CameraStream();
+        stream.queued(); // preview
+        stream.queued(); // still
+        check(stream.deferOpen(), "watchdog waits for guest");
+        for (int i = 0; i < 3; i++) {
+            stream.resume();
+            check(stream.deferOpen(), "foreground must not bypass a blocked socket");
+        }
+        check(!stream.written(), "pending still prevents reopen");
+        check(!new CameraStream().deferOpen(), "a different lens has a different socket");
+        check(stream.written(), "exactly one reopen on drain");
+        check(!stream.deferOpen(), "new session may proceed");
+        stream.queued();
+        check(!stream.written(), "normal delivery does not restart the camera");
+        stream.preview(100);
+        check(!stream.trimStill(), "full resolution without pressure");
+    }
+
     private static void memoryPressure() {
         CameraStream stream = new CameraStream();
         stream.opening(100);
+        stream.requestTrim();
         check(!stream.trimStill(), "do not restart during setup");
         stream.preview(200);
         stream.shutter();
         check(!stream.trimStill(), "keep queued shutter");
         stream.submitted(220);
         check(!stream.trimStill(), "keep in-flight shutter");
+        stream.queued();
         stream.delivered();
+        check(!stream.trimStill(), "wait for socket transfer");
+        check(!stream.written(), "no earlier restart requested");
         check(stream.trimStill() && stream.profile == CameraStream.SINGLE, "retire second reader");
         check(!stream.trimStill(), "no repeated restarts");
         stream.opening(300);
@@ -132,6 +155,7 @@ public final class CameraStreamTest {
     public static void main(String[] args) {
         recovery();
         shutters();
+        blockedReader();
         memoryPressure();
         timestamps();
         privacy();

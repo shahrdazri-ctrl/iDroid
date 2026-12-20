@@ -356,6 +356,7 @@ jobs:
           "$BT/apksigner" verify --print-certs build/apk/idroid.apk > build/signer.txt
           "$BT/aapt2" dump badging build/apk/idroid.apk > build/package.txt
           grep -q "^package: name='dev.shahrdazri.s23lab'" build/package.txt
+          grep -q "^launchable-activity: name='dev.idroid.panel.MainActivity'" build/package.txt
           if grep '^build-apk.sh: no' build/apk.log; then exit 1; fi
           "$BT/zipalign" -c -P 16 4 build/apk/idroid.apk
           python3 scripts/verify-full-apk.py build/apk/idroid.apk

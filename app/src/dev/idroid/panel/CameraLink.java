@@ -260,6 +260,10 @@ final class CameraLink implements Closeable {
     private void open(Client client) {
         if (!usable(client) || activeClient == client || !granted()) return;
         releaseCamera();
+        if (client.stream.deferOpen()) {
+            status(client, "waiting for guest reader");
+            return;
+        }
         final int opened = generation;
         activeClient = client;
         client.stream.opening(now());
@@ -324,12 +328,16 @@ final class CameraLink implements Closeable {
 
     private static Size previewSize(Context context, Size[] sizes) {
         int w = 0, h = 0;
-        DisplayManager dm = context.getSystemService(DisplayManager.class);
-        Display display = dm == null ? null : dm.getDisplay(Display.DEFAULT_DISPLAY);
-        if (display != null) {
-            Display.Mode mode = display.getMode();
-            w = mode.getPhysicalWidth();
-            h = mode.getPhysicalHeight();
+        try {
+            DisplayManager dm = context.getSystemService(DisplayManager.class);
+            Display display = dm == null ? null : dm.getDisplay(Display.DEFAULT_DISPLAY);
+            Display.Mode mode = display == null ? null : display.getMode();
+            if (mode != null) {
+                w = mode.getPhysicalWidth();
+                h = mode.getPhysicalHeight();
+            }
+        } catch (RuntimeException unavailable) {
+            Log.w(TAG, "Display mode unavailable during camera setup", unavailable);
         }
         if (w <= 0 || h <= 0) {
             DisplayMetrics metrics = context.getResources().getDisplayMetrics();
@@ -369,19 +377,25 @@ final class CameraLink implements Closeable {
             if (preview != null) return preview;
             return selectSmallestSize(sizes, 4096, 3072);
         }
-        int[] caps = info.get(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES);
+        int[] caps = null;
+        try { caps = info.get(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES); }
+        catch (RuntimeException unavailable) {
+            Log.w(TAG, "Burst capabilities unavailable, using one camera stream", unavailable);
+        }
         if (caps != null) {
             for (int cap : caps)
                 if (cap == CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_BURST_CAPTURE)
                     return selectSize(sizes, 4096, 3072);
         }
-        return previewSize(context, sizes);
+        Size preview = previewSize(context, sizes);
+        return preview != null ? preview : selectSmallestSize(sizes, 4096, 3072);
     }
 
     static Size selectSmallestSize(Size[] sizes, int maxLongSide, int maxShortSide) {
         Size best = null;
         long bestArea = Long.MAX_VALUE;
         for (Size size : sizes) {
+            if (size == null) continue;
             int w = size.getWidth(), h = size.getHeight();
             long longSide = Math.max(w, h), shortSide = Math.min(w, h);
             if (w < 2 || h < 2 || ((w | h) & 1) != 0 || longSide > maxLongSide || shortSide > maxShortSide) continue;
@@ -399,6 +413,7 @@ final class CameraLink implements Closeable {
         Size best = null;
         long bestUsable = 0, bestArea = Long.MAX_VALUE;
         for (Size size : sizes) {
+            if (size == null) continue;
             int w = size.getWidth(), h = size.getHeight();
             long area = (long) w * h;
             long longSide = Math.max(w, h), shortSide = Math.min(w, h);
@@ -576,7 +591,12 @@ final class CameraLink implements Closeable {
 
     private static Integer scalerRotation(CameraCharacteristics info, int degrees) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return null;
-        int[] modes = info.get(CameraCharacteristics.SCALER_AVAILABLE_ROTATE_AND_CROP_MODES);
+        int[] modes;
+        try { modes = info.get(CameraCharacteristics.SCALER_AVAILABLE_ROTATE_AND_CROP_MODES); }
+        catch (RuntimeException unavailable) {
+            Log.w(TAG, "Hardware rotation metadata unavailable, rotating in software", unavailable);
+            return null;
+        }
         if (modes == null) return null;
         // Avoid AUTO's extra rotation or crop under Android compatibility mode.
         // Quarter turns must actually exchange width and height on the wire.
@@ -775,6 +795,7 @@ final class CameraLink implements Closeable {
                 byte[] data = wire(frame[0]);
                 if (shot) client.stream.delivered();
                 sending = true;
+                client.stream.queued();
                 sender.post(() -> {
                     try {
                         writingSince = now();
@@ -790,7 +811,12 @@ final class CameraLink implements Closeable {
                     } finally { writingSince = 0; }
                     handler.post(() -> {
                         sending = false;
+                        if (client.stream.written()) {
+                            open(client); // rechecks foreground, owner and permission
+                            return;
+                        }
                         if (!live()) return; // ImageReader.close released its acquired images.
+                        if (trimStillIfIdle(client)) return;
                         if (tag == 1) onImageAvailable(source);
                         else if (pending != null) {
                             Image latest = pending;
@@ -843,14 +869,21 @@ final class CameraLink implements Closeable {
     void memoryPressure() {
         handler.post(() -> {
             Client client = activeClient;
-            if (client == null || !usable(client) || stillReader == null || writingSince != 0
-                    || !client.stream.trimStill()) return;
-            releaseCamera();
-            open(client);
+            if (client == null || !usable(client) || stillReader == null) return;
+            client.stream.requestTrim();
+            trimStillIfIdle(client);
         });
     }
 
-    private Client draining;
+    // Pressure can arrive while the still reader is busy. Check again when
+    // each write finishes so a one-off Android trim signal isn't lost.
+    private boolean trimStillIfIdle(Client client) {
+        if (stillReader == null || !client.stream.trimStill()) return false;
+        releaseCamera();
+        open(client);
+        return true;
+    }
+
     private void checkFrames() {
         Client client = activeClient;
         if (client == null || !usable(client)) return;
@@ -859,14 +892,8 @@ final class CameraLink implements Closeable {
             // Never cut a partial frame or stack another capture session
             // behind a blocked writer. Resume only once the sender drains.
             releaseCamera();
-            draining = client;
-            status(client, "waiting for guest reader");
-            sender.post(() -> handler.post(() -> {
-                if (draining == client && usable(client)) {
-                    draining = null;
-                    open(client);
-                }
-            }));
+            if (client.stream.deferOpen()) status(client, "waiting for guest reader");
+            else open(client);
             return;
         }
         long delay = client.stream.nextTimeout(now());
@@ -925,7 +952,7 @@ final class CameraLink implements Closeable {
         generation++;
         handler.removeCallbacks(watchdog);
         handler.removeCallbacks(retry);
-        draining = waiting = activeClient = null;
+        waiting = activeClient = null;
         torchOn = false;
         TorchLink.cameraClosed(torch);
         closeResource(session);

@@ -14,6 +14,27 @@ final class CameraStream {
     private boolean warned, deferredAvailability;
     int profile;
 
+    // Preview and still callbacks can each have a frame on the same writer.
+    // A camera teardown retires ImageReaders, but it cannot retire bytes
+    // already queued on this connection. Coalesce all reopen requests until
+    // the last queued frame has been written.
+    private int queuedWrites;
+    private boolean reopenOnDrain;
+
+    void queued() { queuedWrites++; }
+
+    boolean deferOpen() {
+        if (queuedWrites == 0) return false;
+        reopenOnDrain = true;
+        return true;
+    }
+
+    boolean written() {
+        if (--queuedWrites != 0 || !reopenOnDrain) return false;
+        reopenOnDrain = false;
+        return true;
+    }
+
     void opening(long now) {
         previewDue = now + START_MS;
         stillDue = 0;
@@ -62,8 +83,13 @@ final class CameraStream {
     // Remember shutters arriving before the camera is ready or during recovery.
     // Only one hardware still at a time. The next reader retries an interrupted shot.
     void shutter() { if (pending < Integer.MAX_VALUE) pending++; }
+    private boolean trimRequested;
+    void requestTrim() { trimRequested = true; }
+
     boolean trimStill() {
-        if (pending != 0 || stillDue != 0 || profile != DEFAULT || !ready()) return false;
+        if (!trimRequested || queuedWrites != 0 || pending != 0 || stillDue != 0
+                || profile != DEFAULT || !ready()) return false;
+        trimRequested = false;
         profile = SINGLE;
         return true;
     }

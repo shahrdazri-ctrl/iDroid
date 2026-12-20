@@ -1,0 +1,76 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Exercise APK packaging checks with small, generated fixtures."""
+import io
+from pathlib import Path, PurePosixPath
+import plistlib
+import runpy
+import struct
+import unittest
+import zipfile
+
+CHECK = runpy.run_path(str(Path(__file__).resolve().parents[2] / 'scripts/verify-full-apk.py'))
+
+
+def library():
+    data = bytearray(120)
+    data[:6] = b'\x7fELF\x02\x01'
+    struct.pack_into('<H', data, 18, 183)
+    struct.pack_into('<Q', data, 32, 64)
+    struct.pack_into('<HH', data, 54, 56, 1)
+    struct.pack_into('<II6Q', data, 64, 1, 5, 0, 0, 0, len(data), len(data), 16384)
+    return data
+
+
+class FullApk(unittest.TestCase):
+    def setUp(self):
+        files = dict.fromkeys(['AndroidManifest.xml', 'classes.dex', 'resources.arsc'], b'x')
+        for name in CHECK['LIBS'].split():
+            files[f'lib/arm64-v8a/lib{name}.so'] = library()
+        for part in CHECK['ASSETS'].split():
+            binary = PurePosixPath('assets', part)
+            files[str(binary)] = b'x'
+            if part.startswith(('gpu', 'audio', 'share/', 'gamepad/')):
+                mac = binary.parent.name == 'MacOS'
+                folder = binary.parent.parent if mac else binary.parent
+                info = {'CFBundleExecutable': binary.name}
+                data = plistlib.dumps(info, fmt=plistlib.FMT_BINARY)
+                if part.startswith('share/'):
+                    xml = plistlib.dumps(info)
+                    data = b'<!-- license -->\n' + xml[xml.index(b'<plist'):]
+                files[str(folder / 'Info.plist')] = data
+                if part.startswith('gpu'):
+                    resources = folder / 'Resources' if mac else folder
+                    files[str(resources / 'wire-version-3')] = b''
+        self.files = files
+
+    def verify(self):
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, 'w') as archive:
+            for path, data in self.files.items():
+                archive.writestr(path, data)
+        CHECK['verify'](buf)
+
+    def test_complete(self):
+        self.verify()
+
+    def test_missing_camera(self):
+        del self.files['assets/camera/ISP.mediacapture']
+        with self.assertRaisesRegex(ValueError, 'ISP.mediacapture'):
+            self.verify()
+
+    def test_alignment(self):
+        struct.pack_into('<Q', self.files['lib/arm64-v8a/libikernel.so'], 112, 4096)
+        with self.assertRaisesRegex(ValueError, 'misaligned'):
+            self.verify()
+
+    def test_stale_extension(self):
+        path = 'assets/share/Payload/Install.app/PlugIns/Share.appex/Info.plist'
+        self.files[path] = plistlib.dumps({'CFBundleExecutable': 'Absent'})
+        with self.assertRaisesRegex(ValueError, 'does not name Share'):
+            self.verify()
+
+    def test_wire_mismatch(self):
+        prefix = 'assets/gpu-watch/reims-graphics.bundle/wire-version-'
+        self.files[prefix + '4'] = self.files.pop(prefix + '3')
+        with self.assertRaisesRegex(ValueError, 'wire versions disagree'):
+            self.verify()

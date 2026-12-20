@@ -28,11 +28,16 @@ def uniform_black(data, n):
     return True
 
 
-def receive(stream, command, name, shots, seconds):
+def receive(stream, command, name, shots, seconds, pause_reader=0):
     pw, ph, sw, sh = struct.unpack("<4I", read_exact(stream, 16, name + " header"))
     for w, h in ((pw, ph), (sw, sh)):
         if min(w, h) < 2 or (w | h) & 1 or w * h > 4096 * 3072:
             raise ValueError(f"{name} announced invalid dimensions {w} × {h}")
+    if pause_reader:
+        # Do not include the test pause in the observation timeout. The
+        # original connection must produce the rest of the frames and burst.
+        print(f"{name} pausing reads for {pause_reader} s. Switch away and return now.", flush=True)
+        time.sleep(pause_reader)
     previews, previous, stills = 0, None, 0
     start = time.monotonic()
     first, gap, dark = None, 0, 0
@@ -69,13 +74,13 @@ def receive(stream, command, name, shots, seconds):
     raise RuntimeError(f"{name} delivered {stills}/{shots} stills and {previews} previews")
 
 
-def check_stream(run_as, name, mode, shots, seconds):
+def check_stream(run_as, name, mode, shots, seconds, pause_reader):
     with subprocess.Popen([*run_as, "toybox", "nc", "-W", "25", "-U", "files/camera.sock"],
                           stdin=subprocess.PIPE, stdout=subprocess.PIPE) as link:
         try:
             link.stdin.write(bytes([mode]))
             link.stdin.flush()
-            receive(link.stdout, link.stdin, name, shots, seconds)
+            receive(link.stdout, link.stdin, name, shots, seconds, pause_reader)
         finally:
             link.terminate()
 
@@ -86,7 +91,11 @@ def main():
     parser.add_argument("--burst", action="store_true", help="request two stills in one write")
     parser.add_argument("--seconds", type=int, default=0, help="minimum duration per lens")
     parser.add_argument("--rounds", type=int, default=1, help="repeat switching and reopening")
+    parser.add_argument("--pause-reader", type=int, default=0, metavar="SECONDS",
+                        help="pause after the header to test a stalled consumer (0–21 seconds)")
     args = parser.parse_args()
+    if not 0 <= args.pause_reader <= 21:
+        parser.error("use 0–21 seconds to stay below the connection timeout")
     if args.seconds < 0 or args.rounds < 1:
         parser.error("use a positive number of rounds and a non-negative duration")
     run_as = ["adb", "shell", "-T", "run-as", args.package]
@@ -97,7 +106,7 @@ def main():
         parser.error("No YUV camera in the inventory.")
     for _ in range(args.rounds):
         for name, mode in [*lenses, lenses[0]]:
-            check_stream(run_as, name, mode, 2 if args.burst else 1, args.seconds)
+            check_stream(run_as, name, mode, 2 if args.burst else 1, args.seconds, args.pause_reader)
 
 
 if __name__ == "__main__":

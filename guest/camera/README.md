@@ -66,8 +66,20 @@ reopens the first lens. It reports cadence, gaps, bursts and uniform black
 frames without saving images. It does not exercise the guest compositor.
 
 ```sh
-python3 spikes/camera/test-stream.py --package dev.idroid.panel --burst --seconds 30 --rounds 3
+python3 spikes/camera/test-stream.py --package dev.shahrdazri.s23lab --burst --seconds 30 --rounds 3
 ```
+
+For a slow reader test, add `--pause-reader 20` to the stream command and
+use one round. On the pause message, briefly switch away and back three times.
+After reading resumes, verify that previews and both stills arrive over the
+original socket. The deliberate pause can make the reported average FPS
+misleading. Use a separate run without pauses for timing.
+
+A write blocked for 15 seconds or more causes the watchdog to release Camera2.
+Foreground returns wait for queued writes to finish before reopening. When
+Android reports low memory during high-resolution capture, the current burst
+finishes before the second reader retires. Later stills may have less detail
+even though the guest continues to receive the negotiated dimensions.
 
 For a 20-minute synthetic test without a device, run the following from the
 repository root. It checks frame bytes through changes of layout, crop, size
@@ -101,7 +113,7 @@ or invalid reply ends the session and reports the error for the remaining
 frames and the final drain. Pausing the activity keeps the session open.
 Closing the camera link disconnects all encoder sessions.
 
-Run `python3 spikes/camera/test-encoder.py --package dev.idroid.panel` with
+Run `python3 spikes/camera/test-encoder.py --package dev.shahrdazri.s23lab` with
 the app in front to test two hardware sessions, keyframes and chroma order
 without opening either lens. The first session pauses for longer than the
 socket handshake timeout before sending the final frame.

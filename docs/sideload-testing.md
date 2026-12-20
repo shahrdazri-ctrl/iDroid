@@ -261,13 +261,16 @@ scrolling sequence. A refresh request alone cannot establish 120 FPS.
   above the Android threshold limits the layer to 60 Hz and pauses optional
   shader replay and touch boosting. Recovery needs three readings with at least
   256 MiB of additional headroom. Power saving and temperature limits still apply.
-- Compare drags during normal use and during a long first launch. After 64
-  queued input records, consecutive single-finger moves with their own
-  timestamps can share the newest position. Verify that releasing, cancelling,
-  switching fingers, and S Pen pressure still reach the app.
+- Compare drags and pinches during normal use and a long first launch.
+  Once the queue fills, repeated moves with the same contacts can replace
+  older moves as a group. Verify that releasing, cancelling, switching
+  fingers, and S Pen pressure still reach the app.
 - Repeat a Metal scene on a cold and warm cache. Compatible Mesa caches can
   survive translator updates. New shaders can still stall on first use.
   Check that a deferred replay runs on the next cool boot with RAM available.
+  The phone caps concurrent pipeline builds at three workers on the 8 GB
+  model and four on the 12 GB model. Under pressure or without a usable RAM
+  reading, it limits the pool to two. The scheduler may run fewer threads.
 
 In the local diagnostics archive, `device.txt` includes a **Foreground phone**
 entry for the current boot. It lists the number of foreground readings, minimum

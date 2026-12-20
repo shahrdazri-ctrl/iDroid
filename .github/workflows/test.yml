@@ -127,7 +127,7 @@ jobs:
                 host=true ;;
               app/*|tests/android/*|scripts/check-translations.py)
                 android=true ;;
-              scripts/install-ipa.sh|scripts/ipa-preflight.py|tools/panel.py)
+              scripts/install-ipa.sh|scripts/ipa-preflight.py|scripts/ipa-smoke.py|scripts/verify-full-apk.py|spikes/camera/test-stream.py|tools/panel.py)
                 host_py=true ;;
               gpu/perf/*)
                 gpu_perf=true ;;
