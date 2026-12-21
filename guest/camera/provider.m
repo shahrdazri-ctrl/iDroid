@@ -19,6 +19,7 @@
 
 #include "base.h"
 #include "bgra.h"
+#include "encoder.h"
 
 extern bool cameraEncoderStarting(void);
 
@@ -943,4 +944,8 @@ int ISPCaptureDeviceCreate(CFAllocatorRef alloc, CFTypeRef deviceID,
     *(CFArrayRef *)CMBaseObjectGetDerivedStorage(*out) = CFArrayCreateCopy(alloc, (CFArrayRef)streams);
   fprintf(stderr, "camera-provider create %d\n", err);
   return err;
+}
+
+__attribute__((constructor)) static void registerCameraEncoder(void) {
+  registerVideoEncoder(kCMVideoCodecType_H264, nil);
 }

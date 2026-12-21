@@ -12,10 +12,10 @@ Upstream-Status: Pending
  2 files changed, 17 insertions(+), 1 deletion(-)
 
 diff --git a/crates/reims-vgpu/src/graphics.rs b/crates/reims-vgpu/src/graphics.rs
-index 56cda1d1360742cad94f1854b7f517c72789569d..6c6d1e84ed12b79893d90471f5ee719cc4a0c53c 100644
+index 3a8a6188becc3308251ae2c98eb265f5d887ba0e..9ec644e86f411833eeb5257465abe560621cfc8b 100644
 --- a/crates/reims-vgpu/src/graphics.rs
 +++ b/crates/reims-vgpu/src/graphics.rs
-@@ -5246,6 +5246,8 @@ impl<P: ApiPlatform> GraphicsControl<P> {
+@@ -5739,6 +5739,8 @@ impl<P: ApiPlatform> GraphicsControl<P> {
      /// lowerings and the driver's cache.
      fn precompile(weak: &Weak<Self>) {
          const BATCH: usize = 32;
@@ -24,7 +24,7 @@ index 56cda1d1360742cad94f1854b7f517c72789569d..6c6d1e84ed12b79893d90471f5ee719c
          let entries = precompile::entries();
          let total = entries.len();
          log::warn!(target: "reims_vgpu::graphics", "precompile: {total} entries");
-@@ -5256,7 +5258,7 @@ impl<P: ApiPlatform> GraphicsControl<P> {
+@@ -5749,7 +5751,7 @@ impl<P: ApiPlatform> GraphicsControl<P> {
          let base = u64::from(precompile::CONTEXT) << RGFX_CONTEXT_OBJ_ID_SHIFT;
          let mut stopped = false;
          precompile::progress("running", 0, total, 0);
@@ -33,7 +33,7 @@ index 56cda1d1360742cad94f1854b7f517c72789569d..6c6d1e84ed12b79893d90471f5ee719c
              if matches!(precompile::take_request(), Some(precompile::Request::Stop)) {
                  stopped = true;
                  break;
-@@ -5264,6 +5266,10 @@ impl<P: ApiPlatform> GraphicsControl<P> {
+@@ -5757,6 +5759,10 @@ impl<P: ApiPlatform> GraphicsControl<P> {
              let Some(me) = weak.upgrade() else { return };
              while me.pool.busy() {
                  std::thread::sleep(Duration::from_millis(50));
@@ -44,7 +44,7 @@ index 56cda1d1360742cad94f1854b7f517c72789569d..6c6d1e84ed12b79893d90471f5ee719c
              }
              // The marker is written and cleared inside the admitted entry: a host that is
              // quiescing for its exit waits for both, and one that refuses the entry writes none.
-@@ -5298,6 +5304,9 @@ impl<P: ApiPlatform> GraphicsControl<P> {
+@@ -5791,6 +5797,9 @@ impl<P: ApiPlatform> GraphicsControl<P> {
          if let Some(me) = weak.upgrade() {
              me.precompile_let_go();
          }
