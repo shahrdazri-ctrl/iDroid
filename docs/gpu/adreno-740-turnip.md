@@ -44,7 +44,7 @@ In Auto mode, a fresh probe on Snapdragon 8 Gen 2 (Android reports SM8550,
 SM8550-AB or SM8550-AC) now tries the bundled Turnip driver first. This avoids
 probing a known incompatible vendor driver first on affected Adreno 740 devices.
 The system driver remains available if Turnip fails. The last successful driver is
-remembered in `files/gpu-driver` until the package or Android build changes.
+remembered in `files/gpu-driver` until the package, driver mode or Android build changes.
 Explicit driver settings take precedence. See the [Galaxy S23 Ultra test plan](../sideload-testing.md#galaxy-s23-ultra-release-plan).
 
 ## Built without Mesa's Android extension filter

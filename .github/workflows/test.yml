@@ -134,8 +134,15 @@ jobs:
               .github/scripts/*)
                 scripts=true ;;
             esac
+            # Host Python fixtures also exercise sources that need another job above.
             case "$f" in
-              scripts/*.sh|gpu/*.sh) bash32=true ;;
+              app/src/dev/idroid/panel/Gpu.java|app/src/dev/idroid/panel/NetworkLink.java|app/src/dev/idroid/panel/PanelView.java|\
+              fw/isa_census.py|gpu/host/*|guest/dns/idroid-dns.c|kernel/*|\
+              tests/host/queuewaiterstest.cpp|tests/host/surfacewritestest.cpp)
+                host_py=true ;;
+            esac
+            case "$f" in
+              scripts/*.sh|gpu/*.sh|docker/*.sh) bash32=true ;;
             esac
           done <<< "$FILES"
           echo "plan: changed files:"
@@ -170,7 +177,7 @@ jobs:
         run: |
           docker run --rm -v "$PWD":/r:ro bash:3.2 bash -c '
             status=0
-            for f in $(find /r/scripts /r/gpu -name "*.sh"); do bash -n "$f" || status=1; done
+            for f in $(find /r/scripts /r/gpu /r/docker -name "*.sh"); do bash -n "$f" || status=1; done
             exit $status'
       - name: SurfaceFlinger timestamp tests
         if: needs.plan.outputs.gpu_perf == 'true'
@@ -198,6 +205,7 @@ jobs:
             app/src/dev/idroid/panel/PhoneDisplay.java tests/android/PhoneDisplayTest.java \
             app/src/dev/idroid/panel/PhonePerformance.java tests/android/PhonePerformanceTest.java \
             app/src/dev/idroid/panel/AppCryptex.java tests/android/AppCryptexTest.java \
+            app/src/dev/idroid/panel/RealPath.java \
             app/src/dev/idroid/panel/SileoBootstrap.java app/src/dev/idroid/panel/SileoDownload.java \
             tests/host/SileoBootstrapTest.java \
             app/src/dev/idroid/panel/PosterCache.java tests/android/PosterCacheTest.java \
@@ -242,7 +250,8 @@ jobs:
             app/src/dev/idroid/panel/NetworkReport.java tests/android/NetworkReportTest.java \
             app/src/dev/idroid/panel/UpdateSite.java app/src/dev/idroid/panel/UpdateFeed.java \
             tests/android/UpdateSiteTest.java tests/android/UpdateFeedTest.java \
-            app/src/dev/idroid/panel/NetworkSummary.java tests/host/NetworkSummaryTest.java
+            app/src/dev/idroid/panel/NetworkSummary.java tests/host/NetworkSummaryTest.java \
+            app/src/dev/idroid/panel/PhantomGuide.java tests/android/PhantomGuideTest.java
           for cls in SileoBootstrapTest PhoneDisplayTest PosterCacheTest MacDesktopTest ScrollPacingTest MacKeyMapTest \
                      ExternalTrackpadTest AvcProtocolTest BluetoothDiscoveryTest BluetoothAttributesTest \
                      BluetoothSinkTest TorchLinkTest FirmwareChunkLogTest \
@@ -252,7 +261,7 @@ jobs:
                      AppCrashesTest \
                      CameraSelectionTest CameraStreamTest \
                      BootStatsTest GpuCacheKeyTest PhonePerformanceTest AppCryptexTest LocalSocketInputTest BootWaitTest CameraYuvTest ExitSummaryTest AudioProgressTest HapticDetectorTest NetworkReportTest \
-                     UpdateSiteTest UpdateFeedTest NetworkSummaryTest MacKeyMapCharTest; do
+                     UpdateSiteTest UpdateFeedTest NetworkSummaryTest MacKeyMapCharTest PhantomGuideTest; do
             java -cp build/host/java-classes "dev.idroid.panel.$cls"
           done
           JDK="$(dirname "$(dirname "$(readlink -f "$(command -v javac)")")")"
