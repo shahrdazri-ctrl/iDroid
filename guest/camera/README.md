@@ -93,7 +93,8 @@ java -Xmx160m -XX:MaxDirectMemorySize=96m -cp build/camera-soak dev.idroid.panel
 
 ## Hardware AVC recording
 
-For H.264 camera recordings the ISP registers a local VideoToolbox encoder.
+For H.264 camera recordings the ISP registers a local VideoToolbox encoder (`encoder.m`, which
+[screen mirroring](../airplay/README.md) uses as well, for HEVC).
 It opens camera socket mode 8 through `/dev/idroid-camera-encoder`. Android
 selects a hardware AVC encoder on API 29 or later by its advertised format,
 dimensions and NV12 support. A black test frame must produce output without
@@ -114,6 +115,6 @@ frames and the final drain. Pausing the activity keeps the session open.
 Closing the camera link disconnects all encoder sessions.
 
 Run `python3 spikes/camera/test-encoder.py --package dev.shahrdazri.s23lab` with
-the app in front to test two hardware sessions, keyframes and chroma order
-without opening either lens. The first session pauses for longer than the
+the app in front to test two hardware sessions of each codec, keyframes and chroma order
+without opening either lens, and the bit rate of the HEVC one. The first session pauses for longer than the
 socket handshake timeout before sending the final frame.

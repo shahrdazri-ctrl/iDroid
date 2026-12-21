@@ -179,5 +179,5 @@ class TorchLink {
     static void cameraClosed(CameraTorch t){}
     static void cameraTorchSet(CameraTorch t,boolean on){}
 }
-class VideoEncoderLink {static void serve(Object s){throw new AssertionError();}}
+class VideoEncoderLink {static void serve(Object s,boolean hevc){throw new AssertionError();}}
 class R {static class string {static int camera_permission_off,camera_black,camera_retry;}}

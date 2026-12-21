@@ -58,6 +58,11 @@ class FullApk(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'ISP.mediacapture'):
             self.verify()
 
+    def test_missing_airplay(self):
+        del self.files["assets/airplay/H264H7.videoencoder"]
+        with self.assertRaisesRegex(ValueError, "H264H7.videoencoder"):
+            self.verify()
+
     def test_alignment(self):
         struct.pack_into('<Q', self.files['lib/arm64-v8a/libikernel.so'], 112, 4096)
         with self.assertRaisesRegex(ValueError, 'misaligned'):

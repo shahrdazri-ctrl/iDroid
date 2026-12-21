@@ -11,6 +11,9 @@ const void *FigCaptureDeviceGetClassID(void) { abort(); }
 const void *FigCaptureStreamGetClassID(void) { abort(); }
 int CMDerivedObjectCreate(CFAllocatorRef a, const void *b, const void *c, CFTypeRef *d) { abort(); }
 bool cameraEncoderStarting(void) { return false; }
+void registerVideoEncoder(OSType codec, NSString *identifier) {
+  assert(codec == kCMVideoCodecType_H264 && identifier == nil);
+}
 
 static NSDictionary *configuration(int width, int height) {
   NSDictionary *attrs = @{(id)kCVPixelBufferWidthKey: @(width),

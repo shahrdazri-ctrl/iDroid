@@ -11,7 +11,7 @@ import zipfile
 
 LIBS = """ikernel idroidpanel idroidrelay fwprep gpuhost reims_vgpu reims_vgpu_compile
 idroid_vulkan vulkan_freedreno vulkan_panfrost file_redirect_hook gsl_alloc_hook hook_impl main_hook"""
-ASSETS = """LICENSE NOTICES.txt camera/ISP.mediacapture
+ASSETS = """LICENSE NOTICES.txt camera/ISP.mediacapture airplay/H264H7.videoencoder
 gpu/reims-graphics.bundle/reims-graphics gpu-watch/reims-graphics.bundle/reims-graphics
 gpu-mac/reims-graphics.bundle/Contents/MacOS/reims-graphics
 audio/iDroidAudio.driver/iDroidAudio audio-mac/iDroidAudio.driver/Contents/MacOS/iDroidAudio
