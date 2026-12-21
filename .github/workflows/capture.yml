@@ -57,4 +57,4 @@ jobs:
           test -f "$VK_DRIVER_FILES"
           export LP_NUM_THREADS=1
           cargo test --lib --no-fail-fast -p metal2vulkan -p metal2vulkan-runtime -- \
-            ycbcr bgra chroma_pairs surface_chroma nv12 saturation --test-threads=2
+            ycbcr bgra chroma_pairs surface_chroma nv12 saturation --test-threads=1
