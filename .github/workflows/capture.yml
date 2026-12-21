@@ -3,7 +3,14 @@ name: Capture and rendering
 on:
   workflow_dispatch:
   push:
-    branches: [s23-camera-contract]
+    branches: [main, s23-camera-contract]
+    paths:
+      - 'app/src/dev/idroid/panel/Camera*.java'
+      - 'guest/camera/**'
+      - 'tests/camera/**'
+      - 'tests/host/Camera*.m'
+      - 'tests/sideload/Camera*'
+      - '.github/workflows/capture.yml'
 permissions:
   contents: read
 
@@ -30,6 +37,7 @@ jobs:
           cd "$RUNNER_TEMP"
           ./contract
   graphics:
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-26.04
     timeout-minutes: 35
     steps:

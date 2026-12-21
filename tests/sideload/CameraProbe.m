@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #import <UIKit/UIKit.h>
 #import <AVFoundation/AVFoundation.h>
+#import "CameraColor.h"
 
 // Compare an ordinary AVCaptureVideoPreviewLayer with a video-data consumer.
-// Only the live frame count and a sparse brightness range leave the callback.
+// Only aggregate diagnostics leave the sample callback.
 // No pictures are stored or sent over the network.
 static NSString *brightnessRange(CVPixelBufferRef pixel) {
   OSType format = CVPixelBufferGetPixelFormatType(pixel);
@@ -30,7 +31,69 @@ static NSString *brightnessRange(CVPixelBufferRef pixel) {
   return low <= high ? [NSString stringWithFormat:@"Brightness %d–%d", low, high] : @"Unreadable";
 }
 
-@interface CameraProbe : UIViewController <AVCaptureVideoDataOutputSampleBufferDelegate>
+// Never cache a pre-authorization miss. Probe optional lenses separately so
+// their absence cannot suppress a real wide-angle device.
+static NSArray *lensTypes(void) {
+  return @[AVCaptureDeviceTypeBuiltInWideAngleCamera, AVCaptureDeviceTypeBuiltInUltraWideCamera,
+           AVCaptureDeviceTypeBuiltInTelephotoCamera];
+}
+
+static NSString *discover(void) {
+  NSMutableString *summary = [NSMutableString string];
+  for (NSNumber *side in @[@(AVCaptureDevicePositionBack), @(AVCaptureDevicePositionFront)]) {
+    [summary appendString:side.integerValue == AVCaptureDevicePositionBack ? @"B" : @" F"];
+    for (AVCaptureDeviceType type in lensTypes()) {
+      AVCaptureDeviceDiscoverySession *scan = [AVCaptureDeviceDiscoverySession
+          discoverySessionWithDeviceTypes:@[type] mediaType:AVMediaTypeVideo position:side.integerValue];
+      [summary appendString:scan.devices.count ? @"+" : @"–"];
+    }
+  }
+  return summary;
+}
+
+@interface ProbeSamples : NSObject <AVCaptureVideoDataOutputSampleBufferDelegate>
+@property(nonatomic,copy) void (^report)(NSUInteger, NSString *);
+@property(nonatomic) NSUInteger received, accepted, invalid, failures;
+@property(nonatomic) CMTime last, kept;
+@property(nonatomic) double reported;
+@end
+
+@implementation ProbeSamples
+- (void)captureOutput:(AVCaptureOutput *)output didOutputSampleBuffer:(CMSampleBufferRef)sample
+       fromConnection:(AVCaptureConnection *)connection {
+  CVPixelBufferRef pixel = CMSampleBufferGetImageBuffer(sample);
+  CMTime pts = CMSampleBufferGetPresentationTimeStamp(sample);
+  self.received++;
+  if (!CMTIME_IS_NUMERIC(pts) || (CMTIME_IS_VALID(self.last) && CMTimeCompare(pts,self.last)<=0)) {
+    self.invalid++;
+  } else {
+    self.last = pts;
+    if (!CMTIME_IS_VALID(self.kept) || CMTimeCompare(CMTimeSubtract(pts,self.kept),CMTimeMake(1,24))>=0) {
+      self.kept = pts;
+      self.accepted++;
+      CIImage *image = pixel ? [CIImage imageWithCVPixelBuffer:pixel] : nil;
+      if (!image || image.extent.size.width!=CVPixelBufferGetWidth(pixel) ||
+          image.extent.size.height!=CVPixelBufferGetHeight(pixel)) self.failures++;
+    }
+  }
+  double now = NSProcessInfo.processInfo.systemUptime;
+  if (self.received>1 && now-self.reported<0.5) return;
+  self.reported = now;
+  size_t stride = !pixel ? 0 : CVPixelBufferIsPlanar(pixel) ? CVPixelBufferGetBytesPerRowOfPlane(pixel,0)
+                                                          : CVPixelBufferGetBytesPerRow(pixel);
+  NSString *summary = [NSString stringWithFormat:@"%zu×%zu row %zu · %@\n%lu/%lu kept · bad PTS %lu · CI errors %lu",
+      pixel ? CVPixelBufferGetWidth(pixel):0, pixel ? CVPixelBufferGetHeight(pixel):0, stride,
+      pixel ? brightnessRange(pixel):@"No pixels", (unsigned long)self.accepted, (unsigned long)self.received,
+      (unsigned long)self.invalid, (unsigned long)self.failures];
+  self.report(self.received,summary);
+}
+@end
+
+@interface CameraProbe : UIViewController <AVCapturePhotoCaptureDelegate>
+@property(nonatomic,strong) UISegmentedControl *order;
+@property(nonatomic,strong) AVCapturePhotoOutput *photo;
+@property(nonatomic,strong) ProbeSamples *samples;
+@property(nonatomic,copy) NSString *still;
 @property(nonatomic, strong) UIView *viewfinder;
 @property(nonatomic, strong) UILabel *status;
 @property(nonatomic, strong) UISegmentedControl *lens;
@@ -42,7 +105,7 @@ static NSString *brightnessRange(CVPixelBufferRef pixel) {
 @property(nonatomic, strong) dispatch_queue_t queue;
 @property(nonatomic) NSUInteger generation, frames;
 @property(nonatomic) BOOL active;
-@property(nonatomic) double started, reported;
+
 @end
 
 @implementation CameraProbe
@@ -55,18 +118,26 @@ static NSString *brightnessRange(CVPixelBufferRef pixel) {
   self.viewfinder.clipsToBounds = YES;
   [self.viewfinder addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(meter:)]];
   self.viewfinder.layer.cornerRadius = 14;
-  self.lens = [[UISegmentedControl alloc] initWithItems:@[@"Back", @"Front", @"Ultra wide"]];
-  self.format = [[UISegmentedControl alloc] initWithItems:@[@"NV12", @"BGRA"]];
+  self.lens = [[UISegmentedControl alloc] initWithItems:@[@"Back", @"Front", @"B UW", @"F UW", @"B Tele", @"F Tele"]];
+  self.format = [[UISegmentedControl alloc] initWithItems:@[@"BGRA", @"NV12", @"VGA B", @"VGA N"]];
+  self.order = [[UISegmentedControl alloc] initWithItems:@[@"Discover first", @"Permission first"]];
+  self.order.selectedSegmentIndex = 0;
+  UILabel *control = [UILabel new];
+  control.text = @"Checking Core Image…";
+  dispatch_async(self.queue, ^{
+    BOOL changed = cameraColorControl([CIContext contextWithOptions:nil]);
+    dispatch_async(dispatch_get_main_queue(), ^{ control.text = changed ? @"Color bars → grayscale OK" : @"Color control failed"; });
+  });
   self.lens.selectedSegmentIndex = self.format.selectedSegmentIndex = 0;
   self.toggle = [UIButton buttonWithType:UIButtonTypeSystem];
   [self.toggle setTitle:@"Start camera" forState:UIControlStateNormal];
   [self.toggle addTarget:self action:@selector(tap) forControlEvents:UIControlEventTouchUpInside];
   self.status = [UILabel new];
-  self.status.numberOfLines = 3;
-  self.status.font = [UIFont monospacedDigitSystemFontOfSize:15 weight:UIFontWeightMedium];
+  self.status.numberOfLines = 5;
+  self.status.font = [UIFont monospacedDigitSystemFontOfSize:13 weight:UIFontWeightMedium];
   self.status.text = @"Camera test\nNo photos or video will be saved.";
   UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[
-      self.viewfinder, self.status, self.lens, self.format, self.toggle]];
+      self.viewfinder, control, self.status, self.order, self.lens, self.format, self.toggle]];
   stack.axis = UILayoutConstraintAxisVertical;
   stack.spacing = 14;
   stack.translatesAutoresizingMaskIntoConstraints = NO;
@@ -77,7 +148,7 @@ static NSString *brightnessRange(CVPixelBufferRef pixel) {
       [stack.bottomAnchor constraintEqualToAnchor:safe.bottomAnchor constant:-12],
       [stack.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor constant:20],
       [stack.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor constant:-20],
-      [self.status.heightAnchor constraintEqualToConstant:64],
+      [self.status.heightAnchor constraintEqualToConstant:92],
       [self.toggle.heightAnchor constraintEqualToConstant:44]]];
   [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(background:)
       name:UIApplicationDidEnterBackgroundNotification object:nil];
@@ -119,11 +190,13 @@ static NSString *brightnessRange(CVPixelBufferRef pixel) {
   AVCaptureSession *session = self.session;
   [self.output setSampleBufferDelegate:nil queue:NULL];
   self.output = nil;
+  self.photo = nil;
+  self.samples = nil;
   self.session = nil;
   [self.preview removeFromSuperlayer];
   self.preview = nil;
   if (session) dispatch_async(self.queue, ^{ [session stopRunning]; });
-  self.lens.enabled = self.format.enabled = YES;
+  self.lens.enabled = self.format.enabled = self.order.enabled = YES;
   [self.toggle setTitle:@"Start camera" forState:UIControlStateNormal];
   self.status.text = result;
 }
@@ -135,81 +208,124 @@ static NSString *brightnessRange(CVPixelBufferRef pixel) {
   }
   self.active = YES;
   self.frames = 0;
-  self.lens.enabled = self.format.enabled = NO;
+  self.lens.enabled = self.format.enabled = self.order.enabled = NO;
   [self.toggle setTitle:@"Stop camera" forState:UIControlStateNormal];
   self.status.text = @"Waiting for camera permission…";
   NSUInteger attempt = ++self.generation;
-  [AVCaptureDevice requestAccessForMediaType:AVMediaTypeVideo completionHandler:^(BOOL allowed) {
-    dispatch_async(dispatch_get_main_queue(), ^{
-      if (attempt != self.generation) return;
-      if (!allowed) { [self stop:@"Camera permission denied in iOS."]; return; }
-      [self configure:attempt];
-    });
-  }];
+  BOOL scan = self.order.selectedSegmentIndex == 0;
+  dispatch_async(self.queue, ^{
+    NSString *before = scan ? discover() : @"permission first";
+    [AVCaptureDevice requestAccessForMediaType:AVMediaTypeVideo completionHandler:^(BOOL allowed) {
+      dispatch_async(dispatch_get_main_queue(), ^{
+        if (attempt != self.generation) return;
+        if (!allowed) { [self stop:@"Access denied. Retry after granting in iOS."]; return; }
+        [self configure:attempt before:before];
+      });
+    }];
+  });
 }
 
-- (void)configure:(NSUInteger)attempt {
-  AVCaptureDevicePosition pos = self.lens.selectedSegmentIndex != 1 ?
-      AVCaptureDevicePositionBack : AVCaptureDevicePositionFront;
-  AVCaptureDeviceType type = self.lens.selectedSegmentIndex == 2 ?
-      AVCaptureDeviceTypeBuiltInUltraWideCamera : AVCaptureDeviceTypeBuiltInWideAngleCamera;
-  OSType requested = self.format.selectedSegmentIndex == 0 ?
-      kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange : kCVPixelFormatType_32BGRA;
+- (void)configure:(NSUInteger)attempt before:(NSString *)before {
+  NSInteger lens = self.lens.selectedSegmentIndex;
+  AVCaptureDevicePosition pos = lens%2 ? AVCaptureDevicePositionFront : AVCaptureDevicePositionBack;
+  AVCaptureDeviceType type = lensTypes()[lens/2];
+  NSInteger mode = self.format.selectedSegmentIndex;
+  BOOL photoMode = mode<2;
+  OSType requested = mode%2 ? kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange : kCVPixelFormatType_32BGRA;
   self.status.text = @"Starting camera…";
   dispatch_async(self.queue, ^{
-    AVCaptureDevice *device = [AVCaptureDevice defaultDeviceWithDeviceType:type
+    NSString *after = discover();
+    AVCaptureDevice *device = [AVCaptureDevice defaultDeviceWithDeviceType:type mediaType:AVMediaTypeVideo position:pos];
+    BOOL fallback = !device && lens>=2;
+    if (fallback) device = [AVCaptureDevice defaultDeviceWithDeviceType:AVCaptureDeviceTypeBuiltInWideAngleCamera
         mediaType:AVMediaTypeVideo position:pos];
+    NSString *inventory = [NSString stringWithFormat:@"%@ → %@%@",before,after,fallback ? @" · wide fallback":@""];
     NSError *error = nil;
     AVCaptureDeviceInput *input = device ? [AVCaptureDeviceInput deviceInputWithDevice:device error:&error] : nil;
-    AVCaptureVideoDataOutput *out = [AVCaptureVideoDataOutput new];
     AVCaptureSession *session = [AVCaptureSession new];
+    AVCapturePhotoOutput *photo = photoMode ? [AVCapturePhotoOutput new] : nil;
+    AVCaptureVideoDataOutput *out = [AVCaptureVideoDataOutput new];
     NSString *failure = nil;
-    if (!device) failure = @"No camera on this side in iOS.";
+    [session beginConfiguration];
+    if (!device) failure = @"No camera on this side.";
     else if (!input || ![session canAddInput:input]) failure = error.localizedDescription ?: @"Input unavailable.";
     else {
       [session addInput:input];
-      if ([session canSetSessionPreset:AVCaptureSessionPreset640x480])
-        session.sessionPreset = AVCaptureSessionPreset640x480;
-      if (![session canAddOutput:out]) failure = @"Video output unavailable.";
-      else {
-        [session addOutput:out];
+      AVCaptureSessionPreset preset = photoMode ? AVCaptureSessionPresetPhoto : AVCaptureSessionPreset640x480;
+      if (photoMode && ![session canSetSessionPreset:preset]) preset = AVCaptureSessionPreset1920x1080;
+      if (![session canSetSessionPreset:preset]) failure = @"Preset unavailable.";
+      else session.sessionPreset = preset;
+      if (!failure && photo) {
+        if ([session canAddOutput:photo]) [session addOutput:photo];
+        else failure = @"Photo output rejected.";
+      }
+      if (!failure) {
+        if ([session canAddOutput:out]) [session addOutput:out];
+        else failure = @"Video output rejected.";
+      }
+      if (!failure) {
         out.alwaysDiscardsLateVideoFrames = YES;
-        if (![out.availableVideoCVPixelFormatTypes containsObject:@(requested)]) failure = @"Format unavailable. Try the other format.";
-        else out.videoSettings = @{(__bridge id)kCVPixelBufferPixelFormatTypeKey: @(requested)};
+        if (![out.availableVideoCVPixelFormatTypes containsObject:@(requested)]) failure = @"Pixel format unavailable.";
+        else out.videoSettings = @{(__bridge id)kCVPixelBufferPixelFormatTypeKey:@(requested)};
       }
     }
+    [session commitConfiguration];
+    CMVideoDimensions largest = {0,0};
+    if (!failure && photo) {
+      for (NSValue *size in device.activeFormat.supportedMaxPhotoDimensions) {
+        CMVideoDimensions d = size.CMVideoDimensionsValue;
+        if ((int64_t)d.width*d.height > (int64_t)largest.width*largest.height) largest=d;
+      }
+      if (largest.width) photo.maxPhotoDimensions = largest;
+    }
+    NSString *presetName = [session.sessionPreset isEqual:AVCaptureSessionPresetPhoto] ? @"Photo" :
+                           (photoMode ? @"1080p" : @"VGA");
     dispatch_async(dispatch_get_main_queue(), ^{
       if (attempt != self.generation) return;
-      if (failure) { [self stop:failure]; return; }
+      if (failure) { [self stop:[NSString stringWithFormat:@"%@\n%@", inventory, failure]]; return; }
       self.session = session;
       self.output = out;
-      [out setSampleBufferDelegate:self queue:dispatch_get_main_queue()];
+      self.photo = photo;
+      self.still = photo ? @"pending" : @"video only";
+      self.samples = [ProbeSamples new];
+      __weak CameraProbe *weakSelf = self;
+      self.samples.report = ^(NSUInteger frames, NSString *summary) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+          CameraProbe *probe = weakSelf;
+          if (!probe || attempt != probe.generation) return;
+          probe.frames = frames;
+          probe.status.text = [NSString stringWithFormat:@"%@\n%@ · %@\n%@",inventory,presetName,probe.still,summary];
+        });
+      };
+      [out setSampleBufferDelegate:self.samples queue:dispatch_queue_create("camera.samples",DISPATCH_QUEUE_SERIAL)];
       self.preview = [AVCaptureVideoPreviewLayer layerWithSession:session];
       self.preview.frame = self.viewfinder.bounds;
       self.preview.videoGravity = AVLayerVideoGravityResizeAspect;
       [self.viewfinder.layer addSublayer:self.preview];
-      self.status.text = @"Session configured. Waiting for frames…";
-      dispatch_async(self.queue, ^{ [session startRunning]; });
+      self.status.text = [inventory stringByAppendingString:@"\nWaiting for frames…"];
+      dispatch_async(self.queue, ^{
+        [session startRunning];
+        if (photo && session.running) {
+          AVCapturePhotoSettings *settings = [AVCapturePhotoSettings photoSettings];
+          if (largest.width) settings.maxPhotoDimensions = largest;
+          [photo capturePhotoWithSettings:settings delegate:self];
+        }
+      });
     });
   });
   dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 10*NSEC_PER_SEC), dispatch_get_main_queue(), ^{
-    if (attempt == self.generation && self.frames == 0)
-      self.status.text = self.session ? @"No frames in 10 s. Check camera access in Android." : @"iOS camera setup is still waiting.";
+    if (attempt == self.generation && !self.frames)
+      self.status.text = self.session ? @"No video in 10 s. Check Android access." : @"Setup still waiting.";
   });
 }
 
-- (void)captureOutput:(AVCaptureOutput *)output didOutputSampleBuffer:(CMSampleBufferRef)sample
-       fromConnection:(AVCaptureConnection *)connection {
-  if (output != self.output || !self.active) return;
-  CVPixelBufferRef pixel = CMSampleBufferGetImageBuffer(sample);
-  if (!pixel) return;
-  double now = NSProcessInfo.processInfo.systemUptime;
-  if (++self.frames == 1) self.started = now;
-  else if (now - self.reported < 0.5) return;
-  self.reported = now;
-  self.status.text = [NSString stringWithFormat:@"%zu × %zu · %lu frames\n%.1f FPS received\n%@",
-      CVPixelBufferGetWidth(pixel), CVPixelBufferGetHeight(pixel), (unsigned long)self.frames,
-      (self.frames-1) / MAX(0.001, now-self.started), brightnessRange(pixel)];
+- (void)captureOutput:(AVCapturePhotoOutput *)output didFinishProcessingPhoto:(AVCapturePhoto *)photo
+                error:(NSError *)error {
+  CMVideoDimensions d = photo.resolvedSettings.photoDimensions;
+  NSString *result = error ? error.localizedDescription : [NSString stringWithFormat:@"still %d×%d",d.width,d.height];
+  dispatch_async(dispatch_get_main_queue(), ^{
+    if (output == self.photo) self.still = result;
+  });
 }
 @end
 

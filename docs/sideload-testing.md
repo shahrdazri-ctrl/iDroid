@@ -105,12 +105,19 @@ test group. An unexpected result requires investigation before using real data.
 
 Install `CameraProbe.ipa` in the guest. This test app uses AVFoundation and
 displays a live preview and a frame counter. It saves no photos or video.
-Choose **Back** and **NV12**, tap **Start camera**, and allow access in both
-iOS and Android. Tap **Stop camera** before changing the camera or format. Repeat with
-**Front** and **Ultra wide** when available, then try **BGRA**. Tap a
-high-contrast subject in the preview to request focus and exposure. These
-controls depend on the capabilities reported by the guest and Android. Repeat after bringing
-the app back to the foreground and tapping **Start camera** again.
+The color control processes three generated bars with Core Image before opening the camera.
+**Discover first** queries wide, ultra-wide and telephoto devices on both sides before
+requesting permission. **Permission first** skips that first scan. Both scan again after
+authorization. The B and F signs show availability in that order. Missing optional lenses
+fall back to wide on the selected side. A denial stops setup. Start again after a grant.
+
+**BGRA** and **NV12** request Photo with 1080p fallback, add a photo output first and
+take one unsaved still at the largest advertised dimensions. **VGA B** and **VGA N** are
+640×480 video-only controls. The sample delegate checks timestamps, keeps frames spaced
+at least 1/24 second apart and constructs a CIImage for each kept buffer. The display
+includes row stride, brightness, received and kept counts, invalid timestamps, CI errors
+and the photo result. Tap the preview to request focus and exposure. Stop before
+changing modes. The probe stops on entering the background.
 
 Record the lens, format, frame count and whether the preview tracks movement
 for 30 seconds. A rising count with a black view means the app received buffers.

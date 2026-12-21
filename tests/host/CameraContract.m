@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Exercise the provider with real Core Video buffers, without Fig or hardware.
-#import <CoreImage/CoreImage.h>
+#import "../sideload/CameraColor.h"
 #define main output_tests
 #import "CameraOutputsTest.m"
 #undef main
@@ -64,23 +64,8 @@ static void levels(void) {
 
 // Compare a generated color-bar image and its zero-saturation control without a camera.
 static void color_control(void) {
-  uint8_t bars[3][4] = {{255,0,0,255},{0,255,0,255},{0,0,255,255}};
-  CGColorSpaceRef rgb = CGColorSpaceCreateDeviceRGB();
-  CIImage *image = [CIImage imageWithBitmapData:[NSData dataWithBytes:bars length:sizeof bars]
-      bytesPerRow:sizeof bars size:CGSizeMake(3,1) format:kCIFormatRGBA8 colorSpace:rgb];
-  CIImage *gray = [image imageByApplyingFilter:@"CIColorControls"
-                            withInputParameters:@{kCIInputSaturationKey:@0}];
   CIContext *ctx = [CIContext contextWithOptions:@{kCIContextUseSoftwareRenderer:@YES}];
-  uint8_t a[3][4] = {}, b[3][4] = {};
-  [ctx render:image toBitmap:a rowBytes:sizeof a bounds:image.extent format:kCIFormatRGBA8 colorSpace:rgb];
-  [ctx render:gray toBitmap:b rowBytes:sizeof b bounds:image.extent format:kCIFormatRGBA8 colorSpace:rgb];
-  CGColorSpaceRelease(rgb);
-  for (int i=0; i<3; ++i) {
-    printf("bar %d: %d,%d,%d -> %d,%d,%d\n", i,a[i][0],a[i][1],a[i][2],b[i][0],b[i][1],b[i][2]);
-    assert(a[i][i]>240 && a[i][(i+1)%3]<15 && b[i][3]==255);
-    assert(b[i][0]>0 && b[i][0]<240 && abs(b[i][0]-b[i][1])<=2 && abs(b[i][0]-b[i][2])<=2);
-  }
-  check(memcmp(a,b,sizeof a)!=0,"Core Image zero saturation changes pixels");
+  check(cameraColorControl(ctx), "Core Image zero saturation changes pixels");
 }
 
 static NSDictionary *bgra_config(int w, int h) {

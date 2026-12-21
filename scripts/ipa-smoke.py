@@ -124,6 +124,7 @@ def build_camera(out):
                         "-miphoneos-version-min=16.0", "-Wall", "-fobjc-arc", SRC / "CameraProbe.m",
                         "-framework", "UIKit", "-framework", "Foundation", "-framework", "AVFoundation",
                         "-framework", "CoreMedia", "-framework", "CoreVideo", "-framework", "QuartzCore",
+                        "-framework", "CoreImage", "-framework", "CoreGraphics",
                         "-o", app / "Runner"], check=True)
         ipa = Path(tmp) / "CameraProbe.ipa"
         subprocess.run(["zip", "-qry", ipa, "Payload"], cwd=tmp, check=True)
