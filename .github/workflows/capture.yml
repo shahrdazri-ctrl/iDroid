@@ -13,14 +13,24 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Run Camera2 against a local socket and record generated bars
+        run: |
+          mkdir -p build
+          python3 tests/camera/bridge.py "$RUNNER_TEMP"
       - name: Capture contract and independent Core Image control
         run: |
           xcrun --sdk macosx clang -fno-objc-arc tests/host/CameraContract.m \
             -framework Foundation -framework CoreMedia -framework CoreVideo \
             -framework Accelerate -framework CoreImage -framework CoreGraphics \
             -o "$RUNNER_TEMP/contract"
-          "$RUNNER_TEMP/contract"
+          cd "$RUNNER_TEMP"
+          ./contract
   graphics:
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     steps:

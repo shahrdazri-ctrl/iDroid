@@ -69,6 +69,7 @@ final class CameraLink implements Closeable {
         final CameraControls controls = new CameraControls();
         CameraCharacteristics info;
         boolean controlsRejected;
+        volatile boolean denied;
         boolean asked; // UI thread only, once per guest connection
         // The guest reads the frame sizes once, at the start of its connection: what it was
         // told, as the streams deliver them (before rotation), for every camera opened after.
@@ -223,8 +224,10 @@ final class CameraLink implements Closeable {
 
     private void startWhenAllowed(Client client) {
         if (closed || paused || current != client || requestingPermission) return;
-        if (granted()) handler.post(() -> open(client));
-        else if (!client.asked) {
+        if (granted()) {
+            client.denied = false;
+            handler.post(() -> open(client));
+        } else if (!client.asked) {
             lastStatus = "waiting for camera permission";
             client.asked = requestingPermission = true;
             activity.requestPermissions(new String[]{Manifest.permission.CAMERA}, REQUEST);
@@ -240,8 +243,13 @@ final class CameraLink implements Closeable {
         Client client = current;
         if (closed || client == null) return;
         client.asked = true;
+        client.denied = !allowed;
         if (allowed) handler.post(() -> open(client));
-        else lastStatus = "camera permission denied";
+        else {
+            lastStatus = "camera permission denied";
+            // Stop an already active reader as well as outstanding retries.
+            handler.post(() -> releaseCameraIf(client));
+        }
         // A denial must not cut the guest socket. The user can grant access in Android
         // settings and return to the same preview without relaunching Camera.
         if (!allowed && !paused) android.widget.Toast.makeText(activity, R.string.camera_permission_off,
@@ -249,7 +257,7 @@ final class CameraLink implements Closeable {
     }
 
     private boolean usable(Client client) {
-        return !closed && !paused && current == client;
+        return !closed && !paused && !client.denied && current == client;
     }
 
     private void status(Client client, String state) {
