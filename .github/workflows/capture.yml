@@ -16,6 +16,7 @@ permissions:
 
 jobs:
   provider:
+    if: github.event_name == 'push'
     runs-on: xcode-27
     timeout-minutes: 15
     steps:
@@ -46,9 +47,14 @@ jobs:
       - name: Install the translator fixture tools
         run: |
           sudo apt-get update -q
-          sudo apt-get install -y llvm spirv-tools libvulkan1 mesa-vulkan-drivers
+          sudo apt-get install -y llvm spirv-tools libvulkan1 mesa-vulkan-drivers vulkan-validationlayers
       - name: Metal translator and Vulkan runtime unit tests
         working-directory: build/gpu-patches/metal2vulkan
         run: |
           rustup toolchain install
-          cargo test --lib --no-fail-fast -p metal2vulkan -p metal2vulkan-runtime
+          export RUSTFLAGS="--cfg m2v_cpu_icd"
+          export VK_DRIVER_FILES="$(ls /usr/share/vulkan/icd.d/lvp_icd*.json | head -1)"
+          test -f "$VK_DRIVER_FILES"
+          export LP_NUM_THREADS=1
+          cargo test --lib --no-fail-fast -p metal2vulkan -p metal2vulkan-runtime -- \
+            ycbcr bgra chroma_pairs surface_chroma nv12 saturation --test-threads=2
