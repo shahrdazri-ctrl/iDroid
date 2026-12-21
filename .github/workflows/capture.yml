@@ -1,0 +1,33 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+name: Capture and rendering
+on:
+  workflow_dispatch:
+  push:
+    branches: [s23-camera-contract]
+permissions:
+  contents: read
+
+jobs:
+  provider:
+    runs-on: xcode-27
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - name: Capture contract and independent Core Image control
+        run: |
+          xcrun --sdk macosx clang -fno-objc-arc tests/host/CameraContract.m \
+            -framework Foundation -framework CoreMedia -framework CoreVideo \
+            -framework Accelerate -framework CoreImage -framework CoreGraphics \
+            -o "$RUNNER_TEMP/contract"
+          "$RUNNER_TEMP/contract"
+  graphics:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v7
+      - run: scripts/test-gpu-patches.sh series
+      - name: Metal translator and Vulkan runtime unit tests
+        working-directory: build/gpu-patches/metal2vulkan
+        run: |
+          rustup toolchain install
+          cargo test --lib --no-fail-fast -p metal2vulkan -p metal2vulkan-runtime
