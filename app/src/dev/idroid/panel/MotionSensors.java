@@ -191,7 +191,7 @@ final class MotionSensors implements SensorEventListener {
                 || !SensorAccess.listen(manager, compass, compassMag, at, 0, handler)) {
             SensorAccess.stop(manager, compass, null);
             appliedCompassUs = micros[COMPASS_MOTION] = 0;
-            resetCompassStateLocked();
+            resetCompassState();
             return;
         }
         if (compassCalMag != null && compassCalMag != compassMag) {
