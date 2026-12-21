@@ -1,0 +1,36 @@
+name: Publish verified S23 Lab 1488
+on:
+  push:
+    branches: [publish-s23-lab-1488-17454667495]
+permissions:
+  actions: read
+  contents: write
+jobs:
+  publish:
+    if: github.repository == 'shahrdazri-ctrl/iDroid'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: shahrdazri-ctrl/iDroid
+      SHA: 14a7c5942cb04a7f266d2770f283d7e570e26031
+      HASH: 71fdcc671c50430b57cfd91d3e99db4237caebfc4c387af83a4ac5a9e0475d49
+      TAG: s23-lab-1488
+      APK: S23-Lab-1488.apk
+    steps:
+      - name: Verify and publish original APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          api="repos/$GH_REPO"
+          artifact="$api/actions/artifacts/17454667495"
+          gh api "$artifact" | jq -e --arg sha "$SHA" '.workflow_run.id == 50835963341 and .workflow_run.head_sha == $sha'
+          gh api "$artifact/zip" > artifact.zip
+          echo "c1fd9c0586106d7fd44a6b10df7065676329d9612a047d94796e11b0089ca65b  artifact.zip" | sha256sum -c -
+          unzip -p artifact.zip iDroid-14a7c594.apk > "$APK"
+          echo "$HASH  $APK" | sha256sum -c -
+          gh api "$api/git/matching-refs/tags/$TAG" | jq -e 'length == 0'
+          gh api --paginate "$api/releases?per_page=100" --slurp | jq -e --arg tag "$TAG" 'all(.[][]; .tag_name != $tag)'
+          gh release create "$TAG" "$APK" --target "$SHA" --title "S23 Lab 1488" --prerelease --notes "Build 1488 from $SHA. SHA-256: $HASH"
+          curl -q -fsSL --retry 5 --retry-all-errors "https://github.com/$GH_REPO/releases/download/$TAG/$APK" -o public.apk
+          cmp "$APK" public.apk
