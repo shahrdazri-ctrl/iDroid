@@ -363,7 +363,9 @@ static int stream_copy(CFTypeRef o, CFStringRef k, CFAllocatorRef a,
     NSDictionary *output = @{
       @"NativeWidth" : @(state->width),
       @"NativeHeight" : @(state->height),
-      @"SupportedPixelFormats" : @[ @0x34323076, @0x34323066 ]
+      @"SupportedPixelFormats" : @[ @(kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange),
+                                     @(kCVPixelFormatType_420YpCbCr8BiPlanarFullRange),
+                                     @(kCVPixelFormatType_32BGRA) ]
     };
     if (fmt) {
       *out = CFRetain((CFTypeRef) @[ @{
@@ -401,6 +403,8 @@ static uint8_t metering_command(CFStringRef key, id value) {
   return (uint8_t)((focus ? 64 : 128) + MIN(7, (int)(u * 8)) + 8 * MIN(7, (int)(v * 8)));
 }
 
+static NSArray *stream_outputs(NSDictionary *props, bool *hasStill, bool starting);
+
 static int set(CFTypeRef o, CFStringRef k, CFTypeRef v) {
   if (CFEqual(k, CFSTR("FormatIndex")))
     return [(NSNumber *)v intValue] == 0 ? 0 : -12784;
@@ -410,6 +414,9 @@ static int set(CFTypeRef o, CFStringRef k, CFTypeRef v) {
   if (CFEqual(k, CFSTR("StillImageCaptureNow"))) {
     int err = -12780;
     pthread_mutex_lock(&state->lock);
+    // Fig can install the still pool and issue its first shutter between previews.
+    if (state->control && state->outputsChanged)
+      stream_outputs(state->properties, &state->hasStillOutput, false);
     if (state->control && state->hasStillOutput) {
       const uint8_t shutter = 1;
       ssize_t n;
@@ -473,6 +480,22 @@ static int stop_stream(CFTypeRef stream) {
   pthread_mutex_unlock(&state->lock);
   return 0;
 }
+// CameraLink sends video-range BT.601. 420f consumers interpret Y and CbCr
+// as full range. Expand only visible samples, after any crop or scale.
+static vImage_Error expand_range(vImage_Buffer *plane, size_t index) {
+  static uint8_t table[2][256];
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{
+    for (int i = 0; i < 256; ++i) {
+      table[0][i] = (uint8_t)lround(fmax(0, fmin(255, (i - 16) * 255.0 / 219)));
+      table[1][i] = (uint8_t)lround(fmax(0, fmin(255, (i - 16) * 255.0 / 224)));
+    }
+  });
+  vImage_Buffer bytes = *plane;
+  if (index) bytes.width *= 2;
+  return vImageTableLookUp_Planar8(&bytes, &bytes, table[index], kvImageNoFlags);
+}
+
 static bool fill_nv12(CVPixelBufferRef pixel, uint8_t *bytes, size_t width,
                       size_t height) {
   if (CVPixelBufferGetPlaneCount(pixel) != 2 || CVPixelBufferLockBaseAddress(pixel, 0))
@@ -512,6 +535,8 @@ static bool fill_nv12(CVPixelBufferRef pixel, uint8_t *bytes, size_t width,
       err = p ? vImageScale_CbCr8(&src, &dst, NULL, kvImageNoFlags)
               : vImageScale_Planar8(&src, &dst, NULL, kvImageNoFlags);
     }
+    if (!err && CVPixelBufferGetPixelFormatType(pixel) == kCVPixelFormatType_420YpCbCr8BiPlanarFullRange)
+      err = expand_range(&dst, p);
   }
   CVPixelBufferUnlockBaseAddress(pixel, 0);
   return err == kvImageNoError;
@@ -588,9 +613,11 @@ static NSArray *stream_outputs(NSDictionary *props, bool *hasStill, bool startin
     id block = [handler isKindOfClass:[NSDictionary class]] ? handler[@"PixelBufferHandler"] : nil;
     id pool = [config isKindOfClass:[NSDictionary class]] ? config[@"BufferPool"] : nil;
     if (!block || block == [NSNull null] || !pool || pool == [NSNull null]) {
-      // Preserve the startup contract for the two advertised outputs. Fig may
-      // set the three dictionaries separately while preview is running.
-      if (starting && (preview || still)) return nil;
+      // The enable mask, handlers and pools arrive separately. Start any
+      // complete outputs now. The pump refreshes this snapshot on each change.
+      if (starting && (preview || still))
+        fprintf(stderr, "camera-provider pending %s handler=%d pool=%d\n",
+                still ? "still" : "video", block && block != [NSNull null], pool && pool != [NSNull null]);
       continue;
     }
     *hasStill |= still;
@@ -608,7 +635,8 @@ static void pump(CFTypeRef stream, int fd, uint64_t session, CFStringRef port) {
   NSArray *outputs = nil;
   struct StreamState *state = CMBaseObjectGetDerivedStorage(stream);
   uint8_t *buf = NULL;
-  int count = 0;
+  int count = 0, stillCount = 0;
+  bool loggedPool = false;
   CVPixelBufferRef scratch = NULL;
   bool loggedFormat = false;
   bool active;
@@ -624,6 +652,10 @@ static void pump(CFTypeRef stream, int fd, uint64_t session, CFStringRef port) {
     size_t capacity = MAX((size_t)sizes[0].width * sizes[0].height,
                           (size_t)sizes[1].width * sizes[1].height);
     buf = malloc(8 + capacity * 3 / 2);
+    // CameraLink creates a second reader only for different still geometry.
+    // Otherwise the shutter marks a real preview frame. Fan it out once to
+    // each consumer, preserving its sensor time, even during a burst.
+    bool shared = sizes[0].width == sizes[1].width && sizes[0].height == sizes[1].height;
     int64_t first = 0;
     CMTime base = kCMTimeInvalid;
     // The viewfinder and recorder both retain buffers from this continuous output.
@@ -669,14 +701,18 @@ static void pump(CFTypeRef stream, int fd, uint64_t session, CFStringRef port) {
         }
         for (NSDictionary *output in outputs) {
           BOOL still = [output[@"StillImage"] boolValue];
-          if (still != (tag == 1))
+          if (still ? tag != 1 : (tag == 1 && !shared))
             continue;
           CVPixelBufferPoolRef pool = (CVPixelBufferPoolRef)output[@"BufferPool"];
           FrameHandler emit = output[@"PixelBufferHandler"];
           CVPixelBufferRef pixel = NULL;
-          if (CVPixelBufferPoolCreatePixelBufferWithAuxAttributes(
-                  NULL, pool, still ? NULL : (CFDictionaryRef)limits, &pixel))
+          CVReturn rc = CVPixelBufferPoolCreatePixelBufferWithAuxAttributes(
+              NULL, pool, still ? NULL : (CFDictionaryRef)limits, &pixel);
+          if (rc) {
+            if (!loggedPool) fprintf(stderr, "camera-provider pool busy still=%d rc=%d\n", still, (int)rc);
+            loggedPool = true;
             continue;  // a busy pool must not starve the other consumers
+          }
           if (!fill_output(pixel, buf + 8, frameWidth, frameHeight, &scratch)) {
             if (!loggedFormat) {
               fprintf(stderr, "camera-provider cannot fill output 0x%x %zux%zu\n",
@@ -691,8 +727,10 @@ static void pump(CFTypeRef stream, int fd, uint64_t session, CFStringRef port) {
                                 (CFTypeRef) @{@"PortType" : (NSString *)port},
                                 kCVAttachmentMode_ShouldPropagate);
           emit(pixel, pts);
-          if (output == outputs.firstObject && ++count == 1)
-            fprintf(stderr, "camera-provider first output %dx%d\n", frameWidth, frameHeight);
+          if ((still ? ++stillCount : ++count) == 1)
+            fprintf(stderr, "camera-provider first %s 0x%x %zux%zu shared=%d\n",
+                    still ? "still" : "video", (unsigned)CVPixelBufferGetPixelFormatType(pixel),
+                    CVPixelBufferGetWidth(pixel), CVPixelBufferGetHeight(pixel), shared);
           CVPixelBufferRelease(pixel);
           // A handler can stop its own stream without waiting for the pump.
           if (output != outputs.lastObject) {
@@ -723,7 +761,7 @@ static void pump(CFTypeRef stream, int fd, uint64_t session, CFStringRef port) {
   pthread_cond_broadcast(&state->done);
   pthread_mutex_unlock(&state->lock);
   if (staleControl >= 0) close(staleControl);
-  fprintf(stderr, "camera-provider stopped after %d frames\n", count);
+  fprintf(stderr, "camera-provider callbacks video=%d still=%d\n", count, stillCount);
   CFRelease(stream);
 }
 static int start_stream(CFTypeRef stream) {

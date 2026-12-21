@@ -209,4 +209,5 @@ int main(void) {
     test_zero_timestamps();  // A fresh stream starts its own source-frame clock.
     puts("camera timestamps: existing NV12 outputs, zero and nonzero source times, reopen: OK");
   }
+  return 0;
 }
