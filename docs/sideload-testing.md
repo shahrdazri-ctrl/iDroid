@@ -187,6 +187,20 @@ run `IDROID_TARGET=app scripts/test-guest.sh --no-host swiftapp` after
 This runs as a guest command. Use the separate DevProbe app to test a real
 Home Screen launch, the scene lifecycle, Metal, WebKit and touch.
 
+### Checking the Android Apps menu without a phone
+
+Build the current checkout with `scripts/build-apk.sh` first. Then run
+`scripts/test-phone-ui.sh` on Linux with JDK 21, Maven 3.9, unzip and the
+same Android SDK 37. Allow about 1.5 GB for the initial Maven downloads
+and their copies under `build/phone-ui`. These dependencies are test-only.
+
+Robolectric runs the compiled app code and resources on Android 16 and 17.
+The tests open the Apps dialogs, cancel requests during boot, check
+the service consent text and simulate a shared GarageBand listing. They
+also check that a request arriving before focus, resume or expansion
+from picture-in-picture opens once. The simulated guest never receives
+a command. No Apple Account or guest files are needed.
+
 ### Running an iPhone session on ARM64 Linux
 
 In **Actions → Test → Run workflow**, select **iphone_session**. The job

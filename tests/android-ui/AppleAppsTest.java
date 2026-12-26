@@ -1,0 +1,208 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+package dev.idroid.panel;
+
+import static org.junit.Assert.*;
+import static org.robolectric.Shadows.shadowOf;
+
+import android.app.Application;
+import android.app.Dialog;
+import android.content.Intent;
+import android.os.Looper;
+import android.util.DisplayMetrics;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.EditText;
+import android.widget.TextView;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+
+import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.robolectric.Robolectric;
+import org.robolectric.RobolectricTestRunner;
+import org.robolectric.RuntimeEnvironment;
+import org.robolectric.annotation.Config;
+import org.robolectric.annotation.LooperMode;
+import org.robolectric.shadows.ShadowDialog;
+import org.robolectric.util.ReflectionHelpers;
+
+// No guest, credentials or remote requests. Use the actual Android dialogs
+// and a disposable app directory. Do not start the kernel or open its FIFOs.
+@RunWith(RobolectricTestRunner.class)
+@Config(sdk = {36, 37}, qualifiers = "en-rUS-w360dp-h772dp-xxhdpi")
+@LooperMode(LooperMode.Mode.PAUSED)
+public class AppleAppsTest {
+    private static void idle() {
+        shadowOf(Looper.getMainLooper()).idle();
+    }
+
+    private static Dialog latest() {
+        idle();
+        Dialog dialog = ShadowDialog.getLatestDialog();
+        assertNotNull(dialog);
+        assertTrue(dialog.isShowing());
+        return dialog;
+    }
+
+    private static TextView find(View view, String text) {
+        if (view instanceof TextView label && label.getText().toString().equals(text)) return label;
+        if (view instanceof ViewGroup group) {
+            for (int i = 0; i < group.getChildCount(); ++i) {
+                TextView match = find(group.getChildAt(i), text);
+                if (match != null) return match;
+            }
+        }
+        return null;
+    }
+
+    private static TextView row(String text) {
+        TextView view = find(latest().getWindow().getDecorView(), text);
+        assertNotNull(text, view);
+        return view;
+    }
+
+    private static TextView row(int res) {
+        return row(RuntimeEnvironment.getApplication().getString(res));
+    }
+
+    private static void tap(int res) {
+        assertTrue(row(res).performClick());
+        idle();
+    }
+
+    private static void prepare() throws IOException {
+        Application app = RuntimeEnvironment.getApplication();
+        assertEquals("dev.shahrdazri.s23lab", app.getPackageName());
+        Path files = app.getFilesDir().toPath();
+        Files.createDirectories(files.resolve("root/sbin"));
+        Files.createFile(files.resolve("root/sbin/launchd"));
+        Files.createFile(files.resolve("setup-by-script"));
+    }
+
+    @Test public void menuAndConsent() throws IOException {
+        prepare();
+        for (String density : new String[]{"xhdpi", "xxhdpi", "xxxhdpi"}) {
+            RuntimeEnvironment.setQualifiers("en-rUS-w360dp-h772dp-" + density);
+            MainActivity activity = Robolectric.buildActivity(MainActivity.class).get();
+            DisplayMetrics metrics = activity.getResources().getDisplayMetrics();
+            int scale = metrics.densityDpi / 160;
+            assertEquals(360 * scale, metrics.widthPixels);
+            assertEquals(772 * scale, metrics.heightPixels);
+            PanelView panel = new PanelView(activity);
+            GuestQuickActions actions = new GuestQuickActions(activity, panel);
+            actions.setActive(true);
+            for (int id : new int[]{R.string.apple_settings, R.string.apple_store, R.string.apple_testflight,
+                                    R.string.apple_create, R.string.apple_link, R.string.apple_check}) {
+                actions.showApps(null);
+                Dialog choices = latest();
+                tap(id);
+                assertFalse(choices.isShowing());
+                row(R.string.apple_wait);
+                latest().cancel();
+                idle();
+                ReflectionHelpers.setField(panel, "ready", true);
+                actions.homeReady();
+                idle();
+                assertFalse(ShadowDialog.getLatestDialog().isShowing());
+                ReflectionHelpers.setField(panel, "ready", false);
+            }
+            actions.showApps(null);
+            tap(R.string.apple_web);
+            row("account.apple.com");
+            row("iCloud.com");
+            latest().cancel();
+            idle();
+            actions.showApps(null);
+            tap(R.string.apple_link);
+            ReflectionHelpers.setField(panel, "ready", true);
+            actions.homeReady();
+            Dialog link = latest();
+            EditText field = (EditText) row("");
+            assertFalse(field.isSaveEnabled());
+            field.setText("https://apps.apple.com.example.org/app/id123");
+            tap(R.string.apple_link_open);
+            assertNotNull(field.getError());
+            assertTrue(link.isShowing());
+            link.cancel();
+            idle();
+            actions.showApps(null);
+            tap(R.string.apple_check);
+            Dialog check = latest();
+            String message = ((TextView) check.findViewById(android.R.id.message)).getText().toString();
+            for (String host : new String[]{"account.apple.com", "appleid.cdn-apple.com", "idmsa.apple.com",
+                    "gsa.apple.com", "apps.apple.com", "testflight.apple.com", "icloud.com", "itunes.apple.com"})
+                assertTrue(host, message.contains(host));
+            check.cancel();
+            idle();
+            actions.setActive(false);
+        }
+    }
+
+    @Test public void reviewSharedProductOnce() throws IOException {
+        prepare();
+        String address = "https://apps.apple.com/us/app/garageband/id408709785?ignored=1";
+        Intent intent = new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, address);
+        SendActivity share = Robolectric.buildActivity(SendActivity.class, intent).create().get();
+        assertTrue(share.isFinishing());
+        Intent launch = shadowOf(share).getNextStartedActivity();
+        assertNotNull(launch);
+        assertEquals(GuestQuickActions.APPS, launch.getAction());
+        assertNull(launch.getData());
+        assertFalse(launch.hasExtra(Intent.EXTRA_TEXT));
+        String key = launch.getStringExtra(GuestQuickActions.APP_REFERENCE);
+        assertNotNull(key);
+        assertFalse(key.contains("apple"));
+        MainActivity main = Robolectric.buildActivity(MainActivity.class).get();
+        PanelView panel = new PanelView(main);
+        ReflectionHelpers.setField(panel, "ready", true);
+        GuestQuickActions actions = new GuestQuickActions(main, panel);
+        actions.setActive(true);
+        actions.showApps(key);
+        row("https://apps.apple.com/app/id408709785");
+        latest().cancel();
+        idle();
+        actions.showApps(key);
+        row(R.string.apple_store);
+        latest().cancel();
+        idle();
+        actions.setActive(false);
+    }
+
+    public static class PanelActivity extends MainActivity {
+        boolean focus = true;
+        boolean small;
+        @Override public boolean hasWindowFocus() { return focus; }
+        @Override public boolean isInPictureInPictureMode() { return small; }
+    }
+
+    private static boolean dispatch(PanelActivity activity, boolean resumed) {
+        ReflectionHelpers.setField(activity, "resumed", resumed);
+        ReflectionHelpers.callInstanceMethod(activity, "showQuickActions");
+        idle();
+        return ReflectionHelpers.getField(activity, "pendingQuickActions");
+    }
+
+    @Test public void focusBeforeResume() {
+        PanelActivity activity = Robolectric.buildActivity(PanelActivity.class).get();
+        GuestQuickActions actions = new GuestQuickActions(activity, new PanelView(activity));
+        ReflectionHelpers.setField(activity, "quickActions", actions);
+        ReflectionHelpers.callInstanceMethod(activity, "handleQuickActions",
+                ReflectionHelpers.ClassParameter.from(Intent.class, new Intent(GuestQuickActions.APPS)));
+        assertTrue(dispatch(activity, false));
+        activity.small = true;
+        assertTrue(dispatch(activity, true));
+        actions.setActive(true);
+        activity.small = false;
+        activity.focus = false;
+        assertTrue(dispatch(activity, true));
+        activity.focus = true;
+        assertFalse(dispatch(activity, true));
+        row(R.string.apple_store);
+        latest().dismiss();
+        assertFalse(dispatch(activity, true));
+        assertFalse(ShadowDialog.getLatestDialog().isShowing());
+        actions.setActive(false);
+    }
+}

@@ -708,13 +708,16 @@ public class MainActivity extends Activity {
         appReference = apps ? intent.getStringExtra(GuestQuickActions.APP_REFERENCE) : null;
         if (appReference != null) intent.removeExtra(GuestQuickActions.APP_REFERENCE);
         showAppsMenu = apps;
-        if (resumed && hasWindowFocus()) showQuickActions();
-        else pendingQuickActions = true;
+        pendingQuickActions = true;
+        showQuickActions();
     }
 
     private void showQuickActions() {
+        // Focus, resume and expansion from PiP can arrive in any order.
+        // Consume the request once, when the chooser can actually appear.
+        if (!pendingQuickActions || quickActions == null || !resumed || !hasWindowFocus()
+                || isInPictureInPictureMode() || isFinishing() || isDestroyed()) return;
         pendingQuickActions = false;
-        if (quickActions == null) return;
         if (showAppsMenu) quickActions.showApps(appReference);
         else quickActions.show();
         appReference = null;
@@ -1472,6 +1475,7 @@ public class MainActivity extends Activity {
                 applyImmersiveMode();
                 updatePip();
                 syncPerformanceOverlay(false);
+                showQuickActions();
             }
         }
     }
@@ -1577,6 +1581,7 @@ public class MainActivity extends Activity {
         if (panel != null) panel.refreshGestureExclusion();
         syncPerformanceOverlay(isInPictureInPictureMode());
         registerLockReceiver();
+        showQuickActions();
         maybePinScreen();
         if (lockEntryPending) {
             lockEntryPending = false;
@@ -1611,7 +1616,9 @@ public class MainActivity extends Activity {
         View decor = getWindow().peekDecorView();
         if (decor != null) decor.removeCallbacks(reapplyImmersive);
         if (mic != null) mic.focus(false);
-        pendingQuickActions = false;
+        // The first permission dialog can pause us before the panel has
+        // ever had focus. Keep only an as-yet unseen Apps request.
+        if (!showAppsMenu) pendingQuickActions = false;
         if (quickActions != null) quickActions.setActive(false);
         super.onPause();
     }
@@ -2014,6 +2021,11 @@ public class MainActivity extends Activity {
     protected void onStop() {
         if (timerWake != null) { timerWake.stop(); timerWake = null; }
         started = false;
+        if (!isInPictureInPictureMode() && !isChangingConfigurations()) {
+            pendingQuickActions = false;
+            showAppsMenu = false;
+            appReference = null;
+        }
         lockEntryPending = true;  // coming back from here is an entry
         if (panel != null) {
             // Leaving for another app locks iOS, where its Lock Screen is asked for.
