@@ -509,7 +509,10 @@ if the store still shows the connection error.
 Select **store_sheet** with **store_compositor** to compare StoreKit
 after a persistent connection error. This takes the place of the account
 shortcut check. The comparison runs only if no Get was sent and two
-screen readings confirm the offline catalog. DevProbe checks whether
+screen readings confirm the offline catalog or the same error in the
+body of What's New. For the latter the runner also requires independent
+confirmation of that line. It leaves the page untouched and checks for
+Home before opening the fixtures. DevProbe checks whether
 the legacy payment queue has a storefront before and after the StoreKit 2
 query and three seconds later. It records only availability. LaunchProbe
 then presents the TestFlight product controller. The test observes the

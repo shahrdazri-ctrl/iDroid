@@ -850,6 +850,43 @@ class StoreTest(unittest.TestCase):
             get.assert_not_called()
             touch.assert_not_called()
 
+    def test_stalled_introduction_probe_requires_a_matching_error_and_home(self):
+        verify = session["verify_store"]
+        env = dict(GITHUB_EVENT_NAME="workflow_dispatch", IDROID_TARGET="local", IDROID_STORE_SHEET="1",
+                   IDROID_STORE_COMPOSITOR="1", IDROID_VERIFY_STORE="1", RUNNER_OS="Linux", RUNNER_ARCH="ARM64")
+        title = [box(word, 52, 142) for word in "what's new on the app store".split()]
+        labels = title + [box("could", 82, 710), box("not", 159, 710), box("continue", 300, 1332, 192)]
+        crop = ("high-confidence", "same-line", "body", "small", "could-not")
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, env, clear=True), \
+                mock.patch.object(session["panel"], "touch") as touch, \
+                mock.patch.object(store, "request_get") as get:
+            args = (None, Path(tmp) / "ikernel", None, self.frames, "++-+++++", Path(tmp) / "audio")
+            for extra, layout, reached_home, enabled in (
+                    ("", crop, True, True), ("", crop, False, True), ("", crop, True, False),
+                    ("", ("ambiguous-phrase",), True, True), ("password", crop, True, True),
+                    ("confirm", crop, True, True), ("sign in", crop, True, True),
+                    ("privacy policy", crop, True, True), ("$2.99", crop, True, True)):
+                front = b"I"
+                def home(*args):
+                    nonlocal front
+                    if reached_home:
+                        front = b"-"
+                other = labels + [box(word, 111, 756) for word in extra.split()]
+                read = mock.Mock(side_effect=[page(labels), page(labels), page(other)])
+                observe = mock.Mock()
+                with mock.patch.dict(verify.__globals__, store_first_run=lambda *_: False,
+                                     store_sheet=observe, store_error_layout=lambda *_: layout, read_panel=read,
+                                     foreground=lambda k, t: front == t, processes=lambda *_: {"AppStore"},
+                                     home_button=home, feature_footer=lambda f: []), \
+                        mock.patch.dict(os.environ, IDROID_STORE_SHEET="1" if enabled else "0"):
+                    self.assertEqual(len(verify(*args)), 4)
+                    eligible = enabled and not extra and layout == crop
+                    self.assertEqual(observe.call_count, int(eligible and reached_home))
+                    if not eligible:
+                        self.assertEqual(front, b"I")
+            get.assert_not_called()
+            touch.assert_not_called()
+
     def test_comparison_is_separate_from_the_native_store_result(self):
         verify = session["verify_store"]
         env = dict(GITHUB_EVENT_NAME="workflow_dispatch", IDROID_TARGET="local", IDROID_STORE_SHEET="1",

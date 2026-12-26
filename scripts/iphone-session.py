@@ -1242,12 +1242,16 @@ def observe_screen(proc, kernel, sock, frames, name, action, target, registratio
         return
 
 
+def disposable_store():
+    return all(os.getenv(k) == value for k, value in (
+            ("IDROID_STORE_COMPOSITOR", "1"), ("IDROID_VERIFY_STORE", "1"),
+            ("GITHUB_EVENT_NAME", "workflow_dispatch"), ("IDROID_TARGET", "local"),
+            ("RUNNER_OS", "Linux"), ("RUNNER_ARCH", "ARM64")))
+
+
 def first_search(kernel, frames):
     """Use only the CI installer's fixed public TestFlight search URL."""
-    if any(os.getenv(k) != value for k, value in (
-            ("IDROID_STORE_SEARCH", "1"), ("IDROID_STORE_COMPOSITOR", "1"), ("IDROID_VERIFY_STORE", "1"),
-            ("GITHUB_EVENT_NAME", "workflow_dispatch"), ("IDROID_TARGET", "local"),
-            ("RUNNER_OS", "Linux"), ("RUNNER_ARCH", "ARM64"))):
+    if not disposable_store() or os.getenv("IDROID_STORE_SEARCH") != "1":
         raise RuntimeError("First search requires a disposable store compositor session")
     marker = kernel.parent / "root/private/var/idroid/session-web-testflight"
     if frames.closed or not foreground(kernel, b"-") or "AppStore" in processes(kernel) or marker.exists():
@@ -2336,10 +2340,7 @@ def personalization_choice(flags, boxes, frame, mode, reference=None):
 
 def store_first_run(frames, active, read, tap, checkpoint=lambda _: None):
     """Wait for the introductory animation. Decline personalization once on a fresh test root."""
-    if any(os.getenv(k) != value for k, value in (
-            ("IDROID_STORE_COMPOSITOR", "1"), ("IDROID_VERIFY_STORE", "1"),
-            ("GITHUB_EVENT_NAME", "workflow_dispatch"), ("IDROID_TARGET", "local"),
-            ("RUNNER_OS", "Linux"), ("RUNNER_ARCH", "ARM64"))):
+    if not disposable_store():
         return False
     declined = retried = switched = searched = False
     intro_retry = False
@@ -2480,6 +2481,24 @@ def confirmed_store_error(frames, active, read):
     return not frames.closed and active() and frames.last == frame
 
 
+def confirmed_intro_error(frames, active, read):
+    """Leave a stalled What's New screen untouched. Never use this to authorize a tap."""
+    frame = frames.last
+    if not disposable_store() or not frame or frames.closed or not active():
+        return False
+    for mode in ("11", "6"):
+        flags, boxes = read(b"I", frame, mode)
+        if ("whats-new-text" not in flags or not intro_flags(flags, True)
+                or store_intro_target(flags, boxes, *frame[:2]) != (None, "error")
+                or iphone_store.barrier((), boxes) != "error" or iphone_store.has_price(boxes)
+                or " could not " not in intro_words(boxes)):
+            return False
+        layout = store_error_layout(frame, boxes)
+        if layout[:5] != ("high-confidence", "same-line", "body", "small", "could-not"):
+            return False
+    return active() and not frames.closed and frames.last == frame
+
+
 def completed_storefront_query(var):
     docs = developer_documents(var)
     return docs is not None and "?" not in developer_states(docs / "DevProbe-storefront", 4)
@@ -2487,10 +2506,7 @@ def completed_storefront_query(var):
 
 def storekit_first(proc, kernel, sock, frames):
     """Compare a fresh launch after the public storefront queries in DevProbe."""
-    if any(os.getenv(k) != v for k, v in (
-            ("IDROID_STORE_AFTER_STOREKIT", "1"), ("IDROID_STORE_COMPOSITOR", "1"), ("IDROID_VERIFY_STORE", "1"),
-            ("GITHUB_EVENT_NAME", "workflow_dispatch"), ("IDROID_TARGET", "local"),
-            ("RUNNER_OS", "Linux"), ("RUNNER_ARCH", "ARM64"))):
+    if not disposable_store() or os.getenv("IDROID_STORE_AFTER_STOREKIT") != "1":
         raise RuntimeError("StoreKit first launch requires a disposable store compositor session")
     var = kernel.parent / "root/private/var"
     folders = var / "mobile/Containers/Data/Application"
@@ -2507,11 +2523,8 @@ def storekit_first(proc, kernel, sock, frames):
 
 
 def store_sheet(proc, kernel, sock, frames, audio):
-    """Observe the product controller in our own fixture after native first-run setup."""
-    if (not audio or any(os.getenv(k) != v for k, v in (
-            ("IDROID_STORE_SHEET", "1"), ("IDROID_STORE_COMPOSITOR", "1"), ("IDROID_VERIFY_STORE", "1"),
-            ("GITHUB_EVENT_NAME", "workflow_dispatch"), ("IDROID_TARGET", "local"),
-            ("RUNNER_OS", "Linux"), ("RUNNER_ARCH", "ARM64")))):
+    """Observe the product controller in our own fixture after a native store error."""
+    if not audio or not disposable_store() or os.getenv("IDROID_STORE_SHEET") != "1":
         raise RuntimeError("StoreKit comparison requires a disposable store compositor session")
     home = kernel.parent
     mobile = home / "root/private/var/mobile"
@@ -2524,7 +2537,7 @@ def store_sheet(proc, kernel, sock, frames, audio):
         if not completed_storefront_query(mobile.parent):
             raise RuntimeError("The earlier StoreKit query could not be verified")
     else:
-        print("StoreKit comparison  checking storefront availability after first-run setup")
+        print("StoreKit comparison  checking storefront availability after the native store error")
         developer_session(proc, kernel, sock, frames, stage_probe(home, "DevProbe.ipa"))
     print("StoreKit comparison  observing the public TestFlight product sheet")
     sideload(proc, kernel, sock, frames, stage_probe(home), audio)
@@ -2555,10 +2568,7 @@ def store_sheet(proc, kernel, sock, frames, audio):
 
 def testflight_https(proc, kernel, sock, frames, active):
     """Try Apple's canonical US link from Home after a failed region-neutral store link."""
-    if any(os.getenv(key) != value for key, value in (
-            ("IDROID_STORE_COMPOSITOR", "1"), ("IDROID_VERIFY_STORE", "1"),
-            ("GITHUB_EVENT_NAME", "workflow_dispatch"), ("IDROID_TARGET", "local"),
-            ("RUNNER_OS", "Linux"), ("RUNNER_ARCH", "ARM64"))):
+    if not disposable_store():
         return False
     trigger = kernel.parent / "root/private/var/idroid/session-https-testflight"
     if trigger.exists() or frames.closed or not active():
@@ -2664,7 +2674,16 @@ def verify_store(proc, kernel, sock, frames, outcome, audio=None, checkpoint=lam
                "TestFlight registration": registered, "TestFlight launch": launched}
     for label, ok in results.items():
         print("Store result ", label, "verified" if ok else "unverified")
-    if (compositor and ready and not sent and not browsed and
+    if (compositor and not ready and not sent and not browsed and os.getenv("IDROID_STORE_SHEET") == "1"
+            and confirmed_intro_error(frames, active, read_panel)):
+        # No tap on the App Store sheet. Leave via the Home key and
+        # require SpringBoard before starting the separate test apps.
+        print("StoreKit comparison  leaving the stalled introduction untouched")
+        checkpoint("StoreKit after introduction error")
+        home_button(proc, kernel, sock)
+        if not frames.closed and foreground(kernel, b"-") and not active():
+            store_sheet(proc, kernel, sock, frames, audio)
+    elif (compositor and ready and not sent and not browsed and
             confirmed_store_error(frames, active, read_panel)):
         if os.getenv("IDROID_STORE_SHEET") == "1":
             checkpoint("StoreKit comparison")
