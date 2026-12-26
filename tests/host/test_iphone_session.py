@@ -1390,6 +1390,10 @@ class SessionTest(unittest.TestCase):
                                                         "could-not", "connect"))
             self.assertEqual(ocr.call_args.args[:3], (b"I", 360, 21))
             self.assertEqual(ocr.call_args.args[-1], "7")
+            wrapped = [one, two, ("load", 42, 456, 22, 13, 85), ("account", 90, 456, 32, 13, 71),
+                       ("private", 135, 456, 45, 13, 95), ("network", 66, 566, 61, 13, 90)]
+            self.assertEqual(layout(frame, wrapped), ("high-confidence", "same-line", "body", "small",
+                                                       "could-not", "connect", "near-load"))
             self.assertEqual(check["iphone_store"].barrier((), [one, two]), "error")
 
     def test_store_footer_needs_two_clear_consistent_labels_without_consent_or_adjacent_text(self):

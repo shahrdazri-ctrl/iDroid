@@ -290,6 +290,14 @@ affected line separately confirmed “could not” in the body of the page.
 It did not identify the subject of the error. The test withheld the
 second tap. No categories or Get button were confirmed.
 
+In the [DNS comparison](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/52011613404/job/160817601021)
+the App Store itself received six IPv4 answers, including three for apps
+subdomains. Account and store services received answers too. The trace
+showed a Media Services timeout before opening the store. During launch
+two Cocoa 4097 errors mentioned a registered service. The same first
+screen problem persisted. Name resolution alone does not confirm an
+HTTP response, a working Apple Account or an install.
+
 The [offline audio test](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/51980017682/job/160714989759)
 used AVAudioEngine to mix 16 stereo tracks at 48 kHz. DevProbe exported
 the audio, reopened it and checked the stereo samples on both boots.
@@ -768,6 +776,15 @@ room for the entire initial queue in half the track. Short reads keep
 their normal cushion. After starvation the player restores a 1,200-frame
 cushion, subject to track capacity. These figures describe software buffering.
 Android controls scheduling privileges and the physical audio route.
+
+In the [three-boot audio comparison](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/52009532433/job/160815230502)
+the test app requested a 256-frame buffer on the third launch. iOS
+reported 256 frames at 48 kHz with 7 ms output latency, but the speaker
+capture had 518 gaps and missed one of the two independent tones.
+The two runs at 1,024 frames had zero gaps. Measurement mode separated
+the channels better than the default but produced a quiet signal. These
+are software guest results on a shared Linux runner. The Android defaults
+do not force a smaller buffer in AVAudioSession.
 
 When background playback keeps the speaker connection alive, returning
 from Settings reconnects it. AudioLink now refreshes the pitch and start

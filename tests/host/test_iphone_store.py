@@ -564,6 +564,17 @@ class StoreTest(unittest.TestCase):
             self.assertEqual(session["store_service_lookups"](Path(work)),
                              [("amsaccountsd", 1), ("files", 1), ("other", 1)])
 
+    def test_service_job_may_have_an_unrelated_label_and_a_known_executable(self):
+        classify = session["iphone_services"].job_category
+        job = {"Label": "com.apple.opaque", "ProgramArguments": ["/usr/libexec/runningboardd", "secret"]}
+        self.assertEqual(classify(job), "runningboardd")
+        self.assertEqual(classify(dict(job, Program="/usr/libexec/containermanagerd")), "containermanagerd")
+        self.assertEqual(classify(dict(job, Label="com.apple.amsaccountsd")), "amsaccountsd")
+        for bad in ("", "/private/accountsd@example.invalid", "unknown", b"akd", 12):
+            self.assertEqual(classify(dict(job, Program=bad)), "other")
+        for args in (None, [1], [], "amsaccountsd", ["unknown", "AppStore"]):
+            self.assertEqual(classify(dict(job, ProgramArguments=args)), "other")
+
     def test_failed_lookup_uses_the_job_for_an_alias_and_never_logs_the_name(self):
         services = session["iphone_services"]
         with tempfile.TemporaryDirectory() as work:

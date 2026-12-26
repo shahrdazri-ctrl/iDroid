@@ -49,6 +49,20 @@ JOBS = frozenset("""
     intelligenceplatformd intelligencecontextd spotlightknowledged watchlistd useractivityd
     remotepairingdeviced remoteappintentsd siriknowledged
     mobileassetd duetexpertd siriappintentsd callservicesd
+    SpringBoard backboardd runningboardd launchd UserEventAgent-System
+    cfprefsd distnoted notifyd aggregated analyticsagent
+    lockdownd lockdown dasd dmd ScreenTimeAgent deviceconfigurationd DeviceConfigurationAgent
+    containermanagerd MobileFileIntegrity mobile_installation_proxy misagent fairplayd.H2
+    AppStore AppStoreUIService StoreKitUIService StoreKitService AppleIDAuthAgent AuthKitUIService
+    bookassetd itunesartworkd storeuid storebookkeeperd marketplacekitd managedappdistributiond
+    appconduitd adservicesd AdPlatforms configd mDNSResponder nsurlstoraged
+    nehelper nesessionmanager wifid rapportd securityd trustdFileHelper securityuploadd
+    logd triald_system assistantd searchd findmylocated chronod
+    companionappd sharingd donotdisturbd biomed filecoordinationd
+    webinspectord WebContent Networking managedconfigurationd
+    dataaccessd CoreServicesUIAgent corespotlightd spotlightd
+    mobiletimerd usernotificationsd bulletindistributord linkd
+    financed medialibraryd gamepolicyd geod timed timezoneupdates
 """.split())
 CLIENTS = {
     "store": {b"AppStore", b"StoreKitUIService", b"AppStoreUIService", b"amsaccountsd", b"appstored",
@@ -180,6 +194,23 @@ def category(name):
     return next((token for token in name.split(".") if token in JOBS), "other")
 
 
+def job_category(job):
+    # A Mach service, its launchd label and the serving process can have
+    # three unrelated names. Use only an exact, known executable basename
+    # when the label has no match. Never report a guessed endpoint owner.
+    label = category(job["Label"])
+    if label != "other":
+        return label
+    program = job.get("Program")
+    if program is None:
+        args = job.get("ProgramArguments")
+        if isinstance(args, list) and args:
+            program = args[0]
+    if isinstance(program, str) and (name := program.rsplit("/", 1)[-1]) in JOBS:
+        return name
+    return "other"
+
+
 def endpoints(root, name):
     path = root / "System/Library/xpc" / name
     try:
@@ -198,7 +229,7 @@ def endpoints(root, name):
             continue
         services = job.get("MachServices")
         if isinstance(services, dict):
-            label = category(job["Label"])
+            label = job_category(job)
             for service in services:
                 if isinstance(service, str):
                     result[service] = label

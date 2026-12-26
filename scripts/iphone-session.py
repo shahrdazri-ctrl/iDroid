@@ -782,6 +782,20 @@ def store_error_layout(frame, boxes):
         "could not", "could not be", "connect", "load", "save", "find", "set up", "complete", "download",
         "install", "update", "sign in", "verify", "app store", "request", "purchases", "notifications",
         "personalized", "account", "server", "network", "retry", "ok") if " " + t + " " in words]
+    # A cropped line may end in "could not". Classify nearby words in
+    # the original layout too, including wrapped verbs. Keep those hints
+    # separate from the independent confirmation of the original phrase.
+    baseline = max(left[2] + left[4], right[2] + right[4])
+    radius = min(height * .065, max(left[4], right[4]) * 3.5)
+    nearby = intro_words([b for b in boxes if b[5] >= 75 and abs(b[2] + b[4] - baseline) <= radius])
+    for term in ("connect", "load", "save", "open", "find", "set up", "complete", "download",
+                 "install", "update", "sign in", "verify", "display", "access", "get", "process",
+                 "create", "apply", "send", "determine", "retrieve", "contact", "fetch", "start",
+                 "purchase", "purchases", "notifications", "personalized", "account", "server",
+                 "network", "request", "connection", "permission", "information", "content",
+                 "preferences", "settings", "data", "internet", "error", "later", "again"):
+        if " " + term + " " in nearby:
+            context.append("near-" + term.replace(" ", "-"))
     return (confidence, "same-line", region, size, *context)
 
 
