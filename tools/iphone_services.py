@@ -217,7 +217,12 @@ def abi_failure(line):
 MEDIA_TERMS = (b"bag", b"configuration", b"storefront", b"account", b"authentication",
                b"authorization", b"purchase", b"request", b"response", b"network",
                b"connection", b"catalog", b"subscription", b"cache", b"privacy",
-               b"timeout", b"timed out", b"certificate", b"download", b"service unavailable")
+               b"timeout", b"timed out", b"certificate", b"download", b"service unavailable",
+               b"request cancelled", b"request canceled")
+MEDIA_REASONS = (b"failed to fetch hardware info", b"hardware information unavailable",
+                 b"device not supported", b"missing required parameter",
+                 b"invalid country", b"invalid storefront")
+MEDIA_REASON = re.compile(rb"(?<![.\w@/-])(?:" + b"|".join(map(re.escape, MEDIA_REASONS)) + rb")\b")
 HTTP_STATUS = re.compile(rb"\b(?:http (?:status(?: code)?|response)|statuscode)[ :=]+([45])[0-9]{2}\b")
 
 
@@ -230,6 +235,8 @@ def media_subjects(line, code):
     for term in MEDIA_TERMS:
         if term in lower:
             yield prefix + term.decode("ascii")
+    for reason in set(MEDIA_REASON.findall(lower)):
+        yield prefix + reason.decode("ascii")
     for category in set(HTTP_STATUS.findall(lower)):
         yield prefix + "HTTP " + category.decode("ascii") + "xx"
 

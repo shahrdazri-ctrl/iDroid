@@ -631,6 +631,24 @@ class StoreTest(unittest.TestCase):
                               ("AMSErrorDomain", 6), ("AMSErrorDomain 1", 1), ("AMSErrorDomain 11", 1),
                               ("AMSErrorDomain 12", 1), ("AMSErrorDomain 17", 1), ("AMSErrorDomain 314", 1)])
 
+    def test_store_hardware_and_region_error_phrases_are_distinct_from_transport(self):
+        with tempfile.TemporaryDirectory() as work:
+            path = Path(work) / "events"
+            path.write_bytes(
+                b"AMSErrorDomain Code=12 Failed to fetch hardware info hidden@example.invalid\n"
+                b"AMSFailureReason=Failed to fetch hardware info device=private\n"
+                b"AMSErrorDomain Code=314, device not supported private\n"
+                b"AMSErrorDomain Code=1 invalid country hidden@example.invalid\n"
+                b"[pid 90 fd 1] AMSErrorDomain Code=12 Failed to fetch hardware info\n"
+                b"AMSErrorDomain Code=12 Failed to fetch hardware info")
+            self.assertEqual(dict(session["store_error_signals"](path)), {
+                "AMS 12 mentions failed to fetch hardware info": 1,
+                "AMS 314 mentions device not supported": 1,
+                "AMS 1 mentions invalid country": 1, "AMSErrorDomain": 3,
+                "AMSErrorDomain 12": 1, "AMSErrorDomain 314": 1, "AMSErrorDomain 1": 1,
+                "device not supported": 1, "failed to fetch": 2,
+                "failed to fetch hardware info": 2, "invalid country": 1})
+
     def test_network_cancellations_are_separate_from_unavailable_hosts(self):
         with tempfile.TemporaryDirectory() as work:
             path = Path(work) / "events"

@@ -3271,6 +3271,10 @@ def store_error_signals(events, start=0, stop=None):
         for label in categories:
             if label in lower:
                 totals[label.decode("ascii")] += 1
+        # Localized reasons may occupy their own lines. Count the fixed
+        # phrases only, not an arbitrary value from the NSError.
+        for reason in set(iphone_services.MEDIA_REASON.findall(lower)):
+            totals[reason.decode("ascii")] += 1
     return sorted(totals.items())
 
 
