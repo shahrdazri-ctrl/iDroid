@@ -534,10 +534,14 @@ enables a tap. The observer allows up to 20 seconds for Home and reports
 whether the display changed if the transition times out.
 DevProbe checks whether
 the legacy payment queue has a storefront before and after the StoreKit 2
-query and three seconds later. It records only availability. LaunchProbe
-then presents the TestFlight product controller. The test observes the
-sheet without touching its controls. This preserves the native App Store
-browsing and installation results even when the sheet loads.
+query and three seconds later. It records only availability. When both
+StoreKit 2 and the settled queue have a storefront, the runner asks the
+foreground DevProbe to load the public TestFlight page in that same
+process. This comparison is skipped if DevProbe ran before the store.
+LaunchProbe then requests the same product in a separate process. Both
+use Apple's [product controller](https://developer.apple.com/documentation/storekit/skstoreproductviewcontroller).
+The test observes each sheet without touching its controls. A sheet
+cannot count toward the native browsing or installation results.
 
 With **store_compositor**, choose **commcenter**, **adprivacyd**,
 **networkserviceproxy** or **symptomsd** under **session_comparison**

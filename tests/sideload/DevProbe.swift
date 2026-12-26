@@ -17,8 +17,8 @@ import AVFoundation
 import CoreMedia
 #endif
 
-// Opt-in checks for a developer guest. No external URLs, accounts, sensor data
-// or media files. Keep each framework separate so a failing test is identifiable.
+// Opt-in checks for a developer guest. No credentials or sensor data.
+// Keep each framework separate so a failing test is identifiable.
 @main
 struct DevProbeApp: App {
     var body: some Scene { WindowGroup { ProbeView() } }
@@ -147,6 +147,44 @@ func sessionResult(_ name: String, _ checks: [Bool]) {
     try? Data(flags.utf8).write(to: docs.appendingPathComponent("DevProbe-" + name), options: .atomic)
 }
 
+// Compare the same public TestFlight sheet as LaunchProbe, this time
+// after Storefront.current and the payment queue both returned a region
+// in this process. A fresh host-side marker selects this comparison only
+// after a native store error. Never inspect accounts or invoke a purchase.
+@MainActor
+private func compareStoreSheet() async {
+    let files = FileManager.default
+    guard let docs = files.urls(for: .documentDirectory, in: .userDomainMask).first else { return }
+    let trigger = docs.appendingPathComponent("DevProbe-show-testflight")
+    for _ in 0..<100 {
+        guard !Task.isCancelled else { return }
+        if files.fileExists(atPath: trigger.path) {
+            guard (try? files.removeItem(at: trigger)) != nil else { return }
+            guard UIApplication.shared.applicationState == .active,
+                  SKPaymentQueue.default().storefront != nil else {
+                sessionResult("sheet", [false, false, false])
+                return
+            }
+            let controller = SKStoreProductViewController()
+            let parameters: [String: Any] = [SKStoreProductParameterITunesItemIdentifier: NSNumber(value: 899247664)]
+            guard (try? await controller.loadProduct(withParameters: parameters)) == true else {
+                sessionResult("sheet", [true, false, false])
+                return
+            }
+            let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+                .filter { $0.activationState == .foregroundActive }
+            guard scenes.count == 1, let root = scenes[0].keyWindow?.rootViewController,
+                  root.viewIfLoaded?.window != nil, root.presentedViewController == nil else {
+                sessionResult("sheet", [true, true, false])
+                return
+            }
+            root.present(controller, animated: false) { sessionResult("sheet", [true, true, true]) }
+            return
+        }
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+    }
+}
+
 @MainActor
 private func checkAppPlatform() {
     // Use only public app APIs. Record comparisons, never host names,
@@ -220,7 +258,9 @@ private func exerciseDeveloperSession(launches: Int) {
         sessionResult("store", [modern])
         let after = queue.storefront != nil
         try? await Task.sleep(nanoseconds: 3_000_000_000)
-        sessionResult(file, [initial, modern, after, queue.storefront != nil])
+        let settled = queue.storefront != nil
+        sessionResult(file, [initial, modern, after, settled])
+        if launches == 1 && modern && settled { await compareStoreSheet() }
     }
     Task.detached {
         // Verify actual pixels, keeping device discovery separate from

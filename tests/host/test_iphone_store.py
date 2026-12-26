@@ -847,6 +847,58 @@ class StoreTest(unittest.TestCase):
             stage.assert_called_with(Path(tmp), "DevProbe.ipa")
             home.assert_called_with(*args[:3])
 
+    def test_same_process_sheet_needs_a_current_storefront_and_new_presentation(self):
+        compare = session["same_process_store_sheet"]
+        env = dict(GITHUB_EVENT_NAME="workflow_dispatch", IDROID_TARGET="local",
+                   RUNNER_OS="Linux", RUNNER_ARCH="ARM64", IDROID_VERIFY_STORE="1",
+                   IDROID_STORE_COMPOSITOR="1", IDROID_STORE_SHEET="1")
+        observe = mock.Mock()
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, env, clear=True), \
+                mock.patch.object(session["panel"], "touch") as touch, \
+                mock.patch.object(store, "request_get") as get:
+            kernel = Path(tmp) / "ikernel"
+            args = None, kernel, self.frames
+            docs = Path(tmp) / "root/private/var/mobile/Containers/Data/Application/fixture/Documents"
+            docs.mkdir(parents=True)
+            (docs / "DevProbe-view").write_bytes(b"+")
+            front = docs / "DevProbe-storefront"
+            marker = docs / "DevProbe-show-testflight"
+            result = docs / "DevProbe-sheet"
+            def answer(proc, limit, condition):
+                if limit == 45:
+                    self.assertTrue(marker.exists())
+                    self.assertFalse(condition())
+                    marker.unlink()
+                    if response:
+                        result.write_bytes(response)
+                    if changed:
+                        self.frames.count += 1
+                return condition()
+            with mock.patch.dict(compare.__globals__, foreground=lambda k, code: code == b"D",
+                                 processes=lambda *_: {"DevRunner"}, observe_store_sheet=observe,
+                                 wait_for=mock.Mock(side_effect=answer)) as context:
+                front.write_bytes(b"-+++")
+                for key in env:
+                    with mock.patch.dict(os.environ, {key: "0"}):
+                        compare(*args)
+                with mock.patch.dict(os.environ, IDROID_STORE_AFTER_STOREKIT="1"):
+                    compare(*args)
+                for data in (b"---+", b"+++-", b"+?++", b"++++private"):
+                    front.write_bytes(data)
+                    compare(*args)
+                context["wait_for"].assert_not_called()
+                front.write_bytes(b"-+++")
+                for response, changed in ((b"", True), (b"++-", True), (b"+++private", True),
+                                          (b"+++", False), (b"+++", True)):
+                    result.unlink(missing_ok=True)
+                    compare(*args)
+                    self.assertEqual(observe.call_count, int(changed and response == b"+++"))
+                    self.assertFalse(marker.exists())
+                with self.assertRaisesRegex(RuntimeError, "fresh fixture"):
+                    compare(*args)
+                get.assert_not_called()
+                touch.assert_not_called()
+
     @mock.patch("time.sleep")
     def test_storekit_comparison_only_observes_an_opted_in_fresh_product_controller(self, _):
         observe = session["store_sheet"]

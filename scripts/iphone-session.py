@@ -2532,6 +2532,57 @@ def completed_storefront_query(var):
     return docs is not None and "?" not in developer_states(docs / "DevProbe-storefront", 4)
 
 
+def observe_store_sheet(frames, active):
+    def product(*readings):
+        return all({"testflight-title", "product-details"} <= set(flags) and
+                   not {"garageband-title", "catalog-text"} & set(flags) and
+                   any(b[0] == "apple" and b[5] >= 85 for b in boxes)
+                   for flags, boxes, _, _ in readings)
+
+    # No input on this sheet, even if both reads see a Get button.
+    result = iphone_store.read_twice(frames, active, read_panel, b"T", product, 10)
+    if not result:
+        print("StoreKit comparison  TestFlight details unconfirmed")
+        return
+    _, screens = result
+    points = [iphone_store.get_point(*s) for s in screens]
+    print("StoreKit comparison  TestFlight details visible, Get position",
+          "confirmed" if iphone_store.matching_point(*points) else "unconfirmed")
+
+
+def same_process_store_sheet(proc, kernel, frames):
+    """Observe the public controller in the app that completed the StoreKit 2 query."""
+    def active():
+        return not frames.closed and foreground(kernel, b"D") and "DevRunner" in processes(kernel)
+
+    if (not disposable_store() or os.getenv("IDROID_STORE_SHEET") != "1"
+            or os.getenv("IDROID_STORE_AFTER_STOREKIT") == "1" or not active()):
+        return
+    docs = developer_documents(kernel.parent / "root/private/var")
+    if not docs:
+        return
+    states = developer_states(docs / "DevProbe-storefront", 4)
+    if states[1] != "+" or states[3] != "+":
+        return
+    marker = docs / "DevProbe-show-testflight"
+    outcome = docs / "DevProbe-sheet"
+    if any(p.exists() or p.is_symlink() for p in (marker, outcome)):
+        raise RuntimeError("The same-process StoreKit comparison requires a fresh fixture")
+    print("StoreKit comparison  requesting TestFlight in the app with a storefront")
+    before = frames.count
+    marker.touch(exist_ok=False)
+    try:
+        wait_for(proc, 45, lambda: not active() or developer_states(outcome, 3) != "???")
+        state = developer_states(outcome, 3)
+        for name, value in zip(("storefront retained", "TestFlight loaded", "TestFlight presented"), state):
+            print("DevProbe  StoreKit", name, STATUS[value])
+        if (state == "+++" and not marker.exists() and active()
+                and wait_for(proc, 8, lambda: not active() or frames.count > before) and active()):
+            observe_store_sheet(frames, active)
+    finally:
+        marker.unlink(missing_ok=True)
+
+
 def storekit_first(proc, kernel, sock, frames):
     """Compare a fresh launch after the public storefront queries in DevProbe."""
     if not disposable_store() or os.getenv("IDROID_STORE_AFTER_STOREKIT") != "1":
@@ -2567,6 +2618,7 @@ def store_sheet(proc, kernel, sock, frames, audio):
     else:
         print("StoreKit comparison  checking storefront availability after the native store error")
         developer_session(proc, kernel, sock, frames, stage_probe(home, "DevProbe.ipa"))
+        same_process_store_sheet(proc, kernel, frames)
     print("StoreKit comparison  observing the public TestFlight product sheet")
     sideload(proc, kernel, sock, frames, stage_probe(home), audio)
     if not store_observation(mobile)[3]:
@@ -2576,22 +2628,7 @@ def store_sheet(proc, kernel, sock, frames, audio):
     def active():
         return foreground(kernel, b"L") and "Runner" in processes(kernel)
 
-    def product(*readings):
-        return all({"testflight-title", "product-details"} <= set(flags) and
-                   not {"garageband-title", "catalog-text"} & set(flags) and
-                   any(b[0] == "apple" and b[5] >= 85 for b in boxes)
-                   for flags, boxes, _, _ in readings)
-
-    # Never send input to the sheet. The native store results above
-    # stand even when Apple's product controller can display the listing.
-    result = iphone_store.read_twice(frames, active, read_panel, b"T", product, 10)
-    if not result:
-        print("StoreKit comparison  TestFlight details unconfirmed")
-        return
-    _, screens = result
-    points = [iphone_store.get_point(*s) for s in screens]
-    print("StoreKit comparison  TestFlight details visible, Get position",
-          "confirmed" if iphone_store.matching_point(*points) else "unconfirmed")
+    observe_store_sheet(frames, active)
 
 
 def testflight_https(proc, kernel, sock, frames, active):
