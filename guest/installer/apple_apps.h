@@ -25,6 +25,8 @@ static BOOL openAppleApp(LSApplicationWorkspace *ws, char command) {
       return openGuestPage(ws, @"https://account.apple.com/account");
     case 'I':
       return canOpen && [ws openApplicationWithBundleID:kAppleStoreApp];
+    case 'M':
+      return openGuestPage(ws, @"itms-apps://apps.apple.com/account");
     case 'T':
       if (canOpen && [ws openApplicationWithBundleID:kTestFlightApp]) return YES;
       // Do not suggest reinstalling a registered app that just failed to open.

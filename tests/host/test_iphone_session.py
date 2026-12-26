@@ -39,7 +39,7 @@ class SessionTest(unittest.TestCase):
             path.unlink()
             os.mkfifo(path, 0o600)
             with open(path, "rb", buffering=0, opener=lambda p, flags: os.open(p, flags | os.O_NONBLOCK)) as reader:
-                for value in (b"K", b"P", b"I", b"T", b"U"):
+                for value in (b"K", b"P", b"I", b"T", b"U", b"M"):
                     check["command"](path.parent, value)
                     self.assertEqual(reader.read(1), value)
                 for invalid in (b"", b"A", b"PI", b"L", b"[s1]"):
@@ -79,6 +79,9 @@ class SessionTest(unittest.TestCase):
         self.assertEqual(flags(b"T", "TestFlight\nGet\nRatings\nSecret info"),
                          ("testflight-title", "get-button-text", "product-details"))
         self.assertEqual(flags(b"T", "Today Games Apps Arcade Search"), ("store-tabs",))
+        self.assertEqual(flags(b"M", "Account\nSign In\nApple Account"), ("sign-in", "store-account"))
+        self.assertEqual(flags(b"M", "Account\nPurchase History"), ("store-account",))
+        self.assertEqual(flags(b"M", "Account"), ())
         self.assertEqual(flags(b"I", "GETTING a game"), ())
         self.assertEqual(flags(b"I", "Welcome to the App Store\nContinue"),
                          ("continue-text", "welcome-text", "store-text", "store-intro"))
@@ -137,6 +140,25 @@ class SessionTest(unittest.TestCase):
             self.assertIsNone(row(flags, other, 800, 1600))
         self.assertIsNone(row(flags + ("privacy-prompt",), items + [button], 800, 1600))
 
+    def test_store_button_needs_legible_label_and_unique_shape(self):
+        read = check["welcome_button"]
+        blank = b"\xff" * 4 * 360
+        blue = b"\x00\x77\xff\xff" * 360
+        frame = blank * 630 + blue * 55 + blank * 115
+        valid = ("continue", 50, 15, 80, 25, 94)
+        with mock.patch.dict(read.__globals__, {"recognize": mock.Mock()}) as env:
+            ocr = env["recognize"]
+            self.assertIsNone(read(b"I", 360, 800, blank * 800))
+            self.assertIsNone(read(b"I", 360, 800, frame[:-1]))
+            self.assertIsNone(read(b"I", 360, 800, frame[:4 * 360 * 700] + blue * 55 + blank * 45))
+            ocr.assert_not_called()
+            for words in ([], [valid, valid], [(*valid[:5], 70)], [("allow", *valid[1:])],
+                          [("continue", 3, 0, 15, 5, 99)]):
+                ocr.return_value = (("continue-text",), words)
+                self.assertIsNone(read(b"I", 360, 800, frame))
+            ocr.return_value = (("continue-text",), [valid])
+            self.assertEqual(read(b"I", 360, 800, frame), ("continue", 140, 645, 80, 25, 94))
+
     def test_no_touch_on_unrecognized_screens_or_a_changed_screen(self):
         observe = check["observe_screen"]
         kernel, frames = mock.Mock(), mock.Mock()
@@ -151,7 +173,7 @@ class SessionTest(unittest.TestCase):
                 "read_panel": mock.Mock(return_value=(labels, words)), "foreground": lambda *args: True,
                 "processes": lambda *args: {"AppStore", "MobileSafari", "Preferences"},
                 "wait_for": lambda *args: False}), contextlib.redirect_stdout(io.StringIO()):
-            for name, action in (("AppStore", b"I"), ("AppStore", b"T"), ("MobileSafari", b"U")):
+            for name, action in (("AppStore", b"I"), ("AppStore", b"T"), ("AppStore", b"M"), ("MobileSafari", b"U")):
                 observe(None, kernel, None, frames, name, action, action)
             observe.__globals__["read_panel"].side_effect = change
             observe(None, kernel, None, frames, "Preferences", b"P", b"P")

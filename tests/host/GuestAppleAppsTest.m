@@ -47,6 +47,7 @@ static void destinations(void) {
   assert(openAppleApp(ws, 'P') && [ws.lastBundle isEqual:@"com.apple.Preferences"]);
   ws.acceptsPage = YES;
   assert(openAppleApp(ws, 'U') && [ws.lastPage isEqual:@"https://account.apple.com/account"]);
+  assert(openAppleApp(ws, 'M') && [ws.lastPage isEqual:@"itms-apps://apps.apple.com/account"]);
   ws.lastPage = nil;
   assert(openAppleApp(ws, 'I') && [ws.lastBundle isEqual:@"com.apple.AppStore"]);
   assert(openAppleApp(ws, 'T') && [ws.lastBundle isEqual:@"com.apple.TestFlight"] && !ws.lastPage);
@@ -57,7 +58,7 @@ static void destinations(void) {
   assert(openAppleApp(ws, 'T') && [ws.lastPage isEqual:@"itms-apps://apps.apple.com/app/id899247664"]);
   ws.lastBundle = ws.lastPage = nil;
   for (int i = 0; i < 256; ++i) {
-    if (i == 'P' || i == 'U' || i == 'I' || i == 'T') continue;
+    if (i == 'P' || i == 'U' || i == 'I' || i == 'T' || i == 'M') continue;
     assert(!openAppleApp(ws, (char)i) && !ws.lastBundle && !ws.lastPage);
   }
   assert(!openAppleApp(nil, 'T') && registeredApp(nil, kTestFlightApp) == '?');

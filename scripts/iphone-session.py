@@ -49,7 +49,7 @@ def processes(kernel):
 
 
 def command(directory, value):
-    if value not in (b"P", b"I", b"K", b"U", b"T"):
+    if value not in (b"P", b"I", b"K", b"U", b"T", b"M"):
         raise ValueError("unexpected session action")
     signal_fifo(directory / "quick-actions.fifo", value)
 
@@ -149,11 +149,15 @@ def screen_flags(action, text):
             flags.append("settings-list")
         if action == b"U" and " safari " in words:
             flags.append("safari-text")
-    if action in (b"I", b"T"):
+    if action in (b"I", b"T", b"M"):
         if " app store " in words:
             flags.append("store-text")
         if " sign in " in words:
             flags.append("sign-in")
+        if " account " in words and any(s in words for s in (
+                " sign in ", " redeem ", " subscriptions ", " purchase history ", " media purchases ",
+                " email or phone ", " forgot password ")):
+            flags.append("store-account")
         if " app store " in words and (" continue " in words or " welcome " in words):
             flags.append("store-intro")
         if sum(s in words for s in (" today ", " games ", " apps ", " arcade ", " search ")) >= 3:
@@ -187,7 +191,19 @@ def read_panel(action, frame, mode="11"):
         return ("invalid-frame",), ()
     # The green channel preserves contrast for black, white and system blue.
     # PGM over stdin avoids creating a screenshot or an OCR output file.
-    pixels = f"P5\n{width} {height}\n255\n".encode("ascii") + rgba[1::4]
+    result = recognize(action, width, height, rgba[1::4], mode)
+    flags, boxes = result
+    if action == b"I" and set(flags) == {"welcome-text", "store-text", "store-intro"}:
+        # A white-on-blue button often disappears in a full-page OCR pass.
+        # Only try reading its label on the informational store screen.
+        button = welcome_button(action, width, height, rgba)
+        if button:
+            return flags + ("continue-text",), [*boxes, button]
+    return result
+
+
+def recognize(action, width, height, gray, mode):
+    pixels = f"P5\n{width} {height}\n255\n".encode("ascii") + gray
     try:
         task = subprocess.run(["tesseract", "stdin", "stdout", "-l", "eng", "--psm", mode, "--dpi", "240", "tsv"],
                               input=pixels, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=10,
@@ -209,6 +225,42 @@ def read_panel(action, frame, mode="11"):
         if 0 <= x < x + w <= width and 0 <= y < y + h <= height and 0 <= confidence <= 100:
             boxes.append((fields[11].lower(), x, y, w, h, confidence))
     return screen_flags(action, " ".join(box[0] for box in boxes)), boxes
+
+
+def welcome_button(action, width, height, rgba):
+    """Read the center of a single wide blue button. Never navigate by color alone."""
+    if width < 320 or height < 600 or len(rgba) != width * height * 4:
+        return None
+
+    def blue(x, y):
+        i = 4 * (width * y + x)
+        r, g, b = rgba[i:i + 3]
+        return b >= 173 and b - r > 100 and b - g > 36 and g <= 182
+
+    spans, start = [], None
+    left, right = width // 4, 3 * width // 4
+    for y in range(int(.58 * height), int(.98 * height)):
+        if blue(left, y) and blue(right, y):
+            if start is None:
+                start = y
+        elif start is not None:
+            if .03 * height <= y - start <= .10 * height:
+                spans.append((start, y))
+            start = None
+    if len(spans) != 1:
+        return None
+    top, bottom = spans[0]
+    # Avoid the rounded ends of the button. Read black letters on white.
+    gray = b"".join(rgba[4 * (width * y + left) + 1:4 * (width * y + right):4] for y in range(top, bottom))
+    gray = gray.translate(bytes(255 if x < 209 else 0 for x in range(256)))
+    flags, words = recognize(action, right - left, bottom - top, gray, "7")
+    if flags != ("continue-text",) or len(words) != 1:
+        return None
+    label, x, y, w, h, confidence = words[0]
+    if (label != "continue" or confidence < 85 or not .15 < w / width < .37
+            or abs((y + h / 2) / (bottom - top) - .5) > .17):
+        return None
+    return label, left + x, top + y, w, h, confidence
 
 
 def panel_flags(action, frame):
@@ -271,6 +323,7 @@ def observe_screen(proc, kernel, sock, frames, name, action, target):
     # rendering their first page, particularly on the CI CPU renderer.
     expected = {b"P": {"identifier-form", "sign-in-choices", "settings-list"},
                 b"I": {"store-tabs", "store-intro", "catalog-text"},
+                b"M": {"store-account", "sign-in", "store-intro"},
                 b"T": {"testflight-title", "product-details"},
                 b"U": {"sign-up-form"}}[action]
     tapped = set()
@@ -278,13 +331,20 @@ def observe_screen(proc, kernel, sock, frames, name, action, target):
         if not foreground(kernel, target) or name not in processes(kernel) or frames.closed:
             return
         frame = frames.last
-        flags, boxes = read_panel(action, frame, "6" if attempt == 3 else "11")
+        flags, boxes = read_panel(action, frame, "6" if attempt % 2 else "11")
         print(f"{name}  visible markers", *(flags or ("none-recognized",)))
         if action in (b"P", b"I") and frame:
             picker = settings_row if action == b"P" else store_intro_row
             row = picker(flags, boxes, *frame[:2])
             page = "store-welcome" if action == b"I" else (
                 "settings-list" if "settings-list" in flags else "sign-in-choices")
+            if not row and page not in tapped and attempt < 3 and (
+                    ("store-intro" in flags and set(flags) <= {"store-intro", "welcome-text", "store-text", "continue-text"})
+                    or "sign-in-choices" in flags and set(flags) <= {"sign-in-choices", "sign-in", "account"}):
+                # A sparse page and a modal may segment differently. Re-read
+                # the next frame before giving up on a safe navigation row.
+                time.sleep(1)
+                continue
             # If content changed during OCR, wait for a settled page.
             if row and page not in tapped and attempt < 3 and foreground(kernel, target):
                 if frames.last == frame:
@@ -308,7 +368,7 @@ def launch(proc, kernel, sock, frames, name, action):
     before = frames.count
     already = name in processes(kernel)
     command(kernel.parent, action)
-    target = b"I" if action == b"T" else action
+    target = b"I" if action in (b"T", b"M") else action
     active = wait_for(proc, 45, lambda: foreground(kernel, target) and name in processes(kernel)
                       and frames.count > before)
     if active:
@@ -490,6 +550,8 @@ def inspect(proc, kernel, sock, address, job):
     store = launch(proc, kernel, sock, frames, "AppStore", b"I")
     outcome = report(data)
     signup = launch(proc, kernel, sock, frames, "MobileSafari", b"U")
+    print("Requesting the App Store account page on a fresh iPhone")
+    launch(proc, kernel, sock, frames, "AppStore", b"M")
     print("Requesting the TestFlight listing on a fresh iPhone")
     listing = launch(proc, kernel, sock, frames, "AppStore", b"T")
     reachable = network_evidence(outcome)
