@@ -1847,6 +1847,29 @@ def developer_session(proc, kernel, sock, frames, job):
     return active and flags[5:] == "++++++"
 
 
+def probe_button(frame, taps):
+    """Verify the test-only background at the edges and around the label."""
+    if not frame or taps not in (0, 1):
+        return False
+    width, height, _, pixels = frame
+    if width < 320 or height < 600 or len(pixels) != width * height * 4:
+        return False
+    expected = ((46, 31, 143), (20, 112, 84))[taps]
+    for y in (.14, .35, .5, .65, .86):
+        for x in ((.1, .9) if y == .5 else (.1, .5, .9)):
+            i = (int(height * y) * width + int(width * x)) * 4
+            if any(abs(a - b) > 30 for a, b in zip(pixels[i:i+3], expected)):
+                return False
+    return True
+
+
+def probe_ready(kernel, frames, mobile, number, taps):
+    """Never retry a tap. A stale JSON receipt alone does not authorize input."""
+    return (not frames.closed and probe_button(frames.last, taps)
+            and foreground(kernel, b"L") and "Runner" in processes(kernel)
+            and probe_record(mobile, number).get("taps") == taps)
+
+
 def sideload(proc, kernel, sock, frames, job, audio, number=1):
     var = kernel.parent / "root/private/var"
     if number != 2:
@@ -1883,9 +1906,13 @@ def sideload(proc, kernel, sock, frames, job, audio, number=1):
     for late in (False, True):
         if late and not wait_for(proc, 45, lambda: probe_record(mobile, number).get("seconds", 0) >= 30):
             raise RuntimeError("LaunchProbe lifecycle timer stalled")
+        taps = int(late)
+        if not wait_for(proc, 18, lambda: probe_ready(kernel, frames, mobile, number, taps)):
+            raise RuntimeError("LaunchProbe button did not appear in the expected phase")
+        # Keep clear of the end of SpringBoard's launch transition.
         time.sleep(1)
-        if not foreground(kernel, b"L") or "Runner" not in processes(kernel) or frames.closed:
-            raise RuntimeError("LaunchProbe is no longer in front")
+        if not probe_ready(kernel, frames, mobile, number, taps):
+            raise RuntimeError("LaunchProbe button no longer in front")
         panel.touch(sock, 0, 0.5, 0.5)
         time.sleep(0.08)
         panel.touch(sock, 2, 0.5, 0.5)
@@ -2394,20 +2421,22 @@ def inspect(proc, kernel, sock, address, job, developer, camera=None, phase="sta
     reachable = network_evidence(outcome)
     system_resolver(home)
     store_transport(home)
+    # The single-stream check can run independently of LaunchProbe's
+    # speaker and StoreKit tests. Start before any app opens the cameras.
+    capture_ok = None
+    if camera is not None and os.getenv("IDROID_CAMERA_PROBE") == "1":
+        try:
+            capture_ok = capture_probe(proc, kernel, frames, camera)
+            home_button(proc, kernel, sock)
+        except (OSError, subprocess.SubprocessError, RuntimeError) as problem:
+            print("CameraProbe  setup failed", type(problem).__name__)
+            capture_ok = False
+        print("CameraProbe  end to end", "verified" if capture_ok else "unverified")
     sideload(proc, kernel, sock, frames, job, address.with_name("audio"))
     camera_and_metal = developer_session(proc, kernel, sock, frames, developer)
     document_session(proc, kernel, frames)
     failed = lifecycle_checks(proc, kernel, sock, frames, 1) if lifecycle else []
-    capture_ok = None
     if camera is not None:
-        if os.getenv("IDROID_CAMERA_PROBE") == "1":
-            try:
-                capture_ok = capture_probe(proc, kernel, frames, camera)
-                home_button(proc, kernel, sock)
-            except (OSError, subprocess.SubprocessError, RuntimeError) as problem:
-                print("CameraProbe  setup failed", type(problem).__name__)
-                capture_ok = False
-            print("CameraProbe  end to end", "verified" if capture_ok else "unverified")
         camera_session(proc, kernel, frames, camera)
     # TestFlight is a separate download and should be absent from a clean root.
     # A response from a public page is not an authorization check.

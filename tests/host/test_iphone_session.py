@@ -384,6 +384,36 @@ class SessionTest(unittest.TestCase):
         self.assertIn("settled test-tracks", output.getvalue())
         self.assertNotIn("secret", output.getvalue())
 
+    def test_launch_probe_input_requires_the_current_fixture_surface(self):
+        ready, button = check["probe_ready"], check["probe_button"]
+        first = (320, 600, 0, bytes((46, 31, 143, 255)) * (320*600))
+        second = (320, 600, 0, bytes((20, 112, 84, 255)) * (320*600))
+        for taps, frame in enumerate((first, second)):
+            self.assertTrue(button(frame, taps))
+            for count in (1 - taps, 2, -1):
+                self.assertFalse(button(frame, count))
+            covered = bytearray(frame[3])
+            offset = (320*300 + 32)*4
+            covered[offset:offset+4] = bytes(4)
+            for bad in (None, (320, 600, 0, b""), (320, 600, 0, covered)):
+                self.assertFalse(button(bad, taps))
+        frames = mock.Mock(last=first, closed=False)
+        record = mock.Mock(return_value={"taps": 0})
+        active = mock.Mock(return_value=True)
+        with mock.patch.dict(ready.__globals__, foreground=active,
+                             processes=lambda _: {"Runner"}, probe_record=record):
+            self.assertTrue(ready(None, frames, None, 1, 0))
+            record.return_value = {"taps": 1}
+            self.assertFalse(ready(None, frames, None, 1, 0))
+            self.assertFalse(ready(None, frames, None, 1, 1))
+            frames.last = second
+            self.assertTrue(ready(None, frames, None, 1, 1))
+            active.return_value = False
+            self.assertFalse(ready(None, frames, None, 1, 1))
+            active.return_value = True
+            frames.closed = True
+            self.assertFalse(ready(None, frames, None, 1, 1))
+
     def test_camera_issue_markers_discard_private_text_and_unknown_codes(self):
         with tempfile.TemporaryDirectory() as folder:
             doc = Path(folder)

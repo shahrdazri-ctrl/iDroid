@@ -61,6 +61,25 @@ extern void sessionAudioCheck(void);
   self.run[@"seconds"] = @((NSInteger)(NSProcessInfo.processInfo.systemUptime - self.started));
   NSData *data = [NSJSONSerialization dataWithJSONObject:self.runs options:0 error:nil];
   BOOL saved = [data writeToURL:self.record atomically:YES];
+#ifdef IDROID_SESSION_TEST
+  // viewDidAppear and the marker file can precede the first composed
+  // frame. Give each input phase a distinct full-screen button colour.
+  // No later screen, including the product sheet, is a tap target.
+  NSInteger taps = [self.run[@"taps"] integerValue];
+  switch (taps) {
+    case 0:
+      self.button.backgroundColor = [UIColor colorWithRed:0.18 green:0.12 blue:0.56 alpha:1];
+      break;
+    case 1:
+      self.button.backgroundColor = [UIColor colorWithRed:0.08 green:0.44 blue:0.33 alpha:1];
+      break;
+    default:
+      self.button.backgroundColor = UIColor.systemBackgroundColor;
+      break;
+  }
+  [self.button setTitleColor:(taps < 2 ? UIColor.whiteColor : UIColor.labelColor)
+                    forState:UIControlStateNormal];
+#endif
   NSString *status = [NSString stringWithFormat:@"Build %@ · Run %lu\n%@ taps · %@ seconds\n%@",
       self.run[@"build"], (unsigned long)self.runs.count, self.run[@"taps"], self.run[@"seconds"],
       saved ? ([self.run[@"lateTap"] boolValue] ? @"Late tap recorded" : @"Tap after 30 seconds") : @"Storage failed"];

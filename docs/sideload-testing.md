@@ -297,8 +297,10 @@ Select **ipa_lifecycle** with **iphone_session** for a clean launch, a
 relaunch without reinstalling, and an update. The extra reboot keeps
 the same guest storage. LaunchProbe must display build 1 twice and build
 2 after the update, load its embedded library and accept two taps per
-launch, one after 30 seconds. The checker requires all three entries in
-one LaunchTrials.json. The first launch alone presents StoreKit.
+launch, one after 30 seconds. Before each tap the checker verifies the
+full-screen test button's colour, the foreground process and the current
+tap count. It never retries a tap. It requires all three entries in one
+LaunchTrials.json. The first launch alone presents StoreKit.
 
 The same option installs GroupProbe and verifies that its share extension
 is present. It checks the containing app's private preferences, group
