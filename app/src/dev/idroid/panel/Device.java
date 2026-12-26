@@ -226,7 +226,8 @@ enum Device {
         }
     }
 
-    /** Resolve the same physical panel for the settings preview and both guest renderers. */
+    /** Resolve the same active panel for the settings preview and both guest renderers. */
+    @SuppressWarnings("deprecation")
     static PhoneDisplay phoneDisplay(Context c, int points, int quality) {
         android.hardware.display.DisplayManager dm = c.getSystemService(android.hardware.display.DisplayManager.class);
         android.view.Display d = dm.getDisplay(android.view.Display.DEFAULT_DISPLAY);
@@ -234,12 +235,23 @@ enum Device {
         int w = mode == null ? 0 : mode.getPhysicalWidth();
         int h = mode == null ? 0 : mode.getPhysicalHeight();
         android.os.PowerManager power = c.getSystemService(android.os.PowerManager.class);
-        int longSide = Math.max(w, h);
+        int shortSide = Math.min(w, h), longSide = Math.max(w, h);
+        if (d != null) {
+            // Match cameraHole's coordinates even when this context belongs
+            // to a different display (DeX) or to the background boot service.
+            android.graphics.Point pixels = new android.graphics.Point();
+            d.getRealSize(pixels);
+            int width = Math.min(pixels.x, pixels.y), height = Math.max(pixels.x, pixels.y);
+            if (PhoneDisplay.scaledPanel(shortSide, longSide, width, height)) {
+                shortSide = width;
+                longSide = height;
+            }
+        }
         int navigation = mode == null ? 0 : navigationRoom(c, d, longSide);
         boolean immersive = c.getSharedPreferences(PhoneDisplay.PREFS, Context.MODE_PRIVATE)
                 .getBoolean(PhoneDisplay.IMMERSIVE, false);
         return new PhoneDisplay(points, quality, power != null && power.isPowerSaveMode(),
-                Math.min(w, h), longSide, navigation, immersive);
+                shortSide, longSide, navigation, immersive);
     }
 
     /** {@link PhoneDisplay#cameraHole} of this phone, for a picture that begins at the panel's top. */

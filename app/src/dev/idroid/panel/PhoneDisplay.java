@@ -15,7 +15,7 @@ final class PhoneDisplay {
     // draws no more pixels than the screen has. kernel/identity.cpp accepts the same widths.
     static final int[] WIDTHS = {320, 346, 360, 390, 406, 460, 520};
     private final int shortSide, longSide, usableHeight;
-    private final boolean fillTall;
+    private final boolean fillTall, saving;
     final int requestedWidth, points, quality, scale, width, height;
 
     PhoneDisplay(int requested, int quality) {
@@ -39,6 +39,7 @@ final class PhoneDisplay {
         this.shortSide = shortSide;
         this.longSide = longSide;
         this.fillTall = fillTall;
+        this.saving = saving;
         // Keep Auto's width tied to the physical panel. Only the tall-screen extension
         // uses the room left by MainActivity.aboveNavigationBar, down to the stock aspect.
         // Immersive still subtracts that inset when the panel is taller than 22.5:9, then
@@ -50,7 +51,11 @@ final class PhoneDisplay {
         // Avoid supersampling when a 360 pt layout fits a Full HD panel exactly.
         // Keep a saved width (including explicit 390 pt) at either backing scale.
         if (requested == DEFAULT) {
-            requested = shortSide == 1080 && longSide % 6 == 0 && phoneAspect(shortSide, longSide, fillTall)
+            // HD+ uses the FHD+ 360 pt layout. This avoids a second layout
+            // change when switching resolution and gives a native 2x fallback.
+            // Keep 3x when selected so the iPhone status bar stays intact.
+            if (shortSide == 720 && longSide == 1544) requested = 360;
+            else requested = shortSide == 1080 && longSide % 6 == 0 && phoneAspect(shortSide, longSide, fillTall)
                     ? AUTO : 390;
         }
         if (requested == IPHONE_14) {
@@ -77,6 +82,24 @@ final class PhoneDisplay {
             ratio = 844f / 390;
         // The iPhone 14 preset stays 390 × 844 pt even when Immersive would extend the layout.
         height = (requested == IPHONE_14 ? 844 : 2 * Math.round(points * ratio / 2)) * scale;
+    }
+
+    // Android can keep the panel in a QHD+ mode while the logical display
+    // (including system decor) is running at FHD+ or HD+. Accept only a
+    // proportional downscale of a phone panel, allowing one pixel of rounding.
+    // A split, cropped or external display must not change the layout.
+    static boolean scaledPanel(int physicalWidth, int physicalHeight, int width, int height) {
+        return width >= 2 * WIDTHS[0] && width < physicalWidth && height < physicalHeight
+                && phoneAspect(physicalWidth, physicalHeight, true)
+                && phoneAspect(width, height, true)
+                && Math.abs((long) height * physicalWidth - (long) physicalHeight * width) <= physicalWidth;
+    }
+
+    // Reuse a single display snapshot across the renderer fallback and
+    // every choice in Settings. The mode can change while the menu is built.
+    PhoneDisplay withMode(int requested, int quality) {
+        return new PhoneDisplay(requested, quality, saving, shortSide, longSide,
+                longSide - usableHeight, fillTall);
     }
 
     /** How an Auto width choice relates to the host panel's physical dimensions. */

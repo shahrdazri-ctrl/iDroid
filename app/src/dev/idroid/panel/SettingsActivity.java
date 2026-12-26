@@ -2666,10 +2666,10 @@ public final class SettingsActivity extends Activity {
         if (requested == PhoneDisplay.IPHONE_14) return getString(R.string.phone_points_iphone14);
         if (requested == PhoneDisplay.AUTO) {
             if (Gpu.cpuChosen(this)) {
-                PhoneDisplay cpuFit = Device.phoneDisplay(this, PhoneDisplay.AUTO, 2);
+                PhoneDisplay cpuFit = current.withMode(PhoneDisplay.AUTO, 2);
                 return getString(R.string.phone_points_auto_cpu, cpuFit.points, cpuFit.mode());
             }
-            PhoneDisplay fit = Device.phoneDisplay(this, PhoneDisplay.AUTO, current.quality);
+            PhoneDisplay fit = current.withMode(PhoneDisplay.AUTO, current.quality);
             int res;
             switch (fit.autoFit()) {
                 case NATIVE: res = R.string.phone_points_auto_native; break;
@@ -2679,7 +2679,7 @@ public final class SettingsActivity extends Activity {
             }
             return getString(res, fit.points, fit.mode(), fit.scale);
         }
-        return getString(Device.phoneDisplay(this, requested, 3).nativeFit()
+        return getString(current.withMode(requested, 3).nativeFit()
                 ? R.string.phone_points_native : R.string.phone_points, requested);
     }
 
@@ -2706,7 +2706,7 @@ public final class SettingsActivity extends Activity {
             int n = choices[i];
             if (n == (zoom ? current.requestedWidth : current.quality)) checked = i;
             labels[i] = zoom ? pointsLabel(n, current)
-                    : qualityLabel(Device.phoneDisplay(this, current.requestedWidth, n));
+                    : qualityLabel(current.withMode(current.requestedWidth, n));
         }
         ui.choose(getString(zoom ? R.string.phone_zoom : R.string.phone_quality), labels, checked, which -> {
             prefs.edit().putInt(zoom ? PhoneDisplay.WIDTH : PhoneDisplay.SCALE, choices[which]).apply();

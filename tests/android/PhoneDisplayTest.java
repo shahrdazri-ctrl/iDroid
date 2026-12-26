@@ -77,6 +77,25 @@ public final class PhoneDisplayTest {
         if (!new PhoneDisplay(406, 2).spec().equals("812x1756@2")) throw new AssertionError();
         if (!new PhoneDisplay(406, 3, false, 1220, 2712).spec().equals("1218x2706@3"))
             throw new AssertionError("406 pt on a tall phone");
+        if (!PhoneDisplay.scaledPanel(1440, 3088, 1080, 2316)
+                || !PhoneDisplay.scaledPanel(1440, 3088, 720, 1544)
+                || !PhoneDisplay.scaledPanel(1080, 2316, 720, 1544)
+                || PhoneDisplay.scaledPanel(1440, 3088, 1440, 3088)
+                || PhoneDisplay.scaledPanel(1440, 3088, 1080, 2280)
+                || PhoneDisplay.scaledPanel(1080, 2316, 1440, 3088)
+                || PhoneDisplay.scaledPanel(1440, 3088, 0, 0)
+                || PhoneDisplay.scaledPanel(2048, 2732, 1024, 1366))
+            throw new AssertionError("active resolution must fit the physical panel");
+        PhoneDisplay hd = new PhoneDisplay(PhoneDisplay.DEFAULT, 3, false, 720, 1544);
+        if (!hd.spec().equals("1080x2316@3") || !hd.withMode(PhoneDisplay.DEFAULT, 2).nativeFit()
+                || !hd.withMode(390, 3).spec().equals("1170x2508@3")
+                || !hd.withMode(PhoneDisplay.IPHONE_14, 3).spec().equals("1170x2532@3")
+                || !hd.withMode(PhoneDisplay.AUTO, 3).spec().equals("960x2058@3"))
+            throw new AssertionError("HD+ defaults or explicit quality");
+        PhoneDisplay savings = new PhoneDisplay(360, 3, true, 1080, 2520, 90, true);
+        if (!savings.withMode(390, PhoneDisplay.AUTO).spec().equals(
+                new PhoneDisplay(390, 2, false, 1080, 2520, 90, true).spec()))
+            throw new AssertionError("a preview lost navigation, immersive or battery settings");
         PhoneDisplay ultra = new PhoneDisplay(PhoneDisplay.DEFAULT, 3, false, 1080, 2316);
         if (!ultra.spec().equals("1080x2316@3") || !ultra.nativeFit() || ultra.requestedWidth != PhoneDisplay.AUTO
                 || ultra.effective(java.util.Collections.emptyList()) == null)
