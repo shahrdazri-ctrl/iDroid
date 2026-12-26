@@ -8,8 +8,8 @@
 # the glass for the panel's layer, and the GPU's clock and load.
 # The drags go through Android's own input, as a finger's do: only then does this vendor's
 # SurfaceFlinger refresh above 60 Hz. That takes root (`su`; adb's shell may not inject
-# input on this phone). The swipes' coordinates are for a 1220 x 2656 screen, the Settings
-# icon's place for the Home Screen as a new Data volume lays it out.
+# input on this phone). The swipes scale from the original 1220 x 2656 layout to the
+# active portrait resolution. The Settings icon assumes a new Data volume.
 # IDROID_TARGET (scripts/device.sh) says whose system: the log read is that one's (app: the
 # app's files/ikernel.log, which has the swaps when files/ikernel.args says `--log` and
 # `frames`, and the panel link is on TCP for scripts/panel.sh with `--panel-port 27042`
@@ -22,7 +22,7 @@ OUT=$GPU_OUT
 mkdir -p "$OUT"
 # The swipes go to whatever is in front: only when that is the panel (the phone's owner
 # may have opened something else meanwhile).
-if ! adb shell 'dumpsys activity activities | grep -a topResumedActivity' | grep -q 'dev.shahrdazri.s23lab/'; then
+if ! adb shell 'dumpsys activity activities | grep -a topResumedActivity' | grep -qE '[[:space:]=]dev[.]shahrdazri[.]s23lab/(dev[.]idroid[.]panel)?[.]MainActivity([[:space:]}]|$)'; then
   echo "drag.sh: the panel is not in front; nothing sent" >&2
   exit 1
 fi
@@ -38,9 +38,14 @@ elif [ "${1:-home}" = ends ]; then
 else
   SW='for i in 1 2 3 4; do swipe 1037 1328 183 1328 500; swipe 183 1328 1037 1328 500; done'
 fi
-swipe='swipe() {
-  dumpsys window | grep -aF mCurrentFocus= | grep -qF " dev.shahrdazri.s23lab/" || exit 1
-  input swipe "$@" || exit 1
+swipe='size=$(wm size | grep -E "size: [1-9][0-9]*x[1-9][0-9]*$" | tail -1)
+size=${size##* }
+w=${size%x*}
+h=${size#*x}
+[ "$w" -gt 0 ] && [ "$h" -gt "$w" ] || { echo "Expected portrait dimensions" >&2; exit 1; }
+swipe() {
+  dumpsys window | grep -aF mCurrentFocus= | grep -qE "[[:space:]=]dev[.]shahrdazri[.]s23lab/(dev[.]idroid[.]panel)?[.]MainActivity([[:space:]}]|$)" || exit 1
+  input swipe $((w * $1 / 1220)) $((h * $2 / 2656)) $((w * $3 / 1220)) $((h * $4 / 2656)) "$5" || exit 1
 }'
 L=$(adb shell "dumpsys SurfaceFlinger --list | grep -a -o 'iDroid panel#[0-9]*' | head -1")
 [ -n "$L" ] || { echo "drag.sh: no panel layer" >&2; exit 1; }

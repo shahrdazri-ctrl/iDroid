@@ -10,7 +10,8 @@ HERE = Path(__file__).resolve().parent
 
 
 class DragTest(unittest.TestCase):
-    def drag(self, failure="", baseline="frames: 61 swaps/s\n", sample="frames: 55 swaps/s\n"):
+    def drag(self, failure="", baseline="frames: 61 swaps/s\n", sample="frames: 55 swaps/s\n",
+             size="Physical size: 1440x3088", focus="dev.shahrdazri.s23lab/dev.idroid.panel.MainActivity"):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             perf = root / "gpu/perf"
@@ -39,23 +40,46 @@ dsh() {
 }
 adb() {
     case "$2" in
-        *topResumedActivity*) echo dev.shahrdazri.s23lab/ ;;
+        *topResumedActivity*) echo 'topResumedActivity=ActivityRecord{123 u0 dev.shahrdazri.s23lab/dev.idroid.panel.MainActivity t9}' ;;
         *--list*) echo 'iDroid panel#1' ;;
         *--latency-clear*|*gpuclk*) ;;
         *--latency*) printf '%s\\n' 16666667 '1 20000000 2' '3 36666667 4' ;;
-        *'input swipe'*) cat sample >> boot.log; touch dragged ;;
+        *'input swipe'*)
+            su() {
+                wm() { echo "$SIZE"; }
+                dumpsys() { echo "mCurrentFocus=Window{0123 u0 $FOCUS}"; }
+                input() { echo "$*" >> gestures; cat sample >> boot.log; touch dragged; }
+                (eval "$2")
+            }
+            eval "$2" ;;
         *) return 1 ;;
     esac
 }
 """)
             result = subprocess.run(["bash", str(perf / "drag.sh"), "settings"], cwd=root,
-                                    env={"FAILURE": failure}, text=True, capture_output=True,
+                                    env={"FAILURE": failure, "SIZE": size, "FOCUS": focus}, text=True, capture_output=True,
                                     timeout=10)
             self.assertEqual((root / "panel.calls").read_text().splitlines()[-1], "key home")
             if failure:
                 self.assertNotEqual(result.returncode, 0, result.stdout)
             self.assertEqual((root / "dragged").exists(), not failure.startswith("before"))
+            self.gestures = (root / "gestures").read_text().splitlines() if (root / "gestures").exists() else []
             return result
+
+    def test_panel_size(self):
+        for w, h in ((1440, 3088), (1080, 2316), (720, 1544)):
+            result = self.drag(size=f"Physical size: 1440x3088\nOverride size: {w}x{h}")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            x, top, bottom = w // 2, h * 800 // 2656, h * 1900 // 2656
+            self.assertEqual(self.gestures, [f"swipe {x} {bottom} {x} {top} 500",
+                                             f"swipe {x} {top} {x} {bottom} 500"] * 4)
+
+    def test_reject_unsafe_inputs(self):
+        for size in ("", "Physical size: 3088x1440", "Physical size: 1440x3088; exit"):
+            self.drag(failure="before-input", size=size)
+            self.assertFalse(self.gestures)
+        self.drag(failure="before-input", focus="dev.shahrdazri.s23lab/dev.idroid.panel.SettingsActivity")
+        self.assertFalse(self.gestures)
 
     def test_log_failures(self):
         for phase in ("before", "after"):

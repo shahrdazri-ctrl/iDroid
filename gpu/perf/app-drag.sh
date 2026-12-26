@@ -49,7 +49,7 @@ $1 == "before" || $1 == "present" {
 END {
     if (intervals < 3) { print "Too few display samples" > "/dev/stderr"; exit 1 }
     printf "\n%d frames in %.2f s, %.1f FPS delivered to the app\n", frames, seconds, frames / seconds
-    # As in present.py, take the earliest presentation of each buffer across both
+    # As in present.py, take the earliest presentation of each buffer across overlapping
     # snapshots, then sort the distinct refreshes after the pre-drag cutoff.
     for (ready in first) {
         shown = first[ready]
@@ -61,7 +61,7 @@ END {
     for (j = 2; j <= count; j++) {
         gap = (times[j] - times[j-1]) / 1e6
         sum += gap
-        # Insertion sort for the percentiles (at most 127 intervals).
+        # Insertion sort for the percentiles.
         i = ++samples
         while (i > 1 && gaps[i-1] > gap) { gaps[i] = gaps[i-1]; i-- }
         gaps[i] = gap
@@ -69,7 +69,7 @@ END {
     if (samples > 1) {
         median = gaps[int((samples+1)/2)]
         if (samples % 2 == 0) median = (median + gaps[samples/2+1])/2
-        printf "SurfaceFlinger last %d gaps: %.1f FPS, median %.1f ms, p95 %.1f ms\n", \
+        printf "SurfaceFlinger %d gaps: %.1f FPS, median %.1f ms, p95 %.1f ms\n", \
             samples, 1000*samples/sum, median, gaps[int((95*samples+99)/100)]
     }
     if (buffers) printf "%.1f render passes per compositor buffer\n", passes / buffers
@@ -84,9 +84,20 @@ h=${size#*x}
 [ "$w" -gt 0 ] && [ "$h" -gt "$w" ] || { echo "Expected portrait dimensions" >&2; exit 1; }
 log() { run-as dev.shahrdazri.s23lab "$@" files/gpu-host.log; }
 drag() {
-    dumpsys window | grep mCurrentFocus | grep -qE 'dev[.]idroid[.]panel/(dev[.]idroid[.]panel)?[.]MainActivity' ||
-        { echo "iDroid lost focus" >&2; exit 1; }
-    input swipe "$1" "$y" "$2" "$y" 850
+    dumpsys window | grep -aF mCurrentFocus= | grep -qE '[[:space:]=]dev[.]shahrdazri[.]s23lab/(dev[.]idroid[.]panel)?[.]MainActivity([[:space:]}]|$)' ||
+        { echo "S23 Lab lost focus" >&2; exit 1; }
+    if [ -z "$layer" ]; then
+        input swipe "$1" "$y" "$2" "$y" 850
+        return
+    fi
+    # At 120 Hz the history only spans about one second. Overlap reads
+    # during and between drags, without adding a sleep between gestures.
+    input swipe "$1" "$y" "$2" "$y" 850 &
+    finger=$!
+    sleep 0.4
+    latency present
+    wait "$finger"
+    latency present
 }
 left=$((w * 18 / 100))
 right=$((w - left))
@@ -107,6 +118,7 @@ for i in 1 2 3 4 5 6; do
     drag "$right" "$left"
     drag "$left" "$right"
 done
+end=$(log stat -c %s)
+[ "$end" -ge "$start" ] || { echo "GPU log restarted during measurement" >&2; exit 1; }
 log tail -c +$((start + 1))
-if [ -n "$layer" ]; then latency present; fi
 ANDROID

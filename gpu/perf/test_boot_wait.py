@@ -11,7 +11,7 @@ SCRIPT = Path(__file__).with_name("boot-wait.sh")
 
 
 class BootWaitTest(unittest.TestCase):
-    def boot(self, target, frames, ready_at=1, failure=0, boot_failure=0):
+    def boot(self, target, frames, ready_at=1, failure=0, boot_failure=0, focus=None):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / "gpu/perf").mkdir(parents=True)
@@ -25,7 +25,11 @@ class BootWaitTest(unittest.TestCase):
             (root / "gpu/env.sh").write_text("""
 gpu_target() { D=.; IOS_LOG=ikernel.log; }
 adb() {
-    case "$*" in *"am start"*) echo start >> events;; *) echo launcher;; esac
+    case "$*" in
+        *"am start"*) echo start >> events;;
+        *"resolve-activity"*) echo "com.sec.android.app.launcher/.activities.LauncherActivity";;
+        *) echo "topResumedActivity=ActivityRecord{abc u0 $FOCUS t12}";;
+    esac
 }
 dkill() { :; }
 timeout() {
@@ -49,7 +53,8 @@ dsh() (
 """)
             (root / "records").write_text("other log line\n" + "frames: drawn\n" * frames)
             env = dict(os.environ, IDROID_TARGET=target, READY_AT=str(ready_at),
-                       FAILURE=str(failure), BOOT_FAILURE=str(boot_failure))
+                       FAILURE=str(failure), BOOT_FAILURE=str(boot_failure),
+                       FOCUS=focus if focus is not None else "com.sec.android.app.launcher/.activities.LauncherActivity")
             if boot_failure:
                 shutil.copy(root / "records", root / "ikernel.log")
             result = subprocess.run(["bash", "gpu/perf/boot-wait.sh"], cwd=root, env=env,
@@ -57,6 +62,16 @@ dsh() (
             self.assertEqual((root / "ikernel.args").read_text(), "original\n")
             self.assertFalse((root / "ikernel.args.kept").exists())
             return result, (root / "events").read_text().splitlines()
+
+    def test_resumed_package(self):
+        result, events = self.boot("app", 8, focus="dev.shahrdazri.s23lab/dev.idroid.panel.MainActivity")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("panel", events)
+        for focus in ("", "dev.idroid.panel/.MainActivity", "example.launcher/.Other",
+                      "dev.shahrdazri.s23lab/dev.idroid.panel.SettingsActivity"):
+            result, events = self.boot("app", 8, focus=focus)
+            self.assertNotEqual(result.returncode, 0, focus)
+            self.assertEqual(events, [])
 
     def test_timeout_before_eight_frames(self):
         for target in ("shell", "app"):
