@@ -154,13 +154,26 @@ private final class Recommendation: NSObject, SKOverlayDelegate {
     private var overlay: SKOverlay?
     @MainActor static let current = Recommendation()
 
+    // Only the public StoreKit error cases. Unknown is an explicit code,
+    // separate from an unrecognized error or a different framework.
+    private func report(requested: Bool, presented: Bool, failure: Error? = nil) {
+        let known: [SKError.Code] = [.overlayTimeout, .overlayInvalidConfiguration,
+            .overlayPresentedInBackgroundScene, .overlayCancelled, .storeProductNotAvailable,
+            .unknown, .unsupportedPlatform, .clientInvalid, .cloudServiceNetworkConnectionFailed,
+            .privacyAcknowledgementRequired, .unauthorizedRequestData, .paymentNotAllowed]
+        let issue = failure as NSError?
+        let store = issue?.domain == SKErrorDomain
+        let flags = [requested, presented, store, issue?.domain == NSURLErrorDomain]
+        sessionResult("overlay", flags + known.map { store && $0.rawValue == issue?.code })
+    }
+
     @MainActor func present() {
         let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
             .filter { $0.activationState == .foregroundActive }
         guard scenes.count == 1, scenes[0].keyWindow != nil, overlay == nil,
               UIApplication.shared.applicationState == .active,
               SKPaymentQueue.default().storefront != nil else {
-            sessionResult("overlay", Array(repeating: false, count: 9))
+            report(requested: false, presented: false)
             return
         }
         let config = SKOverlay.AppConfiguration(appIdentifier: "899247664", position: .bottom)
@@ -172,16 +185,11 @@ private final class Recommendation: NSObject, SKOverlayDelegate {
     }
 
     func storeOverlayDidFinishPresentation(_ overlay: SKOverlay, transitionContext: SKOverlay.TransitionContext) {
-        sessionResult("overlay", [true, true, false, false, false, false, false, false, false])
+        report(requested: true, presented: true)
     }
 
     func storeOverlayDidFailToLoad(_ overlay: SKOverlay, error: Error) {
-        let issue = error as NSError
-        let store = issue.domain == SKErrorDomain
-        let code = store ? SKError.Code(rawValue: issue.code) : nil
-        sessionResult("overlay", [true, false, store, issue.domain == NSURLErrorDomain, code == .overlayTimeout,
-                                  code == .overlayInvalidConfiguration, code == .overlayPresentedInBackgroundScene,
-                                  code == .overlayCancelled, code == .storeProductNotAvailable])
+        report(requested: true, presented: false, failure: error)
     }
 }
 

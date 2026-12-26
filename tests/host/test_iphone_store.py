@@ -933,6 +933,14 @@ class StoreTest(unittest.TestCase):
             self.assertEqual(front.call_args_list[-2:], [mock.call(kernel, b"D"), mock.call(kernel, b"-")])
             stage.assert_called_with(Path(tmp), "DevProbe.ipa")
             home.assert_called_with(*args[:3])
+            for path in doc.glob("DevProbe-*"):
+                path.unlink()
+            front.side_effect = [True, True]
+            with mock.patch.dict(os.environ, IDROID_STORE_OVERLAY="1"), \
+                    mock.patch.dict(query.__globals__, store_recommendation=mock.Mock()) as context:
+                query(*args)
+                context["store_recommendation"].assert_called_once_with(None, kernel, self.frames)
+            home.assert_called_with(*args[:3], 20)
 
     def test_product_welcome_only_reports_known_terms_in_both_reads(self):
         observe = session["observe_store_sheet"]
@@ -993,13 +1001,16 @@ class StoreTest(unittest.TestCase):
                     observe(None, kernel, self.frames)
                 context["wait_for"].assert_not_called()
                 front.write_bytes(b"-+++")
-                for response, changed in ((b"++-------private", True), (b"+-+-----+", True),
-                                          (b"++-------", False), (b"++-------", True)):
+                presented = b"++" + b"-" * 14
+                unsupported = b"+-+" + b"-" * 7 + b"+" + b"-" * 5
+                for response, changed in ((presented + b"private", True), (b"+-+-----+", True),
+                                          (unsupported, True), (presented, False), (presented, True)):
                     outcome.unlink(missing_ok=True)
                     observe(None, kernel, self.frames)
-                    self.assertEqual(self.read.call_count, 2 if changed and response == b"++-------" else 0)
+                    self.assertEqual(self.read.call_count, 2 if changed and response == presented else 0)
                     self.assertFalse(marker.exists())
                 self.assertIn("TestFlight and Get visible verified", self.output.getvalue())
+                self.assertIn("store-error unsupported-platform", self.output.getvalue())
                 self.assertNotIn("private", self.output.getvalue())
                 with self.assertRaisesRegex(RuntimeError, "fresh fixture"):
                     observe(None, kernel, self.frames)

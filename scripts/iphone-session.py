@@ -2675,7 +2675,9 @@ def store_recommendation(proc, kernel, frames):
     if any(p.exists() or p.is_symlink() for p in (marker, outcome, docs / "DevProbe-show-testflight")):
         raise RuntimeError("The recommendation check requires a fresh fixture")
     labels = ("requested", "presented", "store-error", "url-error", "timeout", "invalid-config",
-              "background-scene", "cancelled", "product-unavailable")
+              "background-scene", "cancelled", "product-unavailable", "unknown",
+              "unsupported-platform", "client-invalid", "cloud-network", "privacy-acknowledgement",
+              "unauthorized-data", "payment-not-allowed")
     print("StoreKit recommendation  requesting TestFlight")
     before = frames.count
     marker.touch(exist_ok=False)
@@ -2684,7 +2686,7 @@ def store_recommendation(proc, kernel, frames):
         state = developer_states(outcome, len(labels))
         print("StoreKit recommendation  callback",
               *(["unconfirmed"] if "?" in state else [k for k, v in zip(labels, state) if v == "+"] or ["skipped"]))
-        if (state != "++-------" or marker.exists() or not active()
+        if (state != "++" + "-" * (len(labels) - 2) or marker.exists() or not active()
                 or not wait_for(proc, 8, lambda: not active() or frames.count > before) or not active()):
             return
 
@@ -2712,7 +2714,9 @@ def storekit_first(proc, kernel, sock, frames):
         raise RuntimeError("StoreKit comparison could not confirm the initial storefront queries")
     if os.getenv("IDROID_STORE_OVERLAY") == "1":
         store_recommendation(proc, kernel, frames)
-    home_button(proc, kernel, sock)
+        home_button(proc, kernel, sock, 20)
+    else:
+        home_button(proc, kernel, sock)
     if frames.closed or not foreground(kernel, b"-") or "AppStore" in processes(kernel):
         raise RuntimeError("StoreKit comparison lost Home before the first store launch")
 
