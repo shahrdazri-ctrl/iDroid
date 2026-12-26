@@ -5,6 +5,29 @@
 #include "../../guest/installer/idroid-installd.m"
 #undef main
 
+// Read back the network service from a second client. Like idroid-dns.c,
+// use the SystemConfiguration entry points on iOS. No store writes or
+// network identifiers here, only presence of the four expected arrays.
+extern CFTypeRef sessionStore(CFAllocatorRef, CFStringRef, void *, void *) __asm__("_SCDynamicStoreCreate");
+extern CFPropertyListRef sessionValue(CFTypeRef, CFStringRef) __asm__("_SCDynamicStoreCopyValue");
+
+static void checkPublishedService(void) {
+  CFTypeRef store = sessionStore(NULL, CFSTR("iDroid service test"), NULL, NULL);
+  if (!store) return;
+  NSArray<NSString *> *keys = @[@"Service/dev.idroid.en0/IPv4", @"Service/dev.idroid.en0/IPv6",
+                                @"Service/dev.idroid.en0/DNS", @"Global/DNS"];
+  char results[4] = {0};
+  for (NSUInteger i = 0; i < keys.count; ++i) {
+    NSString *key = [@"State:/Network/" stringByAppendingString:keys[i]];
+    id dict = CFBridgingRelease(sessionValue(store, (__bridge CFStringRef)key));
+    id entries = [dict isKindOfClass:NSDictionary.class] ? dict[i < 2 ? @"Addresses" : @"ServerAddresses"] : nil;
+    results[i] = [entries isKindOfClass:NSArray.class] && [entries count] ? '+' : '-';
+  }
+  CFRelease(store);
+  [[NSData dataWithBytes:results length:sizeof results]
+      writeToFile:@"/private/var/idroid/session-service" atomically:YES];
+}
+
 // Apple lists these four TCP 443 destinations for account authentication
 // in support.apple.com/101555. Check the guest's normal name resolution,
 // certificate validation and connection setup. Send no application bytes.
@@ -64,7 +87,12 @@ static void observeSession(void) {
     @autoreleasepool {
       if (access(kHomeReady, F_OK) == 0) {
         static dispatch_once_t once;
-        dispatch_once(&once, ^{ accountTransport(); });
+        dispatch_once(&once, ^{
+          accountTransport();
+          // Allow the first configd retry to complete after Home appears.
+          dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 12 * NSEC_PER_SEC),
+                         dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{ checkPublishedService(); });
+        });
         BOOL files = unlink("/private/var/idroid/session-files") == 0;
         BOOL developer = !files && unlink("/private/var/idroid/session-dev") == 0;
         if (files || developer || unlink(launch) == 0) {

@@ -92,18 +92,28 @@ def network_evidence(result):
     return paths[0] == '+' and paths[3:] == '++++' and listing == '+'
 
 
-def account_transport(home):
-    """Read four fixed TLS results from the test-only session helper."""
-    path = home / "root/private/var/idroid/session-transport"
-    result = b"????"
+def session_flags(path, pattern):
     if path.is_file() and not path.is_symlink():
         try:
             with path.open("rb") as stream:
                 raw = stream.read(5)
-            if re.fullmatch(rb"[+DST-]{4}", raw):
-                result = raw
+            if re.fullmatch(pattern, raw):
+                return raw
         except OSError:
             pass
+    return b"????"
+
+
+def service_registration(home):
+    result = session_flags(home / "root/private/var/idroid/session-service", rb"[+-]{4}")
+    for key, code in zip(("IPv4", "IPv6", "DNS", "global DNS"), result.decode("ascii")):
+        print(f"configd  {key}  {STATUS[code]}")
+    return b"+" in result[:2] and result[2:3] == b"+"
+
+
+def account_transport(home):
+    """Read four fixed TLS results from the test-only session helper."""
+    result = session_flags(home / "root/private/var/idroid/session-transport", rb"[+DST-]{4}")
     for host, code in zip(("account.apple.com", "appleid.cdn-apple.com", "idmsa.apple.com", "gsa.apple.com"),
                           result.decode("ascii")):
         print(f"Apple Account  TLS  {host}  {STATUS[code]}")
@@ -1132,6 +1142,8 @@ def inspect(proc, kernel, sock, address, job, developer, offscreen=False):
         launch(proc, kernel, sock, frames, "Preferences", b"P", registration=True)
         print("Requesting the App Store again at the stock iPhone 14 size")
         launch(proc, kernel, sock, frames, "AppStore", b"I")
+        service_registration(home)
+        account_transport(home)
         return
     check = home / "network-check.report"
     fd = os.open(check, os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_RDONLY, 0o600)
@@ -1145,6 +1157,7 @@ def inspect(proc, kernel, sock, address, job, developer, offscreen=False):
     account = launch(proc, kernel, sock, frames, "Preferences", b"P")
     store = launch(proc, kernel, sock, frames, "AppStore", b"I")
     outcome = report(data)
+    service_registration(home)
     account_transport(home)
     signup = launch(proc, kernel, sock, frames, "MobileSafari", b"U")
     print("Requesting the App Store account page on a fresh iPhone")
@@ -1331,6 +1344,8 @@ def main():
         raise RuntimeError("the first guest did not stop with a newly created test marker")
     ready.unlink()
     (var / "idroid/session-front").unlink(missing_ok=True)
+    (var / "idroid/session-service").unlink(missing_ok=True)
+    (var / "idroid/session-transport").unlink(missing_ok=True)
     print("Rebooting the same iPhone root to verify application state")
     boot(home, None, None, offscreen)
 

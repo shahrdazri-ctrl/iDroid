@@ -58,6 +58,21 @@ class SessionTest(unittest.TestCase):
                             reopen(None, home / "ikernel", frames)
                 (var / "idroid/session-dev").unlink()
 
+    def test_service_registration_needs_a_live_address_and_service_dns(self):
+        with tempfile.TemporaryDirectory() as folder, contextlib.redirect_stdout(io.StringIO()) as log:
+            home = Path(folder)
+            report = check["service_registration"]
+            path = home / "root/private/var/idroid/session-service"
+            path.parent.mkdir(parents=True)
+            self.assertFalse(report(home))
+            for raw in (b"++++", b"+-++", b"-++-"):
+                path.write_bytes(raw)
+                self.assertTrue(report(home))
+            for raw in (b"--++", b"++-+", b"+-+", b"+D++", b"+-++*", b"192.0.2.1"):
+                path.write_bytes(raw)
+                self.assertFalse(report(home))
+            self.assertNotIn("192.0.2.1", log.getvalue())
+
     def test_account_transport_reports_only_validated_connection_states(self):
         with tempfile.TemporaryDirectory() as temp, contextlib.redirect_stdout(io.StringIO()) as output:
             home = Path(temp)
