@@ -46,13 +46,18 @@ on:
   pull_request:
     paths-ignore: ['site/**', '**/*.md', '.github/ISSUE_TEMPLATE/**', '.github/prompts/**']
   workflow_dispatch:
+    inputs:
+      alternate_mac:
+        type: boolean
+        description: Validate with Xcode 26.6 on macOS 26 if the Xcode 27 pool is unavailable
+        default: false
 
 # A newer push to a pull request or a ci/** branch ends its older run. A run on main goes to its
 # end: it is the one whose kept guest programs (guest-kept) every pull request reads, and ended
 # early, often still waiting for a Mac, it keeps none, so each pull request would wait for a Mac
 # to build the same ones. Pushes to main while one runs wait, the newest only.
 concurrency:
-  group: test-${{ github.ref }}
+  group: test-${{ github.ref }}${{ inputs.alternate_mac && '-alternate' || '' }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 permissions:
@@ -60,7 +65,8 @@ permissions:
 
 env:
   NDK_VERSION: 29.0.14206865
-  XCODE_VERSION: "27.2"
+  # Keep alternate SDK products out of the regular caches and releases.
+  XCODE_VERSION: ${{ inputs.alternate_mac && '26.6' || '27.2' }}
   IPSW_URL: https://updates.cdn-apple.com/2026FallFCS/c88fcdd7-5c0b-4f57-81f3-42fc081327fc/iPhone14,7_27.2.1_24B156_Restore.ipsw
 
 jobs:
@@ -535,7 +541,7 @@ jobs:
   guest-build:
     needs: [plan, guest-kept]
     if: needs.plan.outputs.guest == 'true' && needs.guest-kept.outputs.hit != 'true'
-    runs-on: xcode-27
+    runs-on: ${{ inputs.alternate_mac && 'macos-26' || 'xcode-27' }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7

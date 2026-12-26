@@ -34,13 +34,18 @@ on:
   pull_request:
     paths-ignore: ['site/**', '**/*.md', '.github/workflows/site.yml', '.github/workflows/issues.yml', '.github/workflows/pr-review.yml', '.github/workflows/docker.yml', '.github/workflows/cache-prune.yml', '.github/ISSUE_TEMPLATE/**', '.github/scripts/**', '.github/prompts/**']
   workflow_dispatch:
+    inputs:
+      alternate_mac:
+        type: boolean
+        description: Validate with Xcode 26.6 on macOS 26 if the Xcode 27 pool is unavailable
+        default: false
 
 # A pull request's newer push ends its older run. A run on main or a tag goes to its end: it is
 # the one whose kept builds (the caches below) every pull request reads, and ended early it keeps
 # none, so each pull request would build the GPU library, Turnip and, on a Mac, the guest's parts
 # for itself. Pushes to main while one builds wait, the newest only: it is the next beta.
 concurrency:
-  group: apk-${{ github.ref }}
+  group: apk-${{ github.ref }}${{ inputs.alternate_mac && '-alternate' || '' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
@@ -52,7 +57,8 @@ permissions:
 env:
   RVG_COMMITTED_METALLIBS: 1
   NDK_VERSION: 29.0.14206865
-  XCODE_VERSION: "27.2"
+  # Keep alternate SDK products out of the regular caches and releases.
+  XCODE_VERSION: ${{ inputs.alternate_mac && '26.6' || '27.2' }}
 
 jobs:
   ios-kept:
@@ -85,7 +91,7 @@ jobs:
   ios:
     needs: ios-kept
     if: needs.ios-kept.outputs.hit != 'true'
-    runs-on: xcode-27
+    runs-on: ${{ inputs.alternate_mac && 'macos-26' || 'xcode-27' }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
@@ -421,7 +427,7 @@ jobs:
   # before, and ios, skipped where its parts are kept, would skip them too.
   release:
     if: >-
-      !cancelled() && needs.build.result == 'success' && startsWith(github.ref, 'refs/tags/v')
+      !cancelled() && !inputs.alternate_mac && needs.build.result == 'success' && startsWith(github.ref, 'refs/tags/v')
     needs: build
     runs-on: ubuntu-latest
     permissions:
@@ -459,7 +465,7 @@ jobs:
   # as a release's (UpdateCheck.notes), list main's commits since the latest release.
   beta:
     if: >-
-      !cancelled() && needs.build.result == 'success' && github.ref == 'refs/heads/main'
+      !cancelled() && !inputs.alternate_mac && needs.build.result == 'success' && github.ref == 'refs/heads/main'
       && needs.build.outputs.signed == 'true'
     needs: build
     runs-on: ubuntu-latest

@@ -16,7 +16,8 @@ permissions:
 
 jobs:
   provider:
-    runs-on: xcode-27
+    # Uses only the macOS SDK and Java, leaving the iOS SDK runner for guest builds.
+    runs-on: macos-26
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
