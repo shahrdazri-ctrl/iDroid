@@ -287,9 +287,8 @@ static int serve_queries(void) {
 
 // en0's service in configd's store: State:/Network/Service/<id>/IPv4 and DNS. IPMonitor
 // makes a service with an address and router primary. A direct link gets a supplemental
-// resolver instead. Looked at again every few seconds, as nothing
-// tells this daemon when Android's network changes; published again when it has, or when the
-// store has lost it (configd started again).
+// resolver instead. NECP wakes us on link changes. The timer also catches a
+// restarted configd or a stale address, router or resolver after handoff.
 //
 // The iOS SDK marks configd's store unavailable (it is the system's own interface there) and
 // has no <net/route.h>, so the store's functions, its key and property names, and the routing
@@ -301,6 +300,8 @@ extern SCDynamicStoreRef store_create(CFAllocatorRef, CFStringRef, void*, void*)
 extern Boolean store_set(SCDynamicStoreRef, CFDictionaryRef, CFArrayRef, CFArrayRef)
     __asm__("_SCDynamicStoreSetMultiple");
 extern CFPropertyListRef store_copy(SCDynamicStoreRef, CFStringRef) __asm__("_SCDynamicStoreCopyValue");
+extern CFDictionaryRef store_many(SCDynamicStoreRef, CFArrayRef, CFArrayRef)
+    __asm__("_SCDynamicStoreCopyMultiple") __attribute__((weak_import));
 extern int sc_error(void) __asm__("_SCError");
 extern const char* sc_error_string(int) __asm__("_SCErrorString");
 extern int necp_open(int flags) __asm__("_necp_open");
@@ -308,7 +309,7 @@ extern int necp_client_action(int necp_fd, uint32_t action, uint8_t* client_id,
                               size_t client_id_len, uint8_t* buffer, size_t buffer_size)
     __asm__("_necp_client_action");
 
-#define SERVICE_KEY "State:/Network/Service/dev.idroid.en0/"
+#include "service_state.h"
 #define PROXY_KEY "State:/Network/Global/Proxies"
 
 enum { kNetRtFlags = 2, kRtfGateway = 0x2, kRtaxDst = 0, kRtaxGateway = 1, kRtaxMax = 8 };
@@ -321,15 +322,6 @@ struct RouteMessage {
   uint32_t metrics[14];
 };
 _Static_assert(sizeof(struct RouteMessage) == 92, "struct rt_msghdr");
-
-struct Lease {
-  struct in_addr addr, mask, router;
-};
-
-struct DnsServers {
-  size_t count;
-  struct in_addr addrs[2];  // up to 2 host IPv4 resolvers + 127.0.0.1 fallback (BSD MAXNS = 3)
-};
 
 static void read_host_dns4(struct DnsServers* out) {
   memset(out, 0, sizeof *out);
@@ -393,78 +385,6 @@ static int read_lease(struct Lease* lease) {
   }
   free(table);
   return 1;
-}
-
-static CFArrayRef one_address(struct in_addr addr) {
-  char text[INET_ADDRSTRLEN];
-  inet_ntop(AF_INET, &addr, text, sizeof text);
-  CFStringRef s = CFStringCreateWithCString(NULL, text, kCFStringEncodingUTF8);
-  CFArrayRef array = CFArrayCreate(NULL, (const void**)&s, 1, &kCFTypeArrayCallBacks);
-  CFRelease(s);
-  return array;
-}
-
-static CFArrayRef server_addresses(const struct DnsServers* dns) {
-  CFStringRef items[3] = {NULL, NULL, NULL};
-  CFIndex count = 0;
-  char text[INET_ADDRSTRLEN];
-  if (dns) {
-    for (size_t i = 0; i < dns->count && i < 2; ++i) {
-      if (inet_ntop(AF_INET, &dns->addrs[i], text, sizeof text)) {
-        CFStringRef s = CFStringCreateWithCString(NULL, text, kCFStringEncodingUTF8);
-        if (s) items[count++] = s;
-      }
-    }
-  }
-  CFStringRef lo = CFStringCreateWithCString(NULL, "127.0.0.1", kCFStringEncodingUTF8);
-  if (lo) items[count++] = lo;
-  CFArrayRef array = CFArrayCreate(NULL, (const void**)items, count, &kCFTypeArrayCallBacks);
-  for (CFIndex i = 0; i < count; ++i) CFRelease(items[i]);
-  return array;
-}
-
-static CFDictionaryRef dictionary(const void** keys, const void** values, CFIndex count) {
-  return CFDictionaryCreate(NULL, keys, values, count, &kCFTypeDictionaryKeyCallBacks,
-                            &kCFTypeDictionaryValueCallBacks);
-}
-
-// Sets en0's service (lease) or takes it away (NULL); 1 where the store took the change.
-static int publish(SCDynamicStoreRef store, const struct Lease* lease, const struct DnsServers* dns_list) {
-  CFStringRef ipv4_key = CFSTR(SERVICE_KEY "IPv4"), dns_key = CFSTR(SERVICE_KEY "DNS");
-  Boolean done;
-  if (!lease) {
-    const void* keys[] = {ipv4_key, dns_key};
-    CFArrayRef gone = CFArrayCreate(NULL, keys, 2, &kCFTypeArrayCallBacks);
-    done = store_set(store, NULL, gone, NULL);
-    CFRelease(gone);
-  } else {
-    CFArrayRef addresses = one_address(lease->addr), masks = one_address(lease->mask),
-               router = one_address(lease->router), servers = server_addresses(dns_list);
-    const void* ipv4_keys[] = {CFSTR("Addresses"), CFSTR("SubnetMasks"), CFSTR("InterfaceName"), CFSTR("Router")};
-    const void* ipv4_values[] = {addresses, masks, CFSTR("en0"), CFArrayGetValueAtIndex(router, 0)};
-    // Direct links have no router for IPMonitor to elect as primary. Ask
-    // configd for a supplemental resolver matching the root domain instead.
-    const void* root = CFSTR("");
-    CFArrayRef domains = CFArrayCreate(NULL, &root, 1, &kCFTypeArrayCallBacks);
-    const void* dns_keys[] = {CFSTR("ServerAddresses"), CFSTR("SupplementalMatchDomains")};
-    const void* dns_values[] = {servers, domains};
-    CFDictionaryRef ipv4 = dictionary(ipv4_keys, ipv4_values, lease->router.s_addr ? 4 : 3);
-    CFDictionaryRef dns = dictionary(dns_keys, dns_values, lease->router.s_addr ? 1 : 2);
-    CFRelease(domains);
-    const void* keys[] = {ipv4_key, dns_key};
-    const void* values[] = {ipv4, dns};
-    CFDictionaryRef both = dictionary(keys, values, 2);
-    done = store_set(store, both, NULL, NULL);
-    CFRelease(both);
-    CFRelease(dns);
-    CFRelease(ipv4);
-    CFRelease(servers);
-    CFRelease(router);
-    CFRelease(masks);
-    CFRelease(addresses);
-  }
-  if (!done) fprintf(stderr, "idroid-dns: cannot publish en0's service: %s\n", sc_error_string(sc_error()));
-  return done;
 }
 
 #if !defined(IDROID_DNS_MAC)
@@ -637,43 +557,35 @@ static int publish_proxy(SCDynamicStoreRef store) {
 
 #endif  // !defined(IDROID_DNS_MAC)
 
-// Whether the store still has en0's service with the expected DNS ServerAddresses.
-static int still_published(SCDynamicStoreRef store, const struct DnsServers* dns_list) {
-  CFPropertyListRef dns = store_copy(store, CFSTR(SERVICE_KEY "DNS"));
-  if (!dns) return 0;
-  int ok = 0;
-  if (CFGetTypeID(dns) == CFDictionaryGetTypeID()) {
-    CFArrayRef arr = (CFArrayRef)CFDictionaryGetValue((CFDictionaryRef)dns, CFSTR("ServerAddresses"));
-    CFIndex want_n = (CFIndex)(dns_list ? dns_list->count : 0) + 1;
-    if (arr && CFGetTypeID(arr) == CFArrayGetTypeID() && CFArrayGetCount(arr) == want_n) {
-      CFTypeRef last = CFArrayGetValueAtIndex(arr, want_n - 1);
-      if (last && CFEqual(last, CFSTR("127.0.0.1"))) {
-        ok = 1;
-        for (size_t i = 0; dns_list && i < dns_list->count; ++i) {
-          char text[INET_ADDRSTRLEN];
-          if (!inet_ntop(AF_INET, &dns_list->addrs[i], text, sizeof text)) { ok = 0; break; }
-          CFStringRef want = CFStringCreateWithCString(NULL, text, kCFStringEncodingUTF8);
-          if (!want) { ok = 0; break; }
-          CFTypeRef got = CFArrayGetValueAtIndex(arr, (CFIndex)i);
-          if (!got || !CFEqual(got, want)) ok = 0;
-          CFRelease(want);
-          if (!ok) break;
-        }
-      }
+// Whether the store still has both parts of en0's current lease.
+static bool still_published(SCDynamicStoreRef store, CFArrayRef keys, CFDictionaryRef expected) {
+  CFStringRef addr_key = CFSTR(SERVICE_KEY "IPv4"), dns_key = CFSTR(SERVICE_KEY "DNS");
+  // Take both parts of the lease in one round trip where supported. Keep
+  // the individual lookups for older stores and unavailable bulk reads.
+  if (store_many) {
+    CFDictionaryRef state = store_many(store, keys, NULL);
+    if (state) {
+      bool match = service_matches(expected, CFDictionaryGetValue(state, addr_key),
+                                    CFDictionaryGetValue(state, dns_key));
+      CFRelease(state);
+      return match;
     }
   }
-  CFRelease(dns);
-  if (!ok) return 0;
-  CFPropertyListRef ipv4 = store_copy(store, CFSTR(SERVICE_KEY "IPv4"));
-  if (!ipv4) return 0;
-  CFRelease(ipv4);
-  return 1;
+  CFPropertyListRef ipv4 = store_copy(store, addr_key), dns = store_copy(store, dns_key);
+  bool match = service_matches(expected, ipv4, dns);
+  if (ipv4) CFRelease(ipv4);
+  if (dns) CFRelease(dns);
+  return match;
 }
 
 static void publish_service(void) {
   dispatch_queue_t queue = dispatch_queue_create("dev.idroid.dns.service", NULL);
   // The session is the queue's: one that failed (configd gone, or back without it) is let go,
   // and the next look opens another and publishes again.
+  // Process-lifetime key list for both checking and withdrawing our lease.
+  const void* names[] = {CFSTR(SERVICE_KEY "IPv4"), CFSTR(SERVICE_KEY "DNS")};
+  CFArrayRef keys = CFArrayCreate(NULL, names, 2, &kCFTypeArrayCallBacks);
+  __block CFDictionaryRef expected = NULL;
   __block SCDynamicStoreRef store = NULL;
   __block struct Lease last;
   __block struct DnsServers last_dns;
@@ -698,11 +610,16 @@ static void publish_service(void) {
     if (up) read_host_dns4(&dns);
     if (up == have &&
         (!up || (!memcmp(&now, &last, sizeof now) && !memcmp(&dns, &last_dns, sizeof dns) &&
-                 still_published(store, &dns)))) {
+                 still_published(store, keys, expected)))) {
       return;
     }
     // Remembered only once the store has it, so a refused change is made again next time.
-    if (!publish(store, up ? &now : NULL, &dns)) {
+    if (expected) CFRelease(expected);
+    expected = up ? service_state(&now, &dns) : NULL;
+    if (!store_set(store, expected, up ? NULL : keys, NULL)) {
+      fprintf(stderr, "idroid-dns: cannot publish en0's service: %s\n", sc_error_string(sc_error()));
+      if (expected) CFRelease(expected);
+      expected = NULL;
       CFRelease(store);
       store = NULL;
       have = -1;
