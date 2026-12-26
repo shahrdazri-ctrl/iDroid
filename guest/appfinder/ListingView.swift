@@ -139,11 +139,41 @@ struct ListingView: View {
 
 // Keep StoreKit in charge of the actual card. A scene can be covered,
 // disappear or reject a recommendation without ever drawing one.
+private final class CardEvents: NSObject, SKOverlayDelegate {
+    enum Event: Sendable { case presented, dismissed, failed(Int?) }
+    private let receive: @MainActor @Sendable (Event) -> Void
+
+    init(_ receive: @escaping @MainActor @Sendable (Event) -> Void) {
+        self.receive = receive
+    }
+
+    // SKOverlayDelegate does not require callbacks on the main actor.
+    // Only pass a value to SwiftUI. Keep StoreKit objects and NSError on
+    // the calling thread and deliver events in their original order.
+    private func send(_ event: Event) {
+        DispatchQueue.main.async { [receive] in receive(event) }
+    }
+
+    func storeOverlayDidFinishPresentation(_ overlay: SKOverlay, transitionContext: SKOverlay.TransitionContext) {
+        send(.presented)
+    }
+
+    func storeOverlayDidFinishDismissal(_ overlay: SKOverlay, transitionContext: SKOverlay.TransitionContext) {
+        send(.dismissed)
+    }
+
+    func storeOverlayDidFailToLoad(_ overlay: SKOverlay, error: Error) {
+        let failure = error as NSError
+        send(.failed(failure.domain == SKErrorDomain ? failure.code : nil))
+    }
+}
+
 @MainActor
-private final class StoreCard: NSObject, ObservableObject, SKOverlayDelegate {
+private final class StoreCard: ObservableObject {
     enum State { case idle, loading, visible, failed(String) }
     @Published private(set) var state = State.idle
     private var current: SKOverlay?
+    private var events: CardEvents?
     private weak var scene: UIWindowScene?
 
     func show(_ id: Int64) {
@@ -160,7 +190,16 @@ private final class StoreCard: NSObject, ObservableObject, SKOverlayDelegate {
         scene = window
         current = overlay
         state = .loading
-        overlay.delegate = self
+        let events = CardEvents { [weak self, weak overlay] event in
+            guard let self, let overlay, self.current === overlay else { return }
+            switch event {
+            case .presented: self.state = .visible
+            case .dismissed: self.clear()
+            case .failed(let code): self.failed(code)
+            }
+        }
+        self.events = events
+        overlay.delegate = events
         overlay.present(in: window)
     }
 
@@ -174,23 +213,14 @@ private final class StoreCard: NSObject, ObservableObject, SKOverlayDelegate {
     private func clear() {
         current?.delegate = nil
         current = nil
+        events = nil
         scene = nil
         state = .idle
     }
 
-    func storeOverlayDidFinishPresentation(_ overlay: SKOverlay, transitionContext: SKOverlay.TransitionContext) {
-        if current === overlay { state = .visible }
-    }
-
-    func storeOverlayDidFinishDismissal(_ overlay: SKOverlay, transitionContext: SKOverlay.TransitionContext) {
-        if current === overlay { clear() }
-    }
-
-    func storeOverlayDidFailToLoad(_ overlay: SKOverlay, error: Error) {
-        guard current === overlay else { return }
+    private func failed(_ value: Int?) {
         clear()
-        let failure = error as NSError
-        let code = failure.domain == SKErrorDomain ? SKError.Code(rawValue: failure.code) : nil
+        let code = value.flatMap { SKError.Code(rawValue: $0) }
         switch code {
         case .overlayCancelled: break
         case .overlayPresentedInBackgroundScene:
