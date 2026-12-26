@@ -708,6 +708,9 @@ class SessionTest(unittest.TestCase):
         self.assertEqual(row(heading + nearby + manual + question), (.5025, 1255/1600))
         identity = line("Bring it nearby", 422) + line("to verify your identity.", 467)
         self.assertEqual(row(heading + identity + manual + question), (.5025, 1255/1600))
+        self.assertEqual(row(heading + manual + identity + question), (.5025, 1255/1600))
+        self.assertIsNone(row(heading + manual + line("Enter", 415) + identity + question))
+        self.assertIsNone(row(heading + manual + line("nearby", 280) + identity[3:] + question))
         for alert in ("verification", "verify", "enter code", "resend", "submit", "confirm", "payment"):
             self.assertIsNone(row(heading + identity + manual + line(alert, 998) + question))
         for body in ("nearby to verify your account", "nearby to verify your number", "verify your identity"):
@@ -1101,6 +1104,26 @@ class SessionTest(unittest.TestCase):
                 original.return_value = ((), [(conflict, *full[0][1:])])
                 self.assertIsNone(prompt(frame, "6"))
             self.assertEqual(crop.call_count, 2)
+
+    def test_synthetic_camera_sparse_read_can_recheck_both_buttons_in_red(self):
+        prompt = check["pattern_prompt"]
+        frame = (800, 1600, 0, b"\x90\xa1\xb0\xff" * (800 * 1600))
+        title = "allow cameraprobe to access your camera? view a synthetic camera test pattern"
+        full = [(s, 130, 565, 90, 33, 97) for s in title.split()]
+        full += [("don’t", 185, 840, 76, 37, 93), ("allow", 271, 840, 81, 35, 96),
+                 ("allow", 501, 841, 76, 36, 99)]
+        uncertain = full.copy()
+        uncertain[-3] = (*full[-3][:-1], 50)
+        def recognize(action, width, height, gray, mode):
+            self.assertEqual(len(gray), width * height)
+            self.assertEqual(gray[0], 0x90)
+            return (), uncertain if mode == "11" else second
+        with mock.patch.dict(prompt.__globals__, read_panel=lambda *args: ((), uncertain),
+                             recognize=recognize), contextlib.redirect_stdout(io.StringIO()):
+            second = full
+            self.assertEqual(prompt(frame, "11"), (539/800, 859/1600))
+            for second in (uncertain, full[:-1], full[2:], full + [("microphone", *full[-1][1:])]):
+                self.assertIsNone(prompt(frame, "11"))
 
     def test_camera_probe_cannot_run_without_an_opt_in_and_the_live_software_socket(self):
         verify = check["capture_probe"]

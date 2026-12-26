@@ -562,24 +562,25 @@ def registration_controls(boxes, width, height):
     labels = [question_text(b[0]).strip(".,:") for b in boxes]
     # The description between Use Another Apple Device and Sign In
     # Manually can say "sign in and verify" or "verify your identity".
-    # This is explanatory text
-    # above both the manual option and the registration question.
+    # This is explanatory text above both the manual option and
+    # the registration question. Sparse OCR can reorder text blocks.
     if (labels.count("verify") == 1 and labels.count("manually") == 1 and
             labels.count("don't") == 1 and "another" in labels and
             not set(labels).intersection(("code", "verification", "confirm", "resend", "digit",
                                           "passcode", "sent", "one-time", "type", "submit"))):
         i, j, k, m = (labels.index(word) for word in ("another", "verify", "manually", "don't"))
-        if (i + 3 < j < k - 2 and k < m and labels[i:i+3] == ["another", "apple", "device"] and
-                (labels[j-3:j] == ["sign", "in", "and"] or
-                 ("nearby" in labels[i+3:j] and labels[j:j+3] == ["verify", "your", "identity"])) and
-                labels[k-2:k] == ["sign", "in"] and
-                labels[m:m+3] == ["don't", "have", "an"] and
-                {"nearby", "iphone", "ipad"}.intersection(labels[i+3:j]) and
-                all(v > k for v, token in enumerate(labels) if token == "enter") and
+        a, b, c, d = (boxes[n][2] / height for n in (i, j, k, m))
+        description = [item for item in boxes if a + .01 < item[2] / height < c - .01]
+        words = intro_words(description)
+        if (.12 < a < b < c < d < .95 and b - a > .013 and c - b > .015 and d - c > .05 and
+                labels[i:i+3] == ["another", "apple", "device"] and
+                (" sign in and verify " in words and
+                 any(term in words for term in (" nearby ", " iphone ", " ipad ")) or
+                 " nearby " in words and " verify your identity " in words) and
+                labels[k-2:k] == ["sign", "in"] and labels[m:m+3] == ["don't", "have", "an"] and
+                all(boxes[v][2] / height > c for v, token in enumerate(labels) if token == "enter") and
                 min(boxes[n][5] for n in (i, j, k)) >= 80):
-            a, b, c, d = (boxes[n][2] / height for n in (i, j, k, m))
-            if .12 < a < b < c < d < .95 and b - a > .013 and c - b > .015 and d - c > .05:
-                return boxes[:j] + boxes[j + 1:]
+            return boxes[:j] + boxes[j + 1:]
     if labels.count("code") != 1 or labels.count("qr") != 1:
         return boxes
     i = labels.index("code")
@@ -890,7 +891,7 @@ def observe_screen(proc, kernel, sock, frames, name, action, target, registratio
         # A busy background can change through both sparse reads. Give the
         # successful segmentation mode another chance on the settled sheet.
         mode = "6" if attempt % 2 else "11"
-        if registration and attempt >= 3 and registration_candidate and attempt % 2:
+        if registration and attempt >= 3 and attempt % 2:
             # A whole-page block pass sometimes joins the multi-line
             # description with the blue question. Confirm on red instead.
             mode = "red"
@@ -990,6 +991,11 @@ def observe_screen(proc, kernel, sock, frames, name, action, target, registratio
                     if not row:
                         # Report only a fixed category, without row contents or positions.
                         if registration_barrier(registration_controls(boxes, *frame[:2])) == "verification-step":
+                            for key in ("another", "verify", "manually", "don't"):
+                                matches = [b for b in boxes if question_text(b[0]).strip(".,:") == key]
+                                print("Settings registration landmark", key,
+                                      "unconfirmed" if len(matches) != 1 else
+                                      "low confidence" if matches[0][5] < 80 else "recognized")
                             print("Settings registration context", *(mark.replace(" ", "-") for mark in (
                                 "qr", "verify", "verification", "code", "scan", "enter", "passcode",
                                 "another apple device", "one time", "six digit", "resend", "nearby",
@@ -1556,6 +1562,12 @@ def pattern_prompt(frame, mode):
         _, parts = recognize(b"C", width - 2 * side, height - 2 * top, gray, mode)
         boxes = [(s, x + side, y + top, w, h, confidence) for s, x, y, w, h, confidence in parts]
         point, status = pattern_controls(boxes, width, height)
+        if status == "negative-button-unconfirmed" and mode == "11":
+            # Sparse segmentation can merge Don't with the next word.
+            # Read the whole screen in red as a block. The independent
+            # green pass must still identify the prompt and both buttons.
+            _, boxes = recognize(b"C", width, height, rgba[0::4], "6")
+            point, status = pattern_controls(boxes, width, height)
     words = intro_words(boxes)
     print("CameraProbe  synthetic prompt", *(token.replace(" ", "-") for token in (
         "cameraprobe", "camera probe", "synthetic", "camera", "pattern", "synthetic camera test pattern",
