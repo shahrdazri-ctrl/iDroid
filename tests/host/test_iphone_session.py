@@ -594,6 +594,22 @@ class SessionTest(unittest.TestCase):
                               ("billing", "payment"), ("error-alert", "error")):
             self.assertEqual(classify(unrelated + [(word,) for word in words.split()]), reason)
 
+    def test_registration_link_below_an_unrelated_qr_option(self):
+        row = check["settings_row"]
+        label = "apple account use another apple device sign in manually"
+        question = "don't have an apple account?"
+        flags = check["screen_flags"](b"P", label + " qr code " + question)
+        words = [(s, 110, 300, 74, 38, 99) for s in label.split()]
+        qr = [("qr", 230, 566, 45, 30, 96), ("code", 285, 566, 84, 30, 95)]
+        link = [(s, 180 + i * 90, 1240, 84, 34, 93) for i, s in enumerate(question.split())]
+        self.assertEqual(row(flags, words + qr + link, 800, 1600, True), (.5025, 1257 / 1600))
+        for obstacle in (qr[1:], qr * 2, [(*qr[0][:-1], 48), qr[1]],
+                         [qr[0], ("code", 285, 815, 84, 30, 99)],
+                         [qr[0], ("code", 525, 566, 84, 30, 99)],
+                         qr + [("verification", *qr[0][1:])], qr + [("enter", *qr[0][1:])],
+                         qr + [("confirm", *qr[0][1:])]):
+            self.assertIsNone(row(flags, words + obstacle + link, 800, 1600, True))
+
     def test_registration_question_must_agree_with_isolated_line(self):
         target = check["registration_link"]
         frame = (360, 800, 0, b"\xff" * 360 * 800 * 4)
@@ -681,6 +697,28 @@ class SessionTest(unittest.TestCase):
             observe.__globals__["read_panel"] = moving
             observe(None, None, None, frames, "AppStore", b"I", b"I")
             touch.assert_not_called()
+
+    def test_store_footer_after_scroll_still_requires_two_matching_readings(self):
+        observe = check["observe_screen"]
+        page = "what's new on the app store purchases notifications"
+        first = check["screen_flags"](b"I", page)
+        boxes = [(word, 120, 130, 65, 20, 98) for word in page.split()]
+        boxes.append(("features", 60, 566, 77, 18, 91))
+        button = ("continue", 138, 680, 84, 20, 96)
+        second = first + ("continue-text",)
+        frames = mock.Mock(last=(360, 800, 0, bytes(360 * 800 * 4)), closed=False)
+        for hazard in (None, "privacy", "agree", "install", "sign in", "allow"):
+            labels = boxes + [button]
+            alternate = labels if not hazard else labels + [(hazard, 110, 610, 65, 20, 96)]
+            read = mock.Mock(side_effect=[(first, boxes)] * 2 + [(second, labels), (second, alternate),
+                             (("store-tabs",), [])])
+            with mock.patch("time.sleep"), mock.patch.object(check["panel"], "touch") as touch, \
+                    mock.patch.dict(observe.__globals__, read_panel=read, foreground=lambda *args: True,
+                                    processes=lambda *_: {"AppStore"}, store_regions=lambda *_: []), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                observe(None, None, None, frames, "AppStore", b"I", b"I")
+                self.assertEqual([c.args[1] for c in touch.call_args_list],
+                                 [0] + [1] * 12 + [2] + ([] if hazard else [0, 2]))
 
     def test_store_downward_drag_is_limited_to_an_informational_heading(self):
         observe = check["observe_screen"]

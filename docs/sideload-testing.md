@@ -284,6 +284,10 @@ guest. This manual option never runs on a push. The test requires two
 different category pages with loaded content. On the product page it checks
 the US catalog for Apple Inc., the TestFlight bundle, item 899247664 and a
 zero price. Two screen reads must agree on the Get button before one tap.
+With **iphone_gpu**, the second boot uses the hardware graphics default
+for Reduce Transparency. The observer distinguishes tab names inside a
+feature description from an aligned navigation bar and requires two
+matching readings before pressing an informational Continue button.
 The test stops at sign-in, approval or payment. For a successful installation
 it requires iOS registration followed by a TestFlight foreground launch.
 An unverified step fails this optional check. No App Store account or

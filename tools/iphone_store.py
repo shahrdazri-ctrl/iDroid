@@ -76,6 +76,11 @@ def tabs(flags, boxes, width, height):
     """Feature copy that happens to mention the tabs is not a navigation bar."""
     if "store-tabs" not in flags or barrier(flags, boxes):
         return {}
+    return tab_geometry(boxes, width, height)
+
+
+def tab_geometry(boxes, width, height):
+    """Report a horizontal lower tab bar without endorsing it for navigation."""
     row = {}
     for box in boxes:
         label = box[0]

@@ -281,6 +281,14 @@ def read_panel(action, frame, mode="11"):
     # PGM over stdin avoids creating a screenshot or an OCR output file.
     result = recognize(action, width, height, rgba[1::4], mode)
     flags, boxes = result
+    if action == b"I" and "store-tabs" in flags and "store-intro" in flags:
+        # The feature list describes Search, Games and Apps. Do not
+        # mistake those words in the body for controls below a sheet.
+        where = store_tab_position(boxes, width, height)
+        print("AppStore  tab position", where)
+        if where == "feature-description":
+            flags = tuple(f for f in flags if f != "store-tabs")
+            result = flags, boxes
     if action == b"I" and intro_flags(flags, False):
         # A white-on-blue button often disappears in a full-page OCR pass.
         # Only try reading its label on the informational store screen.
@@ -506,6 +514,26 @@ def registration_barrier(boxes):
     return None
 
 
+def registration_controls(boxes, width, height):
+    """Separate the QR sign-in option from verification or code entry."""
+    labels = [question_text(b[0]).strip(".,:") for b in boxes]
+    if labels.count("code") != 1 or labels.count("qr") != 1:
+        return boxes
+    i = labels.index("code")
+    if i == 0 or labels[i - 1] != "qr" or any(s in labels for s in (
+            "enter", "verification", "verify", "resend", "digit", "sent", "type", "confirm")):
+        return boxes
+    # Only the description above a separate, independently matched
+    # account creation link. The QR row itself is never selected.
+    a, b = boxes[i-1:i+1]
+    if (min(a[5], b[5]) < 85 or not .15 < a[2] / height < .78
+            or abs(a[2] - b[2]) > .01 * height or not 0 <= b[1] - a[1] - a[3] <= .035 * width
+            or not any(s in ("don't", "create") and item[2] > b[2] + .05 * height
+                       for s, item in zip(labels, boxes))):
+        return boxes
+    return boxes[:i] + boxes[i + 1:]
+
+
 def settings_row(flags, boxes, width, height, registration=False, frame=None):
     """Only navigation rows of a fresh signed-out Preferences screen."""
     # On first boot Settings sometimes shows only "Apple Account" while
@@ -513,7 +541,8 @@ def settings_row(flags, boxes, width, height, registration=False, frame=None):
     if "account" not in flags or ("sign-in" not in flags and "settings-list" not in flags) or set(flags) - {
             "account", "sign-in", "settings-list", "sign-in-choices", "account-creation-link"}:
         return None
-    if any(b[0].strip(".,:?!") in ("ok", "agree", "allow", "verify", "error", "code", "submit") for b in boxes):
+    controls = registration_controls(boxes, width, height) if registration and "sign-in-choices" in flags else boxes
+    if any(b[0].strip(".,:?!") in ("ok", "agree", "allow", "verify", "error", "code", "submit") for b in controls):
         return None
     words = " " + " ".join(b[0].strip(".,:?!") for b in boxes) + " "
     # Some versions show the registration link beside both sign-in
@@ -524,7 +553,7 @@ def settings_row(flags, boxes, width, height, registration=False, frame=None):
     if registration and "sign-in-choices" in flags:
         if set(flags) != {"account", "sign-in", "account-creation-link", "sign-in-choices"}:
             return None
-        if registration_barrier(boxes):
+        if registration_barrier(controls):
             return None
         return registration_link(boxes, width, height, frame)
     # A manual sign-in row may have explanatory text about entering
@@ -578,6 +607,20 @@ def intro_words(boxes):
     return " " + " ".join(re.findall(r"[a-z0-9]+", " ".join(b[0] for b in boxes))) + " "
 
 
+def store_tab_position(boxes, width, height):
+    if iphone_store.tab_geometry(boxes, width, height):
+        return "aligned-bottom-row"
+    labels = [b for b in boxes if b[0].strip(".,:!?") in iphone_store.TABS]
+    if any((b[2] + b[4] / 2) / height >= .83 for b in labels):
+        return "lower-labels"
+    body = {b[0].strip(".,:!?") for b in labels if b[5] >= 75 and .1 < (b[2] + b[4] / 2) / height < .83}
+    words = intro_words(boxes)
+    if (len(body) >= 3 and " purchases " in words and " notifications " in words and
+            any(t in words for t in INTRO_TITLES)):
+        return "feature-description"
+    return "unconfirmed"
+
+
 def welcome_markers(frame, boxes):
     """Output only an allowlist of fixed categories, even on an unexpected dialog."""
     width, height, _, rgba = frame
@@ -613,7 +656,7 @@ def welcome_markers(frame, boxes):
 
 def interactive_copy(words):
     return any((" " + phrase + " ") in words for phrase in (
-        "terms", "agree", "accept", "by continuing", "consent", "subscribe", "authorize", "sign in",
+        "terms", "agree", "accept", "by continuing", "consent", "privacy", "subscribe", "authorize", "sign in",
         "allow", "tracking", "cancel", "decline", "turn on", "payment", "pay", "install", "buy", "get",
         "personalized ads", "personalised ads", "share my", "enable", "opt in", "opt out"))
 
@@ -663,11 +706,13 @@ def store_intro_scroll(flags, boxes, frame):
 
 
 def scroll_sheet(sock):
-    panel.touch(sock, 0, .82, .63)
+    # Cover enough of the list to expose an off-screen footer on the
+    # 360-point layout. Stay away from the bottom tab and gesture bars.
+    panel.touch(sock, 0, .82, .70)
     for step in range(1, 13):
         time.sleep(.02)
-        panel.touch(sock, 1, .82, .63 - step * .025)
-    panel.touch(sock, 2, .82, .33)
+        panel.touch(sock, 1, .82, .70 - step * .04)
+    panel.touch(sock, 2, .82, .22)
 
 
 def sheet_title_check(flags, boxes, frame):
@@ -758,7 +803,11 @@ def observe_screen(proc, kernel, sock, frames, name, action, target, registratio
     scroll_candidate = None
     heading_candidate = None
     registration_candidate = None
-    for attempt in range(4):
+    button_candidate = None
+    # The store can need two passes each for a scroll and for a button
+    # that it revealed. Reserve a final read for the page after navigation.
+    last = 5 if action == b"I" else 3
+    for attempt in range(last + 1):
         if not foreground(kernel, target) or name not in processes(kernel) or frames.closed:
             return
         frame = frames.last
@@ -781,11 +830,20 @@ def observe_screen(proc, kernel, sock, frames, name, action, target, registratio
                 print("AppStore  navigation check", reason)
                 if "store-intro" in flags:
                     print("AppStore  welcome markers", *welcome_markers(frame, boxes))
+                if row:
+                    confirmed = (button_candidate and button_candidate[0] == frame and
+                                 button_candidate[1] != mode and
+                                 iphone_store.matching_point(button_candidate[2], row))
+                    button_candidate = (frame, mode, row)
+                    if not confirmed:
+                        continue
+                else:
+                    button_candidate = None
             page = "store-welcome" if action == b"I" else (
                 "settings-list" if "settings-list" in flags else "sign-in-choices")
             if "whats-new-text" in flags and action == b"I":
                 page = "store-whats-new"
-            if action == b"I" and not tapped and attempt < 3 and store_intro_scroll(flags, boxes, frame):
+            if action == b"I" and not tapped and attempt < last and store_intro_scroll(flags, boxes, frame):
                 # Two OCR modes must agree on an unchanged frame. A scroll
                 # never gives permission to tap the newly exposed area.
                 if frame == scroll_candidate and frame == frames.last and foreground(kernel, target):
@@ -820,7 +878,7 @@ def observe_screen(proc, kernel, sock, frames, name, action, target, registratio
                     time.sleep(1)
                     continue
                 heading_candidate = None
-                if attempt < 3 and status in ("title-position-or-confidence", "feature-list-unconfirmed",
+                if attempt < last and status in ("title-position-or-confidence", "feature-list-unconfirmed",
                                              "multiple-titles", "other-controls"):
                     time.sleep(1)
                     continue
@@ -839,6 +897,11 @@ def observe_screen(proc, kernel, sock, frames, name, action, target, registratio
                           "question" if " don t have " in words else "creation link" if " create " in words else "other")
                     if not row:
                         # Report only a fixed category, without row contents or positions.
+                        if registration_barrier(boxes) == "verification-step":
+                            print("Settings registration context", *(mark for mark in (
+                                "qr", "verify", "verification", "code", "scan", "enter", "passcode",
+                                "another apple device", "one time", "six digit", "resend")
+                                if " " + mark + " " in words))
                         first = [b for b in boxes if b[0].replace("’", "'") in ("don't", "create")]
                         print("Settings registration label",
                               "ambiguous" if len(first) != 1 else
@@ -862,7 +925,7 @@ def observe_screen(proc, kernel, sock, frames, name, action, target, registratio
                 print("Settings registration link" if registration else "Settings manual row",
                       "unconfirmed" if not row else
                       "stable" if frames.last == frame else "changing")
-            if not row and page not in tapped and attempt < 3 and (
+            if not row and page not in tapped and attempt < last and (
                     intro_flags(flags, False) or intro_flags(flags, True)
                     or "sign-in-choices" in flags and set(flags) <= {
                         "sign-in-choices", "sign-in", "account", "account-creation-link"}
@@ -872,7 +935,7 @@ def observe_screen(proc, kernel, sock, frames, name, action, target, registratio
                 time.sleep(1)
                 continue
             # If content changed during OCR, wait for a settled page.
-            if row and page not in tapped and attempt < 3 and foreground(kernel, target):
+            if row and page not in tapped and attempt < last and foreground(kernel, target):
                 if frames.last == frame:
                     print(f"{name}  navigation", page)
                     tapped.add(page)
@@ -883,7 +946,7 @@ def observe_screen(proc, kernel, sock, frames, name, action, target, registratio
                 else:
                     time.sleep(1)
                 continue
-        if expected.intersection(flags) or attempt == 3:
+        if expected.intersection(flags) or attempt == last:
             return
         if not wait_for(proc, 7, lambda: not foreground(kernel, target)):
             continue
@@ -1854,6 +1917,12 @@ def main():
     (var / "idroid/session-front").unlink(missing_ok=True)
     (var / "idroid/session-service").unlink(missing_ok=True)
     (var / "idroid/session-resolver").unlink(missing_ok=True)
+    if offscreen and os.getenv("IDROID_VERIFY_STORE") == "1":
+        # Repeat the UI checks with the APK's hardware graphics appearance.
+        # The first boot uses the CPU compositor accessibility defaults.
+        print("Checking the stock iPhone layout with system transparency enabled")
+        subprocess.run(["build/host/fwprep", "locale", "-root", str(home / "root"),
+                        "-reducetransparency", "no"], check=True)
     print("Rebooting the same iPhone root to verify application state")
     missing = boot(home, None, None, offscreen)
     if missing:

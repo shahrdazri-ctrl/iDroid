@@ -57,6 +57,18 @@ class StoreTest(unittest.TestCase):
                        {"resultCount": 1, "results": [None]}):
             self.assertFalse(store.is_free_testflight(result))
 
+    def test_feature_text_never_becomes_a_tab_bar(self):
+        pos = session["store_tab_position"]
+        copy = [box(label, 95, 110 + 52 * i) for i, label in enumerate(
+                "what's new on the app store purchases notifications games search apps".split())]
+        self.assertEqual(pos(copy, 800, 1600), "feature-description")
+        self.assertEqual(pos(copy[:-1], 800, 1600), "unconfirmed")
+        self.assertEqual(pos(copy + [box("today", 85, 1490)], 800, 1600), "lower-labels")
+        behind_sheet = copy + category("today")[1]
+        self.assertEqual(pos(behind_sheet, 800, 1600), "aligned-bottom-row")
+        self.assertFalse(store.tabs(*page(behind_sheet), 800, 1600))
+        self.assertIsNone(store.catalog(*page(behind_sheet), 800, 1600))
+
     def test_no_tap_on_prompt_ambiguity_or_price(self):
         for extra in ("subscribe", "pay", "install", "terms", "sign in", "apple account",
                       "double click", "allow", "confirm", "cancel", "free trial", "verification",
