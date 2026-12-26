@@ -18,6 +18,12 @@ JOBS = frozenset("""
     CommCenter passd walletd mobileactivationd tccd installd lsd searchpartyd findmydeviced
     cameracaptured mediaserverd mediaremoted coreaudiod mediaanalysisd photoanalysisd
     photosd assetsd videocodecd replayd photolibraryd audioaccessoryd
+    CommCenterMobileHelper privacyaccountingd analyticsd symptomsd networkserviceproxy
+    softwareupdated triald parsecd corespotlightservice donation-agent coreduetd suggestd
+    routined atc backupd sociallayerd StatusKitAgent nfcd
+    intelligenceplatformd intelligencecontextd spotlightknowledged watchlistd useractivityd
+    remotepairingdeviced remoteappintentsd siriknowledged
+    mobileassetd duetexpertd siriappintentsd callservicesd
 """.split())
 CLIENTS = {
     "store": {b"AppStore", b"StoreKitUIService", b"AppStoreUIService", b"amsaccountsd", b"appstored",

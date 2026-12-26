@@ -77,10 +77,12 @@ on:
         default: false
       session_comparison:
         type: choice
-        description: Compare the runner’s Ethernet route in Android format, or the original FairPlay service on demand (requires store_compositor and may stall the guest).
+        description: Compare the Ethernet route or one original service on demand. Service comparisons require store_compositor and may stall the disposable guest.
         options:
           - standard
           - ethernet
+          - commcenter
+          - adprivacyd
           - stock_store_job
         default: standard
       camera_probe:
@@ -130,9 +132,9 @@ jobs:
       host_py: ${{ steps.filter.outputs.host_py }}
     steps:
       - name: Validate the optional App Store comparisons
-        if: (inputs.store_sheet || inputs.session_comparison == 'stock_store_job') && !inputs.store_compositor
+        if: (inputs.store_sheet || inputs.session_comparison == 'stock_store_job' || inputs.session_comparison == 'commcenter' || inputs.session_comparison == 'adprivacyd') && !inputs.store_compositor
         run: |
-          echo "::error::Select store_compositor for store_sheet and stock_store_job."
+          echo "::error::Select store_compositor for store_sheet and original service comparisons."
           exit 1
       - name: Validate the App Store compositor test options
         if: inputs.store_compositor && (!inputs.iphone_session || !inputs.iphone_gpu || !inputs.verify_store || inputs.camera_probe || inputs.ipa_lifecycle)
@@ -864,7 +866,7 @@ jobs:
           IDROID_STORE_COMPOSITOR: ${{ inputs.store_compositor && '1' || '0' }}
           IDROID_STORE_FHD: ${{ inputs.store_compositor && inputs.store_fhd && '1' || '0' }}
           IDROID_STORE_SHEET: ${{ inputs.store_compositor && inputs.store_sheet && '1' || '0' }}
-          IDROID_STOCK_STORE_JOB: ${{ inputs.store_compositor && inputs.session_comparison == 'stock_store_job' && '1' || '0' }}
+          IDROID_STOCK_STORE_JOB: ${{ inputs.store_compositor && inputs.session_comparison != 'ethernet' && inputs.session_comparison != 'standard' && inputs.session_comparison || '0' }}
           IDROID_PUBLISH_ROUTE: ${{ inputs.session_comparison == 'ethernet' && '1' || '0' }}
           IDROID_CAMERA_PROBE: ${{ inputs.camera_probe && inputs.iphone_gpu && '1' || '0' }}
           IDROID_IPA_LIFECYCLE: ${{ inputs.ipa_lifecycle && '1' || '0' }}

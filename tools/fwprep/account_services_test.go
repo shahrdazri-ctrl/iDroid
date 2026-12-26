@@ -88,8 +88,18 @@ func sessionPlist(t *testing.T, root, name string) map[string]any {
 // requirements and permissions. On devices without SEP this can hang
 // locationd. Do not apply this to an APK or to an existing iPhone.
 func TestDisposableStoreJob(t *testing.T) {
-	if os.Getenv("IDROID_STOCK_STORE_JOB") != "1" {
+	var label string
+	switch os.Getenv("IDROID_STOCK_STORE_JOB") {
+	case "", "0":
 		t.Skip("only for the manual native store comparison")
+	case "1", "stock_store_job":
+		label = "com.apple.fairplayd.H2"
+	case "commcenter":
+		label = "com.apple.CommCenter"
+	case "adprivacyd":
+		label = "com.apple.ap.adprivacyd"
+	default:
+		t.Fatal("unknown store comparison")
 	}
 	workspace := os.Getenv("GITHUB_WORKSPACE")
 	dir := os.Getenv("IDROID_LOCAL_DIR")
@@ -106,12 +116,11 @@ func TestDisposableStoreJob(t *testing.T) {
 	if _, err := os.Lstat(filepath.Join(root, "private/var/idroid/home-ready")); !os.IsNotExist(err) {
 		t.Fatal("the guest must not have been booted")
 	}
-	compareStoreService(t, root)
+	compareStoreService(t, root, label)
 }
 
-func compareStoreService(t *testing.T, root string) {
+func compareStoreService(t *testing.T, root, label string) {
 	t.Helper()
-	const label = "com.apple.fairplayd.H2"
 	const cache = "System/Library/xpc/launchd.plist"
 	const db = "private/var/db/com.apple.xpc.launchd"
 	original := sessionPlist(t, root, cache+".orig")["LaunchDaemons"].(map[string]any)
@@ -144,17 +153,24 @@ func compareStoreService(t *testing.T, root string) {
 		!reflect.DeepEqual(disabled, sessionPlist(t, root, db+"/disabled.plist")) {
 		t.Fatal("the only change should be the original service restored on demand")
 	}
-	t.Log("registered the original store service on demand in the disposable guest")
+	t.Logf("registered %s on demand in the disposable guest", label)
 }
 
 func TestStoreServiceComparisonPreservesRequirements(t *testing.T) {
+	for _, label := range []string{"com.apple.fairplayd.H2", "com.apple.CommCenter", "com.apple.ap.adprivacyd"} {
+		t.Run(label, func(t *testing.T) { checkStoreServiceRequirements(t, label) })
+	}
+}
+
+func checkStoreServiceRequirements(t *testing.T, label string) {
+	t.Helper()
 	root := t.TempDir()
 	cache := filepath.Join(root, "System/Library/xpc/launchd.plist")
 	if err := os.MkdirAll(filepath.Dir(cache), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	other := map[string]any{"Label": "other"}
-	job := map[string]any{"Label": "com.apple.fairplayd.H2", "Program": "/fixture",
+	job := map[string]any{"Label": label, "Program": "/fixture",
 		"MachServices": map[string]any{"example": true}, "RunAtLoad": true,
 		"_LimitLoadToDeviceTree": []any{"required-hardware"}, "UserName": "example"}
 	for file, data := range map[string]map[string]any{
@@ -168,7 +184,7 @@ func TestStoreServiceComparisonPreservesRequirements(t *testing.T) {
 	if err := disableDaemonsBut(filepath.Join(root, "private/var/db/com.apple.xpc.launchd"), false, false, nil); err != nil {
 		t.Fatal(err)
 	}
-	compareStoreService(t, root)
+	compareStoreService(t, root, label)
 	delete(job, "RunAtLoad")
 	after := sessionPlist(t, root, "System/Library/xpc/launchd.plist")["LaunchDaemons"].(map[string]any)
 	if !reflect.DeepEqual(after["fixture"], job) {

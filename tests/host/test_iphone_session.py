@@ -233,6 +233,14 @@ class SessionTest(unittest.TestCase):
                     main()
                     self.assertEqual(run.call_args.args[0][-2], "^TestDisposableStoreJob$")
                     self.assertTrue(run.call_args.kwargs["check"])
+                for service in ("stock_store_job", "commcenter", "adprivacyd"):
+                    with mock.patch.dict(os.environ, IDROID_STOCK_STORE_JOB=service):
+                        with mock.patch.dict(os.environ, IDROID_STORE_COMPOSITOR="0"), self.assertRaises(SystemExit):
+                            main()
+                        main()
+                        self.assertEqual(run.call_args.args[0][-2], "^TestDisposableStoreJob$")
+                with mock.patch.dict(os.environ, IDROID_STOCK_STORE_JOB="other"), self.assertRaises(SystemExit):
+                    main()
                 boot.return_value = (["category browsing"], False)
                 with self.assertRaisesRegex(RuntimeError, "category browsing"):
                     main()

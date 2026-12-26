@@ -388,6 +388,12 @@ then presents the TestFlight product controller. The test observes the
 sheet without touching its controls. This preserves the native App Store
 browsing and installation results even when the sheet loads.
 
+With **store_compositor**, choose **commcenter** or **adprivacyd** under
+**session_comparison** to compare the unmodified cellular or ad privacy
+service on demand. Each run restores just that one firmware job on the
+fresh test root. These comparisons leave its hardware requirements,
+permissions and user choices intact. The runner has no cellular modem.
+
 Selecting **stock_store_job** under **session_comparison** with **store_compositor** runs a separate
 comparison on a fresh, stopped iPhone. It restores the original Apple
 FairPlay service for on-demand requests, leaving its hardware requirements

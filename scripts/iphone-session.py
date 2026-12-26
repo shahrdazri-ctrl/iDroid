@@ -2190,7 +2190,15 @@ def store_first_run(frames, active, read, tap):
             point, reason = store_intro_target(flags, boxes, *frame[:2])
             blocked = iphone_store.barrier((), boxes)
             if not point or blocked or iphone_store.has_price(boxes):
-                print("Store check  Continue retry withheld", reason if not point else blocked or "price")
+                note = reason if not point else blocked or "price"
+                if note == "error":
+                    words = intro_words(boxes)
+                    for token in ("cannot connect", "unable to connect", "could not connect",
+                                  "unable to", "cannot", "could not"):
+                        if " " + token + " " in words:
+                            note = "error marker " + token
+                            break
+                print("Store check  Continue retry withheld", note)
                 previous = None
                 continue
             title = frozenset(flags)
@@ -2669,7 +2677,7 @@ def service_exits(events):
              b"bird", b"cloudd", b"filecoordinationd", b"accountsd", b"appleaccountd", b"akd",
              b"AuthenticationServicesAgent", b"AKAppSSOExtension", b"amsaccountsd", b"appstored",
              b"itunesstored", b"devicecheckd", b"AppStore", b"cameracaptured", b"Camera",
-             b"fairplayd", b"fairplayd.H2", b"locationd",
+             b"fairplayd", b"fairplayd.H2", b"locationd", b"CommCenter", b"adprivacyd",
              b"MobileSafari", b"com.apple.WebKit.WebContent", b"com.apple.WebKit.Networking",
              b"com.apple.WebKit.GPU", b"SafariViewService")
     binary = b"(" + b"|".join(re.escape(name) for name in names) + b")"
@@ -2902,7 +2910,10 @@ def main():
     if ready.exists() or processes(home / "ikernel"):
         sys.exit("Expected a fresh, stopped CI root.")
     offscreen = os.getenv("IDROID_SESSION_GPU") == "1"
-    stock = os.getenv("IDROID_STOCK_STORE_JOB") == "1"
+    comparison = os.getenv("IDROID_STOCK_STORE_JOB", "0")
+    if comparison not in {"0", "1", "stock_store_job", "commcenter", "adprivacyd"}:
+        sys.exit("Unknown store comparison.")
+    stock = comparison != "0"
     if (stock or os.getenv("IDROID_STORE_SHEET") == "1") and os.getenv("IDROID_STORE_COMPOSITOR") != "1":
         sys.exit("The App Store comparisons require the store compositor test.")
     if os.getenv("IDROID_STORE_COMPOSITOR") == "1":
