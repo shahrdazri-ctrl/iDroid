@@ -2,11 +2,15 @@
 """The manual session accepts only a fresh iPhone and fixed diagnostics."""
 import contextlib
 import io
+import math
 import os
 from pathlib import Path
 import runpy
+import socket
+import struct
 import sys
 import tempfile
+import threading
 import unittest
 from unittest import mock
 
@@ -16,6 +20,72 @@ with mock.patch.object(sys, "path", list(sys.path)):
 
 
 class SessionTest(unittest.TestCase):
+    def test_settings_exit_summary_never_reports_guest_text(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            log = Path(tmp) / "events"
+            app = "/Applications/Preferences.app/Preferences"
+            pid = f"pid 42 ({app}, host 301)"
+            lines = [
+                f"ikernel: {pid} ended by pid 15 (runningboardd): signal 9",
+                f"ikernel: {pid} ended by pid 12 (private text): signal 6",
+                f"ikernel: {pid} ended without notice: host signal 9",
+                f"ikernel: app exit (pid 42 {app}) status 0x100",
+                f"ikernel: jetsam: {pid} shed suspended app at memory level 3 (details)",
+                f"ikernel: {pid} ended without notice: exit status 19 private text",
+                "y" * 1600 + f"ikernel: {pid} ended without notice: exit status 42",
+                "x" * (512 * 1024),
+            ]
+            log.write_text("\n".join(lines) + "\n")
+            self.assertEqual(check["settings_events"](log), [
+                "guest other signal 6", "guest runningboardd signal 9", "host signal 9", "memory pressure",
+                "wait status 256"])
+
+    def test_stereo_calibration_and_corrupt_pcm(self):
+        signal = check["audio_signal"]
+        # 997 cycles repeat after exactly one second at 48 kHz.
+        wave = [math.sin(2 * math.pi * 997 * i / 48000) for i in range(48000)]
+        pcm16 = b"".join(struct.pack("<hh", round(.18 * 32768 * x), round(-.09 * 32768 * x)) for x in wave)
+        pcm32 = b"".join(struct.pack("<ff", .18 * x, -.09 * x) for x in wave)
+        for bits, pcm in ((16, pcm16), (32, pcm32)):
+            self.assertTrue(signal(2 * pcm, bits).startswith("ok  2.000 s  997.0 Hz"))
+            self.assertTrue(signal(pcm, bits).startswith("unexpected"))
+            self.assertTrue(signal(pcm + bytes(4096) + pcm, bits).startswith("unexpected"))
+            self.assertEqual(signal(pcm[1:], bits), "invalid")
+        self.assertTrue(signal(b"".join(struct.pack("<ff", x, x) for x in wave) * 2, 32).startswith("unexpected"))
+        self.assertEqual(signal(bytes(80000), 16), "silent or too short")
+        self.assertEqual(signal(struct.pack("<ff", 0, math.nan), 32), "invalid")
+        self.assertEqual(signal(bytes(6), 24), "invalid")
+        with tempfile.TemporaryDirectory() as temp:
+            address = Path(temp) / "audio"
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as server:
+                server.bind(str(address))
+                server.listen(1)
+                def play():
+                    with server.accept()[0] as sink:
+                        header = struct.pack("<4I", check["panel"].AUDIO, 48000, 2, 32)
+                        sink.sendall(header[:13])
+                        sink.sendall(header[13:] + pcm32 + pcm32)
+                sender = threading.Thread(target=play, daemon=True)
+                sender.start()
+                self.assertTrue(check["speaker"](address).startswith("ok  2.000 s"))
+                sender.join(2)
+                self.assertFalse(sender.is_alive())
+
+    def test_audio_record_must_be_local_and_known(self):
+        with tempfile.TemporaryDirectory() as temp:
+            mobile = Path(temp)
+            doc = mobile / "Containers/Data/Application/probe/Documents"
+            doc.mkdir(parents=True)
+            status = doc / "AudioProbe.txt"
+            stage = check["audio_stage"]
+            status.write_bytes(b"finished")
+            self.assertEqual(stage(mobile), "unavailable")
+            (doc / "LaunchTrials.json").touch()
+            self.assertEqual(stage(mobile), "finished")
+            for sample in (b"file\nsecret", b"playing ", b"unknown", b"finished" + bytes(100)):
+                status.write_bytes(sample)
+                self.assertEqual(stage(mobile), "unavailable")
+
     def test_no_raw_input_in_output(self):
         output = io.StringIO()
         with contextlib.redirect_stdout(output):
@@ -42,6 +112,8 @@ class SessionTest(unittest.TestCase):
                 for value in (b"K", b"P", b"I", b"T", b"U", b"M"):
                     check["command"](path.parent, value)
                     self.assertEqual(reader.read(1), value)
+                check["command"](path.parent, b"G")
+                self.assertEqual(reader.read(24), b"[s408709785]")
                 for invalid in (b"", b"A", b"PI", b"L", b"[s1]"):
                     with self.assertRaises(ValueError):
                         check["command"](path.parent, invalid)
@@ -79,6 +151,8 @@ class SessionTest(unittest.TestCase):
         self.assertEqual(flags(b"T", "TestFlight\nGet\nRatings\nSecret info"),
                          ("testflight-title", "get-button-text", "product-details"))
         self.assertEqual(flags(b"T", "Today Games Apps Arcade Search"), ("store-tabs",))
+        self.assertEqual(flags(b"G", "GarageBand Get Preview"), ("garageband-title", "get-button-text", "product-details"))
+        self.assertEqual(flags(b"G", "TestFlight Ratings"), ("testflight-title", "product-details"))
         self.assertEqual(flags(b"M", "Account\nSign In\nApple Account"), ("sign-in", "store-account"))
         self.assertEqual(flags(b"M", "Account\nPurchase History"), ("store-account",))
         self.assertEqual(flags(b"M", "Account"), ())
@@ -173,7 +247,8 @@ class SessionTest(unittest.TestCase):
                 "read_panel": mock.Mock(return_value=(labels, words)), "foreground": lambda *args: True,
                 "processes": lambda *args: {"AppStore", "MobileSafari", "Preferences"},
                 "wait_for": lambda *args: False}), contextlib.redirect_stdout(io.StringIO()):
-            for name, action in (("AppStore", b"I"), ("AppStore", b"T"), ("AppStore", b"M"), ("MobileSafari", b"U")):
+            for name, action in (("AppStore", b"I"), ("AppStore", b"T"), ("AppStore", b"M"), ("AppStore", b"G"),
+                                 ("MobileSafari", b"U")):
                 observe(None, kernel, None, frames, name, action, action)
             observe.__globals__["read_panel"].side_effect = change
             observe(None, kernel, None, frames, "Preferences", b"P", b"P")

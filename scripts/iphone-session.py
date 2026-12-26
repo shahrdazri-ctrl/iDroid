@@ -10,6 +10,7 @@ Never enter text or act on permissions, terms, products or purchases. Report nam
 processes, frame counts and fixed results, never screen contents.
 """
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -49,15 +50,19 @@ def processes(kernel):
 
 
 def command(directory, value):
-    if value not in (b"P", b"I", b"K", b"U", b"T", b"M"):
+    if value not in (b"P", b"I", b"K", b"U", b"T", b"M", b"G"):
         raise ValueError("unexpected session action")
+    # Exercise the Android share-link format using GarageBand's public
+    # product number. The guest receives no user-supplied URL or receipt.
+    if value == b"G":
+        value = b"[s408709785]"
     signal_fifo(directory / "quick-actions.fifo", value)
 
 
 def signal_fifo(path, value):
     fd = os.open(path, os.O_NONBLOCK | os.O_WRONLY | os.O_NOFOLLOW)
     try:
-        if not stat.S_ISFIFO(os.fstat(fd).st_mode) or os.write(fd, value) != 1:
+        if not stat.S_ISFIFO(os.fstat(fd).st_mode) or os.write(fd, value) != len(value):
             raise RuntimeError("quick action unavailable")
     finally:
         os.close(fd)
@@ -149,7 +154,7 @@ def screen_flags(action, text):
             flags.append("settings-list")
         if action == b"U" and " safari " in words:
             flags.append("safari-text")
-    if action in (b"I", b"T", b"M"):
+    if action in (b"I", b"T", b"M", b"G"):
         if " app store " in words:
             flags.append("store-text")
         if " sign in " in words:
@@ -164,6 +169,8 @@ def screen_flags(action, text):
             flags.append("store-tabs")
         if " testflight " in words or " test flight " in words:
             flags.append("testflight-title")
+        if " garageband " in words or " garage band " in words:
+            flags.append("garageband-title")
         if " get " in words:
             flags.append("get-button-text")
         if any(s in words for s in (" developer ", " age rating ", " reviews ", " ratings ", " preview ")):
@@ -324,7 +331,8 @@ def observe_screen(proc, kernel, sock, frames, name, action, target):
     expected = {b"P": {"identifier-form", "sign-in-choices", "settings-list"},
                 b"I": {"store-tabs", "store-intro", "catalog-text"},
                 b"M": {"store-account", "sign-in", "store-intro"},
-                b"T": {"testflight-title", "product-details"},
+                b"T": {"testflight-title"},
+                b"G": {"garageband-title"},
                 b"U": {"sign-up-form"}}[action]
     tapped = set()
     for attempt in range(4):
@@ -368,7 +376,7 @@ def launch(proc, kernel, sock, frames, name, action):
     before = frames.count
     already = name in processes(kernel)
     command(kernel.parent, action)
-    target = b"I" if action in (b"T", b"M") else action
+    target = b"I" if action in (b"T", b"M", b"G") else action
     active = wait_for(proc, 45, lambda: foreground(kernel, target) and name in processes(kernel)
                       and frames.count > before)
     if active:
@@ -376,6 +384,8 @@ def launch(proc, kernel, sock, frames, name, action):
     running = name in processes(kernel)
     front = foreground(kernel, target)
     print(f"{name}  pre-existing={already}  running={running}  foreground={front}  new panel frames={frames.count - before}")
+    if action == b"I":
+        print(f"Settings retained on initial store presentation  {'Preferences' in processes(kernel)}")
     if active and front and running:
         observe_screen(proc, kernel, sock, frames, name, action, target)
     settled = not frames.closed and name in processes(kernel) and foreground(kernel, target)
@@ -450,7 +460,88 @@ def observe_product(proc, kernel, frames, mobile):
         print("LaunchProbe  StoreKit visible markers", *(flags or ("none-recognized",)))
 
 
-def sideload(proc, kernel, sock, frames, job):
+def audio_signal(pcm, bits):
+    """Measure the known 997 Hz calibration signal on the private CI speaker link."""
+    if bits not in (16, 32) or len(pcm) % (bits // 4):
+        return "invalid"
+    scale = 1.0 if bits == 32 else 32768.0
+    frames = struct.iter_unpack("<ff" if bits == 32 else "<hh", pcm)
+    first = last = None
+    previous = 0
+    crossings, stereo, loud = [], 0, 0
+    for i, (l, r) in enumerate(frames):
+        if not math.isfinite(l) or not math.isfinite(r):
+            return "invalid"
+        if abs(l) > .01 * scale:
+            if first is None:
+                first = i
+            last = i
+            loud += 1
+            if abs(r + .5 * l) < .06 * abs(l):
+                stereo += 1
+        if previous <= 0 < l:
+            crossings.append(i)
+        previous = l
+    if first is None or last - first < 4800:
+        return "silent or too short"
+    cycles = [x for x in crossings if first + 2400 <= x <= last - 2400]
+    if len(cycles) < 2:
+        return "no cycles"
+    duration = (last - first) / 48000
+    hz = (len(cycles) - 1) * 48000 / (cycles[-1] - cycles[0])
+    breaks = sum(abs((b - a) - 48000 / 997) > 3 for a, b in zip(cycles, cycles[1:]))
+    ok = 1.90 < duration < 2.1 and abs(hz - 997) < 2 and not breaks and stereo > .95 * loud
+    return (f"{'ok' if ok else 'unexpected'}  {duration:.3f} s  {hz:.1f} Hz  "
+            f"{breaks} gaps  stereo {stereo / loud:.1%}  {bits} bit")
+
+
+def speaker(address):
+    # Active only on a disposable test root. Never save audio.
+    deadline = time.monotonic() + 9
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
+        client.settimeout(1)
+        while True:
+            try:
+                client.connect(str(address))
+                break
+            except (FileNotFoundError, ConnectionRefusedError):
+                if time.monotonic() >= deadline:
+                    return "no audio service"
+                time.sleep(.05)
+        client.settimeout(3)
+        magic, rate, channels, bits = struct.unpack("<4I", panel.recv_exact(client, 16))
+        if (magic, rate, channels) != (panel.AUDIO, 48000, 2) or bits not in (16, 32):
+            return "invalid format"
+        pcm = bytearray()
+        limit = 4 * rate * channels * (bits // 8)
+        while len(pcm) < limit and time.monotonic() < deadline:
+            client.settimeout(.8 if pcm else 5)
+            try:
+                chunk = client.recv(min(65536, limit - len(pcm)))
+            except socket.timeout:
+                break
+            if not chunk:
+                break
+            pcm.extend(chunk)
+        frame = bits // 4
+        return audio_signal(pcm[:len(pcm) // frame * frame], bits)
+
+
+def audio_stage(mobile):
+    for path in (mobile / "Containers/Data/Application").glob("*/Documents/AudioProbe.txt"):
+        if not path.with_name("LaunchTrials.json").is_file() or path.is_symlink() or not path.is_file():
+            continue
+        try:
+            with path.open("rb") as stream:
+                stage = stream.read(12)
+        except OSError:
+            continue
+        if stage in (b"file", b"session", b"engine", b"playing", b"finished"):
+            return stage.decode("ascii")
+    return "unavailable"
+
+
+def sideload(proc, kernel, sock, frames, job, audio):
     var = kernel.parent / "root/private/var"
     inbox = var / "mobile/Media/iDroidInbox"
     (inbox / (job + ".part")).rename(inbox / job)
@@ -512,6 +603,14 @@ def sideload(proc, kernel, sock, frames, job):
         panel.touch(sock, 2, 0.5, 0.5)
         if not wait_for(proc, 8, lambda: probe_record(mobile).get("taps", 0) >= (2 if late else 1)):
             raise RuntimeError("LaunchProbe did not receive a tap")
+        if not late:
+            try:
+                status = speaker(audio)
+            except (OSError, EOFError):
+                status = "speaker unavailable"
+            print("LaunchProbe  speaker", status)
+        else:
+            print("LaunchProbe  audio file and engine stage", audio_stage(mobile))
     if probe_record(mobile).get("lateTap") is not True:
         raise RuntimeError("LaunchProbe did not confirm its late tap")
     print("LaunchProbe  displayed, recorded two taps, persisted data and stayed responsive after 30 seconds")
@@ -554,8 +653,10 @@ def inspect(proc, kernel, sock, address, job):
     launch(proc, kernel, sock, frames, "AppStore", b"M")
     print("Requesting the TestFlight listing on a fresh iPhone")
     listing = launch(proc, kernel, sock, frames, "AppStore", b"T")
+    print("Requesting the GarageBand listing via the shared product link")
+    launch(proc, kernel, sock, frames, "AppStore", b"G")
     reachable = network_evidence(outcome)
-    sideload(proc, kernel, sock, frames, job)
+    sideload(proc, kernel, sock, frames, job, address.with_name("audio"))
     # TestFlight is a separate download and should be absent from a clean root.
     # A response from a public page is not an authorization check.
     if not account or not store or not signup or not listing or outcome[:2] != "++":
@@ -564,6 +665,35 @@ def inspect(proc, kernel, sock, address, job):
         raise RuntimeError("account or store HTTPS unavailable from this guest")
     if not reachable:
         raise RuntimeError("guest reachability or public TestFlight lookup failed")
+
+
+def settings_events(events):
+    """Classify exits even if a busy guest has rotated past the panel's 256 KB tail."""
+    path = rb"/(?:System/)?Applications/Preferences\.app/Preferences"
+    base = rb"ikernel: (jetsam: )?pid [0-9]+ \(" + path + rb", host [0-9]+\) "
+    parent = re.compile(base + rb"ended by pid [0-9]+ \(([^)]{1,64})\): signal ([0-9]{1,2})\n")
+    memory = re.compile(base + rb"shed (?:suspended app )?at memory level [0-9]+ .*\n")
+    signal = re.compile(base + rb"ended without notice: (host signal|exit status) ([0-9]{1,3})\n")
+    normal = re.compile(rb"ikernel: app exit \(pid [0-9]+ " + path + rb"\) status (0|0x[0-9a-f]{1,4})\n")
+    observed = set()
+    with events.open("rb") as stream:
+        while line := stream.readline(1600):
+            if not line.endswith(b"\n"):
+                while line and not line.endswith(b"\n"):
+                    line = stream.readline(1600)
+                continue
+            if b"Preferences.app/Preferences" not in line:
+                continue
+            if m := parent.fullmatch(line):
+                who = m[2] if m[2] in (b"runningboardd", b"SpringBoard", b"launchd", b"Preferences") else b"other"
+                observed.add("guest " + who.decode("ascii") + " signal " + m[3].decode("ascii"))
+            elif memory.fullmatch(line):
+                observed.add("memory pressure")
+            elif m := signal.fullmatch(line):
+                observed.add(m[2].decode("ascii") + " " + m[3].decode("ascii"))
+            elif m := normal.fullmatch(line):
+                observed.add("wait status " + str(int(m[1], 0)))
+    return sorted(observed)[:8]
 
 
 def main():
@@ -579,7 +709,8 @@ def main():
     with tempfile.TemporaryDirectory() as work, socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
         address = Path(work) / "panel"
         args = [str(kernel), "--root", str(root), "--panel-port", "0", "--panel-socket",
-                str(address), "--phone-display", "1080x2316@3", "/sbin/launchd"]
+                str(address), "--audio-socket", str(address.with_name("audio")),
+                "--phone-display", "1080x2316@3", "/sbin/launchd"]
         events = Path(work) / "events"
         with events.open("xb") as log:
             proc = subprocess.Popen(args, cwd=home, start_new_session=True, stdin=subprocess.DEVNULL,
@@ -589,6 +720,7 @@ def main():
             inspect(proc, kernel, sock, address, job)
         finally:
             print("Guest processes observed at exit", *sorted(processes(kernel)))
+            print("Settings exit evidence", *(settings_events(events) or ("none",)))
             subprocess.run(["java", "-cp", "build/session-tools", "dev.idroid.panel.StageLaunchProbe",
                             "--events", str(events)], check=False)
             if proc.poll() is None:

@@ -144,8 +144,9 @@ def build_ipa(out, build, *, session=False):
         subprocess.run([*cc, "-dynamiclib", f"-DPROBE_BUILD={build}", SRC / "Version.c",
                         "-install_name", "@executable_path/Frameworks/Current.dylib", "-o", lib], check=True)
         (libs / "Current.dylib").symlink_to(lib.name)
-        session_args = (["-DIDROID_SESSION_TEST", SRC / "SessionStore.m",
-                         "-framework", "StoreKit", "-framework", "Security"] if session else [])
+        session_args = (["-DIDROID_SESSION_TEST", SRC / "SessionStore.m", SRC / "SessionAudio.m",
+                         "-framework", "StoreKit", "-framework", "Security", "-framework", "AVFAudio"]
+                        if session else [])
         subprocess.run([*cc, "-fobjc-arc", *session_args, SRC / "Probe.m", lib, "-framework", "UIKit", "-framework",
                         "Foundation", "-o", app / "Runner"], check=True)
         ipa = Path(tmp) / "LaunchProbe.ipa"

@@ -578,6 +578,8 @@ jobs:
       - name: Build the guest services for the manual iPhone session
         if: inputs.iphone_session
         run: |
+          scripts/build-audio.sh
+          cp -R build/guest-audio/iDroidAudio.driver build/guest/
           scripts/build-dns.sh
           cp build/guest-dns/idroid-dns build/guest/
           xcrun -sdk iphoneos clang -arch arm64e -miphoneos-version-min=27.0 -O1 -Wall -fobjc-arc \
@@ -720,6 +722,10 @@ jobs:
           trap dkill EXIT
           dkill
           install -m 755 build/guest/idroid-dns build/guest/idroid-installd "$D/root/usr/libexec/"
+          hal="$D/root/Library/Audio/Plug-Ins/HAL/iDroidAudio.driver"
+          mkdir -p "$hal"
+          install -m 755 build/guest/iDroidAudio.driver/iDroidAudio "$hal/"
+          install -m 644 build/guest/iDroidAudio.driver/Info.plist "$hal/"
           build/host/fwprep job -root "$D/root"
           mkdir -p build/session-tools
           javac --release 8 -encoding UTF-8 -d build/session-tools \
