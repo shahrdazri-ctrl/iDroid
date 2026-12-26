@@ -22,7 +22,7 @@ import java.io.OutputStream;
  * The local instrumentation package has no camera permission.
  */
 public final class CameraSession extends Activity {
-    static void verify(Instrumentation runner) throws Exception {
+    static void verify(Instrumentation runner, boolean display) throws Exception {
         Context context = runner.getTargetContext();
         if (!Build.HARDWARE.startsWith("ranchu") ||
                 context.checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED)
@@ -38,6 +38,7 @@ public final class CameraSession extends Activity {
             }
             // Keep the activity foreground for Android's media focus rules.
             AudioSession.verify(camera);
+            if (display) DisplaySession.verify(runner, camera);
         } finally {
             runner.runOnMainSync(camera::finish);
         }

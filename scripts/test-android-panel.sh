@@ -64,7 +64,10 @@ unzip -p build/apk/idroid.apk lib/arm64-v8a/libidroidpanel.so > "$out/lib/arm64-
 test -s "$out/lib/arm64-v8a/libidroidpanel.so"
 cc="$ANDROID_NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/x86_64-linux-android26-clang"
 "$cc" -shared -O2 -fPIC -Wl,-z,max-page-size=16384 app/jni/ipa.c -o "$out/lib/x86_64/libidroidpanel.so"
-(cd "$out"; zip -q0 unsigned.apk lib/*/libidroidpanel.so assets/*.ipa)
+arm="$ANDROID_NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android29-clang"
+"$arm" -shared -O2 -fPIC -Wall -Werror -Wl,-z,defs -Wl,-z,max-page-size=16384 \
+    "$sources/display_feed.c" -landroid -o "$out/lib/arm64-v8a/libdisplayfeed.so"
+(cd "$out"; zip -q0 unsigned.apk lib/*/libidroidpanel.so lib/arm64-v8a/libdisplayfeed.so assets/*.ipa)
 "$bt/zipalign" -P 16 4 "$out/unsigned.apk" "$out/aligned.apk"
 # A throwaway test key, independent of all APK signing configuration.
 keytool -genkeypair -alias test -dname "CN=Android test" -keyalg RSA -validity 2 \
@@ -84,6 +87,7 @@ fi
 abis=$("${adb[@]}" shell getprop ro.product.cpu.abilist64 | tr -d '\r')
 if [[ ,$abis, == *,arm64-v8a,* ]]; then
   echo "Testing the signed build's ARM64 panel library"
+  if [ ${#instrument[@]} -ne 0 ]; then instrument+=(-e synthetic_display 1); fi
   "${adb[@]}" install -t --abi arm64-v8a "$out/test.apk"
 else
   echo "Testing the x86-64 IPA library"
@@ -100,4 +104,7 @@ if [ ${#instrument[@]} -ne 0 ]; then
   grep -q 'Passed Android synthetic camera streams and resume' "$out/report"
   grep -q 'Passed Android volume socket replay, reconnect and stale read checks' "$out/report"
   grep -q 'Passed silent AudioTrack drain and music mode reconnect' "$out/report"
+  if [[ ,$abis, == *,arm64-v8a,* ]]; then
+    grep -q 'Passed Android FHD+ display detach, release and resume' "$out/report"
+  fi
 fi

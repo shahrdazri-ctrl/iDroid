@@ -250,6 +250,12 @@ checking that the counters persist within a mode and clear on return to
 **System audio effects**. The test package has no microphone permission.
 The emulator has no audible output. This exercises software buffering and
 does not measure acoustic latency.
+On the ARM64-capable CI image the test then sends two generated FHD+
+hardware buffers to the production display listener. It checks four
+SurfaceView lifetimes, including two removals during a pending frame.
+Both images must be released each time, and the next layer must report
+a freshly presented frame. This exercises Android's compositor with a
+test producer. It does not cover iOS or Adreno GPU commands.
 If the emulator advertises ARM64 translation, the workflow also launches
 the built APK, checks the iPhone 14 row and Start button at three display
 sizes and opens the processor and kernel report. The report describes
