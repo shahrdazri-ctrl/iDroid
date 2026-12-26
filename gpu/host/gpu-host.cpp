@@ -3945,13 +3945,11 @@ class Host {
   // the device shows the present no sooner than a command buffer that signals it is submitted
   // to the GPU, or the event reaches it, or its timeout passes (RgfxPresentSurfaceWait).
   // `render_ms` is how long its render may take before the copy's own wait starts.
+#ifdef __ANDROID__
   int32_t present(uint32_t surface, uint64_t* copied, uint64_t since_ns, uint64_t period_ns,
                   uint64_t epoch, uint32_t swap, uint64_t not_before_ns, FrameTrace* frame = nullptr,
                   int render_ms = 0, const RgfxPresentSurfaceWait* signal = nullptr) {
     *copied = 0;
-#ifndef __ANDROID__
-    return kIOReturnUnsupported;
-#else
     if (!display_out_) return kIOReturnUnsupported;
     if (surface == 0) {
       // A replacement connection may hide while an older swap waits on its producer.
@@ -4029,8 +4027,14 @@ class Host {
     if (actual_ns && period_ns && g_frame_hint)
       frame_hint_.report(actual_ns, static_cast<int64_t>(period_ns), drawn, placement_fd_ >= 0);
     return kIOReturnSuccess;
-#endif
   }
+#else
+  int32_t present(uint32_t, uint64_t* copied, uint64_t, uint64_t, uint64_t, uint32_t, uint64_t,
+                  FrameTrace* = nullptr, int = 0, const RgfxPresentSurfaceWait* = nullptr) {
+    *copied = 0;
+    return kIOReturnUnsupported;
+  }
+#endif
 
   // The display shows no surface, where it showed one. `why` for the log, null for none.
   bool present_none(const char* why, uint64_t releasing = 0, FrameTrace* frame = nullptr) {
