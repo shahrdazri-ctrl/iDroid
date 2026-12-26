@@ -4921,6 +4921,16 @@ int main(int argc, char** argv) {
     uint64_t rr = ipc::mach_msg(ctx, b);
     memcpy(&got, rcv + 28, 4);
     check(rr == 0 && got == 0xFFFFFFFFu, "names used up: a received right arrives as a dead name, no abort");
+    // Repeated failure must not outlive a single name being released,
+    // even below the normal free FIFO threshold. Preserve generations.
+    if (!dead.empty()) {
+      const uint32_t old = dead.back();
+      check(!ipc::port_mod_refs(old, 4, -1), "names used up: free a single slot");
+      dead.back() = ipc::port_allocate(4, &kr);
+      check(kr == 0 && dead.back() && dead.back() != old && dead.back() >> 8 == old >> 8,
+            "names used up: one new generation in the only open slot");
+      check(!ipc::port_allocate(4, &kr) && kr == 3, "names used up: full again after reuse");
+    }
     for (uint32_t n : dead) ipc::port_mod_refs(n, 4, -1);
     dead.clear();
 
