@@ -405,8 +405,10 @@ For failed lookups, the test checks the service name against the firmware's
 original and prepared launchd tables. An omitted endpoint existed in the
 original table and is missing in the prepared one. A registered endpoint
 can still fail at runtime. The report uses a fixed list of job categories,
-and reports unknown services as other. Names mentioned in XPC errors are
-counted separately because the message can refer to a client or a server.
+and reports unknown services as other. It counts mentions of each service
+in interrupted or invalidated XPC connections, Apple Media Services errors
+and missing-device errors separately. A mention can refer to a client or
+a server. It does not establish why the operation failed.
 
 For a separate web check, select **web_catalog** under **session_comparison**
 with **iphone_session** and leave **verify_store** and **store_compositor**

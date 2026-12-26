@@ -34,7 +34,12 @@ CLIENTS = {
 }
 LOOKUP = re.compile(rb"failed lookup: name = ([A-Za-z0-9._-]+),[^\r\n]*requestor = ([A-Za-z0-9._-]+)\[")
 SERVICE = re.compile(rb"\bcom\.apple\.[a-zA-Z0-9_.-]+")
-INVALIDATED = re.compile(rb"\bNSCocoaErrorDomain Code=4099\b")
+# Service mentions alongside the XPC errors and media errors encountered
+# by the signed-out guest. Do not label a service as their cause.
+SERVICE_ERRORS = re.compile(
+    rb"\b(?:NSCocoaErrorDomain Code=(4097|4099)|AMSErrorDomain Code=(1|11|12|314)|"
+    rb"NSPOSIXErrorDomain Code=(19))(?=[ \t\r\n,}]|$)"
+)
 
 # Match only complete kernel/trap.cpp return records, never stderr or
 # free-form messages. The only argument information reported is a fixed
@@ -140,7 +145,7 @@ def classify(name, original, current):
 
 
 def failed_lookups(root, lines, events=None, clients="store"):
-    """Count launchd failures separately from invalidated XPC connections."""
+    """Count launchd failures separately from references in service errors."""
     folder = root / "private/var/log"
     if not folder.is_dir() or not folder.resolve().is_relative_to(root.resolve()):
         return "log directory unavailable"
@@ -157,12 +162,19 @@ def failed_lookups(root, lines, events=None, clients="store"):
                 counts[classify(hit[1].decode("ascii"), original, current)] += 1
     if events is not None:
         for line in lines(events):
-            if b"4099" not in line or not INVALIDATED.search(line):
+            if b"Domain Code=" not in line or b" fd 1]" in line or b" fd 1:" in line:
+                continue
+            errors = set()
+            for xpc, media, posix in SERVICE_ERRORS.findall(line):
+                tag = "" if xpc else "AMS " if media else "POSIX "
+                errors.add(tag + (xpc or media or posix).decode("ascii"))
+            if not errors:
                 continue
             # A service and a client can appear in the same error. Report
             # mentions separately, without attributing causation to either.
             labels = {classify(s.rstrip(b".").decode("ascii"), original, current)
                       for s in SERVICE.findall(line)}
-            for label in labels or {"unspecified"}:
-                counts["4099 mentions " + label] += 1
+            for code in errors:
+                for label in labels or {"unspecified"}:
+                    counts[code + " mentions " + label] += 1
     return sorted(counts.items()) or "launchd log unavailable"

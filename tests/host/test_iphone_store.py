@@ -460,9 +460,18 @@ class StoreTest(unittest.TestCase):
             events = root / "events"
             events.write_bytes(b"NSCocoaErrorDomain Code=4099 com.apple.hidden com.apple.hidden.\n"
                                b"NSCocoaErrorDomain Code=4099 secret payload\n"
+                               b"NSCocoaErrorDomain Code=4097 com.apple.live NSPOSIXErrorDomain Code=19}\n"
+                               b"AMSErrorDomain Code=12, AMSErrorDomain Code=12 com.apple.private\n"
+                               b"AMSErrorDomain Code=314 com.apple.hidden com.apple.live\n"
+                               b"AMSErrorDomain Code=11@example.invalid com.apple.hidden\n"
+                               b"NSCocoaErrorDomain Code=40999 com.apple.hidden\n"
+                               b"ikernel:   writev fd 1: NSCocoaErrorDomain Code=4097 com.apple.hidden\n"
                                b"private com.apple.live no error\n")
             self.assertEqual(session["store_service_lookups"](root, events),
-                             [("4099 mentions imagent omitted", 1), ("4099 mentions unspecified", 1),
+                             [("4097 mentions akd registered", 1), ("4099 mentions imagent omitted", 1),
+                              ("4099 mentions unspecified", 1), ("AMS 12 mentions other omitted", 1),
+                              ("AMS 314 mentions akd registered", 1), ("AMS 314 mentions imagent omitted", 1),
+                              ("POSIX 19 mentions akd registered", 1),
                               ("files", 1), ("imagent omitted", 1), ("other omitted", 1)])
             self.assertEqual(services.failed_lookups(root, session["event_lines"], clients="account"),
                              [("akd registered", 1), ("files", 1)])
