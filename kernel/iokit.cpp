@@ -5264,14 +5264,15 @@ pid_t g_button_reader;
 // Under g_hid_lock. The ringer is a persistent switch, handled separately.
 std::map<uint32_t, std::set<int>> g_key_sources;
 
-void panel_key(uint32_t key, bool down) {
+void panel_key(uint32_t key, bool down, bool limit_boost) {
   const uint32_t page = key >> 16, usage = key & 0xffff;
   HidService* d = (page == kUsagePageKeyboard)
                       ? hid_service_for(kUsagePageGenericDesktop, kUsageKeyboard)
                       : nullptr;
   if (!d) d = hid_service_for(kUsagePageConsumer, kUsageConsumerControl);
   if (d) {
-    if (page == kUsagePageConsumer && usage == 0x40 && !down) home_cores::begin();
+    if (page == kUsagePageConsumer && usage == 0x40 && !down)
+      home_cores::begin(hostlink::g_refresh_hz, limit_boost);
     enqueue_key(*d, page, usage, down);
   }
 }
@@ -5310,7 +5311,7 @@ void input_from_host(const hostlink::Input& in) {
     for (auto it = g_key_sources.begin(); it != g_key_sources.end();) {
       it->second.erase(in.source);
       if (it->second.empty()) {
-        panel_key(it->first, false);
+        panel_key(it->first, false, true);  // disconnect cleanup is never a user gesture
         it = g_key_sources.erase(it);
       } else {
         ++it;
@@ -5553,7 +5554,7 @@ void input_from_host(const hostlink::Input& in) {
         g_key_sources.erase(it);
       }
     }
-    panel_key(in.a, in.b != 0);
+    panel_key(in.a, in.b != 0, in.limit_boost);
   } else if (in.kind == hostlink::Input::kPointer) {
     if (HidService* p = pointer_service()) {
       // A mouse slot (an iPhone's or an iPad's, a pen's own included) takes the report once its

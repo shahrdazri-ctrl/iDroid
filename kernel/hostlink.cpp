@@ -255,8 +255,8 @@ void* touch_main(void* arg) {
     DeviceInfo device;
     Input in{};
     in.source = fd;
+    in.limit_boost = limit_boost;  // touches and the Home key share this connection's cap
     if (magic == kTouchMagic || magic == kTrackpadMagic) {
-      in.limit_boost = limit_boost;
       in.kind = magic == kTouchMagic ? Input::kTouch : Input::kTrackpad;
       in.a = w[0];
       in.b = w[1];
