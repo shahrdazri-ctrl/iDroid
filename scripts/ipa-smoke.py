@@ -5,9 +5,11 @@ import argparse
 import json
 from pathlib import Path
 import plistlib
+import struct
 import subprocess
 import sys
 import tempfile
+import zlib
 
 ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "tests/sideload"
@@ -98,6 +100,33 @@ def build_group(out, build, isolated=False):
         (out / ipa.name).write_bytes(ipa.read_bytes())
 
 
+def resource_chip(scale):
+    """A synthetic 6 × 4 pt PNG test pattern. No application artwork."""
+    def chunk(tag, data):
+        return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data))
+    width, height = 6 * scale, 4 * scale
+    header = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
+    rows = b"".join(b"\0" + bytes((41 * scale, y * 12, 190)) * width for y in range(height))
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IDAT", zlib.compress(rows)) +
+            chunk(b"IEND", b""))
+
+
+def session_resources(catalog, app):
+    # Exercise asset-catalog resolution separately from loose bundle PNGs.
+    # Source images stay outside Payload so they cannot mask a failed lookup.
+    assets = catalog / "ProbeChip.imageset"
+    assets.mkdir(parents=True)
+    info = {"author": "idroid", "version": 1}
+    (catalog / "Contents.json").write_text(json.dumps({"info": info}))
+    images = []
+    for scale in (1, 2, 3):
+        name = f"chip-{scale}.png"
+        images.append({"filename": name, "idiom": "universal", "scale": f"{scale}x"})
+        (assets / name).write_bytes(resource_chip(scale))
+    (assets / "Contents.json").write_text(json.dumps({"info": info, "images": images}))
+    (app / "LooseChip@3x.png").write_bytes(resource_chip(3))
+
+
 def build_developer(out, *, session=False):
     sdk = subprocess.check_output(["xcrun", "--sdk", "iphoneos", "--show-sdk-path"], text=True).strip()
     with tempfile.TemporaryDirectory() as tmp:
@@ -112,6 +141,13 @@ def build_developer(out, *, session=False):
             # Publish only the disposable fixture's Documents directory in Files.
             info["UIFileSharingEnabled"] = True
             info["LSSupportsOpeningDocumentsInPlace"] = True
+            catalog = Path(tmp) / "Checks.xcassets"
+            session_resources(catalog, app)
+            subprocess.run(["xcrun", "--sdk", "iphoneos", "actool", "--platform", "iphoneos",
+                            "--minimum-deployment-target", "16.0", "--target-device", "iphone",
+                            "--compile", app, catalog], check=True)
+            if not (app / "Assets.car").is_file():
+                raise RuntimeError("missing developer asset catalog")
         (app / "Info.plist").write_bytes(plistlib.dumps(info))
         session_args = ["-D", "IDROID_SESSION_TEST", SRC / "SessionDocuments.swift"] if session else []
         subprocess.run(["xcrun", "--sdk", "iphoneos", "swiftc", *session_args, "-parse-as-library", "-swift-version", "5",

@@ -1262,6 +1262,11 @@ def developer_session(proc, kernel, sock, frames, job):
         wait_for(proc, 60, lambda: "?" not in developer_results(mobile))
     flags = developer_results(mobile)
     print("DevProbe  SwiftUI foreground", active)
+    docs = developer_documents(var)
+    resources = developer_states(docs / "DevProbe-resources", 5) if docs else "?????"
+    for title, result in zip(("asset catalog present", "catalog @3x", "catalog @2x", "loose PNG @3x",
+                              "unavailable image returns nil"), resources):
+        print("DevProbe  " + title, STATUS[result])
     for title, code in zip(("first view", "StoreKit 2 storefront", "atomic file and SQLite", "Core Data",
                             "local Keychain", "wide camera", "ultrawide camera", "front camera",
                             "Metal device", "Metal clear and readback", "Metal compile and draw"), flags):

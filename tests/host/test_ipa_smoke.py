@@ -6,11 +6,13 @@ from pathlib import Path
 import plistlib
 import runpy
 import stat
+import struct
 import subprocess
 import sys
 import tempfile
 import unittest
 import zipfile
+import zlib
 
 ROOT = Path(__file__).resolve().parents[2]
 SMOKE = ROOT / "scripts/ipa-smoke.py"
@@ -18,6 +20,24 @@ PROBE = runpy.run_path(str(SMOKE))
 
 
 class Lifecycle(unittest.TestCase):
+    def test_separate_catalog_and_bundle_fixtures(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            catalog, app = Path(tmp) / "Checks.xcassets", Path(tmp) / "DevProbe.app"
+            app.mkdir()
+            PROBE["session_resources"](catalog, app)
+            self.assertEqual(list(app.iterdir()), [app / "LooseChip@3x.png"])
+            images = catalog / "ProbeChip.imageset"
+            definitions = json.loads((images / "Contents.json").read_text())["images"]
+            self.assertEqual([entry["scale"] for entry in definitions], ["1x", "2x", "3x"])
+            for scale, entry in enumerate(definitions, start=1):
+                data = (images / entry["filename"]).read_bytes()
+                self.assertEqual(data[:8], b"\x89PNG\r\n\x1a\n")
+                self.assertEqual(struct.unpack(">II", data[16:24]), (6 * scale, 4 * scale))
+                size = struct.unpack(">I", data[33:37])[0]
+                self.assertEqual(data[37:41], b"IDAT")
+                self.assertEqual(len(zlib.decompress(data[41:41+size])), (1 + 18 * scale) * 4 * scale)
+            self.assertEqual((app / "LooseChip@3x.png").read_bytes(), data)
+
     def test_camera_probe(self):
         meta = PROBE["camera_metadata"]()
         self.assertNotEqual(meta["CFBundleIdentifier"], PROBE["metadata"](1)["CFBundleIdentifier"])

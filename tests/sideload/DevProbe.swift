@@ -138,8 +138,26 @@ func sessionResult(_ name: String, _ checks: [Bool]) {
     try? Data(flags.utf8).write(to: docs.appendingPathComponent("DevProbe-" + name), options: .atomic)
 }
 
+@MainActor
+private func sessionResources() {
+    func matches(_ name: String, _ scale: CGFloat) -> Bool {
+        let traits = UITraitCollection(displayScale: scale)
+        guard let image = UIImage(named: name, in: .main, compatibleWith: traits),
+              let pixels = image.cgImage else { return false }
+        return image.scale == scale && image.size == CGSize(width: 6, height: 4)
+            && pixels.width == Int(6 * scale) && pixels.height == Int(4 * scale)
+    }
+    sessionResult("resources", [
+        Bundle.main.url(forResource: "Assets", withExtension: "car") != nil,
+        matches("ProbeChip", 3), matches("ProbeChip", 2), matches("LooseChip", 3),
+        UIImage(named: "ProbeMissing", in: .main, compatibleWith: nil) == nil
+    ])
+}
+
+@MainActor
 private func exerciseDeveloperSession(launches: Int) {
     sessionResult("view", [true])
+    sessionResources()
     exerciseDocuments(firstLaunch: launches == 1)
     Task.detached {
         let storefront = await Storefront.current

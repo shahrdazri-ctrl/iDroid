@@ -220,6 +220,10 @@ informational title before the test tries dragging it down. It never enters
 text, accepts terms or starts a purchase. The screen check reports only
 known markers. The TestFlight and GarageBand
 checks request public product pages. They do not install either application.
+The SwiftUI probe also checks UIKit resolution of synthetic images at
+two scales from a compiled asset catalog. It loads a separate loose PNG
+and checks that a missing resource returns nil. These results only cover
+the test bundle. A failed lookup in a trace can be a normal fallback.
 The test also starts a second session on the same root at the standard iPhone
 14 size, reopens DevProbe without installing it again and checks that the
 launch count and an app-local Keychain test item survived the restart. It
