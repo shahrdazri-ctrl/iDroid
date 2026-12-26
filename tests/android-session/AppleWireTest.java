@@ -140,6 +140,7 @@ public final class AppleWireTest extends Instrumentation {
                     + "Passed " + frames + " Android camera orientation checks"
                     + (cameras ? "\nPassed Android synthetic camera streams and resume"
                             + "\nPassed Android volume socket replay, reconnect and stale read checks"
+                            + "\nPassed 16 and 32 bit music startup with 32 leading frames and short clip fallback"
                             + "\nPassed silent AudioTrack drain and music mode reconnect" : "")
                     + (display ? "\nPassed Android FHD+ display detach, release and resume" : ""));
             finish(Activity.RESULT_OK, report);

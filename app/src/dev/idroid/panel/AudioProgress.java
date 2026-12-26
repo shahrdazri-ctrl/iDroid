@@ -50,6 +50,25 @@ final class AudioProgress {
         return Math.min(rate * ms / 1000, Math.max(1, capacity / 2));
     }
 
+    // One socket read can return an entire 1024-frame iPhone mix. Accept
+    // it before play() if the original cushion plus a normal packet fits
+    // in half the track. Never wait for more data to replace silence.
+    static int firstReadFrames(int packet, int target, int capacity, boolean music) {
+        return music && packet + target <= capacity / 2 ? packet + target : packet;
+    }
+
+    // Only complete PCM frames beyond the usual first packet replace
+    // silence. A short clip retains its full cushion and startup threshold.
+    static int leadingFrames(int target, int packet, int received) {
+        return Math.max(0, target - Math.max(0, received - packet));
+    }
+
+    // Playback advances between reads. The last observed head is a lower
+    // bound, so the queue can only shrink before the next AudioTrack write.
+    static long backlogBytes(long written, long played, int frame, int available) {
+        return Math.max(0L, written - played) * frame + available;
+    }
+
     // A streaming track can round its start threshold or change it after
     // rerouting. With no threshold control the default is the full buffer.
     // Let IllegalStateException propagate so a lost track reconnects.

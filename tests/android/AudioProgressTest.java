@@ -16,6 +16,25 @@ public final class AudioProgressTest {
         check(AudioProgress.primeFrames(48000, 2880, true, false) == 576, "music attack");
         check(AudioProgress.primeFrames(48000, 2880, true, true) == 1200, "music recovery");
         check(AudioProgress.primeFrames(48000, 2880, false, false) == 1200, "ordinary playback");
+        check(AudioProgress.firstReadFrames(480, 576, 2880, true) == 1056, "room for an iPhone mix");
+        check(AudioProgress.firstReadFrames(480, 576, 2111, true) == 480, "small route keeps short read");
+        check(AudioProgress.firstReadFrames(480, 1200, 5760, false) == 480, "unchanged system audio");
+        check(AudioProgress.leadingFrames(576, 480, 1024) == 32, "1024-frame mix reduces silence");
+        check(AudioProgress.leadingFrames(576, 480, 1056) == 0, "full first read has no additional silence");
+        check(AudioProgress.leadingFrames(576, 480, 1) == 576, "one frame still primes the track");
+        long written = 1L << 34;
+        for (int frame : new int[]{2, 4, 8}) {
+            long limit = 5760 * frame;
+            for (int ready : new int[]{0, 1, 480, 5759, 5760, 19200}) {
+                for (int queued = 0; queued <= 24000; queued += 13) {
+                    long estimate = AudioProgress.backlogBytes(written, written - queued, frame, ready * frame);
+                    long actual = AudioProgress.backlogBytes(written, written - queued + 480, frame, ready * frame);
+                    check(estimate == (queued + ready) * frame, "full queue size after long playback");
+                    check(estimate >= actual && actual >= ready * frame, "playback cannot add to the backlog");
+                    if (estimate <= limit) check(actual <= limit, "no missed catch-up on a short queue");
+                }
+            }
+        }
         int rounded = AudioProgress.startFrames(2880, () -> 960);
         check(rounded == 960 && AudioProgress.shortClipPad(rounded, 576 + 128, 0) == 256, "short note");
         check(AudioProgress.shortClipPad(rounded, 960, 0) == 0, "no repeated padding");
@@ -34,6 +53,14 @@ public final class AudioProgressTest {
                 int prime = AudioProgress.primeFrames(rate, size, true, false);
                 int recovery = AudioProgress.primeFrames(rate, size, true, true);
                 check(prime > 0 && prime <= recovery && recovery <= size / 2, "bounded cushion");
+                int packet = rate / 100;
+                int maximum = AudioProgress.firstReadFrames(packet, prime, size, true);
+                for (int count = 1; count <= maximum; count++) {
+                    int leading = AudioProgress.leadingFrames(prime, packet, count);
+                    check(leading >= 0 && leading <= prime, "bounded leading silence");
+                    check(leading + count == prime + Math.min(packet, count), "same queue depth on a partial read");
+                    check((count > packet ? leading + count : leading) <= size / 2, "bounded before play");
+                }
             }
         }
         AudioProgress mic = new AudioProgress();

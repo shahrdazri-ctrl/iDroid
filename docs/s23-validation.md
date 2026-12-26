@@ -608,7 +608,8 @@ means no numeric version was available.
    in the Android process. Starts count playback bursts, recoveries count
    empty queues that needed refilling, and errors count failures with a
    track open. Start frames is the reported playback threshold, or the
-   buffer size if Android cannot report it. Padded clips counts short
+   buffer size if Android cannot report it. Leading frames is the number
+   of silent frames inserted before the most recent burst. Padded clips counts short
    bursts that needed trailing silence to reach that threshold. The
    [Android AudioTrack reference](https://developer.android.com/reference/android/media/AudioTrack#setStartThresholdInFrames(int))
    notes that this value can change when switching devices. Last PCM is
@@ -617,9 +618,13 @@ means no numeric version was available.
    means no completed audio packet was observed. Sharing includes these
    counters without recording any sound.
 
-The 48 kHz music setting requests 576 initial silent frames instead of
-1,200 and restores the longer cushion after starvation, subject to track
-capacity. These are software buffering targets, not measured latency.
+At 48 kHz the music setting reserves 576 frames before a typical
+480-frame packet. If 1,024 frames are already available in the first
+read, 544 of them replace silence. That leaves 32 leading silent frames
+(0.67 ms) while keeping 1,056 frames queued. The optimization requires
+room for the entire initial queue in half the track. Short reads keep
+their normal cushion. After starvation the player restores a 1,200-frame
+cushion, subject to track capacity. These figures describe software buffering.
 Android controls scheduling privileges and the physical audio route.
 
 When background playback keeps the speaker connection alive, returning

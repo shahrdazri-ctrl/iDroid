@@ -103,6 +103,7 @@ grep -q 'Passed 32 Android camera orientation checks' "$out/report"
 if [ ${#instrument[@]} -ne 0 ]; then
   grep -q 'Passed Android synthetic camera streams and resume' "$out/report"
   grep -q 'Passed Android volume socket replay, reconnect and stale read checks' "$out/report"
+  grep -q 'Passed 16 and 32 bit music startup with 32 leading frames and short clip fallback' "$out/report"
   grep -q 'Passed silent AudioTrack drain and music mode reconnect' "$out/report"
   if [[ ,$abis, == *,arm64-v8a,* ]]; then
     grep -q 'Passed Android FHD+ display detach, release and resume' "$out/report"

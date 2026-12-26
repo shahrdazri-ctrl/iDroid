@@ -35,8 +35,8 @@ final class AudioSession {
             select(settings, false);
             link.start(context, path);
             // Same worker throughout. Enter music mode, reconnect in music
-            // mode and switch back. The middle two tracks share counters.
-            for (int step = 0; step < 4; ++step) {
+            // mode and switch back. The middle three tracks share counters.
+            for (int step = 0; step < 5; ++step) {
                 StructPollfd poll = new StructPollfd();
                 poll.fd = listener.getFileDescriptor();
                 poll.events = (short) OsConstants.POLLIN;
@@ -47,9 +47,14 @@ final class AudioSession {
                     OutputStream out = peer.getOutputStream();
                     out.write(ByteBuffer.allocate(16).order(ByteOrder.LITTLE_ENDIAN)
                             .putInt(0x55414449).putInt(48000).putInt(2).putInt(bits).array());
-                    byte[] silence = new byte[480 * 2 * (bits / 8)];
-                    out.write(silence, 0, 1);
-                    out.write(silence, 1, silence.length - 1);
+                    boolean longer = step == 1 || step == 2;
+                    byte[] silence = new byte[(longer ? 1024 : 480) * 2 * (bits / 8)];
+                    if (longer) {
+                        out.write(silence);  // one complete guest mix in the socket
+                    } else {
+                        out.write(silence, 0, 1);
+                        out.write(silence, 1, silence.length - 1);
+                    }
                     long until = SystemClock.elapsedRealtime() + 4000;
                     while (link.outputLatencyMs() == 0 && SystemClock.elapsedRealtime() < until)
                         Thread.sleep(2);
@@ -60,15 +65,16 @@ final class AudioSession {
                     if (link.outputLatencyMs() != 0 || link.playing())
                         throw new AssertionError("Speaker did not drain at step " + step);
                     String report = AudioLink.musicReport();
-                    if (step == 1 || step == 2) {
+                    if (step >= 1 && step <= 3) {
                         if (!report.contains("starts=" + step + " ·") || !report.contains("errors=0 ·")
-                                || report.contains("start frames=0 ·") || !report.endsWith("ms ago"))
+                                || report.contains("start frames=0 ·") || !report.endsWith("ms ago")
+                                || !report.contains("leading frames=" + (longer ? 32 : 576) + " ·"))
                             throw new AssertionError("Music mode did not follow reconnect at step " + step + " " + report);
                     } else if (!report.isEmpty()) {
                         throw new AssertionError("Stale music settings at step " + step);
                     }
-                    if (step < 3) {
-                        select(settings, step < 2);
+                    if (step < 4) {
+                        select(settings, step < 3);
                         link.reconnect();
                     }
                 }

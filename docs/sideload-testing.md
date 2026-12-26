@@ -248,6 +248,8 @@ end-of-stream and idle draining of silent stereo PCM at 16 and 32 bits.
 It reconnects one AudioLink worker across changes to **Music recording**,
 checking that the counters persist within a mode and clear on return to
 **System audio effects**. The test package has no microphone permission.
+The music-mode test feeds a 1,024-frame block in each sample format and
+a short block split across writes. It checks leading silence and drain.
 The emulator has no audible output. This exercises software buffering and
 does not measure acoustic latency.
 On the ARM64-capable CI image the test then sends two generated FHD+

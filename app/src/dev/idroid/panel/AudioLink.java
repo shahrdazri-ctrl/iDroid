@@ -41,7 +41,7 @@ final class AudioLink {
 
     private static final class MusicStats {
         volatile long lastPacket;
-        volatile int starts, recoveries, failures, startFrames, padded;
+        volatile int starts, recoveries, failures, startFrames, leadingFrames, padded;
     }
 
     static String musicReport() {
@@ -51,6 +51,7 @@ final class AudioLink {
         long age = last == 0 ? -1 : Math.max(0, android.os.SystemClock.elapsedRealtime() - last);
         return "AudioLink · starts=" + stats.starts + " · recoveries=" + stats.recoveries
                 + " · errors=" + stats.failures + " · start frames=" + stats.startFrames
+                + " · leading frames=" + stats.leadingFrames
                 + " · padded clips=" + stats.padded + " · last PCM=" + (age < 0 ? "—" : age + " ms ago");
     }
     /** Requested track capacity, subject to Android's minimum. */
@@ -508,7 +509,10 @@ final class AudioLink {
                 attempt = 0;
                 int maxLagBytes = Math.max(bufBytes, rate * MAX_LAG_MS / 1000 * frame);
                 int keepBytes = (target + rate * 15 / 1000) * frame;
-                byte[] buf = new byte[Math.max(frame, rate / 100 * frame)];  // up to 10 ms per read
+                int packetFrames = rate / 100;  // up to 10 ms during playback
+                int packetBytes = packetFrames * frame;
+                int firstBytes = AudioProgress.firstReadFrames(packetFrames, target, bufFrames, music) * frame;
+                byte[] buf = new byte[firstBytes];
                 byte[] cushion = new byte[recovery * frame];
                 // AudioTrack's byte[] overload rejects PCM_FLOAT. Reuse one native buffer for both formats.
                 ByteBuffer pcm = ByteBuffer.allocateDirect(Math.max(buf.length, cushion.length));
@@ -550,22 +554,24 @@ final class AudioLink {
                     int joined = 0;
                     if (trackActive && carry == 0) {
                         int avail = in.available();
-                        int head = track.getPlaybackHeadPosition();
-                        int delta = head - lastHead;
-                        if (delta > 0) {
-                            played += delta;
-                            lastHead = head;
-                        }
-                        long aheadFrames = written - played;
-                        long totalLagBytes = Math.max(0L, aheadFrames) * frame + avail;
-                        if (totalLagBytes > maxLagBytes && avail >= frame) {
-                            joined = catchUp.readJoin(in, avail, totalLagBytes - keepBytes);
+                        // The normal write and drain paths both sample the playback
+                        // head after reading. Only cross JNI twice if we may have
+                        // to discard a backlog, and never drop from a stale reading.
+                        if (avail >= frame && AudioProgress.backlogBytes(written, played, frame, avail) > maxLagBytes) {
+                            int head = track.getPlaybackHeadPosition();
+                            int delta = head - lastHead;
+                            if (delta > 0) {
+                                played += delta;
+                                lastHead = head;
+                            }
+                            long total = AudioProgress.backlogBytes(written, played, frame, avail);
+                            if (total > maxLagBytes) joined = catchUp.readJoin(in, avail, total - keepBytes);
                         }
                     }
                     int n = joined;
                     if (n == 0) {
                         try {
-                            n = in.read(buf, carry, buf.length - carry);
+                            n = in.read(buf, carry, (trackActive ? packetBytes : firstBytes) - carry);
                         } catch (SocketTimeoutException e) {
                             n = 0;
                         }
@@ -695,16 +701,22 @@ final class AudioLink {
                         written = 0;
                         played = 0;
                         realEndFrame = 0;
-                        // Prime <= half the track buffer before play() so start never blocks
-                        // and AudioFlinger sees data on its first mixer cycle (zero startup underrun).
-                        int cw = AudioProgress.write(sink, pcm, cushion, target * frame);
+                        // Keep the same total startup queue. If the first
+                        // music read already returned a longer mix, write
+                        // that PCM in place of the excess leading silence.
+                        int lead = AudioProgress.leadingFrames(target, packetFrames, usable / frame);
+                        boolean prefilled = usable > packetBytes;
+                        int cw = AudioProgress.write(sink, pcm, cushion, lead * frame);
                         written += cw / frame;
-                        latencyMs = clampSyncMs(halLatencyMs + target * 1000 / rate);
+                        if (prefilled) written += AudioProgress.write(sink, pcm, buf, usable) / frame;
+                        latencyMs = clampSyncMs(halLatencyMs + (int) (written * 1000L / rate));
                         track.play();
-                        if (stats != null) ++stats.starts;
+                        if (stats != null) {
+                            stats.leadingFrames = lead;
+                            ++stats.starts;
+                        }
                         trackActive = true;
-                        int w = AudioProgress.write(sink, pcm, buf, usable);
-                        written += w / frame;
+                        if (!prefilled) written += AudioProgress.write(sink, pcm, buf, usable) / frame;
                         realEndFrame = written;
                         level = target;
                         latencyMs = clampSyncMs(halLatencyMs + (int) (written * 1000L / rate));
@@ -722,6 +734,7 @@ final class AudioLink {
                             // Keep the longer cushion for the rest of this
                             // connection after a starvation event.
                             target = recovery;
+                            firstBytes = packetBytes;
                             keepBytes = (target + rate * 15 / 1000) * frame;
                             if (stats != null) ++stats.recoveries;
                             int cw = AudioProgress.write(sink, pcm, cushion, cushion.length);
