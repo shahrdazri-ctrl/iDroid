@@ -145,6 +145,15 @@ private func exerciseDeveloperSession() {
         sessionResult("store", [storefront != nil])
     }
     Task.detached {
+        // Verify actual pixels, keeping device discovery separate from
+        // encoding a pass and compiling an application shader.
+        let enabled = MTLCreateSystemDefaultDevice() != nil
+        sessionResult("metal", [enabled])
+        let cleared = enabled && metalCheck(draw: false).hasPrefix("Passed")
+        sessionResult("clear", [cleared])
+        sessionResult("draw", [cleared && metalCheck(draw: true).hasPrefix("Passed")])
+    }
+    Task.detached {
         let storage = storageCheck().hasPrefix("Passed")
         let records = coreDataCheck().hasPrefix("Passed")
         let marker = markerCheck()

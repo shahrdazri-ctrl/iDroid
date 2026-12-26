@@ -105,13 +105,16 @@ def build_developer(out, *, session=False):
         app.mkdir(parents=True)
         info = developer_metadata()
         if session:
+            # The offscreen guest selects its Metal clients by executable
+            # name. Keep the independent LaunchProbe test on the CPU path.
+            info["CFBundleExecutable"] = "DevRunner"
             info["NSCameraUsageDescription"] = "Check availability of test cameras without capturing images."
         (app / "Info.plist").write_bytes(plistlib.dumps(info))
         session_args = ["-D", "IDROID_SESSION_TEST"] if session else []
         subprocess.run(["xcrun", "--sdk", "iphoneos", "swiftc", *session_args, "-parse-as-library", "-swift-version", "5",
                         "-target", "arm64-apple-ios16.0", "-sdk", sdk, "-O", "-module-name", "DevProbe",
                         SRC / "DevProbe.swift", "-Xlinker", "-rpath", "-Xlinker", "/usr/lib/swift",
-                        "-o", app / "Runner"], check=True)
+                        "-o", app / info["CFBundleExecutable"]], check=True)
         ipa = Path(tmp) / "DevProbe.ipa"
         subprocess.run(["zip", "-qry", ipa, "Payload"], cwd=tmp, check=True)
         subprocess.run([sys.executable, ROOT / "scripts/ipa-preflight.py", ipa], check=True)

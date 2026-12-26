@@ -20,6 +20,37 @@ with mock.patch.object(sys, "path", list(sys.path)):
 
 
 class SessionTest(unittest.TestCase):
+    def test_offscreen_session_is_explicit_and_confined_to_probe_and_camera(self):
+        session = check["gpu_session"]
+        with tempfile.TemporaryDirectory() as work, mock.patch("subprocess.Popen") as launch, \
+                mock.patch("pathlib.Path.resolve", return_value=Path("/fixture/gpu-host")), \
+                mock.patch.dict(session.__wrapped__.__globals__, {"wait_for": mock.Mock(return_value=True)}), \
+                contextlib.redirect_stdout(io.StringIO()):
+            with session(work, False) as args:
+                self.assertEqual(args, [])
+            launch.assert_not_called()
+            proc = launch.return_value
+            proc.poll.return_value = None
+            with session(work, True) as args:
+                self.assertEqual(args, ["--gpu", str(Path(work) / "gpu"), "--gpu-only", "cameracaptured",
+                                        "--gpu-only", "DevRunner"])
+                self.assertNotIn("--display", launch.call_args.args[0])
+                self.assertLessEqual(set(launch.call_args.kwargs["env"]),
+                                     {"PATH", "HOME", "LC_ALL", "TMPDIR", "VK_DRIVER_FILES"})
+                proc.terminate.assert_not_called()
+            proc.terminate.assert_called_once()
+            proc.wait.assert_called_once()
+
+    def test_offscreen_session_fails_and_stops_if_device_never_becomes_ready(self):
+        session = check["gpu_session"]
+        with tempfile.TemporaryDirectory() as work, mock.patch("subprocess.Popen") as launch, \
+                mock.patch("pathlib.Path.resolve", return_value=Path("/fixture/gpu-host")), \
+                mock.patch.dict(session.__wrapped__.__globals__, {"wait_for": mock.Mock(return_value=False)}):
+            launch.return_value.poll.return_value = None
+            with self.assertRaisesRegex(RuntimeError, "no offscreen GPU device"), session(work, True):
+                self.fail("should not start the guest")
+            launch.return_value.terminate.assert_called_once()
+
     def test_developer_session_reports_flags_only(self):
         with tempfile.TemporaryDirectory() as temp:
             mobile = Path(temp)
@@ -28,17 +59,18 @@ class SessionTest(unittest.TestCase):
                 check["stage_probe"](mobile, "another.ipa")
             doc = mobile / "Containers/Data/Application/probe/Documents"
             doc.mkdir(parents=True)
-            for key, data in (("view", "+"), ("store", "-"), ("local", "+-+"), ("cameras", "+++")):
+            for key, data in (("view", "+"), ("store", "-"), ("local", "+-+"), ("cameras", "+++"),
+                              ("metal", "+"), ("clear", "+"), ("draw", "-")):
                 (doc / ("DevProbe-" + key)).write_text(data)
-            self.assertEqual(results(mobile), "+-+-++++")
+            self.assertEqual(results(mobile), "+-+-++++++-")
             (doc / "DevProbe-store").write_text("+extra")
             (doc / "DevProbe-local").write_bytes(b"+\x00-")
             (doc / "DevProbe-cameras").unlink()
             (doc / "other").write_text("+++")
             (doc / "DevProbe-cameras").symlink_to("other")
-            self.assertEqual(results(mobile), "+" + "?" * 7)
+            self.assertEqual(results(mobile), "+" + "?" * 7 + "++-")
             (doc / "DevProbe-view").write_text("-")
-            self.assertEqual(results(mobile), "?" * 8)
+            self.assertEqual(results(mobile), "?" * 11)
 
     def test_settings_exit_summary_never_reports_guest_text(self):
         with tempfile.TemporaryDirectory() as tmp:

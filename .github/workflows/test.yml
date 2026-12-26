@@ -55,6 +55,10 @@ on:
         type: boolean
         description: Boot iOS and test Settings, App Store, public Apple pages and a local test IPA without a login
         default: false
+      iphone_gpu:
+        type: boolean
+        description: In the iPhone session, also test the guest Metal bundle and camera discovery on Linux Vulkan
+        default: false
 
 # A newer push to a pull request or a ci/** branch ends its older run. A run on main goes to its
 # end: it is the one whose kept guest programs (guest-kept) every pull request reads, and ended
@@ -545,6 +549,10 @@ jobs:
           if [ "${{ inputs.iphone_session }}" = true ]; then
             EXTRA=$(git ls-files -s -- guest kernel/host_resolution.h scripts/build-dns.sh scripts/ipa-smoke.py scripts/ipa-preflight.py tests/sideload)
             INPUTS=$(printf '%s\n%s' "$INPUTS" "$EXTRA")
+            if [ "${{ inputs.iphone_gpu }}" = true ]; then
+              METAL=$(git ls-files -s -- scripts/build-gpu.sh gpu/env.sh gpu/sources.lock gpu/patches/reims-vgpu gpu/bundle)
+              INPUTS=$(printf '%s\n%s' "$INPUTS" "$METAL")
+            fi
           fi
           [ -n "$INPUTS" ]
           echo "key=guest-xcode-${XCODE_VERSION}${{ inputs.alternate_mac && '-intel' || '' }}-$(printf '%s\n' "$INPUTS" | sha256sum | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
@@ -603,6 +611,12 @@ jobs:
           smoke["build_ipa"](out, 1, session=True)
           smoke["build_developer"](out, session=True)
           PY
+      - name: Build the iPhone Metal bundle for the offscreen test
+        if: inputs.iphone_session && inputs.iphone_gpu
+        run: |
+          scripts/gpu-sources.sh reims-vgpu
+          JOBS=$(sysctl -n hw.ncpu) scripts/build-gpu.sh bundle
+          cp -R build/gpu/bundle/reims-graphics.bundle build/guest/
       # The same ABI tests on this Mac's own XNU: the kept records have to be what it answers.
       - name: ABI tests on XNU
         if: ${{ !inputs.alternate_mac }}
@@ -622,7 +636,7 @@ jobs:
       !cancelled() && needs.plan.outputs.guest == 'true'
       && needs.build-ikernel.result == 'success' && needs.guest-kept.result == 'success'
       && (needs.guest-build.result == 'success' || needs.guest-build.result == 'skipped')
-    runs-on: ubuntu-24.04-arm
+    runs-on: ${{ inputs.iphone_session && inputs.iphone_gpu && 'ubuntu-26.04-arm' || 'ubuntu-24.04-arm' }}
     timeout-minutes: 90
     env:
       IDROID_TARGET: local
@@ -725,6 +739,31 @@ jobs:
           [ -e build/android/ikernel-base ] || { echo "no ikernel of the base: nothing to compare"; exit 0; }
           scripts/bench-compare.py --summary "$GITHUB_STEP_SUMMARY" "$IDROID_LOCAL_DIR/root" \
             build/android/ikernel-base build/android/ikernel
+      # Keep the Android presentation path out of this Linux test. Only
+      # the guest camera service and one probe receive a Vulkan device.
+      - name: Select Mesa software Vulkan for the iPhone Metal test
+        if: inputs.iphone_session && inputs.iphone_gpu
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y --no-install-recommends libvulkan1 mesa-vulkan-drivers
+          icd=$(find /usr/share/vulkan/icd.d -name 'lvp_icd*.json' -print -quit)
+          test -s "$icd"
+          echo "VK_DRIVER_FILES=$icd" >> "$GITHUB_ENV"
+          echo 'IDROID_SESSION_GPU=1' >> "$GITHUB_ENV"
+      - uses: actions/cache@v6
+        if: inputs.iphone_session && inputs.iphone_gpu
+        id: offscreen
+        with:
+          path: build/gpu/offscreen
+          key: offscreen-ubuntu-26.04-arm64-${{ hashFiles('gpu/sources.lock', 'gpu/patches/reims-vgpu/**', 'gpu/patches/metal2vulkan/**', 'gpu/env.sh', 'gpu/host/**', 'kernel/*.h', 'scripts/build-offscreen.sh') }}
+      - name: Build the native Linux ARM64 Metal host
+        if: inputs.iphone_session && inputs.iphone_gpu && steps.offscreen.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get install -y --no-install-recommends cmake clang libx11-dev libxext-dev libxrandr-dev \
+            libxcursor-dev libxi-dev libxfixes-dev libxss-dev libxtst-dev libxkbcommon-dev libwayland-dev \
+            libwayland-bin libdecor-0-dev libegl-dev libgl-dev libdrm-dev libgbm-dev libdbus-1-dev libudev-dev
+          scripts/gpu-sources.sh reims-vgpu metal2vulkan
+          scripts/build-offscreen.sh
       - name: Boot a disposable iPhone and check Apple apps and a sideload
         if: inputs.iphone_session
         timeout-minutes: 14
@@ -753,6 +792,11 @@ jobs:
           }
           JSON
           build/host/fwprep camera "$D/root" build/guest/ISP.mediacapture "$D/cameras.json"
+          if [ "${IDROID_SESSION_GPU:-0}" = 1 ]; then
+            mkdir -p "$D/root/System/Library/Extensions"
+            cp -R build/guest/reims-graphics.bundle "$D/root/System/Library/Extensions/"
+            chmod 755 "$D/root/System/Library/Extensions/reims-graphics.bundle/reims-graphics"
+          fi
           mkdir -p build/session-tools
           javac --release 8 -encoding UTF-8 -d build/session-tools \
             app/src/dev/idroid/panel/{AppCrashes,AppCryptex,InstallJobs,IpaExtraction,IpaPayload,IpaPreflight,IpaSpace}.java \

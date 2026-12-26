@@ -187,6 +187,33 @@ run `IDROID_TARGET=app scripts/test-guest.sh --no-host swiftapp` after
 This runs as a guest command. Use the separate DevProbe app to test a real
 Home Screen launch, the scene lifecycle, Metal, WebKit and touch.
 
+### Running an iPhone session on ARM64 Linux
+
+In **Actions → Test → Run workflow**, select **iphone_session**. The job
+starts a disposable iPhone guest at 1080 × 2316, opens Settings, App Store
+and Safari, and installs the two unencrypted fixtures. Their archives pass
+through the Android extractor and the normal iOS inbox. The guest test
+build adds fixed launch targets for the probes. Only this build recognizes
+the test commands.
+
+Read the results in **Boot a disposable iPhone and check Apple apps and a
+sideload**. A foreground process, a visible page and a successful StoreKit
+lookup are separate results. The check uses no accounts. It can navigate
+from signed-out Settings to manual sign-in and past a recognized informational
+welcome page. It never enters text, accepts terms or starts a purchase. The
+screen check reports only known markers. The TestFlight and GarageBand
+checks request public product pages. They do not install either application.
+
+Selecting **iphone_gpu** as well builds the phone's Metal bundle and a native
+Linux GPU host using the pinned patch series. Mesa's software Vulkan driver
+serves `cameracaptured` and `DevRunner`. The rest of the session keeps the
+CPU compositor. The Metal check requires two complete 64 × 64 pixel readbacks,
+one after a clear and one after compiling a shader and drawing a triangle.
+AVFoundation checks the synthetic lens inventory without capturing media.
+This isolates the guest graphics and camera services from Android's native
+window, physical Camera2 sensors and Adreno driver. Measure frame pacing,
+thermals and capture latency on the phone separately.
+
 ## Comparing real applications
 
 Use the same cohort on both revisions. Include UIKit, SwiftUI, Flutter, React Native,

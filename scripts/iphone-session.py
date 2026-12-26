@@ -9,6 +9,7 @@ signed-out Settings, an informational store welcome page and the local LaunchPro
 Never enter text or act on permissions, terms, products or purchases. Report named
 processes, frame counts and fixed results, never screen contents.
 """
+import contextlib
 import json
 import math
 import os
@@ -28,7 +29,7 @@ import panel
 WATCH = frozenset(("launchd", "SpringBoard", "backboardd", "configd", "idroid-dns",
                    "idroid-installd", "lsd", "Preferences", "AppStore", "accountsd",
                    "akd", "appleaccountd", "amsaccountsd", "appstored", "itunesstored",
-                   "MobileSafari", "Runner"))
+                   "MobileSafari", "Runner", "DevRunner", "cameracaptured"))
 STATUS = {"+": "ok", "-": "unavailable", "?": "unknown", "H": "HTTP error",
           "R": "redirect", "D": "DNS error", "N": "offline", "T": "timeout", "S": "TLS error"}
 
@@ -89,11 +90,11 @@ def network_evidence(result):
     return paths[0] == '+' and paths[3:] == '++++' and listing == '+'
 
 
-def wait_for(proc, seconds, condition):
+def wait_for(proc, seconds, condition, operation="iPhone boot"):
     until = time.monotonic() + seconds
     while time.monotonic() < until:
         if proc.poll() is not None:
-            raise RuntimeError(f"iPhone boot stopped with status {proc.returncode}")
+            raise RuntimeError(f"{operation} stopped with status {proc.returncode}")
         if condition():
             return True
         time.sleep(0.5)
@@ -722,7 +723,8 @@ def home_button(proc, kernel, sock):
 def developer_results(mobile):
     for view in (mobile / "Containers/Data/Application").glob("*/Documents/DevProbe-view"):
         states = []
-        for key, length in (("view", 1), ("store", 1), ("local", 3), ("cameras", 3)):
+        for key, length in (("view", 1), ("store", 1), ("local", 3), ("cameras", 3),
+                            ("metal", 1), ("clear", 1), ("draw", 1)):
             path = view.with_name("DevProbe-" + key)
             raw = b""
             if path.is_file() and not path.is_symlink():
@@ -735,7 +737,7 @@ def developer_results(mobile):
             states.append(raw.decode("ascii") if valid else "?" * length)
         if states[0] == "+":
             return "".join(states)
-    return "?" * 8
+    return "?" * 11
 
 
 def developer_session(proc, kernel, sock, frames, job):
@@ -748,12 +750,14 @@ def developer_session(proc, kernel, sock, frames, job):
     active = wait_for(proc, 45, lambda: foreground(kernel, b"D") and frames.count > before
                       and developer_results(mobile).startswith("+"))
     if active:
-        wait_for(proc, 30, lambda: "?" not in developer_results(mobile))
+        wait_for(proc, 60, lambda: "?" not in developer_results(mobile))
     flags = developer_results(mobile)
     print("DevProbe  SwiftUI foreground", active)
     for title, code in zip(("first view", "StoreKit 2 storefront", "atomic file and SQLite", "Core Data",
-                            "local Keychain", "wide camera", "ultrawide camera", "front camera"), flags):
+                            "local Keychain", "wide camera", "ultrawide camera", "front camera",
+                            "Metal device", "Metal clear and readback", "Metal compile and draw"), flags):
         print(f"DevProbe  {title}  {STATUS[code]}")
+    return active and flags[8:] == "+++"
 
 
 def sideload(proc, kernel, sock, frames, job, audio):
@@ -811,7 +815,7 @@ def sideload(proc, kernel, sock, frames, job, audio):
     observe_product(proc, kernel, frames, mobile)
 
 
-def inspect(proc, kernel, sock, address, job, developer):
+def inspect(proc, kernel, sock, address, job, developer, offscreen=False):
     home = kernel.parent
     ready = home / "root/private/var/idroid/home-ready"
     if not wait_for(proc, 30, address.is_socket):
@@ -854,7 +858,7 @@ def inspect(proc, kernel, sock, address, job, developer):
     launch(proc, kernel, sock, frames, "AppStore", b"G")
     reachable = network_evidence(outcome)
     sideload(proc, kernel, sock, frames, job, address.with_name("audio"))
-    developer_session(proc, kernel, sock, frames, developer)
+    metal = developer_session(proc, kernel, sock, frames, developer)
     # TestFlight is a separate download and should be absent from a clean root.
     # A response from a public page is not an authorization check.
     if not account or not store or not signup or not listing or outcome[:2] != "++":
@@ -863,6 +867,8 @@ def inspect(proc, kernel, sock, address, job, developer):
         raise RuntimeError("account or store HTTPS unavailable from this guest")
     if not reachable:
         raise RuntimeError("guest reachability or public TestFlight lookup failed")
+    if offscreen and not metal:
+        raise RuntimeError("offscreen Metal did not render and read back the expected pixels")
 
 
 def settings_events(events):
@@ -894,6 +900,47 @@ def settings_events(events):
     return sorted(observed)[:8]
 
 
+@contextlib.contextmanager
+def gpu_session(work, enabled):
+    """Use system Vulkan for camera services and the SwiftUI probe only."""
+    if not enabled:
+        yield []
+        return
+    host = Path("build/gpu/offscreen/gpu-host").resolve(strict=True)
+    address = Path(work) / "gpu"
+    log = Path(work) / "gpu.log"
+    env = {"PATH": os.defpath, "HOME": work, "TMPDIR": work, "LC_ALL": "C"}
+    if os.getenv("VK_DRIVER_FILES"):
+        env["VK_DRIVER_FILES"] = os.environ["VK_DRIVER_FILES"]
+    with log.open("xb") as events:
+        proc = subprocess.Popen([str(host), "--surface-ram", "256", str(address)],
+                                cwd=work, env=env, start_new_session=True, stdin=subprocess.DEVNULL,
+                                stdout=subprocess.DEVNULL, stderr=events)
+    try:
+        # The host binds before creating the graphics device. Starting
+        # launchd on the bind alone races the Vulkan driver's first start.
+        def ready():
+            if not address.is_socket():
+                return False
+            with log.open("rb") as stream:
+                return b"gpu-host: listening on " in stream.read(256 * 1024)
+
+        if not wait_for(proc, 90, ready, "offscreen GPU"):
+            raise RuntimeError("no offscreen GPU device")
+        print("Offscreen Vulkan host ready for cameracaptured and DevRunner")
+        yield ["--gpu", str(address), "--gpu-only", "cameracaptured", "--gpu-only", "DevRunner"]
+        if proc.poll() is not None:
+            raise RuntimeError("offscreen GPU stopped during the iPhone session")
+    finally:
+        if proc.poll() is None:
+            proc.terminate()
+            try:
+                proc.wait(5)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait()
+
+
 def main():
     if (os.getenv("GITHUB_EVENT_NAME") != "workflow_dispatch" or os.getenv("IDROID_TARGET") != "local"
             or os.getenv("RUNNER_OS") != "Linux" or os.getenv("RUNNER_ARCH") != "ARM64"):
@@ -905,18 +952,20 @@ def main():
         sys.exit("Expected a fresh, stopped CI root.")
     job = stage_probe(home)
     developer = stage_probe(home, "DevProbe.ipa")
-    with tempfile.TemporaryDirectory() as work, socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+    offscreen = os.getenv("IDROID_SESSION_GPU") == "1"
+    with tempfile.TemporaryDirectory() as work, socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock, \
+            gpu_session(work, offscreen) as gpu_args:
         address = Path(work) / "panel"
         args = [str(kernel), "--root", str(root), "--panel-port", "0", "--panel-socket",
                 str(address), "--audio-socket", str(address.with_name("audio")),
-                "--phone-display", "1080x2316@3", "/sbin/launchd"]
+                "--phone-display", "1080x2316@3", *gpu_args, "/sbin/launchd"]
         events = Path(work) / "events"
         with events.open("xb") as log:
             proc = subprocess.Popen(args, cwd=home, start_new_session=True, stdin=subprocess.DEVNULL,
                                     env={"PATH": os.defpath, "HOME": work, "TMPDIR": work, "LC_ALL": "C"},
                                     stdout=subprocess.DEVNULL, stderr=log)
         try:
-            inspect(proc, kernel, sock, address, job, developer)
+            inspect(proc, kernel, sock, address, job, developer, offscreen)
         finally:
             print("Guest processes observed at exit", *sorted(processes(kernel)))
             print("Settings exit evidence", *(settings_events(events) or ("none",)))
