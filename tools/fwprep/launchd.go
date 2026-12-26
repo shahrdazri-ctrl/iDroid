@@ -22,7 +22,7 @@ import (
 
 // Bump whenever the pruning rules change so existing roots automatically re-prune from
 // launchd.plist.orig on the next `fwprep data`.
-const launchdPruneVersion = "p1-2-v42-s23-1\n"
+const launchdPruneVersion = "p1-2-v42-s23-2\n"
 
 // Daemons backed by the App cryptex (141-08824-252.dmg). When a root lacks
 // private/preboot/Cryptexes/App (e.g. an older root booting offline before backfill, or a
@@ -211,11 +211,7 @@ var launchdDisabledLabels = []string{
 	"com.apple.pipelined",
 
 	// Screen Time / Family Controls / MDM.
-	"com.apple.ScreenTimeSettingsAgent",
 	"com.apple.UsageTrackingAgent",
-	"com.apple.FamilyControlsAgent",
-	"com.apple.ManagedSettingsAgent",
-	"com.apple.askpermissiond",
 	"com.apple.appmanagedfeaturesd",
 
 	// Continuity / CarPlay / External Accessories / OTA Assets / Telemetry / Indexers.
@@ -283,6 +279,13 @@ var iosAccountClients = []string{
 	"com.apple.icloudmailagent",
 	"com.apple.gamed",
 	"com.apple.familycircled",
+	// Keep the original Ask to Buy, Screen Time and Family Controls
+	// endpoints for store downloads and the family settings UI. iOS
+	// handles the account restrictions and approval decisions.
+	"com.apple.askpermissiond",
+	"com.apple.ScreenTimeSettingsAgent",
+	"com.apple.FamilyControlsAgent",
+	"com.apple.ManagedSettingsAgent",
 }
 
 // Daemons an earlier prune disabled that apps turned out to need: disableDaemons takes them

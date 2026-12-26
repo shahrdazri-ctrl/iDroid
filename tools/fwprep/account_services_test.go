@@ -114,9 +114,13 @@ func TestInstalledAccountServices(t *testing.T) {
 			!reflect.DeepEqual(job["MachServices"], source["MachServices"]) {
 			t.Errorf("%s missing, disabled or changed", label)
 		}
-		if slices.Contains(iosAccountClients, label) &&
-			(job["RunAtLoad"] != nil || job["KeepAlive"] != nil || job["LaunchEvents"] != nil) {
-			t.Errorf("%s can launch without a request", label)
+		if slices.Contains(iosAccountClients, label) {
+			for _, key := range []string{"RunAtLoad", "KeepAlive", "LaunchEvents", "StartInterval",
+				"StartCalendarInterval", "StartOnMount", "WatchPaths", "QueueDirectories"} {
+				if job[key] != nil {
+					t.Errorf("%s retained automatic trigger %s", label, key)
+				}
+			}
 		}
 	}
 	for _, label := range []string{"com.apple.akd", "com.apple.appleaccountd", "com.apple.amsaccountsd", "com.apple.appstored"} {
