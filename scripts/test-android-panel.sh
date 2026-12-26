@@ -44,12 +44,13 @@ for dex in build/apk/dex/classes*.dex; do
 done
 cp "$out/dex/classes.dex" "$out/classes$((n+1)).dex"
 zip -jq "$out/unsigned.apk" "$out/classes$((n+1)).dex"
-for abi in x86_64:x86_64 arm64-v8a:aarch64; do
-  cc="$ANDROID_NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/${abi#*:}-linux-android26-clang"
-  lib="$out/lib/${abi%:*}"
-  mkdir -p "$lib"
-  "$cc" -shared -O2 -fPIC -Wl,-z,max-page-size=16384 app/jni/ipa.c -o "$lib/libidroidpanel.so"
-done
+# Exercise the same ARM64 library as the signed APK, including its Android
+# dependencies. A plain x86 image still gets the portable IPA check.
+mkdir -p "$out/lib/arm64-v8a" "$out/lib/x86_64"
+unzip -p build/apk/idroid.apk lib/arm64-v8a/libidroidpanel.so > "$out/lib/arm64-v8a/libidroidpanel.so"
+test -s "$out/lib/arm64-v8a/libidroidpanel.so"
+cc="$ANDROID_NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/x86_64-linux-android26-clang"
+"$cc" -shared -O2 -fPIC -Wl,-z,max-page-size=16384 app/jni/ipa.c -o "$out/lib/x86_64/libidroidpanel.so"
 (cd "$out"; zip -q0 unsigned.apk lib/*/libidroidpanel.so assets/*.ipa)
 "$bt/zipalign" -P 16 4 "$out/unsigned.apk" "$out/aligned.apk"
 # A throwaway test key, independent of all APK signing configuration.
@@ -67,7 +68,14 @@ if "${adb[@]}" shell pm path "$package" | grep -q '^package:'; then
   echo "The emulator already contains the test package" >&2
   exit 1
 fi
-"${adb[@]}" install -t "$out/test.apk"
+abis=$("${adb[@]}" shell getprop ro.product.cpu.abilist64 | tr -d '\r')
+if [[ ,$abis, == *,arm64-v8a,* ]]; then
+  echo "Testing the signed build's ARM64 panel library"
+  "${adb[@]}" install -t --abi arm64-v8a "$out/test.apk"
+else
+  echo "Testing the x86-64 IPA library"
+  "${adb[@]}" install -t "$out/test.apk"
+fi
 installed=true
 "${adb[@]}" shell am instrument -w "$package/dev.idroid.panel.AppleWireTest" | tee "$out/report"
 grep -Eq 'Passed [0-9]+ Android pipe and IPA checks' "$out/report"

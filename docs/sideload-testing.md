@@ -226,6 +226,10 @@ has no network permission. It reads the guest commands back from a private
 pipe and stages the unencrypted fixtures through a local file, an asset
 slice and a streaming document provider. It also sends a short stream and
 a complete stream that ends with a provider error. Neither may publish an app.
+On ARM64-capable images, the installer tests use the panel library from
+the signed APK. The camera test compares JPEG conversion with a full-size
+Android Canvas reference across eight EXIF orientations and four display
+rotations. It uses a generated pattern and needs no camera permission.
 If the emulator advertises ARM64 translation, the workflow also launches
 the built APK, checks the iPhone 14 row and Start button at three display
 sizes and opens the processor and kernel report. The report describes
