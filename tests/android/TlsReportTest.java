@@ -5,6 +5,8 @@ import java.io.IOException;
 import java.net.SocketTimeoutException;
 import java.security.cert.CertPathValidatorException;
 import java.security.cert.CertificateException;
+import java.security.cert.CertificateExpiredException;
+import java.security.cert.CertificateNotYetValidException;
 import java.security.cert.PKIXReason;
 import javax.net.ssl.SSLHandshakeException;
 import javax.net.ssl.SSLPeerUnverifiedException;
@@ -27,6 +29,11 @@ public final class TlsReportTest {
         check(new SSLProtocolException(detail), true, "TLS protocol");
         check(new SSLPeerUnverifiedException(detail), true, "unverified peer");
         check(new IOException(new CertificateException(detail)), true, "certificate check");
+        String mismatch = "No subjectAltNames on the certificate match";
+        check(new IOException(new CertificateException(mismatch)), true, "hostname mismatch");
+        check(new IOException(new CertificateException(mismatch + detail)), true, "certificate check");
+        check(new IOException(new CertificateExpiredException(detail)), true, "expired certificate");
+        check(new IOException(new CertificateNotYetValidException(detail)), true, "early certificate");
         SSLHandshakeException outer = new SSLHandshakeException(detail);
         outer.initCause(new CertificateException(new CertPathValidatorException(
                 detail, null, null, -1, PKIXReason.NO_TRUST_ANCHOR)));

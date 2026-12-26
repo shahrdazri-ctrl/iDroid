@@ -5,6 +5,8 @@ import java.io.IOException;
 import java.net.SocketTimeoutException;
 import java.security.cert.CertPathValidatorException;
 import java.security.cert.CertificateException;
+import java.security.cert.CertificateExpiredException;
+import java.security.cert.CertificateNotYetValidException;
 import java.security.cert.PKIXReason;
 import javax.net.ssl.SSLHandshakeException;
 import javax.net.ssl.SSLPeerUnverifiedException;
@@ -29,7 +31,15 @@ final class TlsReport {
                 if (reason == CertPathValidatorException.BasicReason.NOT_YET_VALID) return "early certificate";
                 return "certificate path";
             }
-            if (error instanceof CertificateException) certificate = true;
+            if (error instanceof CertificateExpiredException) return "expired certificate";
+            if (error instanceof CertificateNotYetValidException) return "early certificate";
+            if (error instanceof CertificateException) {
+                // Conscrypt's HTTPS endpoint check throws a plain CertificateException.
+                // Recognize just its fixed diagnostic, never a server-provided suffix.
+                if ("No subjectAltNames on the certificate match".equals(error.getMessage()))
+                    return "hostname mismatch";
+                certificate = true;
+            }
             if (error instanceof SSLPeerUnverifiedException) return "unverified peer";
             if (error instanceof SocketTimeoutException) return "TLS timeout";
         }
