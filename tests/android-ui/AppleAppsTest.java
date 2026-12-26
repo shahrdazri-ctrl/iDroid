@@ -253,6 +253,9 @@ public class AppleAppsTest {
             + "\"artistName\":\"Apple\",\"trackId\":899247664,"
             + "\"trackViewUrl\":\"https://apps.apple.com/us/app/testflight/id899247664?uo=4\"}";
     private static final String SEARCH = "{\"resultCount\":1,\"results\":[" + PRODUCT + "]}";
+    private static final String DETAILED = SEARCH.replace("\"kind\":",
+            "\"version\":\"4.4.1\",\"minimumOsVersion\":\"16.0\",\"primaryGenreName\":\"Developer Tools\","
+            + "\"price\":0.0,\"formattedPrice\":\"Free\",\"fileSizeBytes\":\"22933504\",\"kind\":");
     private static final String CHART = "{\"feed\":{\"country\":\"us\",\"results\":[{\"kind\":\"apps\","
             + "\"id\":\"408709785\",\"name\":\"GarageBand\",\"artistName\":\"Apple\","
             + "\"url\":\"https://apps.apple.com/us/app/garageband/id408709785\"}]}}";
@@ -303,6 +306,54 @@ public class AppleAppsTest {
         AppleCatalog.reserveSearch(now);
         assertThrows(AppleCatalog.TooFrequent.class, () -> AppleCatalog.reserveSearch(now + 2_999_999_999L));
         AppleCatalog.reserveSearch(now + 3_000_000_000L);
+    }
+
+    @Test public void optionalCatalogDetailsAreRegionalAndPlainText() throws Exception {
+        AppleCatalog us = new AppleCatalog(AppleCatalog.Page.SEARCH, "US", "TestFlight");
+        AppleCatalog.Item item = us.parse(DETAILED).get(0);
+        assertEquals("Developer Tools", item.genre);
+        assertEquals("4.4.1", item.version);
+        assertEquals("16.0", item.minimumIOS);
+        assertEquals(22933504L, item.bytes);
+        assertEquals("Free", item.price);
+        for (String invalid : new String[] { SEARCH, DETAILED.replace("/us/", "/gb/"), DETAILED
+                .replace("4.4.1", "4..1").replace("16.0", "16.0\\n")
+                .replace("22933504", "1000000000000000000000")
+                .replace("Developer Tools", "D\\u202eTools").replace("Free", "Free\\n") }) {
+            AppleCatalog.Item fallback = us.parse(invalid).get(0);
+            assertNull(fallback.genre);
+            assertNull(fallback.version);
+            assertNull(fallback.minimumIOS);
+            assertNull(fallback.price);
+            assertEquals(0, fallback.bytes);
+            assertEquals(item.url, fallback.url);
+        }
+        assertNull(us.parse(DETAILED.replace(":0.0,", ":-1,")).get(0).price);
+        assertNull(us.parse(DETAILED.replace(":0.0,", ":\"0\",")).get(0).price);
+        assertNull(us.parse(DETAILED.replace("Free", "https://test.invalid")).get(0).price);
+    }
+
+    @Test public void catalogDetailsShownBeforeAnyAction() throws Exception {
+        prepare();
+        MainActivity activity = Robolectric.buildActivity(MainActivity.class).get();
+        AtomicReference<Thread> worker = new AtomicReference<>();
+        CountDownLatch started = new CountDownLatch(1);
+        new AppleCatalogDialog(activity, modal -> {}, url -> fail("No action requested"), query -> {
+            worker.set(Thread.currentThread());
+            started.countDown();
+            return query.parse(DETAILED);
+        }).show();
+        ((EditText) row("")).setText("TestFlight");
+        tap(R.string.catalog_search);
+        assertTrue(started.await(5, TimeUnit.SECONDS));
+        worker.get().join(5000);
+        assertFalse(worker.get().isAlive());
+        row("TestFlight\nApple · Free").performClick();
+        row("Apple · Developer Tools · Free\n" + activity.getString(R.string.settings_version, "4.4.1")
+                + " · iOS ≥ 16.0\n" + activity.getString(R.string.welcome_download,
+                android.text.format.Formatter.formatShortFileSize(activity, 22933504L))
+                + "\nhttps://apps.apple.com/us/app/id899247664\n\n" + activity.getString(R.string.catalog_review));
+        assertNull(shadowOf(activity).getNextStartedActivity());
     }
 
     @Test public void catalogBeforeHomeIsExplicitAndRegionOnlyChangesSearch() throws IOException {

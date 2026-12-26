@@ -72,7 +72,9 @@ S23 Ultra are still unverified.
 **Apple Account and apps**, choose a region and select **Top free apps**
 or **Top paid apps**. You can also type an app name and choose **Search**.
 These Android requests use Apple's public charts and search service.
-Select a result to check its developer and link. **Open in iOS** sends
+Select a result to check its developer and link. Search results also
+show the regional price, category, version, minimum iOS version and size
+when Apple supplies them. **Open in iOS** sends
 only the app ID to the native App Store. **Web page** opens the listing
 in Android. Selecting a region here has no effect on an Apple Account.
 Apple determines availability, price and installation in iOS.

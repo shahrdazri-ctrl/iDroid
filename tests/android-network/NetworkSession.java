@@ -124,8 +124,12 @@ public final class NetworkSession extends Instrumentation {
                 byte[] command = AppleLink.command(item.url);
                 if (command == null || command[1] != 's') return false;
                 if (id != null && term.equals(item.name) && "Apple".equals(item.developer) &&
-                        Arrays.equals(command, ("[s" + id + "]").getBytes(java.nio.charset.StandardCharsets.US_ASCII)))
+                        Arrays.equals(command, ("[s" + id + "]").getBytes(java.nio.charset.StandardCharsets.US_ASCII))) {
+                    if (item.minimumIOS == null || item.version == null || item.bytes <= 0 ||
+                            item.price == null || item.genre == null) return false;
+                    lines.append("Verified public version, size, requirement, price and category for ").append(label).append('\n');
                     found = true;
+                }
             }
             if (id == null) return items.size() >= 5;
             if (found) lines.append("Verified Apple listing and iPhone command for ").append(label).append('\n');

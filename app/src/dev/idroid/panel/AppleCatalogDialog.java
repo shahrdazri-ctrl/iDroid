@@ -12,6 +12,7 @@ import android.text.InputFilter;
 import android.text.InputType;
 import android.text.SpannableString;
 import android.text.Spanned;
+import android.text.format.Formatter;
 import android.text.style.ForegroundColorSpan;
 import android.text.style.RelativeSizeSpan;
 import android.view.View;
@@ -162,7 +163,8 @@ final class AppleCatalogDialog {
         CharSequence[] names = new CharSequence[items.size()];
         for (int i = 0; i < items.size(); ++i) {
             AppleCatalog.Item item = items.get(i);
-            SpannableString row = new SpannableString(item.name + "\n" + item.developer);
+            SpannableString row = new SpannableString(item.name + "\n" + item.developer
+                    + (item.price == null ? "" : " · " + item.price));
             int start = item.name.length() + 1;
             row.setSpan(new ForegroundColorSpan(ThemePrefs.textSecondary(activity)),
                     start, row.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
@@ -177,8 +179,18 @@ final class AppleCatalogDialog {
     }
 
     private void review(AppleCatalog.Page page, List<AppleCatalog.Item> items, AppleCatalog.Item item) {
+        StringBuilder details = new StringBuilder(item.developer);
+        if (item.genre != null) details.append(" · ").append(item.genre);
+        if (item.price != null) details.append(" · ").append(item.price);
+        if (item.version != null)
+            details.append('\n').append(activity.getString(R.string.settings_version, item.version));
+        if (item.minimumIOS != null)
+            details.append(item.version == null ? "\n" : " · ").append("iOS ≥ ").append(item.minimumIOS);
+        if (item.bytes > 0) details.append('\n').append(activity.getString(R.string.welcome_download,
+                Formatter.formatShortFileSize(activity, item.bytes)));
+        details.append('\n').append(item.url).append("\n\n").append(activity.getString(R.string.catalog_review));
         track.accept(Dialogs.builder(activity).setTitle(item.name)
-                .setMessage(item.developer + "\n" + item.url + "\n\n" + activity.getString(R.string.catalog_review))
+                .setMessage(details.toString())
                 .setPositiveButton(R.string.apple_link_open, (d, i) -> open.accept(item.url))
                 .setNeutralButton(R.string.catalog_web, (d, i) -> {
                     Intent view = new Intent(Intent.ACTION_VIEW, Uri.parse(item.url)).addCategory(Intent.CATEGORY_BROWSABLE);

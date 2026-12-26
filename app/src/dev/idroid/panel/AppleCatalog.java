@@ -32,6 +32,7 @@ final class AppleCatalog {
     private static final int CHART_SIZE = 25;
     private static final Pattern REGION = Pattern.compile("[a-zA-Z]{2}");
     private static final Pattern ID = Pattern.compile("[1-9][0-9]{0,11}");
+    private static final Pattern VERSION = Pattern.compile("[0-9]+(?:[.][0-9]+)*");
     private static final Pattern CONTROL = Pattern.compile(
             "[\\p{Cc}\\p{Zl}\\p{Zp}\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]");
 
@@ -81,23 +82,50 @@ final class AppleCatalog {
 
     static final class Item {
         final String name, developer, url;
+        final String genre, version, minimumIOS, price;
+        final long bytes;
 
-        private Item(String name, String developer, String url) {
+        private Item(String name, String developer, String url, JSONObject software) {
             this.name = name;
             this.developer = developer;
             this.url = url;
+            if (software == null) {
+                genre = version = minimumIOS = price = null;
+                bytes = 0;
+                return;
+            }
+            genre = label(software.opt("primaryGenreName"));
+            version = versionNumber(software.opt("version"));
+            minimumIOS = versionNumber(software.opt("minimumOsVersion"));
+            String size = software.optString("fileSizeBytes", "");
+            bytes = ID.matcher(size).matches() ? Long.parseLong(size) : 0;
+            // Only the public search response has a region-specific price.
+            // It is display text and is never used to authorize an action.
+            String formatted = label(software.opt("formattedPrice"));
+            Object amount = software.opt("price");
+            double value = amount instanceof Number ? ((Number) amount).doubleValue() : Double.NaN;
+            price = formatted != null && formatted.length() <= 24 && !formatted.contains("://")
+                    && Double.isFinite(value) && value >= 0
+                    ? formatted : null;
         }
+    }
+
+    private static String versionNumber(Object field) {
+        if (!(field instanceof String)) return null;
+        String value = (String) field;
+        return value.length() <= 32 && VERSION.matcher(value).matches() ? value : null;
     }
 
     private static String label(Object field) {
         if (!(field instanceof String)) return null;
-        String text = ((String) field).trim();
-        if (text.isEmpty() || text.length() > 160 || CONTROL.matcher(text).find()) return null;
-        return text;
+        String value = (String) field;
+        if (value.length() > 160 || CONTROL.matcher(value).find()) return null;
+        String text = value.trim();
+        return text.isEmpty() ? null : text;
     }
 
     // Trust only a software item whose numeric ID and Apple product URL
-    // agree. Discard the supplied URL, query, artwork and all other fields.
+    // agree. Discard the supplied URL, query and artwork.
     private Item item(JSONObject object) {
         boolean search = page == Page.SEARCH;
         if (object == null || !(search ? "software" : "apps").equals(object.opt("kind"))) return null;
@@ -111,7 +139,9 @@ final class AppleCatalog {
         String name = label(object.opt(search ? "trackName" : "name"));
         String developer = label(object.opt("artistName"));
         if (name == null || developer == null) return null;
-        return new Item(name, developer, "https://apps.apple.com/" + region + "/app/id" + id);
+        String root = "https://apps.apple.com/" + region + "/app/";
+        return new Item(name, developer, root + "id" + id,
+                search && ((String) link).startsWith(root) ? object : null);
     }
 
     List<Item> parse(String body) throws IOException {
