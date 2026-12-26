@@ -51,4 +51,20 @@
     <string name="apple_repair_unavailable">The session changed or another installation is busy. Check Apple services again from the current iPhone session.</string>
     <string name="apple_repair_failed">The component could not be prepared. Check your connection and storage, then try again. Interrupted transfers resume when possible.</string>
     <string name="apple_repair_build">Unable to confirm that the installed iPhone firmware matches the repair component. Use the matching firmware for this installation.</string>
+    <string name="catalog_title">Find iPhone apps</string>
+    <string name="catalog_help">Browse Apple’s public catalog for %1$s. Search sends the app name and region to Apple. No sign-in required.</string>
+    <string name="catalog_hint">Enter an app name, such as TestFlight</string>
+    <string name="catalog_free">Top free apps</string>
+    <string name="catalog_paid">Top paid apps</string>
+    <string name="catalog_search">Search</string>
+    <string name="catalog_results">Search results</string>
+    <string name="catalog_region">Region · %1$s</string>
+    <string name="catalog_code">Country or region code</string>
+    <string name="catalog_region_help">Enter a two-letter code such as US, GB or JP. This only changes the public catalog.</string>
+    <string name="catalog_loading">Loading listings from Apple…</string>
+    <string name="catalog_empty">No iPhone apps found. Try another name or region.</string>
+    <string name="catalog_limit">Please wait a moment before searching again.</string>
+    <string name="catalog_unavailable">Couldn’t open the catalog. Check your connection and region, or browse apps.apple.com in Android.</string>
+    <string name="catalog_review">Check price and availability in the App Store. Apple handles sign-in and downloads in iOS. Protected apps cannot run here.</string>
+    <string name="catalog_web">Web page</string>
 </resources>

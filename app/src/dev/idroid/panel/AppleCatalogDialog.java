@@ -1,0 +1,192 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+package dev.idroid.panel;
+
+import android.content.ActivityNotFoundException;
+import android.content.ComponentName;
+import android.content.DialogInterface;
+import android.content.Intent;
+import android.net.Uri;
+import android.os.Handler;
+import android.os.Looper;
+import android.text.InputFilter;
+import android.text.InputType;
+import android.text.SpannableString;
+import android.text.Spanned;
+import android.text.style.ForegroundColorSpan;
+import android.text.style.RelativeSizeSpan;
+import android.view.View;
+import android.view.inputmethod.EditorInfo;
+import android.widget.EditText;
+import android.widget.Toast;
+
+import java.io.IOException;
+import java.util.List;
+import java.util.Locale;
+import java.util.function.Consumer;
+
+/** Signed-out public catalog on Android. Installation always stays in iOS. */
+final class AppleCatalogDialog {
+    interface Source {
+        List<AppleCatalog.Item> load(AppleCatalog request) throws IOException;
+    }
+
+    private final MainActivity activity;
+    private final Consumer<Dialogs.Modal> track;
+    private final Consumer<String> open;
+    private final Source source;
+    private String region, term = "";
+
+    AppleCatalogDialog(MainActivity activity, Consumer<Dialogs.Modal> track,
+                       Consumer<String> open, Source source) {
+        this.activity = activity;
+        this.track = track;
+        this.open = open;
+        this.source = source;
+        region = AppleCatalog.initialRegion(Locale.getDefault());
+    }
+
+    private EditText field(String value, int hint, int limit, boolean code) {
+        EditText input = new EditText(activity);
+        input.setSingleLine();
+        input.setTextColor(ThemePrefs.textPrimary(activity));
+        input.setHintTextColor(ThemePrefs.textSecondary(activity));
+        input.setHint(hint);
+        input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+                | (code ? InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS : 0));
+        input.setFilters(new InputFilter[]{new InputFilter.LengthFilter(limit)});
+        input.setImeOptions((code ? EditorInfo.IME_ACTION_DONE : EditorInfo.IME_ACTION_SEARCH)
+                | EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
+        input.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
+        input.setSaveEnabled(false);
+        input.setText(value);
+        if (code) input.selectAll();
+        else input.setSelection(input.length());
+        return input;
+    }
+
+    private void showInput(Dialogs.Modal modal, EditText input, Runnable submit) {
+        modal.setOnShowListener(d -> modal.getButton(DialogInterface.BUTTON_POSITIVE)
+                .setOnClickListener(v -> submit.run()));
+        input.setOnEditorActionListener((v, id, event) -> {
+            if (id != EditorInfo.IME_ACTION_SEARCH && id != EditorInfo.IME_ACTION_DONE) return false;
+            if (modal.isShowing()) submit.run();
+            return true;
+        });
+        track.accept(modal);
+        modal.show();
+    }
+
+    void show() {
+        EditText input = field(term, R.string.catalog_hint, AppleCatalog.MAX_TERM, false);
+        CharSequence[] charts = {activity.getString(R.string.catalog_free), activity.getString(R.string.catalog_paid)};
+        Dialogs.Modal modal = Dialogs.builder(activity).setTitle(R.string.catalog_title)
+                .setMessage(activity.getString(R.string.catalog_help, region)).setView(input)
+                .setItems(charts, (d, i) -> load(i == 0 ? AppleCatalog.Page.FREE : AppleCatalog.Page.PAID))
+                .setNeutralButton(activity.getString(R.string.catalog_region, region), (d, i) -> {
+                    term = input.getText().toString().trim();
+                    chooseRegion();
+                })
+                .setNegativeButton(android.R.string.cancel, null)
+                .setPositiveButton(R.string.catalog_search, null).create();
+        showInput(modal, input, () -> {
+            String text = input.getText().toString().trim();
+            if (!AppleCatalog.validTerm(text)) {
+                input.setError(activity.getString(R.string.catalog_hint));
+                return;
+            }
+            term = text;
+            modal.dismiss();
+            load(AppleCatalog.Page.SEARCH);
+        });
+    }
+
+    private void chooseRegion() {
+        EditText input = field(region, R.string.catalog_code, 2, true);
+        Dialogs.Modal modal = Dialogs.builder(activity).setTitle(R.string.catalog_code)
+                .setMessage(R.string.catalog_region_help).setView(input)
+                .setNegativeButton(R.string.back, (d, i) -> show())
+                .setPositiveButton(android.R.string.ok, null).create();
+        showInput(modal, input, () -> {
+            String code = input.getText().toString();
+            if (!AppleCatalog.validRegion(code)) {
+                input.setError(activity.getString(R.string.catalog_region_help));
+                return;
+            }
+            region = code.toUpperCase(Locale.ROOT);
+            modal.dismiss();
+            show();
+        });
+    }
+
+    private void load(AppleCatalog.Page page) {
+        AppleCatalog request = new AppleCatalog(page, region, term);
+        Dialogs.Modal busy = Dialogs.builder(activity).setTitle(R.string.catalog_title)
+                .setMessage(R.string.catalog_loading).setNegativeButton(android.R.string.cancel, null).create();
+        Handler main = new Handler(Looper.getMainLooper());
+        Thread worker = new Thread(() -> {
+            try {
+                List<AppleCatalog.Item> items = source.load(request);
+                main.post(() -> finish(busy, page, items, R.string.catalog_empty));
+            } catch (AppleCatalog.TooFrequent delay) {
+                main.post(() -> finish(busy, page, null, R.string.catalog_limit));
+            } catch (IOException | RuntimeException failure) {
+                main.post(() -> finish(busy, page, null, R.string.catalog_unavailable));
+            }
+        }, "apple-catalog");
+        busy.setOnCancelListener(d -> worker.interrupt());
+        busy.setOnShowListener(d -> busy.getButton(DialogInterface.BUTTON_NEGATIVE).setOnClickListener(v -> busy.cancel()));
+        track.accept(busy);
+        busy.show();
+        worker.start();
+    }
+
+    private void finish(Dialogs.Modal busy, AppleCatalog.Page page, List<AppleCatalog.Item> items, int error) {
+        // Closing the menu, including on pause or a new intent, retires
+        // this particular request. A late reply cannot open another UI.
+        if (!busy.isShowing() || activity.isFinishing() || activity.isDestroyed()) return;
+        busy.dismiss();
+        if (items != null && !items.isEmpty()) {
+            results(page, items);
+            return;
+        }
+        track.accept(Dialogs.builder(activity).setTitle(R.string.catalog_title).setMessage(error)
+                .setPositiveButton(R.string.back, (d, i) -> show())
+                .setNegativeButton(android.R.string.cancel, null).show());
+    }
+
+    private void results(AppleCatalog.Page page, List<AppleCatalog.Item> items) {
+        CharSequence[] names = new CharSequence[items.size()];
+        for (int i = 0; i < items.size(); ++i) {
+            AppleCatalog.Item item = items.get(i);
+            SpannableString row = new SpannableString(item.name + "\n" + item.developer);
+            int start = item.name.length() + 1;
+            row.setSpan(new ForegroundColorSpan(ThemePrefs.textSecondary(activity)),
+                    start, row.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            row.setSpan(new RelativeSizeSpan(0.86f), start, row.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            names[i] = row;
+        }
+        int heading = page == AppleCatalog.Page.SEARCH ? R.string.catalog_results
+                : page == AppleCatalog.Page.FREE ? R.string.catalog_free : R.string.catalog_paid;
+        track.accept(Dialogs.builder(activity).setTitle(activity.getString(heading) + " · " + region)
+                .setItems(names, (d, i) -> review(page, items, items.get(i)))
+                .setNegativeButton(R.string.back, (d, i) -> show()).show());
+    }
+
+    private void review(AppleCatalog.Page page, List<AppleCatalog.Item> items, AppleCatalog.Item item) {
+        track.accept(Dialogs.builder(activity).setTitle(item.name)
+                .setMessage(item.developer + "\n" + item.url + "\n\n" + activity.getString(R.string.catalog_review))
+                .setPositiveButton(R.string.apple_link_open, (d, i) -> open.accept(item.url))
+                .setNeutralButton(R.string.catalog_web, (d, i) -> {
+                    Intent view = new Intent(Intent.ACTION_VIEW, Uri.parse(item.url)).addCategory(Intent.CATEGORY_BROWSABLE);
+                    Intent chooser = Intent.createChooser(view, activity.getString(R.string.catalog_web));
+                    chooser.putExtra(Intent.EXTRA_EXCLUDE_COMPONENTS,
+                            new ComponentName[]{new ComponentName(activity, SendActivity.class)});
+                    try {
+                        activity.startActivity(chooser);
+                    } catch (ActivityNotFoundException | SecurityException unavailable) {
+                        Toast.makeText(activity, R.string.catalog_unavailable, Toast.LENGTH_SHORT).show();
+                    }
+                })
+                .setNegativeButton(R.string.back, (d, i) -> results(page, items)).show());
+    }
+}

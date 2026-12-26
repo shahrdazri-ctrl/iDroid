@@ -29,6 +29,11 @@ if [ ! -f "$jar" ]; then jar="$sdk/platforms/android-37/android.jar"; fi
 bt=${ANDROID_BUILD_TOOLS:-$sdk/build-tools/37.0.0}
 sources=tests/android-session
 network=${IDROID_AVD_NETWORK:-0}
+catalog=${IDROID_AVD_CATALOG:-0}
+if [ "$catalog" = 1 ]; then
+  [[ $network = 0 ]] || exit 1
+  network=1
+fi
 if [ "$network" = 1 ]; then
   [[ ${IDROID_AVD_CAMERAS:-0} = 0 ]] || exit 1
   sources=tests/android-network
@@ -108,8 +113,13 @@ if [ "$network" = 1 ]; then
   [[ ,$abis, == *,arm64-v8a,* ]] || exit 1
   "${adb[@]}" install -t --abi arm64-v8a "$out/test.apk"
   installed=true
-  timeout 150 "${adb[@]}" shell am instrument -w "$package/dev.idroid.panel.NetworkSession" | tee "$out/report"
-  grep -q 'Passed Android resolver and eight Apple TLS handshakes' "$out/report"
+  if [ "$catalog" = 1 ]; then
+    timeout 130 "${adb[@]}" shell am instrument -w -e public_catalog 1 "$package/dev.idroid.panel.NetworkSession" | tee "$out/report"
+    grep -q 'Passed Android public iPhone catalog checks' "$out/report"
+  else
+    timeout 150 "${adb[@]}" shell am instrument -w "$package/dev.idroid.panel.NetworkSession" | tee "$out/report"
+    grep -q 'Passed Android resolver and eight Apple TLS handshakes' "$out/report"
+  fi
   exit 0
 elif [[ ,$abis, == *,arm64-v8a,* ]]; then
   echo "Testing the signed build's ARM64 panel library"

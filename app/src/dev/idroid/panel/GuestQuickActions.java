@@ -158,6 +158,7 @@ final class GuestQuickActions {
             new AppRow(R.string.apple_store_account, () -> openWhenReady('M')),
             new AppRow(R.string.apple_testflight, () -> openWhenReady('T')),
             new AppRow(R.string.apple_create, () -> openWhenReady('U')),
+            new AppRow(R.string.catalog_title, this::findApps),
             new AppRow(R.string.apple_catalog, this::webCatalog),
             new AppRow(R.string.apple_link, () -> whenReady(() -> showAppleLink(null))),
             new AppRow(R.string.apple_web, this::webAccounts),
@@ -203,6 +204,15 @@ final class GuestQuickActions {
         } catch (ActivityNotFoundException | SecurityException blocked) {
             unavailable();
         }
+    }
+
+    private void findApps() {
+        if (!active || restarting) return;
+        new AppleCatalogDialog(activity, this::track, url -> whenReady(() -> {
+            byte[] command = AppleLink.command(url);
+            if (command == null || !active || restarting || !panel.isHomeReady()
+                    || !Installer.openAppleLink(activity, command)) unavailable();
+        }), AppleCatalog::fetch).show();
     }
 
     private void webAccounts() {

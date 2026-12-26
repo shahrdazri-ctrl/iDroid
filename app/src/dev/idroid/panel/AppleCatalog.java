@@ -1,0 +1,182 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+package dev.idroid.panel;
+
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
+
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.net.URL;
+import java.net.URLEncoder;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Set;
+import java.util.regex.Pattern;
+
+import javax.net.ssl.HttpsURLConnection;
+
+/**
+ * User-requested, public iPhone software metadata. No account or purchase API.
+ * https://performance-partners.apple.com/search-api
+ * https://rss.marketingtools.apple.com/
+ */
+final class AppleCatalog {
+    enum Page { SEARCH, FREE, PAID }
+    static final int MAX_TERM = 100;
+    static final int MAX_BYTES = 768 * 1024;
+    private static final int SEARCH_SIZE = 10;
+    private static final int CHART_SIZE = 25;
+    private static final Pattern REGION = Pattern.compile("[a-zA-Z]{2}");
+    private static final Pattern ID = Pattern.compile("[1-9][0-9]{0,11}");
+    private static final Pattern CONTROL = Pattern.compile(
+            "[\\p{Cc}\\p{Zl}\\p{Zp}\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]");
+
+    final Page page;
+    final String region;
+    final String term;
+
+    AppleCatalog(Page page, String region, String term) {
+        if (page == null || region == null || !REGION.matcher(region).matches())
+            throw new IllegalArgumentException();
+        this.page = page;
+        this.region = region.toLowerCase(Locale.ROOT);
+        this.term = page == Page.SEARCH && term != null ? term.trim() : "";
+        if (page == Page.SEARCH && !validTerm(this.term)) throw new IllegalArgumentException();
+    }
+
+    static String initialRegion(Locale locale) {
+        String region = locale.getCountry();
+        return REGION.matcher(region).matches() ? region.toUpperCase(Locale.ROOT) : "US";
+    }
+
+    static boolean validRegion(String region) {
+        if (region == null || !REGION.matcher(region).matches()) return false;
+        for (String country : Locale.getISOCountries())
+            if (country.equalsIgnoreCase(region)) return true;
+        return false;
+    }
+
+    static boolean validTerm(String value) {
+        if (value == null || value.length() > MAX_TERM || value.trim().isEmpty()
+                || CONTROL.matcher(value).find()) return false;
+        // Use the link action for URLs. In particular, do not send a
+        // TestFlight invitation to the public search endpoint.
+        String lower = value.toLowerCase(Locale.ROOT);
+        return !lower.contains("://") && !lower.contains("testflight.apple.com/") && !lower.contains("itms-apps:");
+    }
+
+    URL url() throws IOException {
+        if (page == Page.SEARCH) {
+            return new URL("https://itunes.apple.com/search?term=" + URLEncoder.encode(term, "UTF-8")
+                    + "&country=" + region + "&media=software&entity=software&limit=" + SEARCH_SIZE);
+        }
+        return new URL("https://rss.marketingtools.apple.com/api/v2/" + region + "/apps/"
+                + (page == Page.FREE ? "top-free" : "top-paid") + "/" + CHART_SIZE + "/apps.json");
+    }
+
+    static final class Item {
+        final String name, developer, url;
+
+        private Item(String name, String developer, String url) {
+            this.name = name;
+            this.developer = developer;
+            this.url = url;
+        }
+    }
+
+    private static String label(Object field) {
+        if (!(field instanceof String)) return null;
+        String text = ((String) field).trim();
+        if (text.isEmpty() || text.length() > 160 || CONTROL.matcher(text).find()) return null;
+        return text;
+    }
+
+    // Trust only a software item whose numeric ID and Apple product URL
+    // agree. Discard the supplied URL, query, artwork and all other fields.
+    private Item item(JSONObject object) {
+        boolean search = page == Page.SEARCH;
+        if (object == null || !(search ? "software" : "apps").equals(object.opt("kind"))) return null;
+        Object value = object.opt(search ? "trackId" : "id");
+        if (search ? !(value instanceof Long || value instanceof Integer) : !(value instanceof String)) return null;
+        String id = value.toString();
+        if (!ID.matcher(id).matches()) return null;
+        String url = "https://apps.apple.com/app/id" + id;
+        Object link = object.opt(search ? "trackViewUrl" : "url");
+        if (!(link instanceof String) || !url.equals(AppleLink.fromView((String) link))) return null;
+        String name = label(object.opt(search ? "trackName" : "name"));
+        String developer = label(object.opt("artistName"));
+        if (name == null || developer == null) return null;
+        return new Item(name, developer, "https://apps.apple.com/" + region + "/app/id" + id);
+    }
+
+    List<Item> parse(String body) throws IOException {
+        try {
+            JSONObject root = new JSONObject(body);
+            boolean search = page == Page.SEARCH;
+            JSONObject data = search ? root : root.getJSONObject("feed");
+            if (!search && !region.equalsIgnoreCase(data.getString("country"))) throw new IOException();
+            JSONArray rows = data.getJSONArray("results");
+            if (rows.length() > (search ? SEARCH_SIZE : CHART_SIZE)
+                    || search && !Integer.valueOf(rows.length()).equals(data.opt("resultCount")))
+                throw new IOException();
+            List<Item> items = new ArrayList<>();
+            Set<String> unique = new HashSet<>();
+            for (int i = 0; i < rows.length(); i++) {
+                Item item = item(rows.optJSONObject(i));
+                if (item != null && unique.add(item.url)) items.add(item);
+            }
+            if (items.isEmpty() && (!search || rows.length() != 0)) throw new IOException();
+            return items;
+        } catch (JSONException invalid) {
+            throw new IOException();
+        }
+    }
+
+    static final class TooFrequent extends IOException {}
+
+    // Apple documents approximately 20 Search API calls per minute. No
+    // per-keystroke requests, background refreshes or automatic retries.
+    private static long lastSearch;
+    static synchronized void reserveSearch(long now) throws TooFrequent {
+        if (lastSearch != 0 && now - lastSearch < 3_000_000_000L) throw new TooFrequent();
+        lastSearch = now;
+    }
+
+    static String read(InputStream stream, long start) throws IOException {
+        byte[] buffer = new byte[8192];
+        ByteArrayOutputStream data = new ByteArrayOutputStream(16384);
+        for (int n; (n = stream.read(buffer)) != -1;) {
+            if (Thread.currentThread().isInterrupted() || System.nanoTime() - start > 15_000_000_000L
+                    || n > MAX_BYTES - data.size()) throw new IOException();
+            data.write(buffer, 0, n);
+        }
+        return data.toString("UTF-8");
+    }
+
+    List<Item> fetch() throws IOException {
+        long start = System.nanoTime();
+        if (page == Page.SEARCH) reserveSearch(start);
+        HttpsURLConnection connection = (HttpsURLConnection) url().openConnection();
+        try {
+            connection.setConnectTimeout(6000);
+            connection.setReadTimeout(6000);
+            connection.setUseCaches(false);
+            connection.setAllowUserInteraction(false);
+            connection.setInstanceFollowRedirects(false);
+            connection.setRequestProperty("Accept", "application/json");
+            connection.setRequestProperty("User-Agent", "S23Lab");
+            int status = connection.getResponseCode();
+            if (status == 429) throw new TooFrequent();
+            if (status != 200 || connection.getContentLengthLong() > MAX_BYTES) throw new IOException();
+            try (InputStream stream = connection.getInputStream()) {
+                return parse(read(stream, start));
+            }
+        } finally {
+            connection.disconnect();
+        }
+    }
+}

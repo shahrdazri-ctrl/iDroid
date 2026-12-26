@@ -47,6 +47,10 @@ on:
         type: boolean
         description: Test Android route publication, DNS and TLS to eight public Apple hosts in a separate emulator package
         default: false
+      apple_catalog:
+        type: boolean
+        description: Check live public iPhone charts, TestFlight and GarageBand results in the Android emulator without an account
+        default: false
 
 # A pull request's newer push ends its older run. A run on main or a tag goes to its end: it is
 # the one whose kept builds (the caches below) every pull request reads, and ended early it keeps
@@ -460,11 +464,12 @@ jobs:
           if-no-files-found: error
 
       - name: Android runtime, private pipes and document providers
-        if: github.event_name == 'workflow_dispatch' && (inputs.android_session || inputs.apple_network)
+        if: github.event_name == 'workflow_dispatch' && (inputs.android_session || inputs.apple_network || inputs.apple_catalog)
         timeout-minutes: 18
         env:
           OFFLINE_CHECKS: ${{ inputs.android_session && '1' || '0' }}
           APPLE_NETWORK: ${{ inputs.apple_network && '1' || '0' }}
+          APPLE_CATALOG: ${{ inputs.apple_catalog && '1' || '0' }}
         run: |
           # Hosted Linux runner only. Use a fresh emulator home and a
           # separate test package. No Apple firmware or accounts are used.
@@ -504,6 +509,9 @@ jobs:
             scripts/test-ipa-art.sh
             python3 scripts/android-setup-check.py
             IDROID_AVD_CAMERAS=1 scripts/test-android-panel.sh
+          fi
+          if [ "$APPLE_CATALOG" = 1 ]; then
+            IDROID_AVD_CATALOG=1 scripts/test-android-panel.sh
           fi
           if [ "$APPLE_NETWORK" = 1 ]; then
             IDROID_AVD_NETWORK=1 scripts/test-android-panel.sh

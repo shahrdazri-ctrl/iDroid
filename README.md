@@ -68,6 +68,15 @@ save any open work and restart iOS. In the [Linux tests](docs/s23-validation.md)
 the button appeared with full Vulkan composition. Results on a physical
 S23 Ultra are still unverified.
 
+**Find iPhone apps** works before iOS starts. In S23 Lab, open
+**Apple Account and apps**, choose a region and select **Top free apps**
+or **Top paid apps**. You can also type an app name and choose **Search**.
+These Android requests use Apple's public charts and search service.
+Select a result to check its developer and link. **Open in iOS** sends
+only the app ID to the native App Store. **Web page** opens the listing
+in Android. Selecting a region here has no effect on an Apple Account.
+Apple determines availability, price and installation in iOS.
+
 **Browse apps.apple.com in Android** opens Apple's public catalog in
 your Android browser, even while the iPhone is starting. Apple chooses
 the storefront. From a product page, use **Share → Send to iOS** to

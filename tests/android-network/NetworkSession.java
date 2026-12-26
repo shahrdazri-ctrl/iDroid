@@ -26,8 +26,9 @@ import javax.net.ssl.SSLParameters;
 import javax.net.ssl.SSLSocket;
 import javax.net.ssl.SSLSocketFactory;
 
-/** Manual Android emulator test. No guest, account, HTTP requests or stored credentials. */
+/** Manual Android emulator test. No guest, account or stored credentials. */
 public final class NetworkSession extends Instrumentation {
+    private boolean publicCatalog;
     private static final String[] HOSTS = {
             "account.apple.com", "appleid.cdn-apple.com", "idmsa.apple.com", "gsa.apple.com",
             "apps.apple.com", "itunes.apple.com",
@@ -109,10 +110,53 @@ public final class NetworkSession extends Instrumentation {
 
     @Override public void onCreate(Bundle params) {
         super.onCreate(params);
+        publicCatalog = params != null && "1".equals(params.getString("public_catalog"));
         start();
     }
 
+    private boolean catalogPage(StringBuilder lines, AppleCatalog.Page page, String term, String id) {
+        String label = page == AppleCatalog.Page.SEARCH ? term : page.name();
+        try {
+            List<AppleCatalog.Item> items = new AppleCatalog(page, "us", term).fetch();
+            lines.append("Android public catalog  ").append(label).append("  ").append(items.size()).append(" rows\n");
+            boolean found = false;
+            for (AppleCatalog.Item item : items) {
+                byte[] command = AppleLink.command(item.url);
+                if (command == null || command[1] != 's') return false;
+                if (id != null && term.equals(item.name) && "Apple".equals(item.developer) &&
+                        Arrays.equals(command, ("[s" + id + "]").getBytes(java.nio.charset.StandardCharsets.US_ASCII)))
+                    found = true;
+            }
+            if (id == null) return items.size() >= 5;
+            if (found) lines.append("Verified Apple listing and iPhone command for ").append(label).append('\n');
+            return found;
+        } catch (IOException | RuntimeException failure) {
+            lines.append("Android public catalog unavailable  ").append(label).append('\n');
+            return false;
+        }
+    }
+
+    private void checkCatalog() {
+        StringBuilder lines = new StringBuilder();
+        long first = SystemClock.elapsedRealtime();
+        boolean ok = catalogPage(lines, AppleCatalog.Page.SEARCH, "TestFlight", "899247664");
+        ok &= catalogPage(lines, AppleCatalog.Page.FREE, "", null);
+        ok &= catalogPage(lines, AppleCatalog.Page.PAID, "", null);
+        // Observe Apple's documented Search API rate limit even on a fast route.
+        long delay = first + 3300 - SystemClock.elapsedRealtime();
+        if (delay > 0) SystemClock.sleep(delay);
+        ok &= catalogPage(lines, AppleCatalog.Page.SEARCH, "GarageBand", "408709785");
+        if (ok) lines.append("Passed Android public iPhone catalog checks");
+        Bundle report = new Bundle();
+        report.putString("stream", lines.toString());
+        finish(ok ? Activity.RESULT_OK : Activity.RESULT_CANCELED, report);
+    }
+
     @Override public void onStart() {
+        if (publicCatalog) {
+            checkCatalog();
+            return;
+        }
         Context context = getTargetContext();
         StringBuilder lines = new StringBuilder();
         ExecutorService pool = Executors.newFixedThreadPool(3);

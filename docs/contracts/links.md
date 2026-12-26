@@ -116,6 +116,14 @@ A text share may start with a single page title, including Apple's
 leading text-direction mark. The title is discarded. Only the second
 line is parsed as a URL. A browser VIEW or a pasted URL must stand alone.
 
+The Android catalog also uses the product command below. After an
+explicit search or chart selection it checks the software kind, numeric
+product ID and apps.apple.com link against one another. The panel
+reconstructs the listing URL with the selected region for review. Only
+**Open in iOS** sends the product ID, once the Home Screen is ready.
+There are no search strings, charts, regions or issuer-provided URLs
+on the FIFO.
+
 After user review, a product link sends `[s` followed by 1–12 decimal
 digits with no leading zero and `]`. A TestFlight invitation sends `[t`
 followed by the 16 lowercase hexadecimal digits of an eight-character

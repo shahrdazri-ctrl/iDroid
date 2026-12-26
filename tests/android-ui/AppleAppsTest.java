@@ -21,6 +21,11 @@ import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
+import java.util.Locale;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -242,6 +247,132 @@ public class AppleAppsTest {
         idle();
         assertNull(shadowOf(activity).getNextStartedActivity());
         actions.setActive(false);
+    }
+
+    private static final String PRODUCT = "{\"kind\":\"software\",\"trackName\":\"TestFlight\","
+            + "\"artistName\":\"Apple\",\"trackId\":899247664,"
+            + "\"trackViewUrl\":\"https://apps.apple.com/us/app/testflight/id899247664?uo=4\"}";
+    private static final String SEARCH = "{\"resultCount\":1,\"results\":[" + PRODUCT + "]}";
+    private static final String CHART = "{\"feed\":{\"country\":\"us\",\"results\":[{\"kind\":\"apps\","
+            + "\"id\":\"408709785\",\"name\":\"GarageBand\",\"artistName\":\"Apple\","
+            + "\"url\":\"https://apps.apple.com/us/app/garageband/id408709785\"}]}}";
+
+    @Test public void catalogRestrictsUrlsRegionsAndResults() throws Exception {
+        AppleCatalog search = new AppleCatalog(AppleCatalog.Page.SEARCH, "US", " A&B + 音楽 ");
+        assertEquals("https://itunes.apple.com/search?term=A%26B+%2B+%E9%9F%B3%E6%A5%BD"
+                + "&country=us&media=software&entity=software&limit=10", search.url().toString());
+        assertEquals("US", AppleCatalog.initialRegion(Locale.ROOT));
+        assertEquals("JP", AppleCatalog.initialRegion(Locale.JAPAN));
+        assertTrue(AppleCatalog.validRegion("de"));
+        assertFalse(AppleCatalog.validRegion("zz"));
+        for (String value : new String[]{"uS!", "üa", "u/s", "Kr", "UK?", "", null})
+            assertThrows(IllegalArgumentException.class, () -> new AppleCatalog(AppleCatalog.Page.FREE, value, ""));
+        for (String value : new String[]{"testflight.apple.com/join/AbCd1234", "https://secret.invalid/",
+                "a\nb", "a\u202eb", "test".repeat(30), "", " ", null})
+            assertFalse(AppleCatalog.validTerm(value));
+        List<AppleCatalog.Item> items = search.parse(SEARCH);
+        assertEquals(1, items.size());
+        assertEquals("https://apps.apple.com/us/app/id899247664", items.get(0).url);
+        assertEquals("[s899247664]", new String(AppleLink.command(items.get(0).url), java.nio.charset.StandardCharsets.US_ASCII));
+        assertEquals(1, search.parse("{\"resultCount\":2,\"results\":[" + PRODUCT + "," + PRODUCT + "]}").size());
+        assertTrue(search.parse("{\"resultCount\":0,\"results\":[]}").isEmpty());
+        for (String invalid : new String[]{"", CHART, SEARCH.replace("Count\":1", "Count\":2"),
+                SEARCH.replace("software", "music"), SEARCH.replace("TestFlight", "bad\\nname"),
+                SEARCH.replace("TestFlight", "bad\\u202ename"), SEARCH.replace("apps.apple.com", "apps.apple.com.invalid"),
+                SEARCH.replace("id899247664", "id899247665"), SEARCH.replace("https://", "http://"),
+                SEARCH.replace(":899247664", ":899247664.0")})
+            assertThrows(IOException.class, () -> search.parse(invalid));
+        for (AppleCatalog.Page page : new AppleCatalog.Page[]{AppleCatalog.Page.FREE, AppleCatalog.Page.PAID}) {
+            AppleCatalog chart = new AppleCatalog(page, "us", "never_send_this");
+            assertEquals("", chart.term);
+            assertEquals("https://rss.marketingtools.apple.com/api/v2/us/apps/top-"
+                    + (page == AppleCatalog.Page.FREE ? "free" : "paid") + "/25/apps.json", chart.url().toString());
+            assertEquals("GarageBand", chart.parse(CHART).get(0).name);
+            assertThrows(IOException.class, () -> chart.parse(CHART.replace("\"us\"", "\"gb\"")));
+            assertThrows(IOException.class, () -> chart.parse(SEARCH));
+        }
+        byte[] oversized = new byte[AppleCatalog.MAX_BYTES + 1];
+        assertThrows(IOException.class, () -> AppleCatalog.read(new java.io.ByteArrayInputStream(oversized), System.nanoTime()));
+        long now = System.nanoTime();
+        AppleCatalog.reserveSearch(now);
+        assertThrows(AppleCatalog.TooFrequent.class, () -> AppleCatalog.reserveSearch(now + 2_999_999_999L));
+        AppleCatalog.reserveSearch(now + 3_000_000_000L);
+    }
+
+    @Test public void catalogBeforeHomeIsExplicitAndRegionOnlyChangesSearch() throws IOException {
+        prepare();
+        MainActivity activity = Robolectric.buildActivity(MainActivity.class).get();
+        GuestQuickActions actions = new GuestQuickActions(activity, new PanelView(activity));
+        actions.setActive(true);
+        actions.showApps(null);
+        tap(R.string.catalog_title);
+        EditText input = (EditText) row("");
+        assertFalse(input.isSaveEnabled());
+        input.setText("https://testflight.apple.com/join/AbCd1234");
+        tap(R.string.catalog_search);
+        assertNotNull(input.getError());
+        input.setText("piano");
+        row(activity.getString(R.string.catalog_region, AppleCatalog.initialRegion(Locale.getDefault()))).performClick();
+        EditText region = (EditText) row(AppleCatalog.initialRegion(Locale.getDefault()));
+        region.setText("zz");
+        tap(android.R.string.ok);
+        assertNotNull(region.getError());
+        region.setText("jp");
+        tap(android.R.string.ok);
+        row("piano");
+        row(activity.getString(R.string.catalog_region, "JP"));
+        assertNull(shadowOf(activity).getNextStartedActivity());
+        actions.setActive(false);
+        idle();
+        assertFalse(ShadowDialog.getLatestDialog().isShowing());
+    }
+
+    @Test public void catalogReviewOpensOnlyOneSelectedItemAndIgnoresLateReplies() throws Exception {
+        prepare();
+        MainActivity activity = Robolectric.buildActivity(MainActivity.class).get();
+        AtomicReference<String> opened = new AtomicReference<>();
+        AtomicReference<Thread> worker = new AtomicReference<>();
+        CountDownLatch started = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        AppleCatalogDialog dialog = new AppleCatalogDialog(activity, modal -> {}, opened::set, query -> {
+            worker.set(Thread.currentThread());
+            started.countDown();
+            if (query.page != AppleCatalog.Page.SEARCH) {
+                try {
+                    release.await(5, TimeUnit.SECONDS);
+                } catch (InterruptedException expected) {
+                    // Simulate a non-cancellable read that completes after Cancel.
+                }
+            }
+            return query.parse(query.page == AppleCatalog.Page.SEARCH ? SEARCH : CHART);
+        });
+        dialog.show();
+        ((EditText) row("")).setText("TestFlight");
+        tap(R.string.catalog_search);
+        assertTrue(started.await(5, TimeUnit.SECONDS));
+        worker.get().join(5000);
+        assertFalse(worker.get().isAlive());
+        row("TestFlight\nApple").performClick();
+        row(R.string.apple_link_open);
+        assertNull(opened.get());
+        tap(R.string.back);
+        row("TestFlight\nApple").performClick();
+        tap(R.string.apple_link_open);
+        assertEquals("https://apps.apple.com/" + AppleCatalog.initialRegion(Locale.getDefault()).toLowerCase(Locale.ROOT)
+                + "/app/id899247664", opened.get());
+        assertNull(shadowOf(activity).getNextStartedActivity());
+        opened.set(null);
+        dialog.show();
+        tap(R.string.catalog_free);
+        Dialog busy = latest();
+        row(R.string.catalog_loading);
+        tap(android.R.string.cancel);
+        release.countDown();
+        worker.get().join(5000);
+        idle();
+        assertSame(busy, ShadowDialog.getLatestDialog());
+        assertFalse(busy.isShowing());
+        assertNull(opened.get());
     }
 
     private static void inspectHelper(Application app, Path root) {

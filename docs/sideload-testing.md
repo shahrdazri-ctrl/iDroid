@@ -239,6 +239,25 @@ certificate and hostname checks. A successful comparison cannot turn
 the failed check into a pass.
 It cannot establish that the native store can load a page or sign in.
 
+The separate **apple_catalog** option runs the APK’s public catalog
+client in the emulator. It checks the US iPhone Top Free and Top Paid
+charts and searches for TestFlight and GarageBand. The Apple developer
+name, app name and numeric ID must match both search results. Every
+listing must produce a product command. This test sends the two fixed
+queries to itunes.apple.com and reads the two public charts from
+rss.marketingtools.apple.com. It never sends commands to a guest.
+The offline dialog tests cover region selection, review and cancellation.
+
+For a manual check, choose **Find iPhone apps** under **Apple Account
+and apps**. Verify the two-letter storefront code and select a chart
+or search for an app. Open a result, check the app and developer,
+and choose **Open in iOS**. Check the listing and price again there.
+On Android the app keeps the results only for the open dialog. It
+requests no artwork or previews. The
+[public search service](https://performance-partners.apple.com/search-api)
+limits searches to approximately 20 calls per minute. S23 Lab waits
+at least three seconds between search requests.
+
 For a full Android pass, select **android_session** when running **APK**
 manually. The optional step boots a clean Android 16 x86-64 emulator at
 1440 × 3088 and 640 dpi. Before checking setup it installs the current

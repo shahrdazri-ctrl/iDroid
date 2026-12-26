@@ -51,4 +51,20 @@
     <string name="apple_repair_unavailable">工作階段已變更或有其他安裝工作正在進行。請在目前的 iPhone 工作階段中重新檢查 Apple 服務。</string>
     <string name="apple_repair_failed">無法準備元件。請檢查網路和儲存空間後再試一次。中斷的傳輸會盡可能接續下載。</string>
     <string name="apple_repair_build">無法確認已安裝的 iPhone 韌體是否與修復元件相符。請使用與目前安裝相符的韌體。</string>
+    <string name="catalog_title">尋找 iPhone App</string>
+    <string name="catalog_help">瀏覽 Apple 在 %1$s 的公開目錄。搜尋時會將 App 名稱和地區傳送給 Apple。無須登入。</string>
+    <string name="catalog_hint">請輸入 App 名稱，例如 TestFlight</string>
+    <string name="catalog_free">免費 App 排行榜</string>
+    <string name="catalog_paid">付費 App 排行榜</string>
+    <string name="catalog_search">搜尋</string>
+    <string name="catalog_results">搜尋結果</string>
+    <string name="catalog_region">地區 · %1$s</string>
+    <string name="catalog_code">國家或地區代碼</string>
+    <string name="catalog_region_help">輸入兩個字母的代碼，例如 US、GB 或 JP。此設定只影響公開目錄。</string>
+    <string name="catalog_loading">正在從 Apple 載入 App 列表…</string>
+    <string name="catalog_empty">找不到 iPhone App。請嘗試其他名稱或地區。</string>
+    <string name="catalog_limit">請稍後再搜尋。</string>
+    <string name="catalog_unavailable">無法開啟目錄。請檢查網路連線和地區，或在 Android 中瀏覽 apps.apple.com。</string>
+    <string name="catalog_review">請在 App Store 中查看價格和供應情況。登入和下載由 Apple 在 iOS 中處理。受保護的 App 無法在此執行。</string>
+    <string name="catalog_web">開啟網頁</string>
 </resources>
