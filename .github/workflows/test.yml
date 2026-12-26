@@ -813,7 +813,7 @@ jobs:
           test -s "$icd"
           echo "VK_DRIVER_FILES=$icd" >> "$GITHUB_ENV"
           echo 'IDROID_SESSION_GPU=1' >> "$GITHUB_ENV"
-      - uses: actions/cache@v6
+      - uses: actions/cache/restore@v6
         if: inputs.iphone_session && inputs.iphone_gpu
         id: offscreen
         with:
@@ -827,6 +827,14 @@ jobs:
             libwayland-bin libdecor-0-dev libegl-dev libgl-dev libdrm-dev libgbm-dev libdbus-1-dev libudev-dev
           scripts/gpu-sources.sh reims-vgpu metal2vulkan
           scripts/build-offscreen.sh
+      # Reuse a successful native build even if a later App Store or
+      # camera assertion fails. This directory contains only the three
+      # Linux host binaries. Save it before starting the iPhone session.
+      - uses: actions/cache/save@v6
+        if: inputs.iphone_session && inputs.iphone_gpu && steps.offscreen.outputs.cache-hit != 'true'
+        with:
+          path: build/gpu/offscreen
+          key: ${{ steps.offscreen.outputs.cache-primary-key }}
       - name: Boot a disposable iPhone and check Apple apps and a sideload
         if: inputs.iphone_session
         timeout-minutes: 25
