@@ -913,6 +913,19 @@ def launch(proc, kernel, sock, frames, name, action, registration=False):
     return active and running and front and settled
 
 
+def signup_launch(proc, kernel, sock, frames):
+    """Record a failed first launch even if reopening the public page recovers it."""
+    if launch(proc, kernel, sock, frames, "MobileSafari", b"U"):
+        return True
+    if not frames.closed and "MobileSafari" not in processes(kernel) and not foreground(kernel, b"U"):
+        # A first-run browser can quit before rendering. Never close it or
+        # replace a live page. The retry just opens Apple's fixed public URL.
+        print("MobileSafari  first account creation launch exited. Checking reopen once")
+        recovered = launch(proc, kernel, sock, frames, "MobileSafari", b"U")
+        print("MobileSafari  account creation reopen foreground", recovered)
+    return False
+
+
 def stage_probe(home, ipa="LaunchProbe-1.ipa"):
     if ipa not in ("LaunchProbe-1.ipa", "DevProbe.ipa"):
         raise ValueError("expected a test IPA")
@@ -1593,7 +1606,7 @@ def inspect(proc, kernel, sock, address, job, developer, camera=None):
     store = launch(proc, kernel, sock, frames, "AppStore", b"I")
     outcome = report(data)
     service_registration(home)
-    signup = launch(proc, kernel, sock, frames, "MobileSafari", b"U")
+    signup = signup_launch(proc, kernel, sock, frames)
     print("Requesting the App Store account page on a fresh iPhone")
     launch(proc, kernel, sock, frames, "AppStore", b"M")
     print("Requesting the Apple Account website in iOS")
@@ -1614,8 +1627,8 @@ def inspect(proc, kernel, sock, address, job, developer, camera=None):
     # TestFlight is a separate download and should be absent from a clean root.
     # A response from a public page is not an authorization check.
     problems = [label for label, ready in (
-        ("Settings", account), ("App Store", store), ("Safari registration", signup),
-        ("TestFlight listing", listing), ("sign-in helper and store registration", outcome[:2] == "++"))
+        ("Settings", account), ("App Store", store), ("Safari account creation launch", signup),
+        ("TestFlight listing request", listing), ("sign-in helper and store registration", outcome[:2] == "++"))
                 if not ready]
     if any(c not in "+R" for c in outcome[3:5]):
         problems.append("account or store HTTPS")
@@ -1677,8 +1690,18 @@ def service_exits(events):
     binary = b"(" + b"|".join(re.escape(name) for name in names) + b")"
     base = rb"ikernel: (?:jetsam: )?pid [0-9]+ \(/(?:System|usr|Applications|private/preboot/Cryptexes)/[^\r\n]*/" + binary
     pattern = re.compile(base + rb", host [0-9]+\) (.*)\n")
+    guest = re.compile(rb"ikernel: app exit \(pid [0-9]+ /(?:System|usr|Applications|private/preboot/Cryptexes)/"
+                       rb"[^\r\n]*/" + binary + rb"\) status (0|0x[0-9a-f]{1,4})\n")
     totals = Counter()
     for line in event_lines(events):
+        if stopped := guest.fullmatch(line):
+            status = int(stopped[2], 0)
+            if status & 0x7f:
+                reason = "guest signal " + str(status & 0x7f)
+            else:
+                reason = "clean exit" if not status else "guest nonzero exit"
+            totals[stopped[1].decode("ascii"), reason] += 1
+            continue
         match = pattern.fullmatch(line)
         if not match:
             continue

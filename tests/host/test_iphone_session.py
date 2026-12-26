@@ -20,6 +20,21 @@ with mock.patch.object(sys, "path", list(sys.path)):
 
 
 class SessionTest(unittest.TestCase):
+    def test_reopen_signup_once_only_after_exit_and_keep_first_failure(self):
+        signup = check["signup_launch"]
+        for active, closed, running, front, attempts in (
+                (True, False, True, True, 1), (False, False, False, False, 2),
+                (False, False, True, False, 1), (False, False, False, True, 1),
+                (False, True, False, False, 1)):
+            launch = mock.Mock(side_effect=(active, True))
+            frames = mock.Mock(closed=closed)
+            with mock.patch.dict(signup.__globals__, launch=launch,
+                                 processes=lambda *_: {"MobileSafari"} if running else set(),
+                                 foreground=lambda *_: front), contextlib.redirect_stdout(io.StringIO()):
+                self.assertIs(signup(None, None, None, frames), active)
+                self.assertEqual(launch.call_args_list,
+                                 [mock.call(None, None, None, frames, "MobileSafari", b"U")] * attempts)
+
     def test_reboot_requires_an_existing_marker_and_persisted_preferences(self):
         read = check["previous_session"]
         reopen = check["reopen_developer"]
@@ -287,6 +302,12 @@ class SessionTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             events = Path(temp) / "events"
             events.write_text(
+                "ikernel: app exit (pid 43 /Applications/AppStore.app/AppStore) status 0\n"
+                "ikernel: app exit (pid 54 /Applications/Other.app/Other) status 0x6\n"
+                "ikernel: app exit (pid 81 /private/preboot/Cryptexes/App/System/Applications/"
+                "MobileSafari.app/MobileSafari) status 0xb\n"
+                "ikernel: app exit (pid 21 /Applications/MobileSafari.app/MobileSafari) status 0x100\n"
+                "ikernel: app exit (pid 89 /Applications/Camera.app/Camera) status 0x6 private\n"
                 "ikernel: pid 44 (/private/preboot/Cryptexes/App/System/Applications/MobileSafari.app/MobileSafari, "
                 "host 45) ended by pid 42 (runningboardd): signal 9\n"
                 "ikernel: pid 24 (/System/Library/Private/com.apple.WebKit.WebContent, host 32) "
@@ -294,6 +315,8 @@ class SessionTest(unittest.TestCase):
                 "ikernel: pid 19 (/Applications/MobileSafari.app/MobileSafari, host 25) "
                 "ended without notice: exit status 3 private\n")
             self.assertEqual(check["service_exits"](events), [
+                (("AppStore", "clean exit"), 1), (("MobileSafari", "guest nonzero exit"), 1),
+                (("MobileSafari", "guest signal 11"), 1),
                 (("MobileSafari", "host exit"), 1), (("MobileSafari", "runningboardd kill"), 1),
                 (("com.apple.WebKit.WebContent", "host signal"), 1)])
 
