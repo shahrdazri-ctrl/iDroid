@@ -90,6 +90,24 @@ def network_evidence(result):
     return paths[0] == '+' and paths[3:] == '++++' and listing == '+'
 
 
+def account_transport(home):
+    """Read four fixed TLS results from the test-only session helper."""
+    path = home / "root/private/var/idroid/session-transport"
+    result = b"????"
+    if path.is_file() and not path.is_symlink():
+        try:
+            with path.open("rb") as stream:
+                raw = stream.read(5)
+            if re.fullmatch(rb"[+DST-]{4}", raw):
+                result = raw
+        except OSError:
+            pass
+    for host, code in zip(("account.apple.com", "appleid.cdn-apple.com", "idmsa.apple.com", "gsa.apple.com"),
+                          result.decode("ascii")):
+        print(f"Apple Account  TLS  {host}  {STATUS[code]}")
+    return result == b"++++"
+
+
 def wait_for(proc, seconds, condition, operation="iPhone boot"):
     until = time.monotonic() + seconds
     while time.monotonic() < until:
@@ -845,6 +863,7 @@ def inspect(proc, kernel, sock, address, job, developer, offscreen=False):
     account = launch(proc, kernel, sock, frames, "Preferences", b"P")
     store = launch(proc, kernel, sock, frames, "AppStore", b"I")
     outcome = report(data)
+    account_transport(home)
     signup = launch(proc, kernel, sock, frames, "MobileSafari", b"U")
     print("Requesting the App Store account page on a fresh iPhone")
     launch(proc, kernel, sock, frames, "AppStore", b"M")
