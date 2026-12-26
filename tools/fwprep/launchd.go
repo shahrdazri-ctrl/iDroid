@@ -4,10 +4,12 @@ package main
 
 import (
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -602,8 +604,35 @@ func decodeLaunchdJobs(raw []byte) (map[string]any, bool) {
 }
 
 func hasAppCryptex(root string) bool {
-	agent, err := os.Stat(filepath.Join(root, appCryptexSentinel))
-	return err == nil && agent.Mode().IsRegular() && agent.Size() > 0
+	path := filepath.Join(root, appCryptexSentinel)
+	agent, err := os.Stat(path)
+	if err != nil || !agent.Mode().IsRegular() || agent.Size() < 40 {
+		return false
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	var h [32]byte
+	if _, err := io.ReadFull(f, h[:]); err != nil {
+		return false
+	}
+	// Same inexpensive truncation check as AppCryptex.present on Android.
+	// Public mach-o/{loader,fat}.h header sizes and field offsets.
+	be, le := binary.BigEndian, binary.LittleEndian
+	switch be.Uint32(h[:]) {
+	case 0xcafebabe, 0xcafebabf:
+		width := int64(20)
+		if be.Uint32(h[:]) == 0xcafebabf {
+			width = 32
+		}
+		n := be.Uint32(h[4:])
+		return n > 0 && int64(n) <= (agent.Size()-8)/width
+	}
+	n, size := le.Uint32(h[16:]), le.Uint32(h[20:])
+	return le.Uint32(h[:]) == 0xfeedfacf && le.Uint32(h[4:]) == 0x0100000c &&
+		le.Uint32(h[12:]) == 2 && n > 0 && n <= size/8 && int64(size) <= agent.Size()-32
 }
 
 func launchdPruneStamp(root string) string {

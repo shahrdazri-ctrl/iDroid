@@ -4596,6 +4596,18 @@ func TestAppCryptexJobsPrunedWhenAbsentAndRestoredWhenPresent(t *testing.T) {
 	if err := os.WriteFile(sentinel, []byte("macho"), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	if hasAppCryptex(root) {
+		t.Fatal("truncated agent enabled App cryptex jobs")
+	}
+	header := make([]byte, 40)
+	binary.LittleEndian.PutUint32(header, 0xfeedfacf)
+	binary.LittleEndian.PutUint32(header[4:], 0x0100000c)
+	binary.LittleEndian.PutUint32(header[12:], 2)
+	binary.LittleEndian.PutUint32(header[16:], 1)
+	binary.LittleEndian.PutUint32(header[20:], 8)
+	if err := os.WriteFile(sentinel, header, 0o755); err != nil {
+		t.Fatal(err)
+	}
 	if err := pruneLaunchdCache(root); err != nil {
 		t.Fatalf("pruneLaunchdCache (after App cryptex installed): %v", err)
 	}

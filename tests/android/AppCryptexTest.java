@@ -2,6 +2,8 @@
 package dev.idroid.panel;
 
 import java.io.File;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.nio.file.Files;
 import java.nio.file.Path;
 
@@ -19,10 +21,35 @@ public class AppCryptexTest {
             if (AppCryptex.replace(app, staging, old) || !app.isDirectory())
                 throw new AssertionError("empty agent");
             Files.write(file, new byte[]{1});
+            if (AppCryptex.present(staging)) throw new AssertionError("truncated header");
+            ByteBuffer agent = ByteBuffer.allocate(40).order(ByteOrder.LITTLE_ENDIAN);
+            agent.putInt(0xfeedfacf).putInt(0x0100000c).putInt(0).putInt(2).putInt(1).putInt(16);
+            Files.write(file, agent.array());
+            if (AppCryptex.present(staging)) throw new AssertionError("truncated commands");
+            agent.putInt(20, 8);
+            Files.write(file, agent.array());
             if (!AppCryptex.replace(app, staging, old) || !AppCryptex.present(app) || !old.isDirectory())
                 throw new AssertionError("replacement");
             if (!AppCryptex.recover(app, old) || !AppCryptex.present(app))
                 throw new AssertionError("lost completed installation");
+            Path backup = old.toPath().resolve("usr/libexec/AuthenticationServicesAgent");
+            Files.createDirectories(backup.getParent());
+            Files.write(backup, agent.array());
+            if (!AppCryptex.restoreBackup(app, staging, old) || !old.isDirectory())
+                throw new AssertionError("replaced a working agent");
+            Files.write(app.toPath().resolve("usr/libexec/AuthenticationServicesAgent"), new byte[40]);
+            if (!staging.mkdir() || AppCryptex.restoreBackup(app, staging, old)
+                    || !AppCryptex.present(old) || !staging.delete())
+                throw new AssertionError("rollback clobbered an existing directory");
+            if (!AppCryptex.restoreBackup(app, staging, old) || !AppCryptex.present(app)
+                    || old.exists() || AppCryptex.present(staging))
+                throw new AssertionError("failed to restore the last working agent");
+            agent.order(ByteOrder.BIG_ENDIAN).putInt(0, 0xcafebabe).putInt(4, Integer.MAX_VALUE);
+            Files.write(file, agent.array());
+            if (AppCryptex.present(staging)) throw new AssertionError("invalid fat header");
+            agent.putInt(4, 1);
+            Files.write(file, agent.array());
+            if (!AppCryptex.present(staging)) throw new AssertionError("universal agent header");
         } finally {
             try (java.util.stream.Stream<Path> paths = Files.walk(dir)) {
                 for (Path path : paths.sorted(java.util.Comparator.reverseOrder()).toArray(Path[]::new))

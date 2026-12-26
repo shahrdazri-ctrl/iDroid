@@ -87,6 +87,13 @@ static void links(void) {
 }
 
 static void checks(void) {
+  uint32_t agent[8] = {0xfeedfacf, 0x0100000c, 0, 2, 1, 8};
+  assert(agentHeaderPresent(agent, 40) && !agentHeaderPresent(agent, 39));
+  agent[5] = 4096;
+  assert(!agentHeaderPresent(agent, 40));
+  agent[0] = 0xbebafeca;
+  agent[1] = __builtin_bswap32(2);
+  assert(agentHeaderPresent(agent, 48) && !agentHeaderPresent(agent, 47));
   NSURLSession *session = diagnosticSession();
   NSURLSessionConfiguration *config = session.configuration;
   assert(!config.HTTPShouldSetCookies && !config.HTTPCookieStorage && !config.URLCredentialStorage);

@@ -166,7 +166,8 @@ final class GuestFiles {
         File backfillDir = new File(cryptexesDir, ".app-backfill");
         File staging = new File(cryptexesDir, "App.new");
         File old = new File(cryptexesDir, "App.old");
-        if (!AppCryptex.recover(appRoot, old)) {
+        FirmwareInstall.deleteTree(staging);
+        if (!AppCryptex.recover(appRoot, old) || !AppCryptex.restoreBackup(appRoot, staging, old)) {
             Log.w(TAG, "cannot restore the previous App cryptex, will retry next boot");
             return;
         }
@@ -178,7 +179,6 @@ final class GuestFiles {
             return;
         }
         // Recover interrupted extraction leftovers before any early returns.
-        FirmwareInstall.deleteTree(staging);
         FirmwareInstall.deleteTree(old);
         File stagedDmg = new File(backfillDir, member);
         File stagedInflated = new File(stagedDmg.getPath() + ".inflated");
@@ -193,8 +193,9 @@ final class GuestFiles {
         if (!fwprep.exists()) return;
         File home = root.getParentFile();
         File existing = FirmwareDownload.file(c, member);
-        if (existing.isFile()) cancelAppCryptexBackfill(root);
-        File dmg = existing.isFile() ? existing : (stagedDmg.isFile() ? stagedDmg : null);
+        // A previously rejected cached image must not shadow its downloaded replacement.
+        File dmg = stagedDmg.isFile() ? stagedDmg
+                : (!active && existing.isFile() ? existing : null);
         if (dmg == null) {
             if (!hasUnmeteredInternet(c)) return;
             if (!hasAppCryptexSpace(c, home)) return;
@@ -231,7 +232,11 @@ final class GuestFiles {
             }
             if (p.exitValue() != 0 || !AppCryptex.present(staging)) {
                 Log.w(TAG, "App cryptex extraction failed (files/fwprep-cryptex.log)");
-                if (fromBackfill && !isLowSpaceExtractionFailure(c, home, extractLog)) stagedDmg.delete();
+                if (!isLowSpaceExtractionFailure(c, home, extractLog)) {
+                    if (fromBackfill) stagedDmg.delete();
+                    else if (hasUnmeteredInternet(c))
+                        startAppCryptexBackfill(key, root, cryptexesDir, backfillDir, device, member, stagedDmg);
+                }
                 return;
             }
             if (!AppCryptex.replace(appRoot, staging, old)) {
