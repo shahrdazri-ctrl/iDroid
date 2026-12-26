@@ -3011,6 +3011,17 @@ def store_service_lookups(root, events=None):
     return iphone_services.failed_lookups(root, event_lines, events)
 
 
+def store_dns(path):
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(fd, "rb") as reader:
+            if stat.S_ISREG(os.fstat(fd).st_mode):
+                return iphone_services.dns_lookups(reader.read(12289))
+    except OSError:
+        pass
+    return "unavailable"
+
+
 def service_exits(events):
     """Report counts by known service and reason, never guest messages or paths."""
     names = (b"com.apple.DocumentManager.Service", b"PhotosFileProvider", b"fileproviderd",
@@ -3167,10 +3178,13 @@ def boot(home, job, developer, offscreen, phase="standard"):
     compositor = phase in ("store-prep", "store-gpu")
     full_gpu = compositor or os.getenv("IDROID_SYSTEM_GPU") == "1"
     capture = root / "private/var/idroid/session-capture"
+    dns = root / "private/var/idroid/session-dns" if compositor and os.getenv("IDROID_STORE_QUIET") != "1" else None
     if offscreen:
         capture.parent.mkdir(mode=0o755, exist_ok=True)
         with capture.open("xb") as result:
             result.write(b"-" * len(CAPTURE_STAGES))
+        if dns:
+            dns.touch(mode=0o600, exist_ok=False)
     # Android starts CameraLink before the guest. Let the provider
     # negotiate its socket during boot and AVFoundation discovery too.
     full_hd = os.getenv("IDROID_CAMERA_FULL_HD") == "1"
@@ -3219,6 +3233,9 @@ def boot(home, job, developer, offscreen, phase="standard"):
             if compositor:
                 print("Store service diagnostics", store_trace(events, checkpoints) or "no recognized errors")
                 print("Store service lookup counts", store_service_lookups(root, events))
+                if dns:
+                    print("Store DNS-SD replies", store_dns(dns))
+                    dns.unlink(missing_ok=True)
             else:
                 print("Account service lookup counts",
                       iphone_services.failed_lookups(root, event_lines, clients="account"))

@@ -692,8 +692,10 @@ jobs:
           cp -R build/guest-audio/iDroidAudio.driver build/guest/
           scripts/build-camera.sh --session-probe
           cp build/session-camera/ISP.mediacapture build/session-camera/idroid-camera-zoom.dylib build/guest/
-          scripts/build-dns.sh
-          cp build/guest-dns/idroid-dns build/guest/
+          xcrun -sdk iphoneos clang -arch arm64e -miphoneos-version-min=27.0 -O1 -Wall -fblocks \
+            -framework CoreFoundation -framework SystemConfiguration \
+            tests/sideload/SessionDns.c -o build/guest/idroid-dns
+          codesign -f -s - --entitlements guest/dns/idroid-dns.entitlements build/guest/idroid-dns
           xcrun -sdk iphoneos clang -arch arm64e -miphoneos-version-min=27.0 -O1 -Wall -fobjc-arc \
             -framework Foundation -framework Network -framework SystemConfiguration \
             tests/sideload/SessionInstaller.m -o build/guest/idroid-installd

@@ -8,6 +8,37 @@ import unittest
 
 
 class LocalhostTest(unittest.TestCase):
+    def test_disposable_lookup_categories_require_exact_names_or_label_boundaries(self):
+        code = r"""
+#include <assert.h>
+#define SESSION_DNS_HOST_TEST
+#include "SessionDns.c"
+int main(void) {
+    assert(sessionDnsClient("/Applications/AppStore.app/AppStore") == 'I');
+    assert(sessionDnsClient("/usr/libexec/appstored") == 'S');
+    assert(sessionDnsClient("/usr/libexec/idroid-installd") == 'P');
+    assert(!sessionDnsClient("/private/AppStoreExtra"));
+    assert(sessionDnsClient("") == '?');
+    assert(sessionDnsService("apps.apple.com.") == 'p');
+    assert(sessionDnsService("itunes.apple.com") == 'l');
+    assert(sessionDnsService("testflight.apple.com") == 't');
+    assert(sessionDnsService("GSA.APPLE.COM.") == 'a');
+    assert(sessionDnsService("amp-api-edge.apps.apple.com") == 'c');
+    assert(sessionDnsService("otherapps.apple.com") == 'o');
+    assert(sessionDnsService("a.itunes.apple.com") == 'i');
+    assert(sessionDnsService("art.mzstatic.com") == 'm');
+    assert(sessionDnsService("otherapple.com") == 'x');
+    assert(sessionDnsService("apps.apple.com.example.org") == 'x');
+    assert(sessionDnsService("") == 'x');
+}
+"""
+        with tempfile.TemporaryDirectory() as folder:
+            exe = Path(folder) / "dns-session"
+            source = Path(__file__).resolve().parents[1] / "sideload"
+            subprocess.run(["cc", "-std=c11", "-Wall", "-Werror", "-I", source, "-x", "c", "-", "-o", exe],
+                           input=code, text=True, check=True)
+            subprocess.run([exe], check=True, timeout=5)
+
     @unittest.skipUnless(sys.platform == "darwin", "requires XPC and CoreFoundation")
     def test_xpc_escaped_label(self):
         # Keep the production XPC handler. Substitute the Android resolver and

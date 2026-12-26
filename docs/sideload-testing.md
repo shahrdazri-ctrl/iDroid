@@ -420,6 +420,12 @@ call and error name. Pending connections are ordinary nonblocking calls.
 Even a successful call could be local. Unsupported socket options and
 network policy requests are grouped by known operation names. The test
 discards thread numbers, identifiers, addresses and option values.
+The disposable DNS-SD service separately counts completed queries by
+client group, destination category and answer family. It writes only
+those three fixed indexes. Other processes may use a cached answer,
+POSIX name resolution or a network helper, so an empty count alone
+cannot establish that an app made no requests. The Android APK
+contains no DNS-SD observer.
 The report separates boot, the first store launch, catalog navigation,
 the product link and the optional comparison. An error during one step
 may still come from a background service. The test excludes incomplete

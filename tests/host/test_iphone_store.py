@@ -427,6 +427,22 @@ class StoreTest(unittest.TestCase):
                              [("NSURLErrorDomain", 3), ("host not found", 1), ("host unreachable", 1),
                               ("request cancelled", 1)])
 
+    def test_completed_dns_categories_separate_store_and_helper_and_reject_bad_input(self):
+        read = session["store_dns"]
+        with tempfile.TemporaryDirectory() as tmp:
+            result = Path(tmp) / "session-dns"
+            self.assertEqual(read(result), "unavailable")
+            result.write_bytes(b"Ic4PlbIc4Sa-?x6")
+            self.assertEqual(read(result), [("AppStore apps subdomain IPv4", 2),
+                                            ("appstored account no answers", 1),
+                                            ("helper itunes dual", 1), ("unknown client other IPv6", 1)])
+            link = result.with_suffix(".link")
+            link.symlink_to(result)
+            self.assertEqual(read(link), "unavailable")
+            for invalid in (b"Ic", b"Ic4" * 4097, b"Id+", b"Uc4", b"IA4", b"private-data"):
+                result.write_bytes(invalid)
+                self.assertEqual(read(result), "invalid data")
+
     def test_store_lookup_counts_exclude_unrelated_apps_and_unknown_names(self):
         with tempfile.TemporaryDirectory() as work:
             folder = Path(work) / "private/var/log"

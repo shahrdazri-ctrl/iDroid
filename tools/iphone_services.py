@@ -4,6 +4,30 @@ from collections import Counter
 import plistlib
 import re
 
+# Three one-byte indexes per completed DNS-SD request in SessionDns.c.
+# Keep the caller, service group and answer families separate from the
+# transport checks made by the test helper.
+DNS_CLIENTS = {"I": "AppStore", "S": "appstored", "T": "itunesstored", "M": "amsaccountsd",
+               "K": "StoreKit services", "A": "account services", "P": "helper", "D": "fixture",
+               "?": "unknown client"}
+DNS_SERVICES = {"p": "apps", "l": "itunes", "t": "TestFlight", "a": "account",
+                "c": "apps subdomain", "i": "itunes subdomain", "m": "assets", "u": "iCloud",
+                "d": "CDN", "o": "other Apple", "x": "other"}
+DNS_FAMILIES = {"b": "dual", "4": "IPv4", "6": "IPv6", "-": "no answers"}
+
+
+def dns_lookups(data):
+    if len(data) > 12288 or len(data) % 3:
+        return "invalid data"
+    counts = Counter()
+    for i in range(0, len(data), 3):
+        client, service, family = map(chr, data[i:i+3])
+        if client not in DNS_CLIENTS or service not in DNS_SERVICES or family not in DNS_FAMILIES:
+            return "invalid data"
+        counts[f"{DNS_CLIENTS[client]} {DNS_SERVICES[service]} {DNS_FAMILIES[family]}"] += 1
+    return sorted(counts.items()) or "no observed lookups"
+
+
 # Match both the job label and its Mach services. A client can ask only
 # for an endpoint name (for instance, an unrelated name served by imagent).
 # Never send free-form service names from a log or a plist to the runner.

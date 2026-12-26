@@ -201,6 +201,9 @@ static void answer(xpc_connection_t peer, xpc_object_t request) {
     xpc_dictionary_set_uint64(event, "id", q.req_id);
     xpc_dictionary_set_value(event, "results", results);
     xpc_connection_send_message(peer, event);
+#ifdef IDROID_SESSION_DNS
+    IDROID_SESSION_DNS(peer, q.host, addresses.n4, addresses.n6);
+#endif
     xpc_release(results);
     xpc_release(event);
     xpc_release(peer);
