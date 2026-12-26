@@ -425,6 +425,56 @@ class SessionTest(unittest.TestCase):
                       [words[0], ("account", 330, 250, 190, 40, 99)]):
             self.assertIsNone(row(options, other, 800, 1600))
 
+    def test_registration_only_opens_a_question_on_the_signed_out_choices(self):
+        row, flags = check["settings_row"], check["screen_flags"]
+        heading = "Use another Apple device Sign in manually with a password"
+        words = [(s, 250, 390, 54, 35, 95) for s in heading.lower().split()]
+        link = "Don’t have an Apple Account?"
+        boxes = [(s, 180 + i * 90, 1240, 84, 34, 93) for i, s in enumerate(link.lower().split())]
+        labels = flags(b"P", heading + " " + link)
+        self.assertEqual(row(labels, words + boxes, 800, 1600, True), (.5025, 1257/1600))
+        for text in ("Continue", "Allow tracking", "Verification failed", "Agree", "Terms of Use"):
+            self.assertIsNone(row(flags(b"P", heading + " " + link + " " + text),
+                                  words + boxes + [(text.lower(), 200, 1100, 180, 30, 99)], 800, 1600, True))
+        for bad in (boxes[1:], boxes * 2, [(*boxes[0][:-1], 45), *boxes[1:]],
+                    [("create", *boxes[0][1:]), *boxes[2:]]):
+            self.assertIsNone(row(labels, words + bad, 800, 1600, True))
+        self.assertIsNone(row(labels, boxes, 800, 1600, True))
+        form = flags(b"P", "Create Apple Account Name and Birthday First Name Last Name")
+        self.assertIn("account-name-form", form)
+        self.assertIsNone(row(form, words + boxes, 800, 1600, True))
+
+    def test_store_scroll_needs_an_unchanged_informational_feature_list(self):
+        scroll, observe = check["store_intro_scroll"], check["observe_screen"]
+        frame = (360, 800, 0, b"\xff" * 360 * 800 * 4)
+        title = "what's new on the app store purchases notifications"
+        flags = check["screen_flags"](b"I", title)
+        boxes = [(s, 50, 128, 38, 21, 96) for s in title.split()]
+        bottom = ("features", 60, 625, 107, 26, 89)
+        self.assertTrue(scroll(flags, boxes + [bottom], frame))
+        self.assertFalse(scroll(flags, boxes, frame))
+        self.assertFalse(scroll(flags + ("store-tabs",), boxes + [bottom], frame))
+        self.assertFalse(scroll(flags, boxes + [bottom], (360, 800, 0, b"")))
+        for word in ("continue", "skip", "privacy", "allow", "agree", "payment", "learn more and buy"):
+            self.assertFalse(scroll(flags, boxes + [(word, *bottom[1:])], frame))
+        frames = mock.Mock(last=frame, closed=False)
+        def read(*args):
+            return flags, boxes + [bottom]
+        with mock.patch("time.sleep"), mock.patch.object(check["panel"], "touch") as touch, \
+                mock.patch.dict(observe.__globals__, {"read_panel": read, "foreground": lambda *args: True,
+                                                       "processes": lambda *_: {"AppStore"},
+                                                       "store_regions": lambda *_: []}), \
+                contextlib.redirect_stdout(io.StringIO()):
+            observe(None, None, None, frames, "AppStore", b"I", b"I")
+            self.assertEqual([c.args[1] for c in touch.call_args_list], [0] + [1] * 12 + [2])
+            touch.reset_mock()
+            def moving(*args):
+                frames.last = (*frame[:2], frames.last[2] + 1, frame[3])
+                return read()
+            observe.__globals__["read_panel"] = moving
+            observe(None, None, None, frames, "AppStore", b"I", b"I")
+            touch.assert_not_called()
+
     def test_store_welcome_is_the_only_store_navigation(self):
         row = check["store_intro_row"]
         labels = "welcome to the app store continue"

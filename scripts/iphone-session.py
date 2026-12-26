@@ -167,6 +167,9 @@ def screen_flags(action, text):
         if action == b"P" and any(s in words for s in (" don t have an apple account ", " create apple account ",
                                                         " create an apple account ", " create a free apple account ")):
             flags.append("account-creation-link")
+        if action == b"P" and (" name and birthday " in words or " name and date of birth " in words or
+                               " first name " in words and " last name " in words):
+            flags.append("account-name-form")
         if " create " in words and any(s in words for s in (" last name ", " first name ", " birthday ", " date of birth ")):
             flags.append("sign-up-form")
         if any(s in words for s in (" another apple device ", " sign in manually ", " sign in with email ",
@@ -395,8 +398,17 @@ def store_regions(frame):
         yield label, coverage, *flags, *(s.replace(" ", "-") for s in extra)
 
 
-def settings_row(flags, boxes, width, height):
-    """Only the two navigation rows of a fresh signed-out Preferences screen."""
+def registration_question(boxes, width, height):
+    """The question below the sign-in choices, never a Create or Submit button."""
+    labels = [(b[0].replace("’", "'").removesuffix("?"), *b[1:]) for b in boxes]
+    hits = list(row_positions(labels, width, height, ("don't", "have", "an", "apple", "account"), .46, .95))
+    if len(hits) == 1 and .3 < hits[0][0] < .7:
+        return hits[0]
+    return None
+
+
+def settings_row(flags, boxes, width, height, registration=False):
+    """Only navigation rows of a fresh signed-out Preferences screen."""
     # On first boot Settings sometimes shows only "Apple Account" while
     # loading its subtitle. Require the full Settings landmarks in that case.
     if "account" not in flags or ("sign-in" not in flags and "settings-list" not in flags) or set(flags) - {
@@ -410,6 +422,10 @@ def settings_row(flags, boxes, width, height):
     if "account-creation-link" in flags and ("sign-in-choices" not in flags
             or " sign in manually " not in words or " another apple device " not in words):
         return None
+    if registration and "sign-in-choices" in flags:
+        if set(flags) != {"account", "sign-in", "account-creation-link", "sign-in-choices"}:
+            return None
+        return registration_question(boxes, width, height)
     # A manual sign-in row may have explanatory text about entering
     # a password underneath. Never act on a password field or keyboard.
     if " password " in words and ("sign-in-choices" not in flags or " another apple device " not in words
@@ -517,10 +533,35 @@ def store_intro_row(flags, boxes, width, height):
     return store_intro_target(flags, boxes, width, height)[0]
 
 
-def observe_screen(proc, kernel, sock, frames, name, action, target):
+def store_intro_scroll(flags, boxes, frame):
+    """A long informational sheet can push the footer below the viewport."""
+    if not frame or not intro_flags(flags, False) or "whats-new-text" not in flags:
+        return False
+    words = intro_words(boxes)
+    if not informational_copy(words) or any(" " + t + " " in words for t in (
+            "done", "next", "continue", "skip", "dismiss", "review", "privacy", "change settings")):
+        return False
+    width, height, _, rgba = frame
+    if width < 320 or height < 600 or len(rgba) != width * height * 4 or welcome_spans(width, height, rgba):
+        return False
+    # Require the familiar, noninteractive feature list and visible copy
+    # low on the page. Never scroll a loaded store listing or a dialog.
+    return (" purchases " in words and " notifications " in words and
+            any(b[2] > .67 * height and b[5] >= 80 for b in boxes))
+
+
+def scroll_sheet(sock):
+    panel.touch(sock, 0, .82, .63)
+    for step in range(1, 13):
+        time.sleep(.02)
+        panel.touch(sock, 1, .82, .63 - step * .025)
+    panel.touch(sock, 2, .82, .33)
+
+
+def observe_screen(proc, kernel, sock, frames, name, action, target, registration=False):
     # StoreKit and WebKit can launch a foreground process long before
     # rendering their first page, particularly on the CI CPU renderer.
-    expected = {b"P": {"identifier-form", "sign-in-choices", "settings-list"},
+    expected = {b"P": {"identifier-form", "sign-in-choices", "settings-list", "account-name-form", "sign-up-form"},
                 b"I": {"store-tabs", "store-intro", "catalog-text"},
                 b"M": {"store-account", "sign-in", "store-intro"},
                 b"T": {"testflight-title"},
@@ -529,6 +570,7 @@ def observe_screen(proc, kernel, sock, frames, name, action, target):
                 b"O": {"icloud-sign-in"},
                 b"U": {"sign-up-form"}}[action]
     tapped = set()
+    scroll_candidate = None
     for attempt in range(4):
         if not foreground(kernel, target) or name not in processes(kernel) or frames.closed:
             return
@@ -540,7 +582,7 @@ def observe_screen(proc, kernel, sock, frames, name, action, target):
                 print("AppStore  section", *markers)
         if action in (b"P", b"I") and frame:
             if action == b"P":
-                row = settings_row(flags, boxes, *frame[:2])
+                row = settings_row(flags, boxes, *frame[:2], registration)
             else:
                 row, reason = store_intro_target(flags, boxes, *frame[:2])
                 print("AppStore  navigation check", reason)
@@ -550,6 +592,18 @@ def observe_screen(proc, kernel, sock, frames, name, action, target):
                 "settings-list" if "settings-list" in flags else "sign-in-choices")
             if "whats-new-text" in flags and action == b"I":
                 page = "store-whats-new"
+            if action == b"I" and not tapped and attempt < 3 and store_intro_scroll(flags, boxes, frame):
+                # Two OCR modes must agree on an unchanged frame. A scroll
+                # never gives permission to tap the newly exposed area.
+                if frame == scroll_candidate and frame == frames.last and foreground(kernel, target):
+                    print("AppStore  scroll informational feature list")
+                    tapped.add("scroll")
+                    scroll_sheet(sock)
+                    time.sleep(2)
+                    continue
+                scroll_candidate = frame
+            else:
+                scroll_candidate = None
             if attempt == 0 and action == b"P" and "sign-in-choices" in flags:
                 # Only fixed UI variants. Do not output the underlying text.
                 labels = " " + " ".join(b[0].strip(".,:?!") for b in boxes) + " "
@@ -558,7 +612,10 @@ def observe_screen(proc, kernel, sock, frames, name, action, target):
                                               ("email", " email or phone "), ("password-copy", " password "),
                                               ("continue", " continue ")) if text in labels))
             if action == b"P" and "sign-in-choices" in flags:
-                print("Settings manual row", "unconfirmed" if not row else
+                if registration:
+                    page = "registration-question"
+                print("Settings registration question" if registration else "Settings manual row",
+                      "unconfirmed" if not row else
                       "stable" if frames.last == frame else "changing")
             if not row and page not in tapped and attempt < 3 and (
                     intro_flags(flags, False) or intro_flags(flags, True)
@@ -588,7 +645,7 @@ def observe_screen(proc, kernel, sock, frames, name, action, target):
         return
 
 
-def launch(proc, kernel, sock, frames, name, action):
+def launch(proc, kernel, sock, frames, name, action, registration=False):
     before = frames.count
     already = name in processes(kernel)
     command(kernel.parent, action)
@@ -603,7 +660,7 @@ def launch(proc, kernel, sock, frames, name, action):
     if action == b"I":
         print(f"Settings retained on initial store presentation  {'Preferences' in processes(kernel)}")
     if active and front and running:
-        observe_screen(proc, kernel, sock, frames, name, action, target)
+        observe_screen(proc, kernel, sock, frames, name, action, target, registration)
     settled = not frames.closed and name in processes(kernel) and foreground(kernel, target)
     print(f"{name}  still in foreground after page check={settled}")
     if action != b"P":
@@ -1071,6 +1128,8 @@ def inspect(proc, kernel, sock, address, job, developer, offscreen=False):
     if job is None:
         reopen_developer(proc, kernel, frames)
         document_session(proc, kernel, frames, reboot=True)
+        print("Looking for the signed-out registration question in Settings after reboot")
+        launch(proc, kernel, sock, frames, "Preferences", b"P", registration=True)
         print("Requesting the App Store again at the stock iPhone 14 size")
         launch(proc, kernel, sock, frames, "AppStore", b"I")
         return
