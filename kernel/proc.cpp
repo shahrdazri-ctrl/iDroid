@@ -2190,7 +2190,9 @@ bool is_reapable_idle_exit(const char* path, const DirtyState& dirty, int64_t no
   if (!(dirty.flags & DirtyState::kTracked)) return false;
   if (!(dirty.flags & DirtyState::kIdleExit)) return false;
   if (dirty.flags & DirtyState::kLaunching) return false;
-  if (dirty.dirty()) return false;
+  // A trip to Messages or an authenticator on the host can outlast the background
+  // window. Preserve the same service-specific wait as the memory-pressure sampler.
+  if (dirty.busy(now_ns, path)) return false;
   const int64_t base_idle = std::max<int64_t>(min_idle_ns, DirtyState::kIdleAfterNs);
   const bool deferred = (dirty.flags & (DirtyState::kDefer | DirtyState::kDeferAlways)) != 0;
   const int64_t need_idle = deferred ? base_idle * 2 : base_idle;

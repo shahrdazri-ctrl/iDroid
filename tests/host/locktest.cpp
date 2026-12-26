@@ -823,6 +823,16 @@ int main() {
         D ready_ie{};
         ready_ie.track(D::kTracked | D::kIdleExit | D::kLaunching, now - 70 * kSec);
         ready_ie.clear(D::kLaunching);
+        D awaiting_approval{};
+        awaiting_approval.track(D::kTracked | D::kIdleExit, now - 30 * kSec);
+        if (proc::is_reapable_idle_exit("/usr/libexec/akd", awaiting_approval, now, bg_iep.min_idle_ns) ||
+            proc::is_reapable_idle_exit("/usr/libexec/appstored", awaiting_approval, now, bg_iep.min_idle_ns) ||
+            !proc::is_reapable_idle_exit("/usr/libexec/passd", awaiting_approval, now, bg_iep.min_idle_ns) ||
+            !proc::is_reapable_idle_exit("/usr/libexec/akd", awaiting_approval, now + 30 * kSec,
+                                         bg_iep.min_idle_ns)) {
+          printf("is_reapable_idle_exit(account handoff): FAILED\n");
+          failures++;
+        }
         if (proc::is_reapable_idle_exit("/usr/libexec/passd", no_idle_exit, now, 60 * kSec) ||
             proc::is_reapable_idle_exit("/usr/libexec/passd", deferred, now, 60 * kSec) ||
             !proc::is_reapable_idle_exit("/usr/libexec/passd", deferred_old, now, 60 * kSec) ||
