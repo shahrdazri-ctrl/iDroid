@@ -66,8 +66,9 @@ final class CameraLink implements Closeable {
     private final Handler handler;
     private final HandlerThread socketThread = new HandlerThread("camera-socket");
     private final Handler sender;
-    private final HandlerThread jpegThread = new HandlerThread("camera-jpeg");
-    private final Handler jpegDecoder;
+    // Accessed only on the camera handler. Preview-only sessions and
+    // YUV cameras never need a JPEG thread, even with a long-lived guest.
+    private Handler jpegDecoder;
     private static final class FpsRequest {
         final int min, max;
         FpsRequest(int min, int max) {
@@ -236,8 +237,6 @@ final class CameraLink implements Closeable {
         } catch (RuntimeException e) { Log.w(TAG, "Camera availability callbacks unavailable", e); }
         socketThread.start();
         sender = new Handler(socketThread.getLooper());
-        jpegThread.start();
-        jpegDecoder = new Handler(jpegThread.getLooper());
         new Thread(this::serve, "camera-link").start();
     }
 
@@ -553,14 +552,15 @@ final class CameraLink implements Closeable {
     }
 
     private static Size[] jpegSizes(CameraCharacteristics info) {
-        StreamConfigurationMap map = info.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP);
-        try { return map == null ? null : map.getOutputSizes(ImageFormat.JPEG); }
-        catch (RuntimeException unavailable) { return null; }
+        try {
+            StreamConfigurationMap map = info.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP);
+            return map == null ? null : map.getOutputSizes(ImageFormat.JPEG);
+        } catch (RuntimeException unavailable) { return null; }
     }
 
     private static boolean supportsSize(Size[] sizes, Size wanted) {
         if (sizes == null || wanted == null) return false;
-        for (Size s : sizes) if (s.equals(wanted)) return true;
+        for (Size s : sizes) if (wanted.equals(s)) return true;
         return false;
     }
 
@@ -591,30 +591,61 @@ final class CameraLink implements Closeable {
                           Math.min(1080, Math.min(w, h)));
     }
 
-    private static boolean constrainedMemory(Context context) {
+    private static ActivityManager.MemoryInfo cameraMemory(Context context) {
         ActivityManager.MemoryInfo info = new ActivityManager.MemoryInfo();
         try {
             ActivityManager am = context.getSystemService(ActivityManager.class);
-            if (am == null) return true;
+            if (am == null) return null;
             am.getMemoryInfo(info);
-        } catch (RuntimeException unavailable) { return true; }
-        if (info.totalMem <= 0) return true;
+        } catch (RuntimeException unavailable) { return null; }
+        return info;
+    }
+
+    private static boolean constrainedMemory(Context context) {
+        return constrainedMemory(cameraMemory(context));
+    }
+
+    private static boolean constrainedMemory(ActivityManager.MemoryInfo info) {
+        if (info == null || info.totalMem <= 0) return true;
         // 8 GB phones expose ~7.3–7.8 GiB totalMem; 12 GB+ phones expose >10.5 GiB.
-        return (info.totalMem > 0 && info.totalMem <= 9L * 1024 * 1024 * 1024)
+        return info.totalMem <= 9L * 1024 * 1024 * 1024
                 || PhonePerformance.lowMemory(info.totalMem, info.availMem, info.threshold, info.lowMemory);
+    }
+
+    // Only gain resolution after the guest's 4:3 crop. At 2048 x 1536
+    // the decoded bitmap is at most 12 MiB and its NV12 output 4.5 MiB.
+    // Stay in the ordinary stream map, never opt into a remosaic mode.
+    static Size compactPhoto(Size preview, Size[] yuv, Size[] jpeg) {
+        if (preview == null || jpeg == null || yuv == null) return preview;
+        Size best = preview;
+        for (Size size : jpeg) {
+            if (size == null) continue;
+            int w = size.getWidth(), h = size.getHeight();
+            int longer = Math.max(w, h), shorter = Math.min(w, h);
+            if (shorter < 2 || longer > 2048 || ((w | h) & 1) != 0 || longer * 3 != shorter * 4) continue;
+            if (area(size) > area(best) && supportsSize(yuv, size)) best = size;
+        }
+        return best;
     }
 
     private static Size stillSize(Context context, CameraCharacteristics info, Size[] sizes) {
         // On 8 GB devices, pairing a 12 MP YUV_420_888 burst stream with preview causes
         // Android's camera HAL (DMA-BUF/ISP rings), ImageReader, and guest pixel-buffer
         // pools to spike hundreds of megabytes and trigger Android LMK seconds after
-        // opening Camera. Reuse the preview stream for stills on 8 GB phones, falling
-        // back to the smallest valid YUV size if no preview size fits the display.
-        if ((Device.current(context) == Device.PHONE
-                && !context.getSharedPreferences("panel", Context.MODE_PRIVATE).getBoolean(FULL_STILLS, false)) || constrainedMemory(context)) {
+        // opening Camera. Keep one stream by default. The S23 Ultra can
+        // opt into a smaller JPEG pair, never a second large YUV reader.
+        boolean phone = Device.current(context) == Device.PHONE;
+        boolean requested = !phone || context.getSharedPreferences("panel", Context.MODE_PRIVATE)
+                .getBoolean(FULL_STILLS, false);
+        ActivityManager.MemoryInfo memory = requested ? cameraMemory(context) : null;
+        if (!requested || constrainedMemory(memory)) {
             Size preview = previewSize(context, sizes);
-            if (preview != null) return preview;
-            return selectSmallestSize(sizes, 4096, 3072);
+            if (preview == null) return selectSmallestSize(sizes, 4096, 3072);
+            if (requested && phone && memory != null && CameraSelection.compactPhotoAllowed(
+                    Build.MANUFACTURER, Build.MODEL, Build.DEVICE,
+                    memory.totalMem, memory.availMem, memory.threshold, memory.lowMemory))
+                return compactPhoto(preview, sizes, jpegSizes(info));
+            return preview;
         }
         int[] caps = null;
         try { caps = info.get(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES); }
@@ -1196,6 +1227,10 @@ final class CameraLink implements Closeable {
                 if (wantJpeg && (client.sentStill == null || still.equals(client.sentStill))) {
                     stillReaderIsJpeg = true;
                     stillReader = makeJpegStillReader(client, out, still);
+                } else if (constrainedMemory(activity)) {
+                    // Reopen after a JPEG error without a second YUV stream.
+                    photoSize = preview;
+                    client.stream.profile = CameraStream.SINGLE;
                 } else {
                     stillReader = makeReader(client, out, still, 1);
                 }
@@ -1293,8 +1328,9 @@ final class CameraLink implements Closeable {
         if (stillReader == null) return false;
         closeResource(stillReader);
         stillReader = null;
-        if (stillReaderIsJpeg) {
-            stillReaderIsJpeg = false;
+        boolean tryYuv = stillReaderIsJpeg && !constrainedMemory(activity);
+        stillReaderIsJpeg = false;
+        if (tryYuv) {
             stillReader = makeReader(client, client.socket.getOutputStream(), photoSize, 1);
         } else {
             photoSize = previewSize;
@@ -1353,6 +1389,21 @@ final class CameraLink implements Closeable {
         });
     }
 
+    private boolean decodeLater(Runnable decode) {
+        if (closed) return false;
+        if (jpegDecoder == null) {
+            HandlerThread worker = new HandlerThread("camera-jpeg");
+            try {
+                worker.start();
+                jpegDecoder = new Handler(worker.getLooper());
+            } catch (RuntimeException | OutOfMemoryError e) {
+                worker.quitSafely();
+                return false;
+            }
+        }
+        return jpegDecoder.post(decode);
+    }
+
     private ImageReader makeJpegStillReader(Client client, OutputStream out, Size size) {
         int width = size.getWidth(), height = size.getHeight(), rotation = copyRotation;
         boolean swap = rotation == 90 || rotation == 270;
@@ -1370,17 +1421,25 @@ final class CameraLink implements Closeable {
                 ByteBuffer buf = image.getPlanes()[0].getBuffer();
                 jpeg = new byte[buf.remaining()];
                 buf.get(jpeg);
-            } catch (RuntimeException e) {
+            } catch (RuntimeException | OutOfMemoryError e) {
                 client.sentStillJpeg = false;
-                fail(client, "JPEG capture failed", false);
+                fail(client, "JPEG capture failed", e instanceof OutOfMemoryError);
                 return;
             }
-            jpegDecoder.post(() -> {
+            boolean queued = decodeLater(() -> {
                 if (!usable(client)) return;
                 byte[] frame;
                 try {
                     frame = CameraJpeg.decodeToNv12Frame(jpeg, wireW, wireH, rotation, ts);
-                } catch (RuntimeException | OutOfMemoryError e) {
+                } catch (OutOfMemoryError exhausted) {
+                    // Do not replace the JPEG reader with two full-size YUV
+                    // buffers after an allocation failure. Retry at preview size.
+                    handler.post(() -> {
+                        if (usable(client) && source == stillReader && readerGeneration == generation)
+                            fail(client, "not enough memory for JPEG", true);
+                    });
+                    return;
+                } catch (RuntimeException e) {
                     Log.w(TAG, "Cannot decode still", e);
                     frame = null;
                 }
@@ -1389,7 +1448,7 @@ final class CameraLink implements Closeable {
                     if (!usable(client) || source != stillReader || readerGeneration != generation) return;
                     if (decoded == null) {
                         client.sentStillJpeg = false;
-                        fail(client, "retrying still as YUV", false);
+                        fail(client, "retrying still without JPEG", false);
                         return;
                     }
                     // Previews kept flowing during decode. Stamp in socket order.
@@ -1398,6 +1457,7 @@ final class CameraLink implements Closeable {
                     writeFrame(client, out, null, decoded, true, () -> drainDeferredStillShots(client));
                 });
             });
+            if (!queued && usable(client)) fail(client, "JPEG decoder unavailable", true);
         }, handler);
         return images;
     }
@@ -1981,9 +2041,14 @@ final class CameraLink implements Closeable {
         } catch (RuntimeException e) { Log.w(TAG, "Camera availability callback cleanup", e); }
         // quitSafely drains already posted work. Never wait for a slow
         // CameraDevice.close() on the Activity thread.
-        handler.post(this::releaseCamera);
+        handler.post(() -> {
+            if (jpegDecoder != null) {
+                jpegDecoder.getLooper().quitSafely();
+                jpegDecoder = null;
+            }
+            releaseCamera();
+        });
         thread.quitSafely();
         socketThread.quitSafely();
-        jpegThread.quitSafely();
     }
 }

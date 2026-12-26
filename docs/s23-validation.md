@@ -195,6 +195,17 @@ separately inside iOS.
 
 ## Camera recovery
 
+On the 8 GB Galaxy S23 Ultra, **High-resolution camera photos** can now
+try a separate 4:3 JPEG up to 2048 × 1536. It is off by default. The
+Camera2 format must also appear in the regular YUV size list. The host
+needs at least 2 GiB available and 1 GiB above Android's low-memory
+threshold. The preview is reused if the pair fails or memory is tight.
+The smaller profile still limits video to 30 fps. Android 16 and 17
+Robolectric checks with simulated memory and Camera2 formats selected
+1440 × 1080 by default, 2048 × 1536 when enabled, and 1440 × 1080 after a
+memory warning. The 12 GB profile retained its 4032 × 3024 burst option.
+These sizes depend on the actual camera and current display mode.
+
 The [JPEG path](https://github.com/shahrdazri-ctrl/iDroid/commit/39ae565b)
 rotates and scales 32 rows at a time. At 4096 × 3072 its additional ARGB
 bitmap needs 512 KiB instead of 48 MiB. The source bitmap and NV12 output

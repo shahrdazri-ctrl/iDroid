@@ -5,6 +5,30 @@ package dev.idroid.panel;
 import dev.idroid.panel.CameraSelection.Request;
 
 public final class CameraSelectionTest {
+    private static void compactPhotos() {
+        long mib = 1L << 20;
+        long total = 7470 * mib, free = 2048 * mib, reserve = 1024 * mib;
+        for (String model : new String[]{"SM-S918B", "SM-S918U1", "SM-S918N", "SM-S9180"}) {
+            if (!CameraSelection.compactPhotoAllowed("samsung", model, "", total, free, reserve, false))
+                throw new AssertionError("8 GB high-resolution photo opt-in");
+        }
+        if (!CameraSelection.compactPhotoAllowed("Samsung", "regional", "dm3q", total, free, reserve, false)
+                || CameraSelection.compactPhotoAllowed("other", "SM-S918B", "dm3q", total, free, reserve, false)
+                || CameraSelection.compactPhotoAllowed("samsung", "SM-S916B", "dm2q", total, free, reserve, false)
+                || CameraSelection.compactPhotoAllowed("samsung", null, null, total, free, reserve, false))
+            throw new AssertionError("S23 Ultra model gate");
+        for (long[] values : new long[][]{
+                {0, free, reserve}, {5800 * mib, free, reserve}, {11200 * mib, free, reserve},
+                {total, -1, reserve}, {total, total + 1, reserve}, {total, free - 1, reserve},
+                {total, free, reserve + 1}, {total, free, 0}, {total, free, -1}}) {
+            if (CameraSelection.compactPhotoAllowed("samsung", "SM-S918U", "dm3q",
+                    values[0], values[1], values[2], false))
+                throw new AssertionError("compact photo without 8 GB profile and sufficient free RAM");
+        }
+        if (CameraSelection.compactPhotoAllowed("samsung", "SM-S918B", null, total, free, reserve, true))
+            throw new AssertionError("compact photo during memory pressure");
+    }
+
     private static CameraSelection<String> scan(Request request, String... ids) {
         CameraSelection<String> cameras = new CameraSelection<>(request);
         for (String id : ids) {
@@ -18,6 +42,7 @@ public final class CameraSelectionTest {
     }
 
     public static void main(String[] args) {
+        compactPhotos();
         String[] ids = {"back", "front", "wide-unusable", "back2", "wide", "wide2"};
         CameraSelection<String> inventory = scan(Request.INVENTORY, ids);
         if (!"back".equals(inventory.back) || !"front".equals(inventory.front) || !"wide".equals(inventory.wide))

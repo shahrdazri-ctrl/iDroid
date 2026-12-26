@@ -203,6 +203,10 @@ only the root URL to Android. A request arriving before focus, resume
 or expansion from picture-in-picture must open once. The simulated guest never receives
 a command. No Apple Account or guest files are needed.
 
+The same script runs the Android 16 and 17 camera options checks with
+simulated Camera2 formats, display sizes and memory pressure. It does
+not access a camera. See [the S23 Ultra profile](s23-validation.md#camera-recovery).
+
 ### Checking compressed IPAs on Android
 
 Run the decoder test with an Android emulator selected in ADB. Use JDK 21,
