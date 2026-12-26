@@ -409,6 +409,11 @@ class SessionTest(unittest.TestCase):
         copy = [(s, 40, 180, 100, 24, 90) for s in
                 "use another apple device enter email or phone number and password".split()]
         self.assertEqual(row(choices, manual + copy, 800, 1600), (387.5 / 800, 615 / 1600))
+        with_signup = choices + ("account-creation-link",)
+        self.assertEqual(row(with_signup, manual + copy, 800, 1600), (387.5 / 800, 615 / 1600))
+        self.assertIsNone(row(with_signup, copy, 800, 1600))
+        self.assertIsNone(row(with_signup, manual, 800, 1600))
+        self.assertIsNone(row(options + ("account-creation-link",), words + manual + copy, 800, 1600))
         self.assertIsNone(row(choices, manual + copy[-1:], 800, 1600))
         for unknown in (("account", "sign-in"), choices + ("settings-list",), options + ("privacy-prompt",),
                         options + ("continue-text",), options + ("sign-in-error",), options + ("identifier-form",)):
@@ -485,6 +490,24 @@ class SessionTest(unittest.TestCase):
         labels = [(s,) for s in "what's new in the app store learn more private-example@example.com".split()]
         self.assertEqual(list(check["welcome_markers"]((360, 800, 0, frame), labels)),
                          ["intro-heading", "one-blue-button", "learn-more-text", "what-s-new-in-text"])
+
+    def test_store_footer_needs_two_clear_consistent_labels_without_consent_or_adjacent_text(self):
+        read = check["footer_continue"]
+        pixels = b"\xff" * (360 * 800 * 4)
+        first = ("continue", 97, 180, 80, 15, 96)
+        second = ("continue", 65, 180, 80, 15, 97)
+        flags = ("continue-text",)
+        with mock.patch.dict(read.__globals__, {"recognize": mock.Mock()}) as env:
+            ocr = env["recognize"]
+            ocr.side_effect = [(flags, [first]), (flags, [second])]
+            self.assertEqual(read(360, 800, pixels), ("continue", 140, 668, 80, 15, 97))
+            for invalid in (((), []), (flags, [second, second]), (flags, [second, ("install", 5, 112, 56, 26, 99)]),
+                            (flags, [second, ("to", 25, 180, 20, 12, 98)]), (flags, [(*second[:5], 88)]),
+                            (flags, [("continue", 65, 155, 80, 15, 98)])):
+                ocr.side_effect = [(flags, [first]), invalid]
+                self.assertIsNone(read(360, 800, pixels))
+        for interactive in ("by continuing", "allow", "subscribe", "share my", "opt in", "enable", "get"):
+            self.assertFalse(check["informational_copy"](" what s new on the app store " + interactive + " "))
 
     def test_store_regions_only_report_known_markers_and_never_produce_taps(self):
         regions = check["store_regions"]

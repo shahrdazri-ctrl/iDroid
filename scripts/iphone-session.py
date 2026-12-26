@@ -247,6 +247,8 @@ def read_panel(action, frame, mode="11"):
         # A white-on-blue button often disappears in a full-page OCR pass.
         # Only try reading its label on the informational store screen.
         button = welcome_button(action, width, height, rgba)
+        if not button and informational_copy(intro_words(boxes)) and not welcome_spans(width, height, rgba):
+            button = footer_continue(width, height, rgba)
         if button:
             return flags + ("continue-text",), [*boxes, button]
     return result
@@ -334,6 +336,36 @@ def panel_flags(action, frame):
     return read_panel(action, frame)[0]
 
 
+def footer_continue(width, height, rgba):
+    """A plain or glass footer must agree across two independent OCR passes."""
+    if width < 320 or height < 600 or len(rgba) != width * height * 4:
+        return None
+    top, bottom = int(height * .61), int(height * .97)
+    first = None
+    for channel, mode, margin in ((0, "11", .12), (1, "6", .21)):
+        side = int(margin * width)
+        gray = b"".join(rgba[4 * (width * y + side) + channel:4 * (width * (y + 1) - side):4]
+                        for y in range(top, bottom))
+        flags, boxes = recognize(b"I", width - 2 * side, bottom - top, gray, mode)
+        if flags != ("continue-text",) or interactive_copy(intro_words(boxes)):
+            return None
+        labels = [b for b in boxes if b[0] == "continue"]
+        if len(labels) != 1:
+            return None
+        label, x, y, w, h, confidence = labels[0]
+        x, y = x + side, y + top
+        if (confidence < 90 or not .15 < w / width < .37 or not .01 < h / height < .05
+                or abs((x + w / 2) / width - .5) > .04 or not .68 < (y + h / 2) / height < .955):
+            return None
+        # A word in the middle of a paragraph is not a button.
+        if any(b[0] != label and abs(b[2] + top + b[4] / 2 - y - h / 2) < h for b in boxes):
+            return None
+        if first and (abs(first[1] - x) > .01 * width or abs(first[2] - y) > .005 * height):
+            return None
+        first = label, x, y, w, h, confidence
+    return first
+
+
 def store_regions(frame):
     """Read the header, body and footer separately. Diagnostic only, never used for input."""
     if not frame:
@@ -368,11 +400,16 @@ def settings_row(flags, boxes, width, height):
     # On first boot Settings sometimes shows only "Apple Account" while
     # loading its subtitle. Require the full Settings landmarks in that case.
     if "account" not in flags or ("sign-in" not in flags and "settings-list" not in flags) or set(flags) - {
-            "account", "sign-in", "settings-list", "sign-in-choices"}:
+            "account", "sign-in", "settings-list", "sign-in-choices", "account-creation-link"}:
         return None
     if any(b[0].strip(".,:?!") in ("ok", "agree", "allow", "verify", "error", "code", "submit") for b in boxes):
         return None
     words = " " + " ".join(b[0].strip(".,:?!") for b in boxes) + " "
+    # Some versions show the registration link beside both sign-in
+    # options. Only navigate an explicit manual row on this variant.
+    if "account-creation-link" in flags and ("sign-in-choices" not in flags
+            or " sign in manually " not in words or " another apple device " not in words):
+        return None
     # A manual sign-in row may have explanatory text about entering
     # a password underneath. Never act on a password field or keyboard.
     if " password " in words and ("sign-in-choices" not in flags or " another apple device " not in words
@@ -449,6 +486,17 @@ def welcome_markers(frame, boxes):
         yield "no-lower-text"
 
 
+def interactive_copy(words):
+    return any((" " + phrase + " ") in words for phrase in (
+        "terms", "agree", "accept", "by continuing", "consent", "subscribe", "authorize", "sign in",
+        "allow", "tracking", "cancel", "decline", "turn on", "payment", "pay", "install", "buy", "get",
+        "personalized ads", "personalised ads", "share my", "enable", "opt in", "opt out"))
+
+
+def informational_copy(words):
+    return any(t in words for t in INTRO_TITLES) and not interactive_copy(words)
+
+
 def store_intro_target(flags, boxes, width, height):
     # Match only the informational first launch. Never continue through a
     # prompt for consent, privacy choices, terms, login or installation.
@@ -457,9 +505,7 @@ def store_intro_target(flags, boxes, width, height):
     words = intro_words(boxes)
     if not any(t in words for t in INTRO_TITLES) or words.count(" continue ") != 1:
         return None, "title-or-label"
-    if any((" " + phrase + " ") in words for phrase in (
-            "terms", "agree", "accept", "by continuing", "consent", "subscribe", "authorize", "sign in",
-            "allow", "tracking", "cancel", "decline", "turn on", "payment", "pay", "install", "buy", "get")):
+    if interactive_copy(words):
         return None, "interactive-text"
     hits = list(row_positions(boxes, width, height, ("continue",), .62, .955))
     if len(hits) != 1 or not .40 < hits[0][0] < .60:
@@ -516,7 +562,8 @@ def observe_screen(proc, kernel, sock, frames, name, action, target):
                       "stable" if frames.last == frame else "changing")
             if not row and page not in tapped and attempt < 3 and (
                     intro_flags(flags, False) or intro_flags(flags, True)
-                    or "sign-in-choices" in flags and set(flags) <= {"sign-in-choices", "sign-in", "account"}
+                    or "sign-in-choices" in flags and set(flags) <= {
+                        "sign-in-choices", "sign-in", "account", "account-creation-link"}
                     or "settings-list" in flags and set(flags) <= {"settings-list", "sign-in", "account"}):
                 # A sparse page and a modal may segment differently. Re-read
                 # the next frame before giving up on a safe navigation row.
