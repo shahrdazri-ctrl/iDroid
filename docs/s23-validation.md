@@ -44,6 +44,13 @@ In the [first viewfinder test](https://github.com/shahrdazri-ctrl/iDroid/actions
 Camera reached the foreground, but the synthetic camera sent no complete
 frames. The source in that run started after camera discovery.
 
+With the [source listening at boot](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/51948976433),
+Camera stayed in the foreground and opened a zoom connection. No lens
+requested a stream. That run's document browser completed an in-place
+reveal of the synthetic audio file at the same location after reboot.
+Only Recents was recognized on screen. The test did not confirm a
+visible list of tracks.
+
 The [second GPU session](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/51937808661)
 repeated the Metal tests and camera discovery. The speaker played the
 997 Hz signal without a detected gap. It mixed the two independent
@@ -222,7 +229,12 @@ means no numeric version was available.
    restarting iDroid. The AudioLink line describes the latest music session
    in the Android process. Starts count playback bursts, recoveries count
    empty queues that needed refilling, and errors count failures with a
-   track open. Last PCM is the age of the latest successful audio write.
+   track open. Start frames is the reported playback threshold, or the
+   buffer size if Android cannot report it. Padded clips counts short
+   bursts that needed trailing silence to reach that threshold. The
+   [Android AudioTrack reference](https://developer.android.com/reference/android/media/AudioTrack#setStartThresholdInFrames(int))
+   notes that this value can change when switching devices. Last PCM is
+   the age of the latest successful audio write.
    Silence counts as PCM and other apps can feed the same link. A dash
    means no completed audio packet was observed. Sharing includes these
    counters without recording any sound.

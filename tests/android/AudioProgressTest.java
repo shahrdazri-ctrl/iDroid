@@ -16,6 +16,19 @@ public final class AudioProgressTest {
         check(AudioProgress.primeFrames(48000, 2880, true, false) == 576, "music attack");
         check(AudioProgress.primeFrames(48000, 2880, true, true) == 1200, "music recovery");
         check(AudioProgress.primeFrames(48000, 2880, false, false) == 1200, "ordinary playback");
+        int rounded = AudioProgress.startFrames(2880, () -> 960);
+        check(rounded == 960 && AudioProgress.shortClipPad(rounded, 576 + 128, 0) == 256, "short note");
+        check(AudioProgress.shortClipPad(rounded, 960, 0) == 0, "no repeated padding");
+        check(AudioProgress.shortClipPad(rounded, 704, 1) == 0, "route already playing");
+        check(AudioProgress.shortClipPad(rounded, 1L << 33, 0) == 0, "long stream");
+        check(AudioProgress.startFrames(512, () -> 960) == 512, "smaller device buffer");
+        check(AudioProgress.startFrames(512, () -> -1) == 512, "invalid threshold");
+        check(AudioProgress.startFrames(512, () -> { throw new UnsupportedOperationException(); }) == 512,
+                "no threshold control");
+        try {
+            AudioProgress.startFrames(512, () -> { throw new IllegalStateException(); });
+            throw new AssertionError("dead track swallowed");
+        } catch (IllegalStateException expected) { }
         for (int rate : new int[]{8000, 44100, 48000, 192000}) {
             for (int size : new int[]{2, 127, 192, 512, 4096, 16384}) {
                 int prime = AudioProgress.primeFrames(rate, size, true, false);

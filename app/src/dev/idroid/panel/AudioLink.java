@@ -41,7 +41,7 @@ final class AudioLink {
 
     private static final class MusicStats {
         volatile long lastPacket;
-        volatile int starts, recoveries, failures;
+        volatile int starts, recoveries, failures, startFrames, padded;
     }
 
     static String musicReport() {
@@ -50,7 +50,8 @@ final class AudioLink {
         long last = stats.lastPacket;
         long age = last == 0 ? -1 : Math.max(0, android.os.SystemClock.elapsedRealtime() - last);
         return "AudioLink · starts=" + stats.starts + " · recoveries=" + stats.recoveries
-                + " · errors=" + stats.failures + " · last PCM=" + (age < 0 ? "—" : age + " ms ago");
+                + " · errors=" + stats.failures + " · start frames=" + stats.startFrames
+                + " · padded clips=" + stats.padded + " · last PCM=" + (age < 0 ? "—" : age + " ms ago");
     }
     /** Requested track capacity, subject to Android's minimum. */
     private static final int BUFFER_MS = 60;
@@ -486,7 +487,11 @@ final class AudioLink {
                 int holdKeepFrames = Math.min(target, Math.max(holdChunkFrames, rate * AudioIdlePolicy.HOLD_KEEP_MS / 1000));
                 // Start as soon as the cushion is queued. A short alert may never fill the
                 // whole track, which is the default start threshold on streaming tracks.
-                if (Build.VERSION.SDK_INT >= 31) track.setStartThresholdInFrames(target);
+                int requestedStart = target;
+                int startFrames = Build.VERSION.SDK_INT >= 31
+                        ? AudioProgress.startFrames(bufFrames, () -> output.setStartThresholdInFrames(requestedStart))
+                        : bufFrames;
+                if (stats != null) stats.startFrames = startFrames;
                 // Reset retry backoff only after format validation and AudioTrack init succeed.
                 attempt = 0;
                 int maxLagBytes = Math.max(bufBytes, rate * MAX_LAG_MS / 1000 * frame);
@@ -557,25 +562,33 @@ final class AudioLink {
                     // Drain on EOF too, before release discards the queued frames.
                     if (n <= 0) {
                         if (trackActive && running) {
-                            // Older releases wait for a full buffer before starting. Finish
-                            // priming short clips with silence so their first frames play.
-                            if (Build.VERSION.SDK_INT < 31 && written < bufFrames) {
-                                while (written < bufFrames) {
-                                    int pad = (int) Math.min(target, bufFrames - written);
-                                    AudioProgress.write(sink, pcm, cushion, pad * frame);
-                                    written += pad;
-                                }
-                            }
                             // Keep the track running until the real audio tail has played, then
                             // hold briefly with bounded silence on transient socket timeouts so
                             // rapid inter-burst gaps do not trigger AudioTrack stop/start churn.
-                            long now = android.os.SystemClock.uptimeMillis();
-                            if (drainDeadline == 0) drainDeadline = now + MAX_SYNC_MS;
                             int delta = track.getPlaybackHeadPosition() - lastHead;
                             if (delta > 0) {
                                 played += delta;
                                 lastHead += delta;
                             }
+                            // A short note can end before the track starts.
+                            // Check the current route once at the start of the
+                            // drain. Pad only the tail, never an active stream.
+                            if (drainDeadline == 0 && played == 0 && Build.VERSION.SDK_INT >= 31) {
+                                int current = output.getBufferSizeInFrames();
+                                startFrames = AudioProgress.startFrames(current > 0 ? current : bufFrames,
+                                        output::getStartThresholdInFrames);
+                                if (stats != null) stats.startFrames = startFrames;
+                            }
+                            int missing = AudioProgress.shortClipPad(startFrames, written, played);
+                            if (missing > 0 && stats != null) ++stats.padded;
+                            while (missing > 0) {
+                                int pad = Math.min(target, missing);
+                                AudioProgress.write(sink, pcm, cushion, pad * frame);
+                                written += pad;
+                                missing -= pad;
+                            }
+                            long now = android.os.SystemClock.uptimeMillis();
+                            if (drainDeadline == 0) drainDeadline = now + MAX_SYNC_MS;
                             long remainingReal = realEndFrame - played;
                             if (AudioIdlePolicy.isRealAudioRemaining(realEndFrame, played) && now < drainDeadline) {
                                 int waitMs = (int) Math.min(IDLE_MS, (remainingReal * 1000 + rate - 1) / rate);

@@ -4,6 +4,7 @@ package dev.idroid.panel;
 import java.io.IOException;
 import java.io.InterruptedIOException;
 import java.nio.ByteBuffer;
+import java.util.function.IntSupplier;
 
 /** Progress is transfer of PCM bytes, including digital silence. */
 final class AudioProgress {
@@ -47,6 +48,24 @@ final class AudioProgress {
     static int primeFrames(int rate, int capacity, boolean music, boolean recovery) {
         int ms = music && !recovery ? 12 : 25;
         return Math.min(rate * ms / 1000, Math.max(1, capacity / 2));
+    }
+
+    // A streaming track can round its start threshold or change it after
+    // rerouting. With no threshold control the default is the full buffer.
+    // Let IllegalStateException propagate so a lost track reconnects.
+    static int startFrames(int buffer, IntSupplier threshold) {
+        try {
+            int actual = threshold.getAsInt();
+            if (actual > 0) return Math.min(buffer, actual);
+        } catch (IllegalArgumentException | UnsupportedOperationException rejected) {
+            // The PCM format can still be playable.
+        }
+        return buffer;
+    }
+
+    static int shortClipPad(int threshold, long written, long played) {
+        if (played > 0 || written >= threshold) return 0;
+        return threshold - (int) written;
     }
 
     private long due;
