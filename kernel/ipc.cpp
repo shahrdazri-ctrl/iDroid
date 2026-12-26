@@ -244,14 +244,13 @@ struct ExcAction {
 
 struct Task {
   bool used;
-  bool names_full;             // a full scan found no dynamic names since the last release
   int32_t pid;
   uint32_t task_port;           // port id of its task port
   uint32_t task_name_port;      // port id of its restricted task_name port
   uint64_t special[16];         // special ports (port keys, a send right each)
   uint64_t registered[3];       // mach_ports_register / PSPA_REGISTERED_PORTS (port keys)
   ExcAction exc[kExcSlots];     // task exception handlers (indexed by exception type bit)
-  uint32_t name_next;
+  uint32_t name_next;           // kMaxNames when a scan found no free dynamic names
   uint32_t name_hi;             // one past highest name index ever allocated in this task
   static constexpr uint32_t kNameFreeQ = 256;
   uint16_t name_free_head, name_free_tail;
@@ -580,10 +579,6 @@ uint32_t try_alloc_name_in(int t, uint32_t want = 0) {
     if (idx + 1 > tk.name_hi) tk.name_hi = idx + 1;
     return want;
   }
-  // Another allocation cannot create a free slot. Under IpcHold, only
-  // release_name_slot or task teardown can do that. Avoid rescanning
-  // all 65,536 entries under the shared lock on each failed allocation.
-  if (tk.names_full) return 0;
   // Reuse FIFO from the per-task free ring once >=128 freed names are queued (128-name FIFO
   // distance x 64 generations = 8,192 reuse distance, O(1) L1-hot Entry reuse, and keeps
   // tk.name_hi bounded so task_destroy stays fast).
@@ -602,6 +597,11 @@ uint32_t try_alloc_name_in(int t, uint32_t want = 0) {
       return name_of(t, i);
     }
   }
+  // Another allocation cannot create a free slot. Under IpcHold, only
+  // release_name_slot or task teardown can do that. Avoid rescanning
+  // all 65,536 entries under the shared lock on each failed allocation.
+  // Keep the common FIFO path above independent of the scan cursor.
+  if (tk.name_next == kMaxNames) return 0;
   for (uint32_t n = 0; n < kMaxNames; ++n) {
     uint32_t i = tk.name_next++;
     if (tk.name_next >= kMaxNames) tk.name_next = 0x10;
@@ -615,7 +615,7 @@ uint32_t try_alloc_name_in(int t, uint32_t want = 0) {
       return name_of(t, i);
     }
   }
-  tk.names_full = true;
+  tk.name_next = kMaxNames;
   return 0;
 }
 
@@ -704,10 +704,7 @@ void release_name_slot(int t, uint32_t idx, Entry& e) {
   // Invalidate before clearing the slot, even if the free ring is full.
   // The next scan can start at the first hole in an exhausted table.
   Task& tk = g->tasks[t];
-  if (tk.names_full && idx >= 0x10 && idx < kMaxNames) {
-    tk.names_full = false;
-    tk.name_next = idx;
-  }
+  if (tk.name_next == kMaxNames && idx >= 0x10 && idx < kMaxNames) tk.name_next = idx;
   e = {};
   e.gen = next_gen;
   if (idx >= 0x10 && idx < kMaxNames) {
