@@ -383,34 +383,6 @@ int at(int64_t dirfd, uint64_t p, bool follow, char* host_out, char* guest_out =
   return at_path(dirfd, g, follow, host_out, guest_out, no_link_anywhere);
 }
 
-// The xsecurity of a *_extended call: a kauth_filesec in the guest's memory (darwin.h,
-// filesec_size), or none at 0. XNU's kauth_copyinfilesec reads it whole before the call does
-// anything else: EFAULT where it cannot be read, EINVAL where it is not one. When `out` is
-// given, a populated ACL (including a zero-entry ACL, excluding kFilesecNoAcl) is copied
-// there so a creation call can keep it.
-int copy_in_filesec(uint64_t addr, uint8_t* out = nullptr, size_t cap = 0, size_t* out_len = nullptr) {
-  if (!addr) {
-    if (out_len) *out_len = 0;
-    return 0;
-  }
-  uint8_t header[d::kFilesecHeader];
-  if (!copy_in(header, addr, sizeof header)) return d::EFAULT_;
-  uint32_t magic, count;
-  memcpy(&magic, header, 4);
-  memcpy(&count, header + 36, 4);
-  const size_t whole = d::filesec_size(magic, count);
-  if (!whole) return d::EINVAL_;
-  if (out && (whole > cap || !out_len)) return d::EINVAL_;
-  if (out) memcpy(out, header, sizeof header);
-  uint8_t entry[d::kAclEntrySize];
-  for (size_t off = d::kFilesecHeader; off < whole; off += sizeof entry) {
-    if (!copy_in(entry, addr + off, sizeof entry)) return d::EFAULT_;
-    if (out) memcpy(out + off, entry, sizeof entry);
-  }
-  if (out_len) *out_len = count == d::kFilesecNoAcl ? 0 : whole;
-  return 0;
-}
-
 // ---- getattrlist ------------------------------------------------------------------------
 
 struct AttrOut {
@@ -2658,29 +2630,72 @@ int32_t volume_dev(int fd) {
   return volume_dev(host_path);
 }
 
-// fchmod_extended(fd, uid, gid, mode, xsecurity): the owner and the mode of a descriptor in
-// one call, as chmod_extended() does for a path. An id or a mode of -1 leaves it alone, and
-// ACLs are not kept. 0 or a Darwin errno.
-int fchmod_extended(int fd, uint32_t uid, uint32_t gid, int32_t mode) {
+// The xsecurity of a *_extended call: a kauth_filesec in the guest's memory (darwin.h,
+// filesec_size), or none at 0. XNU's kauth_copyinfilesec reads it whole before the call does
+// anything else: EFAULT where it cannot be read, EINVAL where it is not one. When `out` is
+// given, a populated ACL (including a zero-entry ACL, excluding kFilesecNoAcl) is copied
+// there so a creation call can keep it.
+int copy_in_filesec(uint64_t addr, uint8_t* out, size_t cap, size_t* out_len) {
+  if (!addr) {
+    if (out_len) *out_len = 0;
+    return 0;
+  }
+  uint8_t header[d::kFilesecHeader];
+  if (!copy_in(header, addr, sizeof header)) return d::EFAULT_;
+  uint32_t magic, count;
+  memcpy(&magic, header, 4);
+  memcpy(&count, header + 36, 4);
+  const size_t whole = d::filesec_size(magic, count);
+  if (!whole) return d::EINVAL_;
+  if (out && (whole > cap || !out_len)) return d::EINVAL_;
+  if (out) {
+    memcpy(out, header, sizeof header);
+    // The header we validated must be the one we store. Read all entries
+    // together so a large file copy needs at most two guest memory reads.
+    if (whole > sizeof header && !copy_in(out + sizeof header, addr + sizeof header, whole - sizeof header))
+      return d::EFAULT_;
+  } else {
+    uint8_t entry[d::kAclEntrySize];
+    for (size_t off = d::kFilesecHeader; off < whole; off += sizeof entry)
+      if (!copy_in(entry, addr + off, sizeof entry)) return d::EFAULT_;
+  }
+  if (out_len) *out_len = count == d::kFilesecNoAcl ? 0 : whole;
+  return 0;
+}
+
+// A null xsecurity keeps the ACL. A supplied filesec with kFilesecNoAcl
+// removes it. A zero-entry ACL is a third, distinct state. As for setattrlist,
+// authorize the whole request before writing any metadata.
+int chmod_extended(const char* hp, int fd, uint32_t uid, uint32_t gid, int32_t mode, uint64_t xsecurity) {
+  uint8_t acl[d::kAclMaxSize];
+  size_t len;
+  if (int e = copy_in_filesec(xsecurity, acl, sizeof acl, &len)) return e;
+  AttrHold path_hold(hp, hp);
   struct stat st;
-  if (fstat(fd, &st) != 0) return d::err(errno);
-  // Nothing asked for: no attribute is set and none is authorized, so this succeeds for
-  // anyone with the descriptor.
-  if (uid == 0xffffffffu && gid == 0xffffffffu && mode == -1) return 0;
-  d::apply_guest_mode(st, nullptr, fd);
+  if ((hp ? stat(hp, &st) : fstat(fd, &st)) != 0) return d::err(errno);
+  if (uid == 0xffffffffu && gid == 0xffffffffu && mode == -1 && !xsecurity) return 0;
+  AttrHold attr_hold(st);
+  d::apply_guest_mode(st, hp, fd);
   const proc::Cred& cr = proc::cred();
-  // As fchown()'s and setattrlist's: the owner is the superuser's to move, and the group is
-  // the owner's to move, to one of its own.
+  const bool owner = cr.euid == 0 || st.st_uid == cr.euid;
   if (uid != 0xffffffffu && uid != st.st_uid && cr.euid != 0) return d::EPERM_;
-  if (gid != 0xffffffffu && gid != st.st_gid && cr.euid != 0 &&
-      (st.st_uid != cr.euid || gid != cr.egid))
+  if (gid != 0xffffffffu && gid != st.st_gid && cr.euid != 0 && (!owner || gid != cr.egid))
     return d::EPERM_;
-  int r = 0;
-  if (uid != 0xffffffffu || gid != 0xffffffffu)
-    r = d::set_owner(nullptr, fd, uid == 0xffffffffu ? st.st_uid : uid,
-                     gid == 0xffffffffu ? st.st_gid : gid);
-  if (!r && mode != -1) r = d::set_guest_mode(nullptr, fd, static_cast<uint32_t>(mode));
-  return r;
+  if (xsecurity && !owner) return d::EPERM_;
+  if (mode != -1 && !owner && (static_cast<uint32_t>(mode) & 07777u) != (st.st_mode & 07777u))
+    return d::EPERM_;
+  if (xsecurity) {
+    if (int e = d::set_guest_acl(hp, fd, true, acl, len)) return e;
+  }
+  if (uid != 0xffffffffu || gid != 0xffffffffu) {
+    if (int e = d::set_owner(hp, fd, uid == 0xffffffffu ? st.st_uid : uid,
+                             gid == 0xffffffffu ? st.st_gid : gid)) return e;
+  }
+  return mode == -1 ? 0 : d::set_guest_mode(hp, fd, static_cast<uint32_t>(mode));
+}
+
+int fchmod_extended(int fd, uint32_t uid, uint32_t gid, int32_t mode, uint64_t xsecurity) {
+  return chmod_extended(nullptr, fd, uid, gid, mode, xsecurity);
 }
 
 namespace {
@@ -2960,13 +2975,12 @@ bool fs_call(Ctx& c, int n, const uint64_t* a, Sys* out) {
       return true;
     }
     case B_chmod_extended: {
-      // (path, uid, gid, mode, xsecurity): -1 leaves an id or the mode alone; ACLs are
-      // not kept.
+      // (path, uid, gid, mode, xsecurity): -1 leaves an id or the mode alone.
       if ((e = at(d::AT_FDCWD_, a[0], true, hp))) { *out = Sys::fail(e); return true; }
       if (sandbox::host_path_denied(hp, true)) { *out = Sys::fail(d::EPERM_); return true; }
       if (d::is_read_only_host_path(hp)) { *out = Sys::fail(d::EROFS_); return true; }
-      int r = 0;
-      if (static_cast<int32_t>(a[3]) != -1) r = d::set_guest_mode(hp, -1, static_cast<uint32_t>(a[3]));
+      int r = chmod_extended(hp, -1, static_cast<uint32_t>(a[1]), static_cast<uint32_t>(a[2]),
+                             static_cast<int32_t>(a[3]), a[4]);
       *out = r ? Sys::fail(r) : Sys::ok();
       return true;
     }
@@ -3001,7 +3015,7 @@ bool fs_call(Ctx& c, int n, const uint64_t* a, Sys* out) {
       // (fd, uid, gid, mode, xsecurity): chmod_extended() on a descriptor.
       if (sandbox::fd_denied(static_cast<int>(a[0]), true)) { *out = Sys::fail(d::EPERM_); return true; }
       int r = fchmod_extended(static_cast<int>(a[0]), static_cast<uint32_t>(a[1]),
-                              static_cast<uint32_t>(a[2]), static_cast<int32_t>(a[3]));
+                              static_cast<uint32_t>(a[2]), static_cast<int32_t>(a[3]), a[4]);
       *out = r ? Sys::fail(r) : Sys::ok();
       return true;
     }

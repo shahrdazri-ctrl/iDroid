@@ -155,6 +155,53 @@ static void as_another_user(void) {
   CHECK(set_at("theirs", ATTR_CMN_ACCESSMASK, &word, 4, 0) == 0);
 }
 
+static void check_acl(int fd, const void* expected, uint32_t len) {
+  struct attrlist al = {0};
+  al.bitmapcount = ATTR_BIT_MAP_COUNT;
+  al.commonattr = ATTR_CMN_EXTENDED_SECURITY;
+  struct {
+    uint32_t size;
+    attrreference_t attr;
+    uint8_t body[128];
+  } result = {0};
+  CHECK(fgetattrlist(fd, &al, &result, sizeof result, 0) == 0);
+  CHECK(result.attr.attr_length == len);
+  if (len) {
+    CHECK(result.attr.attr_dataoffset == sizeof result.attr);
+    CHECK(!memcmp(result.body, expected, len));
+  }
+}
+
+// The openx_np / chmodx_np family uses a pointer to a kauth_filesec, unlike
+// the attrreference returned by fgetattrlist. Exercise the actual guest ABI.
+static void extended_security(const char* dir) {
+  char name[256];
+  snprintf(name, sizeof name, "%s/acl", dir);
+  uint32_t security[17] = {0x012cc16d, [9] = 1, [15] = 1, [16] = 2};
+  uint32_t empty[11] = {0x012cc16d}, none[11] = {0x012cc16d, [9] = UINT32_MAX};
+  enum { open_ext = 277, chmod_ext = 282, fchmod_ext = 283 };
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+  CHECK(syscall(open_ext, name, O_RDWR | O_CREAT, -1, -1, 0600, (void*)1) == -1 && errno == EFAULT);
+  CHECK(access(name, F_OK) == -1 && errno == ENOENT);
+  int fd = syscall(open_ext, name, O_RDWR | O_CREAT | O_EXCL, -1, -1, 0600, security);
+  CHECK(fd >= 0);
+  check_acl(fd, security, sizeof security);
+  int again = syscall(open_ext, name, O_RDWR | O_CREAT, -1, -1, 0600, empty);
+  CHECK(again >= 0);
+  check_acl(again, security, sizeof security);
+  close(again);
+  CHECK(syscall(chmod_ext, name, -1, -1, -1, empty) == 0);
+  check_acl(fd, empty, sizeof empty);
+  CHECK(syscall(fchmod_ext, fd, -1, -1, 0644, NULL) == 0);
+  check_acl(fd, empty, sizeof empty);
+  CHECK(syscall(fchmod_ext, fd, -1, -1, -1, none) == 0);
+  check_acl(fd, NULL, 0);
+#pragma clang diagnostic pop
+  close(fd);
+  CHECK(unlink(name) == 0);
+}
+
 int main(void) {
   CHECK(geteuid() == 0);
   char dir[] = "/tmp/setattrlist-XXXXXX";
@@ -162,6 +209,7 @@ int main(void) {
   CHECK(chmod(dir, 0777) == 0);
   g_dir = open(dir, O_RDONLY | O_DIRECTORY);
   CHECK(g_dir >= 0);
+  extended_security(dir);
   if (access("/System/Volumes/Data", F_OK) == 0) {
     mac_safe_save();
     mac_lookup_race(dir);

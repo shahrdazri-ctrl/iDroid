@@ -935,7 +935,8 @@ int locked_open(ThreadHost* th, const char* name, int flags, mode_t mode, int op
   return fd;
 }
 
-Sys do_open(ThreadHost* th, int64_t dirfd, uint64_t p, int dflags, int mode) {
+Sys do_open(ThreadHost* th, int64_t dirfd, uint64_t p, int dflags, int mode,
+            const uint8_t* acl = nullptr, size_t acl_len = 0) {
   char gpth[path::kMax];
   if (int e = copy_in_str(p, gpth, sizeof gpth)) return Sys::fail(e);
   char host_path[path::kMax];
@@ -1114,6 +1115,18 @@ Sys do_open(ThreadHost* th, int64_t dirfd, uint64_t p, int dflags, int mode) {
       return Sys::fail(d::err(error));
     }
   }
+  // Only the successful exclusive create receives initial metadata. O_CREAT
+  // on an existing file (including a concurrent winner) keeps its ACL.
+  if (fd >= 0 && creating && acl_len) {
+    if (int e = d::set_guest_acl(nullptr, fd, true, acl, acl_len)) {
+      struct stat made, named;
+      if (fstat(fd, &made) == 0 && lstat(open_name, &named) == 0 &&
+          made.st_dev == named.st_dev && made.st_ino == named.st_ino)
+        unlink(open_name);
+      close(fd);
+      return Sys::fail(e);
+    }
+  }
   if (fd >= 0 && narrow && creating) d::set_guest_mode(nullptr, fd, want);
   if (fd >= 0 && creating) d::set_owner(host_path, fd, proc::cred().euid, proc::cred().egid, true, true);
   if (fd >= 0 && creating) event_created(host_path);
@@ -1122,6 +1135,15 @@ Sys do_open(ThreadHost* th, int64_t dirfd, uint64_t p, int dflags, int mode) {
     proc::forget_pty_owner(ptn);
   ILOG(kPath, "open %s -> %d", host_path, fd);
   return host(fd);
+}
+
+// Keep the ACL scratch buffer off the hot open(2) and syscall dispatch paths.
+// Like mkdir_extended, a new file belongs to the guest creator.
+[[gnu::noinline]] Sys open_extended(ThreadHost* th, uint64_t path, int flags, int mode, uint64_t xsecurity) {
+  uint8_t acl[d::kAclMaxSize];
+  size_t len;
+  if (int e = copy_in_filesec(xsecurity, acl, sizeof acl, &len)) return Sys::fail(e);
+  return do_open(th, d::AT_FDCWD_, path, flags, mode, acl, len);
 }
 
 // Checks access against the guest's virtualized owner and mode (set_guest_mode widens host
@@ -3683,12 +3705,8 @@ Sys bsd(Ctx& c, int n, const uint64_t* a) {
     // protection classes do not exist here; the file is opened as usual.
     case B_open_dprotected_np: return do_open(c.th, d::AT_FDCWD_, a[0], static_cast<int>(a[1]), static_cast<int>(a[4]));
     case B_openat_dprotected_np: return do_open(c.th, static_cast<int64_t>(a[0]), a[1], static_cast<int>(a[2]), static_cast<int>(a[5]));
-    // open_extended(path, flags, uid, gid, mode, xsecurity): the owner a new file is to get
-    // and an ACL it is to carry. Ownership here is the guest's own record, kept beside the file
-    // (an extended attribute, darwin::set_owner), and a new file takes its creator's
-    // credentials there, so an explicit uid and gid are not acted on: the file is the caller's.
-    // No file here carries an ACL either, so xsecurity is unused, and the open is open(2)'s.
-    case B_open_extended: return do_open(c.th, d::AT_FDCWD_, a[0], static_cast<int>(a[1]), static_cast<int>(a[4]));
+    case B_open_extended:
+      return open_extended(c.th, a[0], static_cast<int>(a[1]), static_cast<int>(a[4]), a[5]);
     case B_openat: case B_openat_nocancel: return do_open(c.th, static_cast<int64_t>(a[0]), a[1], static_cast<int>(a[2]), static_cast<int>(a[3]));
     case B_dup: return duplicated(static_cast<int>(a[0]), dup(static_cast<int>(a[0])));
     case B_dup2: {

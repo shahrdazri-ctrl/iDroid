@@ -44,6 +44,21 @@ void logf(const char* fmt, ...) {
 }
 }  // namespace idroid
 
+namespace idroid::trap {
+// A bounded guest view lets us exercise a readable header with inaccessible
+// entries as well as an unreadable header. Count the copies of a large ACL.
+static uint8_t filesec[darwin::kAclMaxSize];
+static size_t available = sizeof filesec;
+static int reads;
+bool copy_in(void* dst, uint64_t src, size_t n) {
+  ++reads;
+  const uint64_t off = src - reinterpret_cast<uint64_t>(filesec);
+  if (off > available || n > available - off) return false;
+  memcpy(dst, filesec + off, n);
+  return true;
+}
+}  // namespace idroid::trap
+
 using namespace idroid;
 using namespace idroid::trap;
 
@@ -88,6 +103,37 @@ int main() {
   guest_state(fd, &mode, &uid, &gid);
   const uint32_t owner_uid = uid, owner_gid = gid;
 
+  constexpr uint32_t keep = 0xffffffffu;
+  const uint64_t address = reinterpret_cast<uint64_t>(filesec);
+  auto count = [](uint32_t n) { memcpy(filesec + 36, &n, sizeof n); };
+  uint8_t saved[darwin::kAclMaxSize];
+  auto stored = [&]() { return darwin::get_guest_acl(nullptr, fd, true, saved, sizeof saved); };
+  check(fchmod_extended(fd, keep, keep, 0400, address) == EINVAL, "bad security magic is rejected");
+  memcpy(filesec, &darwin::kFilesecMagic, 4);
+  count(darwin::kAclMaxEntries + 1);
+  check(chmod_extended(path, -1, keep, keep, 0400, address) == EINVAL, "oversize path ACL is rejected");
+  count(1);
+  available = darwin::kFilesecHeader;
+  check(fchmod_extended(fd, 100, 200, 0400, address) == EFAULT, "unreadable ACL entries are rejected");
+  available = 0;
+  check(fchmod_extended(fd, 100, 200, 0400, address) == EFAULT, "unreadable header is rejected");
+  check(guest_state(fd, &mode, &uid, &gid) && uid == owner_uid && gid == owner_gid && mode == 0600 &&
+            stored() == 0, "invalid input leaves every field alone");
+  available = sizeof filesec;
+  count(darwin::kAclMaxEntries);
+  for (size_t i = darwin::kFilesecHeader; i < sizeof filesec; ++i) filesec[i] = static_cast<uint8_t>(i);
+  reads = 0;
+  check(fchmod_extended(fd, keep, keep, -1, address) == 0 && reads == 2, "max ACL takes two reads");
+  check(stored() == sizeof filesec && !memcmp(saved, filesec, sizeof saved), "every ACL entry round trips");
+  check(chmod_extended(path, -1, keep, keep, 0600, 0) == 0 && stored() == sizeof filesec,
+        "null security keeps the existing ACL");
+  count(darwin::kFilesecNoAcl);
+  check(chmod_extended(path, -1, keep, keep, -1, address) == 0 && stored() == 0,
+        "a no-ACL filesec removes the descriptor's ACL by name");
+  count(0);
+  check(chmod_extended(path, -1, keep, keep, -1, address) == 0 && stored() == darwin::kFilesecHeader,
+        "a zero-entry ACL by name remains present on the descriptor");
+
   check(fchmod_extended(fd, 0xffffffffu, 0xffffffffu, 0444) == 0, "a read-only mode is set");
   check(guest_state(fd, &mode, &uid, &gid) && mode == 0444, "the guest sees mode 0444");
 
@@ -128,6 +174,16 @@ int main() {
   check(proc::assume_identity(4321, 4321) == 0, "the caller assumes an ordinary identity");
   check(fchmod_extended(fd, 0xffffffffu, 0xffffffffu, -1) == 0,
         "an all-(-1) call is allowed for anyone with the descriptor");
+  count(darwin::kFilesecNoAcl);
+  check(fchmod_extended(fd, keep, keep, -1, address) == EPERM && stored() == darwin::kFilesecHeader,
+        "a non-owner cannot remove the ACL");
+  count(1);
+  check(chmod_extended(path, -1, keep, keep, 0400, address) == EPERM && stored() == darwin::kFilesecHeader,
+        "a non-owner cannot replace the ACL by name");
+  check(fchmod_extended(other_fd, keep, keep, -1, address) == 0 &&
+            darwin::get_guest_acl(nullptr, other_fd, true, saved, sizeof saved) ==
+                darwin::kFilesecHeader + darwin::kAclEntrySize,
+        "an ordinary owner may update their own ACL");
   check(fchmod_extended(fd, 501, 502, 0600) == EPERM, "moving the owner to a third party is EPERM");
   check(fchmod_extended(fd, 4321, 0xffffffffu, -1) == EPERM,
         "taking over another user's file is EPERM");
