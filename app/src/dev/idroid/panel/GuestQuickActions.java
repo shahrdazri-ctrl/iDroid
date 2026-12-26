@@ -20,6 +20,7 @@ import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
+import android.widget.EditText;
 import android.widget.ImageButton;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
@@ -98,6 +99,7 @@ final class GuestQuickActions {
             activity.getString(R.string.apple_store),
             activity.getString(R.string.apple_testflight),
             activity.getString(R.string.apple_create),
+            activity.getString(R.string.apple_link),
             activity.getString(R.string.apple_check)
         };
         track(Dialogs.builder(activity).setTitle(R.string.apple_apps)
@@ -109,7 +111,8 @@ final class GuestQuickActions {
                         case 1: openWhenReady('I'); break;
                         case 2: openWhenReady('T'); break;
                         case 3: openWhenReady('U'); break;
-                        case 4: openWhenReady('K'); break;
+                        case 4: openWhenReady('J'); break;
+                        case 5: openWhenReady('K'); break;
                     }
                 }).setNegativeButton(android.R.string.cancel, null).show());
     }
@@ -139,7 +142,45 @@ final class GuestQuickActions {
 
     private void launch(char command) {
         if (command == 'K') NetworkCheck.showApple(activity);
+        else if (command == 'J') showAppleLink();
         else guest(command);
+    }
+
+    // Collect only after springboard is ready. The invitation never goes
+    // into an Intent, saved state, file, preference or the Android log.
+    private void showAppleLink() {
+        EditText input = new EditText(activity);
+        input.setSingleLine();
+        input.setHint(R.string.apple_link_hint);
+        input.setTextColor(ThemePrefs.textPrimary(activity));
+        input.setHintTextColor(ThemePrefs.textSecondary(activity));
+        input.setInputType(android.text.InputType.TYPE_CLASS_TEXT
+                | android.text.InputType.TYPE_TEXT_VARIATION_URI
+                | android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        input.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
+        input.setImeOptions(android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
+        input.setSaveEnabled(false);
+        Dialogs.Modal modal = Dialogs.builder(activity).setTitle(R.string.apple_link)
+                .setMessage(R.string.apple_link_help).setView(input)
+                .setPositiveButton(R.string.apple_link_open, null)
+                .setNegativeButton(android.R.string.cancel, null).create();
+        modal.setOnShowListener(d -> modal.getButton(android.content.DialogInterface.BUTTON_POSITIVE)
+                .setOnClickListener(v -> {
+                    byte[] message = AppleLink.command(input.getText().toString());
+                    if (message == null) {
+                        input.setError(activity.getString(R.string.apple_link_invalid));
+                        return;
+                    }
+                    if (!active || restarting || !panel.isHomeReady()
+                            || !Installer.openAppleLink(activity, message)) {
+                        unavailable();
+                        return;
+                    }
+                    input.getText().clear();
+                    modal.dismiss();
+                }));
+        track(modal);
+        modal.show();
     }
 
     private int dp(int size) {

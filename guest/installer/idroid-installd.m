@@ -995,6 +995,7 @@ static void runAction(char command) {
 static void watchControls(void) {
   dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
     const char *path = "/dev/idroid-quick-actions";
+    AppleLinkReader link = {0};
     struct pollfd p = {open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC), POLLIN, 0};
     while (p.fd >= 0) {
       if (poll(&p, 1, -1) < 0) {
@@ -1006,9 +1007,19 @@ static void watchControls(void) {
         char commands[64];
         ssize_t n = read(p.fd, commands, sizeof commands);
         if (n < 0 && errno != EINTR && errno != EAGAIN) break;
-        for (ssize_t i = 0; i < n; ++i) @autoreleasepool { runAction(commands[i]); }
+        for (ssize_t i = 0; i < n; ++i) @autoreleasepool {
+          NSString *page = nil;
+          if (!readAppleLink(&link, commands[i], &page)) {
+            runAction(commands[i]);
+          } else if (page) {
+            dlopen("/System/Library/Frameworks/CoreServices.framework/CoreServices", RTLD_LAZY);
+            LSApplicationWorkspace *ws = [NSClassFromString(@"LSApplicationWorkspace") defaultWorkspace];
+            if (!openGuestPage(ws, page)) alert(@"Apple services", @"iOS could not open this link.");
+          }
+        }
       }
       if (p.revents & POLLHUP) {
+        if (!(p.revents & POLLIN)) link = (AppleLinkReader){0};
         int next;
         do { next = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC); } while (next < 0 && errno == EINTR);
         close(p.fd);

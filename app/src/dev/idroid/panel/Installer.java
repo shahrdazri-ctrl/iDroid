@@ -467,10 +467,19 @@ final class Installer {
                 && signal(new File(device.home(c), "quick-actions.fifo"), (byte)(locked ? 'R' : 'r'));
     }
 
+    static boolean openAppleLink(Context c, byte[] message) {
+        return Device.current(c) == Device.PHONE && Device.PHONE.installed(c)
+                && signal(new File(Device.PHONE.home(c), "quick-actions.fifo"), message);
+    }
+
     private static boolean signal(File fifo, byte command) {
+        return signal(fifo, new byte[]{command});
+    }
+
+    private static boolean signal(File fifo, byte[] message) {
         try {
             FileDescriptor fd = Os.open(fifo.getPath(), OsConstants.O_WRONLY | OsConstants.O_NONBLOCK | OsConstants.O_NOFOLLOW, 0);
-            try { return OsConstants.S_ISFIFO(Os.fstat(fd).st_mode) && Os.write(fd, new byte[]{command}, 0, 1) == 1; }
+            try { return OsConstants.S_ISFIFO(Os.fstat(fd).st_mode) && Os.write(fd, message, 0, message.length) == message.length; }
             finally { Os.close(fd); }
         } catch (ErrnoException | IOException e) {
             Log.i(TAG, "Guest FIFO unavailable: " + e.getMessage());

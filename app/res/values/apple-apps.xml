@@ -21,4 +21,9 @@
     <string name="apple_agent_help">Connect to unmetered Wi-Fi and restart iOS to let S23 Lab restore the sign-in helper. A slow download may need a second restart.</string>
     <string name="apple_store_help">Check iOS Settings for Screen Time restrictions on installing apps. If the store is still missing, restart iOS to refresh its app registrations.</string>
     <string name="apple_testflight_help">Choose TestFlight in this menu to open its App Store page. After installation, open your invitation in iOS.</string>
+    <string name="apple_link">Open an App Store or TestFlight link</string>
+    <string name="apple_link_help">Paste an app listing from apps.apple.com or a public invitation from testflight.apple.com/join. Only the app ID or invitation code goes to iOS. Review and confirm any install there.</string>
+    <string name="apple_link_hint">Paste an Apple link</string>
+    <string name="apple_link_open">Open in iOS</string>
+    <string name="apple_link_invalid">Use an HTTPS App Store listing or a TestFlight join link with an eight-character code.</string>
 </resources>

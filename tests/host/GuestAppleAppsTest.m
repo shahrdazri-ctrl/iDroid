@@ -63,6 +63,29 @@ static void destinations(void) {
   assert(!openAppleApp(nil, 'T') && registeredApp(nil, kTestFlightApp) == '?');
 }
 
+static void links(void) {
+  AppleLinkReader link = {0};
+  int pages = 0, commands = 0;
+  const char *chunks[] = {"I[s8992", "47664][t61314232", "63334434]P",
+      "[s0][s01][s-1][s1234567890123][t613142326333442f][tABCD][t613142326333443400]",
+      "[s12A][W][U][K][B][s123456789012345678901]T", NULL};
+  for (int part = 0; chunks[part]; part++) {
+    for (const char *c = chunks[part]; *c; ++c) {
+      NSString *page = nil;
+      if (!readAppleLink(&link, *c, &page)) {
+        assert(commands < 3 && *c == "IPT"[commands]);
+        commands++;
+      } else if (page) {
+        assert(pages < 2);
+        assert([page isEqual:pages ? @"https://testflight.apple.com/join/a1B2c3D4"
+                                  : @"itms-apps://apps.apple.com/app/id899247664"]);
+        pages++;
+      }
+    }
+  }
+  assert(!link.active && pages == 2 && commands == 3);
+}
+
 static void checks(void) {
   NSURLSession *session = diagnosticSession();
   NSURLSessionConfiguration *config = session.configuration;
@@ -92,6 +115,7 @@ static void checks(void) {
 int main(void) {
   @autoreleasepool {
     destinations();
+    links();
     checks();
     puts("Guest Apple app destinations and service checks passed");
   }
