@@ -7,13 +7,29 @@
 #include <netinet/in.h>
 
 // A fixed destination. Even a server redirect must not trigger a second request.
-@interface IDroidNetworkCheck : NSObject <NSURLSessionTaskDelegate>
+@interface IDroidNetworkCheck : NSObject <NSURLSessionDataDelegate>
+@property(nonatomic, copy) void (^headers)(NSURLSessionTask *, NSURLResponse *, NSError *);
 @end
 @implementation IDroidNetworkCheck
 - (void)URLSession:(NSURLSession *)session task:(NSURLSessionTask *)task
     willPerformHTTPRedirection:(NSHTTPURLResponse *)response newRequest:(NSURLRequest *)request
     completionHandler:(void (^)(NSURLRequest *))completionHandler {
+  if (self.headers) self.headers(task, response, nil);
   completionHandler(nil);
+}
+- (void)URLSession:(NSURLSession *)session dataTask:(NSURLSessionDataTask *)task
+    didReceiveResponse:(NSURLResponse *)response
+    completionHandler:(void (^)(NSURLSessionResponseDisposition))completionHandler {
+  if (self.headers) {
+    self.headers(task, response, nil);
+    completionHandler(NSURLSessionResponseCancel);
+  } else {
+    completionHandler(NSURLSessionResponseAllow);
+  }
+}
+- (void)URLSession:(NSURLSession *)session task:(NSURLSessionTask *)task didCompleteWithError:(NSError *)error {
+  // DNS, TLS and transport errors can complete a task before there are headers.
+  if (self.headers) self.headers(task, task.response, error);
 }
 @end
 
@@ -54,7 +70,9 @@ static NSURLSession *diagnosticSession(void) {
 
 static NSURLRequest *diagnosticRequest(NSString *address) {
   NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:address]];
-  req.HTTPMethod = @"HEAD";
+  // account.apple.com responds to HEAD with 405. Request its public page and
+  // stop as soon as the response headers arrive. Never evaluate page content.
+  req.HTTPMethod = [address isEqual:@"https://account.apple.com/"] ? @"GET" : @"HEAD";
   [req setValue:@"iDroid" forHTTPHeaderField:@"User-Agent"];
   [req setValue:@"*" forHTTPHeaderField:@"Accept-Language"];
   return req;
@@ -110,24 +128,29 @@ static void checkAppleServices(int fd, void (^finish)(char)) {
                                 @"https://testflight.apple.com/", @"https://www.icloud.com/"];
   NSURLSession *session = diagnosticSession();
   dispatch_queue_t queue = dispatch_queue_create("dev.idroid.service-check", DISPATCH_QUEUE_SERIAL);
-  __block struct { char codes[4]; } result = {{'T', 'T', 'T', 'T'}};
+  __block struct { char codes[4]; } result = {{0}};
   __block NSUInteger remaining = sites.count;
   void (^publish)(void) = ^{
     remaining = 0;
+    for (NSUInteger i = 0; i < sites.count; i++)
+      if (!result.codes[i]) result.codes[i] = 'T';
     write(fd, result.codes, 3);
     finish(result.codes[3]);
   };
-  for (NSUInteger i = 0; i < sites.count; i++) {
-    [[session dataTaskWithRequest:diagnosticRequest(sites[i])
-               completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
-      char code = appleResult(response, error);
-      dispatch_async(queue, ^{
-        if (!remaining) return;
-        result.codes[i] = code;
-        if (--remaining == 0) publish();
-      });
-    }] resume];
-  }
+  IDroidNetworkCheck *delegate = (IDroidNetworkCheck *)session.delegate;
+  delegate.headers = ^(NSURLSessionTask *task, NSURLResponse *response, NSError *error) {
+    NSUInteger i = [sites indexOfObject:task.originalRequest.URL.absoluteString];
+    if (i == NSNotFound) return;
+    char code = appleResult(response, error);
+    dispatch_async(queue, ^{
+      // Cancellation after headers and redirects can produce multiple callbacks.
+      if (!remaining || result.codes[i]) return;
+      result.codes[i] = code;
+      if (--remaining == 0) publish();
+    });
+  };
+  for (NSString *site in sites)
+    [[session dataTaskWithRequest:diagnosticRequest(site)] resume];
   [session finishTasksAndInvalidate];
   // Even a stalled resolver must eventually release the single-check slot.
   dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 12 * NSEC_PER_SEC), queue, ^{

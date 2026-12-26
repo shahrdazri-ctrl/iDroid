@@ -102,6 +102,20 @@ static void checks(void) {
   NSURLRequest *req = diagnosticRequest(@"https://example.org/");
   assert([req.HTTPMethod isEqual:@"HEAD"] && !req.HTTPBody && !req.HTTPBodyStream);
   assert(![req valueForHTTPHeaderField:@"Cookie"] && ![req valueForHTTPHeaderField:@"Authorization"]);
+  NSURLRequest *account = diagnosticRequest(@"https://account.apple.com/");
+  assert([account.HTTPMethod isEqual:@"GET"] && !account.HTTPBody && !account.HTTPBodyStream);
+  assert(![account valueForHTTPHeaderField:@"Cookie"] && ![account valueForHTTPHeaderField:@"Authorization"]);
+  assert([diagnosticRequest(@"https://account.apple.com.example.org/").HTTPMethod isEqual:@"HEAD"]);
+  IDroidNetworkCheck *delegate = [IDroidNetworkCheck new];
+  __block BOOL headers = NO, cancelled = NO;
+  NSHTTPURLResponse *page = [[NSHTTPURLResponse alloc] initWithURL:account.URL statusCode:200
+                                                      HTTPVersion:nil headerFields:nil];
+  delegate.headers = ^(NSURLSessionTask *task, NSURLResponse *response, NSError *error) {
+    headers = response == page && !error;
+  };
+  [delegate URLSession:nil dataTask:nil didReceiveResponse:page
+      completionHandler:^(NSURLSessionResponseDisposition d) { cancelled = d == NSURLSessionResponseCancel; }];
+  assert(headers && cancelled);
   __block BOOL stopped = NO;
   [[IDroidNetworkCheck new] URLSession:nil task:nil willPerformHTTPRedirection:nil newRequest:req
                     completionHandler:^(NSURLRequest *redirect) { stopped = !redirect; }];

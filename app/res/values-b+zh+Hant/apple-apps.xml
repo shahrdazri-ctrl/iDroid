@@ -9,7 +9,7 @@
     <string name="apple_create">在 account.apple.com 建立帳號</string>
     <string name="apple_wait">正在等待 iOS 主畫面。取消可讓目前的 App 保持開啟。</string>
     <string name="apple_check">檢查 Apple 服務</string>
-    <string name="apple_consent">檢查 iOS 登入輔助程式和 App 註冊狀態，然後傳送 HTTPS HEAD 要求到 account.apple.com、apps.apple.com、testflight.apple.com 和 www.icloud.com。Apple 可以看到你的公開 IP 位址。不會傳送 Cookie、帳號資料或檔案，也不會跟隨重新導向。</string>
+    <string name="apple_consent">檢查 iOS 登入輔助程式和 App 註冊狀態，然後檢查以下網站的 HTTPS 回應標頭：account.apple.com、apps.apple.com、testflight.apple.com 和 www.icloud.com。Apple 可以看到你的公開 IP 位址。不會傳送 Cookie、帳號資料或檔案，也不會跟隨重新導向。</string>
     <string name="apple_report">iOS 狀態\n登入輔助程式 · %1$s\nApp Store · %2$s\nTestFlight · %3$s\n\niOS 的 HTTPS 連線\naccount.apple.com · %4$s\napps.apple.com · %5$s\ntestflight.apple.com · %6$s\nwww.icloud.com · %7$s\n\n這些檢查無法確認是否已登入、裝置是否已獲核准，或是否有權安裝 App。</string>
     <string name="apple_agent_ok">存在</string>
     <string name="apple_agent_missing">遺失</string>

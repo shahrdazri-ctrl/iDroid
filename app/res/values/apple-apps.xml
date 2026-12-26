@@ -9,7 +9,7 @@
     <string name="apple_create">Create an account at account.apple.com</string>
     <string name="apple_wait">Waiting for the iOS Home Screen. Cancel to keep the current app open.</string>
     <string name="apple_check">Check Apple services</string>
-    <string name="apple_consent">Check the sign-in helper and app registrations in iOS, then send HTTPS HEAD requests to account.apple.com, apps.apple.com, testflight.apple.com and www.icloud.com. Apple can see your public IP address. No cookies, account details or files are sent. Redirects are disabled.</string>
+    <string name="apple_consent">Check the sign-in helper and app registrations in iOS, then check HTTPS response headers from account.apple.com, apps.apple.com, testflight.apple.com and www.icloud.com. Apple can see your public IP address. No cookies, account details or files are sent. Redirects are disabled.</string>
     <string name="apple_report">In iOS\nSign-in helper · %1$s\nApp Store · %2$s\nTestFlight · %3$s\n\nHTTPS from iOS\naccount.apple.com · %4$s\napps.apple.com · %5$s\ntestflight.apple.com · %6$s\nwww.icloud.com · %7$s\n\nThese checks cannot confirm sign-in, device approval or permission to install an app.</string>
     <string name="apple_agent_ok">Present</string>
     <string name="apple_agent_missing">Missing</string>
