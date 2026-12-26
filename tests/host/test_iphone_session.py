@@ -538,8 +538,13 @@ class SessionTest(unittest.TestCase):
         active = mock.Mock(return_value=True)
         with mock.patch.dict(ready.__globals__, foreground=active,
                              processes=lambda _: {"Runner"}, probe_record=record):
+            self.assertFalse(ready(None, frames, None, 1, 0))
+            for invalid in (False, 1, "true"):
+                record.return_value = {"taps": 0, "interactive": invalid}
+                self.assertFalse(ready(None, frames, None, 1, 0))
+            record.return_value = {"taps": 0, "interactive": True}
             self.assertTrue(ready(None, frames, None, 1, 0))
-            record.return_value = {"taps": 1}
+            record.return_value = {"taps": 1, "interactive": True}
             self.assertFalse(ready(None, frames, None, 1, 0))
             self.assertFalse(ready(None, frames, None, 1, 1))
             frames.last = second

@@ -2171,9 +2171,11 @@ def probe_button(frame, taps):
 
 def probe_ready(kernel, frames, mobile, number, taps):
     """Never retry a tap. A stale JSON receipt alone does not authorize input."""
-    return (not frames.closed and probe_button(frames.last, taps)
-            and foreground(kernel, b"L") and "Runner" in processes(kernel)
-            and probe_record(mobile, number).get("taps") == taps)
+    if (frames.closed or not probe_button(frames.last, taps)
+            or not foreground(kernel, b"L") or "Runner" not in processes(kernel)):
+        return False
+    record = probe_record(mobile, number)
+    return record.get("taps") == taps and record.get("interactive") is True
 
 
 def sideload(proc, kernel, sock, frames, job, audio, number=1):
@@ -2215,14 +2217,16 @@ def sideload(proc, kernel, sock, frames, job, audio, number=1):
         taps = int(late)
         if not wait_for(proc, 18, lambda: probe_ready(kernel, frames, mobile, number, taps)):
             raise RuntimeError("LaunchProbe button did not appear in the expected phase")
-        # Keep clear of the end of SpringBoard's launch transition.
-        time.sleep(1)
+        # SpringBoard can still be animating an already active scene.
+        time.sleep(1 if late else 2)
         if not probe_ready(kernel, frames, mobile, number, taps):
             raise RuntimeError("LaunchProbe button no longer in front")
         panel.touch(sock, 0, 0.5, 0.5)
-        time.sleep(0.08)
+        time.sleep(0.16)
         panel.touch(sock, 2, 0.5, 0.5)
         if not wait_for(proc, 8, lambda: probe_record(mobile, number).get("taps", 0) >= (2 if late else 1)):
+            print("LaunchProbe  missed", "late" if late else "first", "tap, button still active",
+                  probe_ready(kernel, frames, mobile, number, taps))
             raise RuntimeError("LaunchProbe did not receive a tap")
         if audio is None:
             continue

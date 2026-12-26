@@ -13,6 +13,10 @@ extern void sessionAudioCheck(NSUInteger number);
 @property(nonatomic, strong) NSMutableArray *runs;
 @property(nonatomic, strong) NSMutableDictionary *run;
 @property(nonatomic) NSTimeInterval started;
+#ifdef IDROID_SESSION_TEST
+- (void)sessionActive:(BOOL)active;
+#endif
+- (void)update;
 @end
 
 @implementation Probe
@@ -40,9 +44,23 @@ extern void sessionAudioCheck(NSUInteger number);
   [super viewDidAppear:animated];
   if (self.started) return;
   self.started = NSProcessInfo.processInfo.systemUptime;
+#ifdef IDROID_SESSION_TEST
+  [self sessionActive:self.view.window.windowScene.activationState == UISceneActivationStateForegroundActive];
+#else
   [self update];
+#endif
   [self performSelector:@selector(update) withObject:nil afterDelay:31];
 }
+
+#ifdef IDROID_SESSION_TEST
+// A rendered frame and viewDidAppear can precede scene activation.
+// Also revoke the marker if another scene comes to the front.
+- (void)sessionActive:(BOOL)active {
+  if (!self.started) return;
+  self.run[@"interactive"] = @(active);
+  [self update];
+}
+#endif
 
 - (void)tap {
   self.run[@"taps"] = @([self.run[@"taps"] integerValue] + 1);
@@ -91,6 +109,14 @@ extern void sessionAudioCheck(NSUInteger number);
 @property(nonatomic, strong) UIWindow *window;
 @end
 @implementation ProbeScene
+#ifdef IDROID_SESSION_TEST
+- (void)sceneDidBecomeActive:(UIScene *)scene {
+  [(Probe *)self.window.rootViewController sessionActive:YES];
+}
+- (void)sceneWillResignActive:(UIScene *)scene {
+  [(Probe *)self.window.rootViewController sessionActive:NO];
+}
+#endif
 - (void)scene:(UIScene *)scene willConnectToSession:(UISceneSession *)session options:(UISceneConnectionOptions *)options {
   self.window = [[UIWindow alloc] initWithWindowScene:(UIWindowScene *)scene];
   self.window.rootViewController = [Probe new];
