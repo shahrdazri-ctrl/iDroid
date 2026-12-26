@@ -583,7 +583,14 @@ func hasNativeJobs(jobs map[string]any) bool {
 
 func binaryLaunchdJobs(path string) (map[string]any, bool) {
 	raw, err := os.ReadFile(path)
-	if err != nil || len(raw) < 8 || string(raw[:8]) != "bplist00" {
+	if err != nil {
+		return nil, false
+	}
+	return decodeLaunchdJobs(raw)
+}
+
+func decodeLaunchdJobs(raw []byte) (map[string]any, bool) {
+	if len(raw) < 8 || string(raw[:8]) != "bplist00" {
 		return nil, false
 	}
 	var doc map[string]any
@@ -631,6 +638,46 @@ func jobProgram(job map[string]any) string {
 	return ""
 }
 
+// A binary plist can decode successfully after losing a complete job or just
+// its XPC endpoints. Check the account and store jobs the firmware supplies.
+// Nothing absent from that image is added. An old offline root legitimately
+// lacks the App cryptex until its backfill succeeds.
+func intactAccountJobs(live, original map[string]any, appCryptex bool) bool {
+	for key, value := range original {
+		source, _ := value.(map[string]any)
+		label, _ := source["Label"].(string)
+		program := jobProgram(source)
+		if !appCryptex && strings.HasPrefix(program, appCryptexPrefix) {
+			continue
+		}
+		switch label {
+		case "com.apple.accountsd", "com.apple.amsaccountsd", "com.apple.appstored",
+			"com.apple.itunesstored", "com.apple.jetpackassetd":
+		default:
+			if !slices.Contains(accountServiceLabels, label) && !slices.Contains(iosAccountClients, label) &&
+				!strings.HasSuffix(program, "/AuthenticationServicesAgent") {
+				continue
+			}
+		}
+		job, _ := live[key].(map[string]any)
+		if job["Label"] != label || jobProgram(job) != program ||
+			!reflect.DeepEqual(job["MachServices"], source["MachServices"]) {
+			return false
+		}
+	}
+	return true
+}
+
+// Separate from .launchd.sha256, which only promises a decodable plist (even
+// a table containing just the installer qualifies). Remember a successful
+// comparison so a warm boot reads the bytes but allocates no plist object graph.
+// Include the prune policy, which changes when an App cryptex arrives.
+// .orig is the recovery copy. An unchanged, verified live table must still
+// boot even if the recovery copy has since become unreadable.
+func checkedLaunchdStamp(version string, raw []byte) string {
+	return version + launchdChecksum(raw)
+}
+
 // pruneLaunchdCache rewrites /System/Library/xpc/launchd.plist (the firmware's sole job
 // cache) from a preserved .orig copy: core daemons stay untouched, disabled daemons are
 // removed from LaunchDaemons (so launchd never registers their MachServices or spawns them
@@ -653,14 +700,26 @@ func pruneLaunchdCache(root string) error {
 	if stampErr != nil && !os.IsNotExist(stampErr) {
 		return fmt.Errorf("read .launchd.pruned: %w", stampErr)
 	}
-	watch := isWatch(root)
+	watch, tv := isWatch(root), isTV(root)
 	appCryptex := watch || hasAppCryptex(root)
 	wantStamp := launchdPruneStamp(root)
 	current := stampErr == nil && string(stamp) == wantStamp
+	checked := filepath.Join(xpcDir, ".launchd.checked")
 	if origErr == nil {
+		var live map[string]any
+		var candidate string
 		if current {
-			if jobs, ok := binaryLaunchdJobs(cachePath); ok && (watch || hasNativeJobs(jobs)) {
-				return nil
+			if b, err := os.ReadFile(cachePath); err == nil {
+				candidate = checkedLaunchdStamp(wantStamp, b)
+				if saved, err := os.ReadFile(checked); err == nil && string(saved) == candidate {
+					return nil
+				}
+				if jobs, ok := decodeLaunchdJobs(b); ok && (watch || hasNativeJobs(jobs)) {
+					if watch || tv {
+						return nil
+					}
+					live = jobs
+				}
 			}
 		}
 		var err error
@@ -674,6 +733,10 @@ func pruneLaunchdCache(root string) error {
 		jobs, ok := doc["LaunchDaemons"].(map[string]any)
 		if !ok || (!watch && !hasNativeJobs(jobs)) {
 			return fmt.Errorf("launchd.plist.orig has no usable LaunchDaemons; restore the matching firmware's original and retry")
+		}
+		if live != nil && intactAccountJobs(live, jobs, appCryptex) {
+			_ = writeFileAtomic(checked, []byte(candidate))
+			return nil
 		}
 	} else if os.IsNotExist(origErr) {
 		if cacheErr != nil {
@@ -703,7 +766,6 @@ func pruneLaunchdCache(root string) error {
 		return origErr
 	}
 
-	tv := isTV(root)
 	pruneLaunchdDocWith(doc, watch, appCryptex, tv)
 	if jobs, ok := doc["LaunchDaemons"].(map[string]any); origErr == nil && !watch && (!ok || !hasNativeJobs(jobs)) {
 		return fmt.Errorf("launchd.plist.orig has no usable LaunchDaemons after pruning; restore the matching firmware's original and retry")
@@ -725,6 +787,9 @@ func pruneLaunchdCache(root string) error {
 		if st, err := os.Stat(cachePath); err == nil {
 			_ = writeFileAtomic(filepath.Join(xpcDir, ".launchd.own"), []byte(ownJobsStamp(root, st)))
 		}
+	}
+	if jobs, ok := doc["LaunchDaemons"].(map[string]any); ok && (watch || hasNativeJobs(jobs)) {
+		_ = writeFileAtomic(checked, []byte(checkedLaunchdStamp(wantStamp, out)))
 	}
 	return writeFileAtomic(stampPath, []byte(wantStamp))
 }
