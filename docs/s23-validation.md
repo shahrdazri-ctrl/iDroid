@@ -108,6 +108,21 @@ within 45 seconds. The test did not verify two categories or send Get.
 TestFlight stayed uninstalled. The run recorded no pressure exit for the
 monitored account daemons. It saw an idle exit for devicecheckd.
 
+The [display size check](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/51968224586/job/160682933661)
+also tried reopening TestFlight from Home and launching the store at
+520 × 1116 points. The feature list remained visible even at that width.
+The US TestFlight listing matched Apple's identity and zero price. No
+Get request was sent.
+
+A separate memory test in an ARM64 Linux VM reproduced a shutdown while
+a priority assertion was active and again during the App Store's wait
+after release. Both pressure checks now use the assertion and its release
+time. At 5% memory available under the 8 GB model's thresholds, the
+service was eligible for cleanup after 60 seconds. At 3% it remained
+eligible in the critical tier. The [ARM64 runner](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/51972535748)
+also passed the host and guest suites. These tests use simulated pressure
+and do not involve an Apple Account.
+
 ### Public browsing from Android
 
 The **Browse apps.apple.com in Android** menu item opens the public site.
@@ -120,6 +135,14 @@ that sample. All 451 distinct product URLs passed the Java share, VIEW
 and product-command tests. These counts change as Apple updates the site.
 This test covers public links only. The native App Store checks run
 separately inside iOS.
+
+All eight tested product pages, including GarageBand and TestFlight,
+returned titles starting with a left-to-right mark. A title followed by
+the URL on a second line failed the previous text-share parser in all
+eight cases. The revised parser returned the correct product URL once
+for each pair. A separate replay used 581 names from catalog tiles with
+the same page-title format. All passed. These checks supply text directly
+to the share parser and do not exercise a Samsung browser.
 
 ## Android menu and installer
 
@@ -204,6 +227,12 @@ separately inside iOS.
   the archives. The checksums over sizes, name lengths and local offsets
   matched. Timings varied between runs. Neither case measures peak memory
   or the duration of an installation on a phone.
+
+- Four parallel streams reading separate 8 KiB stored entries reproduced
+  incorrect bytes and out-of-bounds copies in the shared local ZIP window.
+  A refill, header read or copy now holds the same window lock. Three
+  stress runs each read all 512 entries correctly, including CRC checks.
+  The production installer continues to unpack one entry at a time.
 
 ## Display and startup checks
 
