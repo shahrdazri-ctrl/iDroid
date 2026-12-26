@@ -51,7 +51,7 @@ final class AppCrashes {
             + PID + " " + PATH + "\\)");
     private static final Pattern EXIT = Pattern.compile("ikernel: app exit \\(pid " + PID + " " + PATH + "\\) status (" + WORD + ")");
     private static final Pattern JETSAM = Pattern.compile("ikernel: jetsam: pid " + PID + " \\(" + PATH
-            + ", host " + PID + "\\) shed at memory level [0-9]+ .*");
+            + ", host " + PID + "\\) shed (?:suspended app )?at memory level [0-9]+ .*");
     // The parent may reap a failed launch before the guest publishes a
     // Darwin wait status. Linux reports a plain exit code in this record.
     private static final Pattern REAPED = Pattern.compile("ikernel: pid " + PID + " \\(" + PATH + ", host "

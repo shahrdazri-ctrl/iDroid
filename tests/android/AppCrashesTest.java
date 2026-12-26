@@ -82,6 +82,11 @@ public class AppCrashesTest {
                     "SYMBOL", "LIBRARY", "LOAD 8", "MAPPED", "SIGSEGV"};
             if (groups.size() != events.length) throw new AssertionError(groups.size());
             for (int i = 0; i < events.length; i++) expect(groups.get(i), "Demo", false, events[i], 1);
+            String suspended = "ikernel: jetsam: pid 42 (" + APPS + "Preferences.app/Preferences, host 98) "
+                    + "shed suspended app at memory level 5 (available 42 of 99 kB, swap 32 of 50 kB)\n";
+            expect(read(file, suspended).get(0), "Preferences", false, "MEMORY", 1);
+            if (!read(file, suspended.replace("suspended app ", "unknown ")).isEmpty())
+                throw new AssertionError("invalid memory event");
             String shared = AppCrashes.anonymous(groups, read(file, abort + "0x2: private text\n"));
             if (!shared.contains("app-1 LIBRARY x1") || !shared.contains("previous\napp-1 DYLD")
                     || shared.contains("private") || shared.contains("Runner") || shared.contains("Demo")
