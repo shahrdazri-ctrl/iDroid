@@ -46,14 +46,21 @@ static char sessionDnsService(const char *name) {
 }
 
 #ifndef SESSION_DNS_HOST_TEST
+#include <dlfcn.h>
 #include <xpc/xpc.h>
 extern int proc_pidpath(int, void *, uint32_t);
 
 static const char resultPath[] = "/private/var/idroid/session-dns";
 static int enabled;
+typedef pid_t (*PeerPID)(xpc_connection_t);
+static PeerPID peerPID;
 
 __attribute__((constructor)) static void enableSessionDns(void) {
   enabled = access(resultPath, F_OK) == 0;
+  // The iPhone SDK does not declare a usable peer PID accessor for
+  // applications. The disposable system service can run without it.
+  // A peer name is only evidence for counts, never an authorization.
+  if (enabled) peerPID = (PeerPID)dlsym(RTLD_DEFAULT, "xpc_connection_get_pid");
 }
 
 static void sessionDnsAnswer(xpc_connection_t peer, const char *host, uint32_t n4, uint32_t n6) {
@@ -63,7 +70,7 @@ static void sessionDnsAnswer(xpc_connection_t peer, const char *host, uint32_t n
   if (fd >= 0) {
     struct stat info;
     if (fstat(fd, &info) == 0 && S_ISREG(info.st_mode) && info.st_nlink == 1 && info.st_size < 12288) {
-      int pid = xpc_connection_get_pid(peer);
+      pid_t pid = peerPID ? peerPID(peer) : 0;
       char path[4096] = {0};
       if (pid > 0 && proc_pidpath(pid, path, sizeof path) <= 0) path[0] = 0;
       path[sizeof path - 1] = 0;
