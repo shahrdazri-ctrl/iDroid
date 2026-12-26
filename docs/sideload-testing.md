@@ -243,6 +243,13 @@ production CameraLink in a foreground activity. It reads both cameras'
 preview and photo bytes over the private socket and checks timestamps,
 pause and resume, and a second shutter request while the camera reopens.
 No frames are saved. The camera setting in the production APK is untouched.
+The same foreground test activity then checks AudioTrack volume handling,
+end-of-stream and idle draining of silent stereo PCM at 16 and 32 bits.
+It reconnects one AudioLink worker across changes to **Music recording**,
+checking that the counters persist within a mode and clear on return to
+**System audio effects**. The test package has no microphone permission.
+The emulator has no audible output. This exercises software buffering and
+does not measure acoustic latency.
 If the emulator advertises ARM64 translation, the workflow also launches
 the built APK, checks the iPhone 14 row and Start button at three display
 sizes and opens the processor and kernel report. The report describes

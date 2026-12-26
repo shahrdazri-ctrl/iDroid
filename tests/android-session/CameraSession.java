@@ -29,11 +29,15 @@ public final class CameraSession extends Activity {
             throw new AssertionError("Expected the disposable Android emulator with synthetic cameras");
         Intent intent = new Intent(context, CameraSession.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         Activity camera = runner.startActivitySync(intent);
-        try (CameraLink link = new CameraLink(camera)) {
+        try {
             runner.waitForIdleSync();
-            File socket = new File(Kernel.home(context), "camera.sock");
-            capture(socket, 5, runner, link);
-            capture(socket, 7, runner, link);
+            try (CameraLink link = new CameraLink(camera)) {
+                File socket = new File(Kernel.home(context), "camera.sock");
+                capture(socket, 5, runner, link);
+                capture(socket, 7, runner, link);
+            }
+            // Keep the activity foreground for Android's media focus rules.
+            AudioSession.verify(camera);
         } finally {
             runner.runOnMainSync(camera::finish);
         }

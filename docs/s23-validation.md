@@ -357,3 +357,9 @@ The 48 kHz music setting requests 576 initial silent frames instead of
 1,200 and restores the longer cushion after starvation, subject to track
 capacity. These are software buffering targets, not measured latency.
 Android controls scheduling privileges and the physical audio route.
+
+When background playback keeps the speaker connection alive, returning
+from Settings reconnects it. AudioLink now refreshes the pitch and start
+buffer policy on that connection, while retaining music statistics
+through a reconnect in the same mode. Restart iOS after changing
+recording settings to refresh the microphone route too.

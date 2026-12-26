@@ -77,6 +77,7 @@ final class AudioLink {
     private boolean started;
     private File path;
     private volatile HostSocket socket;
+    private volatile boolean reconnecting;
     private Thread thread;
     private android.content.Context app;
     private volatile int latencyMs;
@@ -200,7 +201,10 @@ final class AudioLink {
     /** Connects again, with a track made for the settings as they are now. */
     void reconnect() {
         HostSocket s;
-        synchronized (this) { s = socket; }
+        synchronized (this) {
+            s = socket;
+            if (s != null) reconnecting = true;
+        }
         if (s != null) {
             try { s.close(); } catch (IOException ignored) { }
         }
@@ -425,15 +429,23 @@ final class AudioLink {
         byte[] header = new byte[16];
         AudioTimestamp ts = new AudioTimestamp();
         int attempt = 0;
-        boolean music = musicMode(app);
-        MusicStats stats = music ? new MusicStats() : null;
+        MusicStats stats = musicMode(app) ? new MusicStats() : null;
         latest = stats;
         while (running) {
             AudioTrack track = null;
             try (HostSocket s = HostSocket.connect(path)) {
                 synchronized (this) {
                     if (!running) break;
+                    reconnecting = false;
                     socket = s;
+                }
+                // BackgroundService keeps this worker while the user visits
+                // Settings. Take the playback policy once per connection,
+                // preserving counters across retries within the same mode.
+                boolean music = musicMode(app);
+                if (music != (stats != null)) {
+                    stats = music ? new MusicStats() : null;
+                    latest = stats;
                 }
                 DataInputStream in = new DataInputStream(s.getInputStream());
                 in.readFully(header);
@@ -750,12 +762,13 @@ final class AudioLink {
                     carry = rem;
                 }
             } catch (IOException | RuntimeException e) {
-                if (running && stats != null && track != null) ++stats.failures;
-                if (running) Log.d(TAG, "audio link reconnect", e);
+                if (running && !reconnecting && stats != null && track != null) ++stats.failures;
+                if (running && !reconnecting) Log.d(TAG, "audio link reconnect", e);
             } finally {
                 latencyMs = 0;
                 synchronized (this) {
                     socket = null;
+                    reconnecting = false;
                     active = null;
                 }
                 if (track != null) {

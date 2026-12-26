@@ -46,7 +46,7 @@ cp "${PROBE_DIR:-build/sideload}"/{LaunchProbe-1,CameraProbe,DevProbe}.ipa "$out
 "$bt/aapt2" link -I "$jar" --manifest "$manifest" \
     -o "$out/unsigned.apk" build/apk/res.zip
 javac --release 8 -encoding UTF-8 -Xlint:-options -cp "$jar:build/apk/classes" \
-    -d "$out/classes" "$sources"/*.java
+    -d "$out/classes" "$sources"/*.java tests/android/{AudioEofTest,AudioVolumeReconnectTest}.java
 "$bt/d8" --min-api 26 --classpath build/apk/classes --lib "$jar" --output "$out/dex" \
     "$out/classes/dev/idroid/panel/"*.class
 # Preserve every production class even if a future build needs multidex.
@@ -98,4 +98,5 @@ grep -Eq 'Passed [0-9]+ Android pipe and IPA checks' "$out/report"
 grep -q 'Passed 32 Android camera orientation checks' "$out/report"
 if [ ${#instrument[@]} -ne 0 ]; then
   grep -q 'Passed Android synthetic camera streams and resume' "$out/report"
+  grep -q 'Passed silent AudioTrack drain and music mode reconnect' "$out/report"
 fi
