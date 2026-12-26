@@ -1950,7 +1950,33 @@ bool is_webkit_helper(std::string_view gp) {
          gp.find("com.apple.WebKit.GPU") != std::string_view::npos;
 }
 
+// A sign-in sheet can spend a while waiting for the user to approve it on another
+// device. Its XPC transactions end between steps. Give just the system participants
+// extra time, never an app's own PlugIns with a look-alike name.
+bool is_system_sso(std::string_view path) {
+  return path.ends_with("/AKAppSSOExtension.appex/AKAppSSOExtension") &&
+         (path.starts_with("/System/Library/") ||
+          path.starts_with("/System/Cryptexes/App/System/Library/"));
+}
+
+bool is_account_service(std::string_view path) {
+  if (is_system_sso(path)) return true;
+  if (!path.starts_with("/usr/libexec/") && !path.starts_with("/System/Library/")) return false;
+  const auto name = path.substr(path.rfind('/') + 1);
+  return name == "accountsd" || name == "akd" || name == "appleaccountd" ||
+         name == "amsaccountsd" || name == "appstored" || name == "itunesstored";
+}
+
 }  // namespace
+
+bool DirtyState::busy(int64_t now_ns, const char* path) const {
+  if (!(flags & kTracked)) return false;
+  if (dirty() || now_ns < clean_at_ns) return true;
+  const int64_t age = now_ns - clean_at_ns;
+  constexpr int64_t kAccountIdleAfterNs = 60'000'000'000LL;
+  return age < kIdleAfterNs ||
+         (age < kAccountIdleAfterNs && path && is_account_service(path));
+}
 
 bool is_early_shed_appex(const char* path) {
   if (!path || !*path) return false;
@@ -1994,6 +2020,10 @@ int shed_tier(const char* path, long pct, const ShedLevels& levels, bool busy) {
   if (!path) return -1;
   const std::string_view gp(path);
   if (gp.find(".appex/") != std::string_view::npos) {
+    if (is_system_sso(gp)) {
+      if (busy) return pct < levels.critical_pct ? 2 : -1;
+      return pct < levels.severe_pct ? 1 : -1;
+    }
     if (is_webkit_helper(gp)) return pct < levels.severe_pct ? 1 : -1;
     if (is_early_shed_appex(path)) return 0;  // on-demand: restarted when asked again
     return pct < levels.interactive_pct ? 0 : -1;
@@ -2078,11 +2108,7 @@ bool is_early_shed_idle_daemon(const char* path, const DirtyState& dirty, int64_
   if (!path || !*path) return false;
   if (!(dirty.flags & DirtyState::kTracked)) return false;
   if (dirty.flags & DirtyState::kLaunching) return false;
-  if (dirty.dirty()) return false;
-  if (dirty.clean_at_ns <= 0 || now_ns < dirty.clean_at_ns ||
-      (now_ns - dirty.clean_at_ns) < DirtyState::kIdleAfterNs) {
-    return false;
-  }
+  if (dirty.clean_at_ns <= 0 || dirty.busy(now_ns, path)) return false;
   if (is_protected_daemon(path)) return false;
   const std::string_view gp(path);
   if (gp.find(".app/") != std::string_view::npos || gp.find(".appex/") != std::string_view::npos)
@@ -2169,7 +2195,7 @@ bool shed_picked(int32_t pid, pid_t host, int tier, long pct, const ShedLevels& 
   shm::Hold h(g->lock);
   Proc* p = by_pid(pid);
   if (!p || p->exited || p->host_pid != host) return false;
-  int still = shed_tier(p->path, pct, levels, p->dirty.busy(now));
+  int still = shed_tier(p->path, pct, levels, p->dirty.busy(now, p->path));
   if (still < 0 && allow_idle_daemon && is_early_shed_idle_daemon(p->path, p->dirty, now)) {
     still = 1;
   }
@@ -2296,7 +2322,7 @@ void shed_under_pressure() {
         ++nsusp;
         continue;
       }
-      int tier = shed_tier(p.path, pct, levels, p.dirty.busy(now));
+      int tier = shed_tier(p.path, pct, levels, p.dirty.busy(now, p.path));
       bool from_swap_policy = false;
       if (tier < 0 && sp.shed_idle_daemons && is_early_shed_idle_daemon(p.path, p.dirty, now)) {
         tier = 1;

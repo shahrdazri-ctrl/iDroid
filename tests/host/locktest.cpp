@@ -649,6 +649,8 @@ int main() {
     const char* share = "/private/var/containers/Bundle/Application/X/iDroid.app/PlugIns/Share.appex/Share";
     const char* folder = "/Applications/Files.app/PlugIns/Folder.appex/Folder";
     const char* webkit = "/System/Library/ExtensionKit/Extensions/com.apple.WebKit.WebContent.appex/com.apple.WebKit.WebContent";
+    const char* sso = "/System/Library/PrivateFrameworks/AuthKit.framework/PlugIns/AKAppSSOExtension.appex/AKAppSSOExtension";
+    const char* otherSso = "/private/var/containers/Bundle/Application/X/Foo.app/PlugIns/AKAppSSOExtension.appex/AKAppSSOExtension";
     const char* daemon = "/usr/libexec/duetexpertd";
     const char* settings = "/System/Library/ExtensionKit/Extensions/Wallpaper.appex/Contents/MacOS/Wallpaper";
     const char* image = "/System/Library/ExtensionKit/Extensions/WallpaperImageExtension.appex/Contents/MacOS/WallpaperImageExtension";
@@ -664,6 +666,7 @@ int main() {
         {settings, 33, -1}, {settings, 14, -1}, {settings, 11, 0},
         {image, 33, -1}, {aerial, 33, -1}, {image, 11, 0}, {aerial, 11, 0},
         {photosPoster, 33, -1}, {photosPoster, 14, -1}, {photosPoster, 11, 0},
+        {sso, 11, -1}, {sso, 9, -1}, {sso, 8, 1}, {otherSso, 11, 0},
         {share, 11, 0},  {folder, 11, 0}, {webkit, 11, -1}, {daemon, 11, -1},
         {webkit, 8, 1},  {daemon, 8, 1},  {app, 8, -1},     {widget, 8, 0},
     };
@@ -731,6 +734,27 @@ int main() {
         launching.track(D::kTracked | D::kIdleExit | D::kLaunching, 10 * kSec);
         D recent{};
         recent.track(D::kTracked | D::kIdleExit, now - 5 * kSec);
+        D waiting{};
+        waiting.track(D::kTracked | D::kIdleExit, now - 60 * kSec);
+        for (const char* service : {"/usr/libexec/accountsd",
+                                   "/System/Library/PrivateFrameworks/AuthKit.framework/akd",
+                                   "/usr/libexec/amsaccountsd", "/usr/libexec/appleaccountd",
+                                   "/usr/libexec/appstored", "/usr/libexec/itunesstored"}) {
+          if (!waiting.busy(now - 1, service) || waiting.busy(now, service) ||
+              proc::is_early_shed_idle_daemon(service, waiting, now - 1) ||
+              !proc::is_early_shed_idle_daemon(service, waiting, now)) {
+            printf("interactive account wait (%s): FAILED\n", service);
+            failures++;
+          }
+        }
+        if (!waiting.busy(now - 1, sso) || waiting.busy(now, sso) ||
+            waiting.busy(now - 1, otherSso) || waiting.busy(now - 1, daemon) ||
+            waiting.busy(now - 1, "/usr/libexec/myaccountsd") ||
+            waiting.busy(now - 1, "/private/var/containers/Bundle/Application/X/Foo.app/akd") ||
+            untracked.busy(now - 1, sso)) {
+          printf("interactive account wait (scope): FAILED\n");
+          failures++;
+        }
         D dirty_d{};
         dirty_d.track(D::kTracked | D::kIdleExit, 10 * kSec);
         dirty_d.set(true, true, 10 * kSec);
@@ -742,6 +766,7 @@ int main() {
             proc::is_early_shed_idle_daemon("/usr/libexec/duetexpertd", recent, now) ||
             proc::is_early_shed_idle_daemon("/usr/libexec/duetexpertd", dirty_d, now) ||
             proc::is_early_shed_idle_daemon("/usr/libexec/idroid-location", idle_d, now) ||
+            proc::is_early_shed_idle_daemon("/System/Cryptexes/App/usr/libexec/AuthenticationServicesAgent", idle_d, now) ||
             proc::is_early_shed_idle_daemon("/Applications/Photos.app/Photos", idle_d, now) ||
             !proc::is_early_shed_idle_daemon("/usr/libexec/duetexpertd", idle_d, now)) {
           printf("is_early_shed_idle_daemon: FAILED\n");
@@ -778,7 +803,7 @@ int main() {
       }
     }
     // A daemon at work stays below the severe level, and goes last once memory is critical;
-    // nothing else is spared for being busy.
+    // the system SSO extension follows the same policy as the daemon handling the sign-in.
     const char* akd = "/System/Library/PrivateFrameworks/AuthKit.framework/akd";
     struct {
       const char* path;
@@ -786,6 +811,8 @@ int main() {
       const proc::ShedLevels& levels;
       int want;
     } busy_cases[] = {
+        {sso, 8, small, -1}, {sso, 4, small, -1}, {sso, 3, small, 2}, {otherSso, 11, small, 0},
+        {sso, 5, big, -1}, {sso, 2, big, 2},
         {akd, 8, small, -1}, {akd, 4, small, -1}, {akd, 3, small, 2},
         {akd, 5, big, -1},   {akd, 3, big, -1},   {akd, 2, big, 2},
         {akd, 5, tiny, -1},  {akd, 4, tiny, 2},   {daemon, 4, small, -1},

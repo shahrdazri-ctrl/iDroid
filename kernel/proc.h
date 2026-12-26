@@ -171,9 +171,8 @@ struct DirtyState {
   bool dirty() const { return by_self || by_other; }
   // In the middle of its work, or so shortly after it that more may follow: a daemon goes
   // clean between the requests of one sign-in, and many go dirty and clean several times a second.
-  bool busy(int64_t now_ns) const {
-    return (flags & kTracked) && (dirty() || now_ns - clean_at_ns < kIdleAfterNs);
-  }
+  // Supply the executable path for the longer wait between interactive account requests.
+  bool busy(int64_t now_ns, const char* path = nullptr) const;
   // Each returns 0 or a Darwin errno; get, kGet's answer.
   int track(uint32_t want, int64_t now_ns);
   int set(bool self, bool on, int64_t now_ns);
@@ -253,7 +252,7 @@ struct ShedLevels {
   long ondemand_pct;     // below it, idle on-demand extensions (widgets, posters) whatever
                          // their number (12% where memory is ample, 1.2 GB at least)
   long interactive_pct;  // below it, interactive extensions too (Share.appex, Folder.appex): 12%
-  long severe_pct;       // below it, WebKit helpers and non-core daemons (6%, 600 MB at least,
+  long severe_pct;       // below it, WebKit, system sign-in helpers and non-core daemons (6%, 600 MB,
                          // but always under interactive_pct: 11% at most)
   long critical_pct;     // below it, busy daemons too (DirtyState::busy): half of severe_pct
 };
