@@ -632,6 +632,48 @@ class StoreTest(unittest.TestCase):
                     self.assertIn("TestFlight Get", missing)
                     get.assert_not_called()
 
+    def test_storekit_first_requires_a_fresh_query_and_return_to_home(self):
+        query = session["storekit_first"]
+        env = dict(GITHUB_EVENT_NAME="workflow_dispatch", IDROID_TARGET="local",
+                   RUNNER_OS="Linux", RUNNER_ARCH="ARM64", IDROID_VERIFY_STORE="1",
+                   IDROID_STORE_COMPOSITOR="1", IDROID_STORE_AFTER_STOREKIT="1")
+        stage, home, front, developer = mock.Mock(), mock.Mock(), mock.Mock(), mock.Mock()
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, env, clear=True), \
+                mock.patch.dict(query.__globals__, stage_probe=stage, developer_session=developer,
+                                home_button=home, foreground=front, processes=lambda *_: set()):
+            kernel = Path(tmp) / "ikernel"
+            args = (None, kernel, None, self.frames)
+            for key in env:
+                with mock.patch.dict(os.environ, {key: ""}), self.assertRaises(RuntimeError):
+                    query(*args)
+            with mock.patch.dict(query.__globals__, processes=lambda *_: {"AppStore"}), self.assertRaises(RuntimeError):
+                query(*args)
+            stage.assert_not_called()
+            with self.assertRaisesRegex(RuntimeError, "initial storefront"):
+                query(*args)
+            home.assert_not_called()
+            doc = kernel.parent / "root/private/var/mobile/Containers/Data/Application/app/Documents"
+            doc.mkdir(parents=True)
+
+            def supply(*args):
+                (doc / "DevProbe-view").write_bytes(b"+")
+                (doc / "DevProbe-storefront").write_bytes(b"-+++")
+            developer.side_effect = supply
+            front.side_effect = [True, False]
+            with self.assertRaisesRegex(RuntimeError, "lost Home"):
+                query(*args)
+            with self.assertRaisesRegex(RuntimeError, "fresh apps"):
+                query(*args)
+            (doc / "DevProbe-view").unlink()
+            with self.assertRaisesRegex(RuntimeError, "fresh apps"):
+                query(*args)
+            (doc / "DevProbe-storefront").unlink()
+            front.side_effect = [True, True]
+            query(*args)
+            self.assertEqual(front.call_args_list[-2:], [mock.call(kernel, b"D"), mock.call(kernel, b"-")])
+            stage.assert_called_with(Path(tmp), "DevProbe.ipa")
+            home.assert_called_with(*args[:3])
+
     @mock.patch("time.sleep")
     def test_storekit_comparison_only_observes_an_opted_in_fresh_product_controller(self, _):
         observe = session["store_sheet"]
@@ -670,6 +712,14 @@ class StoreTest(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 observe(*args)
             self.assertEqual(sideload.call_count, 3)
+            self.assertEqual(developer.call_count, 3)
+            with mock.patch.dict(os.environ, IDROID_STORE_AFTER_STOREKIT="1"):
+                with self.assertRaisesRegex(RuntimeError, "earlier StoreKit query"):
+                    observe(*args)
+                (document / "DevProbe-view").write_bytes(b"+")
+                (document / "DevProbe-storefront").write_bytes(b"-+++")
+                observe(*args)
+            self.assertEqual(sideload.call_count, 4)
             self.assertEqual(developer.call_count, 3)
             get.assert_not_called()
             touch.assert_not_called()

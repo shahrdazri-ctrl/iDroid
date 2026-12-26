@@ -2406,6 +2406,32 @@ def confirmed_store_error(frames, active, read):
     return not frames.closed and active() and frames.last == frame
 
 
+def completed_storefront_query(var):
+    docs = developer_documents(var)
+    return docs is not None and "?" not in developer_states(docs / "DevProbe-storefront", 4)
+
+
+def storekit_first(proc, kernel, sock, frames):
+    """Compare a fresh launch after the public storefront queries in DevProbe."""
+    if any(os.getenv(k) != v for k, v in (
+            ("IDROID_STORE_AFTER_STOREKIT", "1"), ("IDROID_STORE_COMPOSITOR", "1"), ("IDROID_VERIFY_STORE", "1"),
+            ("GITHUB_EVENT_NAME", "workflow_dispatch"), ("IDROID_TARGET", "local"),
+            ("RUNNER_OS", "Linux"), ("RUNNER_ARCH", "ARM64"))):
+        raise RuntimeError("StoreKit first launch requires a disposable store compositor session")
+    var = kernel.parent / "root/private/var"
+    folders = var / "mobile/Containers/Data/Application"
+    if (any(folders.glob("*/Documents/DevProbe-view")) or any(folders.glob("*/Documents/DevProbe-storefront")) or
+            "AppStore" in processes(kernel)):
+        raise RuntimeError("StoreKit comparison requires fresh apps")
+    print("StoreKit comparison  checking storefront availability before the first store launch")
+    developer_session(proc, kernel, sock, frames, stage_probe(kernel.parent, "DevProbe.ipa"))
+    if not completed_storefront_query(var) or frames.closed or not foreground(kernel, b"D"):
+        raise RuntimeError("StoreKit comparison could not confirm the initial storefront queries")
+    home_button(proc, kernel, sock)
+    if frames.closed or not foreground(kernel, b"-") or "AppStore" in processes(kernel):
+        raise RuntimeError("StoreKit comparison lost Home before the first store launch")
+
+
 def store_sheet(proc, kernel, sock, frames, audio):
     """Observe the product controller in our own fixture after native first-run setup."""
     if (not audio or any(os.getenv(k) != v for k, v in (
@@ -2416,10 +2442,16 @@ def store_sheet(proc, kernel, sock, frames, audio):
     home = kernel.parent
     mobile = home / "root/private/var/mobile"
     folders = mobile / "Containers/Data/Application"
-    if any(next(folders.glob("*/Documents/" + name), None) for name in ("LaunchTrials.json", "DevProbe-view")):
+    first = os.getenv("IDROID_STORE_AFTER_STOREKIT") == "1"
+    if any(folders.glob("*/Documents/LaunchTrials.json")) or (
+            not first and any(folders.glob("*/Documents/DevProbe-view"))):
         raise RuntimeError("StoreKit comparison requires a fresh test app")
-    print("StoreKit comparison  checking storefront availability after first-run setup")
-    developer_session(proc, kernel, sock, frames, stage_probe(home, "DevProbe.ipa"))
+    if first:
+        if not completed_storefront_query(mobile.parent):
+            raise RuntimeError("The earlier StoreKit query could not be verified")
+    else:
+        print("StoreKit comparison  checking storefront availability after first-run setup")
+        developer_session(proc, kernel, sock, frames, stage_probe(home, "DevProbe.ipa"))
     print("StoreKit comparison  observing the public TestFlight product sheet")
     sideload(proc, kernel, sock, frames, stage_probe(home), audio)
     if not store_observation(mobile)[3]:
@@ -2680,7 +2712,10 @@ def inspect(proc, kernel, sock, address, job, developer, camera=None, phase="sta
             print("Store check  waiting for the first network update")
             wait_for(proc, 25, lambda: (ready.parent / "session-content").is_file())
             store_transport(home)
-            print("Requesting the App Store first at 360 x 772 points", store_display())
+            if os.getenv("IDROID_STORE_AFTER_STOREKIT") == "1":
+                checkpoint("DevProbe storefront")
+                storekit_first(proc, kernel, sock, frames)
+            print("Requesting the App Store at 360 x 772 points", store_display())
         elif wide:
             print("Requesting the App Store at 520 x 1116 points with 2x backing")
         else:
@@ -3179,9 +3214,10 @@ def main():
         sys.exit("Unknown store comparison.")
     stock = comparison != "0"
     warm = os.getenv("IDROID_STORE_REBOOT") == "1"
-    if warm and stock:
-        sys.exit("Use an unmodified service configuration for the store reboot comparison.")
-    if (stock or warm or os.getenv("IDROID_STORE_SHEET") == "1") and os.getenv("IDROID_STORE_COMPOSITOR") != "1":
+    first = os.getenv("IDROID_STORE_AFTER_STOREKIT") == "1"
+    if sum((stock, warm, first)) > 1:
+        sys.exit("Choose only one store comparison.")
+    if (stock or warm or first or os.getenv("IDROID_STORE_SHEET") == "1") and os.getenv("IDROID_STORE_COMPOSITOR") != "1":
         sys.exit("The App Store comparisons require the store compositor test.")
     if os.getenv("IDROID_STORE_COMPOSITOR") == "1":
         if (not offscreen or os.getenv("IDROID_VERIFY_STORE") != "1" or

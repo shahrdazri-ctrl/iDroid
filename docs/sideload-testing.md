@@ -440,6 +440,15 @@ then shuts down without launching the App Store or installing test apps.
 The second boot uses the same Data volume, display and service policy.
 Only that boot can perform the single free TestFlight check.
 
+Use **store_after_storekit** with **store_compositor** to run DevProbe
+before opening the App Store on a fresh guest. This compares the payment
+queue and StoreKit 2 in one process, returns to Home and then runs the
+same App Store checks. DevProbe also runs its normal graphics, network
+and local app tests. The comparison alone cannot isolate a timing effect
+from a change in storefront availability. With **store_sheet** enabled,
+the test reuses the earlier DevProbe results and runs LaunchProbe only
+if the store still shows the connection error.
+
 Select **store_sheet** with **store_compositor** to compare StoreKit
 after a persistent connection error. This takes the place of the account
 shortcut check. The comparison runs only if no Get was sent and two
