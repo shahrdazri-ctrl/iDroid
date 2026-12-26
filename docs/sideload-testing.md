@@ -372,7 +372,11 @@ try another public category once. If that also fails, it can select
 Search once on a confirmed five-tab bar without entering any text.
 Neither switching tabs nor a Search screen counts as a loaded category.
 It never retries authentication or a download. It can still check the
-TestFlight link when the public catalog fails. If the store still shows
+TestFlight link when the public catalog fails. If the region-neutral
+link opens the same confirmed connection error, the test tries
+[Apple's US TestFlight link](https://apps.apple.com/us/app/testflight/id899247664)
+from Home. It never taps a website. Both paths lead to the same single
+Get check in the native store. If the store still shows
 only the same connection error and no Get was sent, it requests the
 account shortcut and observes the result without interacting with it.
 The session counts known store error categories from a

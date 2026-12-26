@@ -2395,6 +2395,34 @@ def store_sheet(proc, kernel, sock, frames, audio):
           "confirmed" if iphone_store.matching_point(*points) else "unconfirmed")
 
 
+def testflight_https(proc, kernel, sock, frames, active):
+    """Try Apple's canonical US link from Home after a failed region-neutral store link."""
+    if any(os.getenv(key) != value for key, value in (
+            ("IDROID_STORE_COMPOSITOR", "1"), ("IDROID_VERIFY_STORE", "1"),
+            ("GITHUB_EVENT_NAME", "workflow_dispatch"), ("IDROID_TARGET", "local"),
+            ("RUNNER_OS", "Linux"), ("RUNNER_ARCH", "ARM64"))):
+        return False
+    trigger = kernel.parent / "root/private/var/idroid/session-https-testflight"
+    if trigger.exists() or frames.closed or not active():
+        return False
+    home_button(proc, kernel, sock)
+    if frames.closed or not foreground(kernel, b"-") or active():
+        print("Store check  Home transition unconfirmed")
+        return False
+    before = frames.count
+    trigger.touch(exist_ok=False)
+    if not wait_for(proc, 45, lambda: not trigger.exists() and frames.count > before and
+                    (active() or foreground(kernel, b"U"))):
+        print("Store check  TestFlight HTTPS link had no confirmed transition")
+        return False
+    time.sleep(5)
+    if frames.closed or not active():
+        print("Store check  TestFlight HTTPS link outside App Store")
+        return False
+    print("Store check  TestFlight HTTPS link opened App Store")
+    return True
+
+
 def verify_store(proc, kernel, sock, frames, outcome, audio=None, checkpoint=lambda _: None):
     """Manual check, only on the workflow's disposable signed-out guest."""
     home = kernel.parent
@@ -2434,6 +2462,11 @@ def verify_store(proc, kernel, sock, frames, outcome, audio=None, checkpoint=lam
             home_button(proc, kernel, sock)
         checkpoint("TestFlight link")
         opened = launch(proc, kernel, sock, frames, "AppStore", b"T")
+        if opened and compositor and not browsed and confirmed_store_error(frames, active, read_panel):
+            # This is still before any Get attempt. A browser transition
+            # does not authorize input. Both paths share one final guard.
+            checkpoint("TestFlight HTTPS link")
+            opened = testflight_https(proc, kernel, sock, frames, active)
         if opened:
             sent = iphone_store.request_get(frames, active, read_panel, tap, tries=tries)
     if sent:

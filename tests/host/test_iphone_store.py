@@ -543,6 +543,63 @@ class StoreTest(unittest.TestCase):
             self.frames.closed = True
             self.assertFalse(check(missing, None, self.frames))
 
+    @mock.patch("time.sleep")
+    def test_canonical_product_link_must_leave_the_store_and_reopen_it(self, _):
+        compare = session["testflight_https"]
+        env = dict(GITHUB_EVENT_NAME="workflow_dispatch", IDROID_TARGET="local",
+                   RUNNER_OS="Linux", RUNNER_ARCH="ARM64", IDROID_VERIFY_STORE="1",
+                   IDROID_STORE_COMPOSITOR="1")
+        with tempfile.TemporaryDirectory() as work, mock.patch.dict(os.environ, env, clear=True), \
+                mock.patch.object(session["panel"], "touch") as touch:
+            kernel = Path(work) / "ikernel"
+            folder = kernel.parent / "root/private/var/idroid"
+            folder.mkdir(parents=True)
+            marker = folder / "session-https-testflight"
+            def home(*args):
+                nonlocal front
+                front = after_home
+            def consume(proc, timeout, opened):
+                nonlocal front
+                self.assertEqual(marker.read_bytes(), b"")
+                self.assertFalse(opened())
+                marker.unlink()
+                front = destination
+                self.assertFalse(opened())
+                self.frames.count += 1
+                return opened()
+            with mock.patch.dict(compare.__globals__, home_button=home, wait_for=consume,
+                                 foreground=lambda kernel, target: front == target):
+                args = (None, kernel, None, self.frames, lambda: front == b"I")
+                for after_home, destination, expected in (
+                        (b"-", b"I", True), (b"I", b"I", False), (b"-", b"U", False),
+                        (b"-", b"P", False), (b"P", b"I", False)):
+                    front = b"I"
+                    self.assertEqual(compare(*args), expected)
+                    self.assertFalse(marker.exists())
+                for key in env:
+                    front = b"I"
+                    with mock.patch.dict(os.environ, {key: "0"}):
+                        self.assertFalse(compare(*args))
+                        self.assertEqual(front, b"I")
+                touch.assert_not_called()
+
+    def test_region_neutral_and_https_links_share_one_get_check(self):
+        verify = session["verify_store"]
+        env = dict(GITHUB_EVENT_NAME="workflow_dispatch", IDROID_TARGET="local",
+                   IDROID_VERIFY_STORE="1", IDROID_STORE_COMPOSITOR="1")
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, env, clear=True):
+            for offline, native, attempts in ((False, True, 1), (True, False, 0), (True, True, 1)):
+                compare = mock.Mock(return_value=native)
+                with mock.patch.dict(verify.__globals__, store_first_run=lambda *_: True,
+                                     foreground=lambda *_: False, confirmed_store_error=lambda *_: offline,
+                                     testflight_https=compare, launch=lambda *_: True, home_button=mock.Mock()), \
+                        mock.patch.object(store, "browse", return_value=False), \
+                        mock.patch.object(store, "request_get", return_value=False) as get:
+                    missing = verify(None, Path(tmp) / "ikernel", None, self.frames, "++-+++++")
+                self.assertEqual(len(missing), 4)
+                self.assertEqual(compare.call_count, int(offline))
+                self.assertEqual(get.call_count, attempts)
+
     def test_product_link_gets_a_fresh_transition_only_from_a_confirmed_intro(self):
         verify = session["verify_store"]
         with tempfile.TemporaryDirectory() as work, mock.patch.dict(os.environ, {
