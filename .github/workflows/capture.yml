@@ -16,8 +16,8 @@ permissions:
 
 jobs:
   provider:
-    # Uses only the macOS SDK and Java, leaving the iOS SDK runner for guest builds.
-    runs-on: macos-26
+    # This native contract test is portable across Mac architectures.
+    runs-on: macos-26-intel
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7

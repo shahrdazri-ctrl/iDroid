@@ -37,7 +37,7 @@ on:
     inputs:
       alternate_mac:
         type: boolean
-        description: Validate with Xcode 26.6 on macOS 26 if the Xcode 27 pool is unavailable
+        description: Validate with Xcode 26.6 on an Intel Mac if the Xcode 27 pool is unavailable
         default: false
 
 # A pull request's newer push ends its older run. A run on main or a tag goes to its end: it is
@@ -91,7 +91,7 @@ jobs:
   ios:
     needs: ios-kept
     if: needs.ios-kept.outputs.hit != 'true'
-    runs-on: ${{ inputs.alternate_mac && 'macos-26' || 'xcode-27' }}
+    runs-on: ${{ inputs.alternate_mac && 'macos-26-intel' || 'xcode-27' }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
