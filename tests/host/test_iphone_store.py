@@ -349,6 +349,39 @@ class StoreTest(unittest.TestCase):
                              [("AMSErrorDomain", 2), ("ASDErrorDomain", 1), ("ASDErrorDomain 509", 1),
                               ("NSCocoaErrorDomain", 1), ("NSCocoaErrorDomain 4099", 1)])
 
+    def test_store_intervals_partition_complete_records_and_report_only_fixed_signals(self):
+        boot = b"[pid 3 fd 2] No Active Account private@example.invalid\n"
+        launch = b"NSPOSIXErrorDomain Code=19 No such device https://private.invalid\n"
+        retry = b"[4] connectx(0x8, 0xabcdf, 0, 0) = errno 0x24\n"
+        with tempfile.TemporaryDirectory() as work:
+            path = Path(work) / "events"
+            path.write_bytes(boot + launch + retry)
+            report = io.StringIO()
+            with contextlib.redirect_stdout(report):
+                totals = session["store_trace"](path, [("store launch", len(boot)),
+                                                        ("catalog retry", len(boot + launch))])
+            self.assertEqual(totals, session["store_error_signals"](path))
+            self.assertIn(("stderr records", 1), totals)
+            lines = report.getvalue().splitlines()
+            self.assertEqual(len(lines), 3)
+            self.assertIn("before launch [('no active account', 1)]", lines[0])
+            self.assertIn("store launch [('NSPOSIXErrorDomain', 1)", lines[1])
+            self.assertIn("('no such device', 1)", lines[1])
+            self.assertIn("catalog retry [('connectx pending', 1)]", lines[2])
+            for secret in ("private", "example.invalid", "0xabcdf", "https:", "pid", "fd 2"):
+                self.assertNotIn(secret, report.getvalue())
+
+    def test_store_intervals_drop_partial_long_and_incomplete_records(self):
+        records = session["event_lines"]
+        with tempfile.TemporaryDirectory() as work:
+            path = Path(work) / "events"
+            path.write_bytes(b"first\nsecret NSURLErrorDomain Code=-999\nnext\n" + b"x" * 7999 +
+                             b"AMSErrorDomain\nend\ntail")
+            self.assertEqual(list(records(path, 0, 13)), [b"first\n"])
+            self.assertEqual(list(records(path, 13)), [b"next\n", b"end\n"])
+            self.assertEqual(list(records(path, 6, 6)), [])
+            self.assertEqual(list(records(path, 6, 40)), [b"secret NSURLErrorDomain Code=-999\n"])
+
     def test_store_socket_results_count_darwin_errors_but_discard_arguments(self):
         with tempfile.TemporaryDirectory() as work:
             path = Path(work) / "events"

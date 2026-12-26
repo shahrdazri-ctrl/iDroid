@@ -2188,7 +2188,7 @@ def personalization_choice(flags, boxes, frame, mode, reference=None):
     return (known[0], point) if point else None
 
 
-def store_first_run(frames, active, read, tap):
+def store_first_run(frames, active, read, tap, checkpoint=lambda _: None):
     """Wait for the introductory animation. Decline personalization once on a fresh test root."""
     if any(os.getenv(k) != value for k, value in (
             ("IDROID_STORE_COMPOSITOR", "1"), ("IDROID_VERIFY_STORE", "1"),
@@ -2240,6 +2240,7 @@ def store_first_run(frames, active, read, tap):
                 previous = None
                 continue
             print("Store check  confirmed informational Continue after a stalled first launch")
+            checkpoint("introduction retry")
             tap(point)
             intro_retry = True
             continue
@@ -2257,6 +2258,7 @@ def store_first_run(frames, active, read, tap):
                 print("Store check  no input on unresolved privacy page")
                 return False
             print("Store check  declining", first[0].replace(" ", "-"), "on disposable guest")
+            checkpoint("personalization off")
             tap(first[1])
             declined = True
             continue
@@ -2284,6 +2286,7 @@ def store_first_run(frames, active, read, tap):
                 if frames.closed or not active() or frames.last != frame:
                     continue
                 print("Store check  opening Search without entering any text")
+                checkpoint("search")
                 tap(point)
                 searched = True
                 time.sleep(12)
@@ -2298,11 +2301,13 @@ def store_first_run(frames, active, read, tap):
                 continue
             if retry:
                 print("Store check  retrying public catalog once")
+                checkpoint("catalog retry")
                 tap(retry)
                 retried = True
             elif retried and tab:
                 # Changing to another empty tab does not count as browsing.
                 print("Store check  checking another public category after a connection error", tab[0])
+                checkpoint("other category")
                 tap(tab[1])
                 switched = True
             else:
@@ -2369,7 +2374,7 @@ def store_sheet(proc, kernel, sock, frames, audio):
           "confirmed" if iphone_store.matching_point(*points) else "unconfirmed")
 
 
-def verify_store(proc, kernel, sock, frames, outcome, audio=None):
+def verify_store(proc, kernel, sock, frames, outcome, audio=None, checkpoint=lambda _: None):
     """Manual check, only on the workflow's disposable signed-out guest."""
     home = kernel.parent
     state = home / "root/private/var/idroid"
@@ -2391,7 +2396,7 @@ def verify_store(proc, kernel, sock, frames, outcome, audio=None):
     print("Store check  checking for two loaded App Store categories")
     compositor = os.getenv("IDROID_STORE_COMPOSITOR") == "1"
     tries = 9 if compositor else 1
-    ready = not compositor or store_first_run(frames, active, read_panel, tap)
+    ready = not compositor or store_first_run(frames, active, read_panel, tap, checkpoint)
     browsed = ready and iphone_store.browse(frames, active, read_panel, tap, tries=tries)
     sent = registered = launched = False
     if outcome[1:3] != "+-" or outcome[7] != "+":
@@ -2406,6 +2411,7 @@ def verify_store(proc, kernel, sock, frames, outcome, audio=None):
             # the foreground and frame checks describe a fresh transition.
             print("Store check  returning Home before the product link")
             home_button(proc, kernel, sock)
+        checkpoint("TestFlight link")
         opened = launch(proc, kernel, sock, frames, "AppStore", b"T")
         if opened:
             sent = iphone_store.request_get(frames, active, read_panel, tap, tries=tries)
@@ -2443,11 +2449,13 @@ def verify_store(proc, kernel, sock, frames, outcome, audio=None):
     if (compositor and ready and not sent and not browsed and
             confirmed_store_error(frames, active, read_panel)):
         if os.getenv("IDROID_STORE_SHEET") == "1":
+            checkpoint("StoreKit comparison")
             store_sheet(proc, kernel, sock, frames, audio)
         else:
             # Distinguish a failed public feed from the account view after
             # first-run setup. The account page is observed without any input.
             print("Store check  opening the account shortcut from an empty catalog")
+            checkpoint("account shortcut")
             home_button(proc, kernel, sock)
             launch(proc, kernel, sock, frames, "AppStore", b"M")
     return [label for label, ok in results.items() if not ok]
@@ -2520,7 +2528,7 @@ def store_display():
     return "1080x2316@3" if os.getenv("IDROID_STORE_FHD") == "1" else "720x1544@2"
 
 
-def inspect(proc, kernel, sock, address, job, developer, camera=None, phase="standard"):
+def inspect(proc, kernel, sock, address, job, developer, camera=None, phase="standard", checkpoint=lambda _: None):
     home = kernel.parent
     ready = home / "root/private/var/idroid/home-ready"
     if not wait_for(proc, 30, address.is_socket):
@@ -2569,13 +2577,14 @@ def inspect(proc, kernel, sock, address, job, developer, camera=None, phase="sta
             print("Looking for the signed-out registration link in Settings after reboot")
             launch(proc, kernel, sock, frames, "Preferences", b"P", registration=True)
             print("Requesting the App Store again at the stock iPhone 14 size")
+        checkpoint("store launch")
         launch(proc, kernel, sock, frames, "AppStore", b"I")
         service_registration(home)
         outcome = report(request_service_report(proc, home))
         network_evidence(outcome)
         system_resolver(home)
         if os.environ.get("IDROID_VERIFY_STORE") == "1":
-            missing = verify_store(proc, kernel, sock, frames, outcome, address.with_name("audio"))
+            missing = verify_store(proc, kernel, sock, frames, outcome, address.with_name("audio"), checkpoint)
             return failed + missing, not (wide or compositor) and wide_intro_check(missing, kernel, frames)
         if os.getenv("IDROID_WEB_CATALOG") == "1":
             web_catalog(proc, kernel, sock, frames)
@@ -2645,15 +2654,26 @@ def inspect(proc, kernel, sock, address, job, developer, camera=None, phase="sta
     return problems, False
 
 
-def event_lines(events):
+def event_lines(events, start=0, stop=None):
     """Use complete kernel records and skip overlong lines in bounded chunks."""
     with events.open("rb") as stream:
-        while line := stream.readline(1600):
+        # A checkpoint may arrive in the middle of a record. Drop it on
+        # both sides of the boundary, including its otherwise valid suffix.
+        partial = False
+        if start:
+            stream.seek(start - 1)
+            partial = stream.read(1) != b"\n"
+        while stop is None or start < stop:
+            line = stream.readline(1600 if stop is None else min(1600, stop - start))
+            if not line:
+                break
+            start += len(line)
             if line.endswith(b"\n"):
-                yield line
+                if not partial:
+                    yield line
+                partial = False
             else:
-                while line and not line.endswith(b"\n"):
-                    line = stream.readline(1600)
+                partial = True
 
 
 def camera_events(events):
@@ -2708,7 +2728,7 @@ def camera_stages(result):
     return [name for name, flag in zip(CAPTURE_STAGES, values) if flag == "+"] or ["no-marker"]
 
 
-def store_error_signals(events):
+def store_error_signals(events, start=0, stop=None):
     """Fixed categories only. Never return a URL, identifier or guest log line."""
     totals = Counter()
     errors = {b"-999": "request cancelled", b"-1000": "invalid URL", b"-1001": "timeout",
@@ -2724,12 +2744,16 @@ def store_error_signals(events):
     # cancelled XPC request and a network failure need different fixes.
     service = re.compile(rb"\b(AMSErrorDomain|ASDErrorDomain|SKErrorDomain|NSCocoaErrorDomain|"
                          rb"NSPOSIXErrorDomain|AKAuthenticationError) Code=(-?[0-9]{1,4})(?=[ \t\r\n,}]|$)")
-    categories = (b"AMSErrorDomain", b"ASDErrorDomain", b"SKErrorDomain", b"NSURLErrorDomain",
-                  b"NSCocoaErrorDomain", b"AKAuthenticationError", b"NSPOSIXErrorDomain",
-                  b"NSXPCConnection", b"NSUnderlyingError", b"failed to load", b"not connected",
-                  b"no storefront", b"network unavailable", b"cannot connect", b"bag load failed",
-                  b"invalid response", b"no such process", b"connection invalidated")
-    for line in event_lines(events):
+    domains = (b"AMSErrorDomain", b"ASDErrorDomain", b"SKErrorDomain", b"NSURLErrorDomain",
+               b"NSCocoaErrorDomain", b"AKAuthenticationError", b"NSPOSIXErrorDomain",
+               b"NSXPCConnection", b"NSUnderlyingError")
+    categories = (b"failed to load", b"not connected", b"no storefront", b"network unavailable",
+                  b"cannot connect", b"bag load failed", b"invalid response", b"no such process",
+                  b"connection invalidated", b"no active account", b"no account", b"not signed in",
+                  b"account not found", b"unable to connect", b"not authorized", b"permission denied",
+                  b"not permitted", b"no such device", b"operation not supported", b"timed out",
+                  b"failed to fetch", b"service unavailable", b"could not be found")
+    for line in event_lines(events, start, stop):
         # stderr can pass straight through to the file, or be mirrored
         # by the guest's trap log. Ignore the separate stdout mirror.
         if b"write fd 1:" in line or b"writev fd 1:" in line or b" fd 1]" in line:
@@ -2739,17 +2763,35 @@ def store_error_signals(events):
         if result := iphone_services.socket_result(line):
             totals[result] += 1
             continue
-        if b"Error" not in line and b"error" not in line and b"fail" not in line and b"connect" not in line \
-                and b"invalid" not in line and b"no " not in line and b"unavailable" not in line:
+        # Skip high-volume kernel syscall records without doing text searches.
+        if line.startswith(b"[") and b"] " in line and b") = " in line and b"fd 2]" not in line:
             continue
         for code in url.findall(line):
             if code in errors:
                 totals[errors[code]] += 1
         for domain, code in service.findall(line):
             totals[f"{domain.decode('ascii')} {int(code)}"] += 1
-        for label in categories:
+        for label in domains:
             if label in line:
                 totals[label.decode("ascii")] += 1
+        lower = line.lower()
+        for label in categories:
+            if label in lower:
+                totals[label.decode("ascii")] += 1
+    return sorted(totals.items())
+
+
+def store_trace(events, checkpoints):
+    """Count each store interval once, including the signed-out boot baseline."""
+    totals = Counter()
+    start, label = 0, "before launch"
+    for next_label, stop in [*checkpoints, (None, events.stat().st_size)]:
+        counts = dict(store_error_signals(events, start, stop))
+        totals.update(counts)
+        counts.pop("stderr records", None)
+        if counts:
+            print("Store interval ", label, sorted(counts.items()))
+        start, label = stop, next_label
     return sorted(totals.items())
 
 
@@ -2939,17 +2981,25 @@ def boot(home, job, developer, offscreen, phase="standard"):
             args[-1:-1] = ["--only", clients,
                            "--log", "trap", "--guest-env", "OS_ACTIVITY_DT_MODE=1"]
         events = Path(work) / "events"
-        with events.open("xb") as log:
+        checkpoints = []
+        def checkpoint(label):
+            if compositor:
+                checkpoints.append((label, events.stat().st_size))
+
+        # ikernel reopens its log in append mode. Use the same mode for
+        # stderr so it cannot overwrite the beginning of an earlier interval.
+        fd = os.open(events, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_APPEND, 0o600)
+        with os.fdopen(fd, "ab") as log:
             proc = subprocess.Popen(args, cwd=home, start_new_session=True, stdin=subprocess.DEVNULL,
                                     env={"PATH": os.defpath, "HOME": work, "TMPDIR": work, "LC_ALL": "C"},
                                     stdout=subprocess.DEVNULL, stderr=log)
         try:
-            return inspect(proc, kernel, sock, address, job, developer, camera, phase)
+            return inspect(proc, kernel, sock, address, job, developer, camera, phase, checkpoint)
         finally:
             print("Guest processes observed at exit", *sorted(processes(kernel)))
             print("Settings exit evidence", *(settings_events(events) or ("none",)))
             if compositor:
-                print("Store service diagnostics", store_error_signals(events) or "no recognized errors")
+                print("Store service diagnostics", store_trace(events, checkpoints) or "no recognized errors")
                 print("Store service lookup counts", store_service_lookups(root, events))
             else:
                 print("Account service lookup counts",

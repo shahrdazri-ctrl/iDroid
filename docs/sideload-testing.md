@@ -377,6 +377,10 @@ workflow output. The report also groups socket errors by Darwin system
 call and error name. Pending connections are ordinary nonblocking calls.
 Even a successful call could be local. The test discards the thread
 number and all arguments, so these counts cannot identify a destination.
+The report separates boot, the first store launch, catalog navigation,
+the product link and the optional comparison. An error during one step
+may still come from a background service. The test excludes incomplete
+records at each boundary.
 After a successful initial load, the test
 selects at most one more category and taps Get at most once.
 
