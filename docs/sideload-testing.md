@@ -375,8 +375,9 @@ stays in the disposable runner's temporary directory. Only fixed names,
 short numeric error codes for known domains and counts go to the
 workflow output. The report also groups socket errors by Darwin system
 call and error name. Pending connections are ordinary nonblocking calls.
-Even a successful call could be local. The test discards the thread
-number and all arguments, so these counts cannot identify a destination.
+Even a successful call could be local. Unsupported socket options and
+network policy requests are grouped by known operation names. The test
+discards thread numbers, identifiers, addresses and option values.
 The report separates boot, the first store launch, catalog navigation,
 the product link and the optional comparison. An error during one step
 may still come from a background service. The test excludes incomplete

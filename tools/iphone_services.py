@@ -37,15 +37,38 @@ SERVICE = re.compile(rb"\bcom\.apple\.[a-zA-Z0-9_.-]+")
 INVALIDATED = re.compile(rb"\bNSCocoaErrorDomain Code=4099\b")
 
 # Match only complete kernel/trap.cpp return records, never stderr or
-# free-form messages. The four syscall arguments and the thread number
-# are neither captured nor reported. A successful connect may be local,
+# free-form messages. The only argument information reported is a fixed
+# name for a recognized operation. A successful connect may be local,
 # and a nonblocking connect has not completed yet.
 SOCKET_RETURN = re.compile(
     rb"\[[0-9]{1,10}\] (socket|connectx?|connect_nocancel|bind|[gs]etsockopt|"
     rb"necp_client_action|(?:sendmsg|recvmsg)(?:_x|_nocancel)?|(?:sendto|recvfrom)(?:_nocancel)?)"
-    rb"\((?:(?:0|0x[0-9a-f]{1,16}), ){3}(?:0|0x[0-9a-f]{1,16})\) = "
-    rb"(?:(?:errno (0x[0-9a-f]{1,2}))|0|0x[0-9a-f]{1,16})\n"
+    rb"\((?:0|0x[0-9a-f]{1,16}), (0|0x[0-9a-f]{1,16}), (0|0x[0-9a-f]{1,16}), "
+    rb"(?:0|0x[0-9a-f]{1,16})\) = (?:(?:errno (0x[0-9a-f]{1,2}))|0|0x[0-9a-f]{1,16})\n"
 )
+# Interface numbers from XNU bsd/net/necp.h, bsd/sys/socket{,_private}.h
+# and bsd/netinet/{tcp_private,udp}.h. Unknown operations stay anonymous.
+NECP_ACTIONS = {
+    5: "COPY_LIST", 6: "REQUEST_NEXUS_INSTANCE", 7: "AGENT", 10: "SET_STATISTICS",
+    11: "COPY_ROUTE_STATISTICS", 12: "AGENT_USE", 13: "MAP_SYSCTLS", 14: "UPDATE_CACHE",
+    15: "COPY_CLIENT_UPDATE", 21: "GET_INTERFACE_ADDRESS", 27: "GET_FLOW_STATISTICS",
+}
+SOCKET_OPTIONS = {
+    0xffff: ("SO", {
+        0x1025: "REUSESHAREUID", 0x1026: "NOTIFYCONFLICT", 0x1100: "DEFUNCTOK", 0x1103: "FLUSH",
+        0x1115: "MARK_CELLFALLBACK", 0x1117: "QOSMARKING_POLICY_OVERRIDE", 0x1122: "MPKL_SEND_INFO",
+        0x1123: "STATISTICS_EVENT", 0x1124: "WANT_KEV_SOCKET_CLOSED", 0x1125: "MARK_KNOWN_TRACKER",
+        0x1126: "MARK_KNOWN_TRACKER_NON_APP_INITIATED", 0x1127: "MARK_WAKE_PKT", 0x1128: "RECV_WAKE_PKT",
+        0x1129: "MARK_APPROVED_APP_DOMAIN", 0x1130: "FALLBACK_MODE", 0x1132: "MARK_CELLFALLBACK_UUID",
+        0x1133: "APPLICATION_ID", 0x1134: "BINDTODEVICE", 0x1135: "MARK_DOMAIN_INFO_SILENT",
+        0x1136: "MAX_PACING_RATE", 0x1137: "CONNECTION_IDLE",
+    }),
+    6: ("TCP", {0x205: "ADAPTIVE_READ_TIMEOUT", 0x207: "ADAPTIVE_WRITE_TIMEOUT",
+                0x208: "NOTIMEWAIT", 0x209: "DISABLE_BLACKHOLE_DETECTION", 0x210: "ECN_MODE",
+                0x211: "KEEPALIVE_OFFLOAD", 0x212: "NOTIFY_ACKNOWLEDGEMENT", 0x215: "RXT_MINIMUM_TIMEOUT",
+                0x218: "FASTOPEN_FORCE_ENABLE", 0x21b: "ENABLE_L4S"}),
+    17: ("UDP", {2: "KEEPALIVE_OFFLOAD"}), 0: ("IP", {}), 41: ("IPV6", {}),
+}
 # Darwin ABI, matching the network errors in kernel/darwin.cpp.
 SOCKET_ERRORS = {
     1: "EPERM", 9: "EBADF", 12: "ENOMEM", 13: "EACCES", 14: "EFAULT", 19: "ENODEV",
@@ -63,11 +86,17 @@ def socket_result(line):
             or not (m := SOCKET_RETURN.fullmatch(line))):
         return None
     call = m[1].removesuffix(b"_nocancel").decode("ascii")
-    code = int(m[2], 16) if m[2] else 0
+    code = int(m[4], 16) if m[4] else 0
     if call in ("connect", "connectx") and code in (0, 36, 37):
         return call + (" returned" if not code else " pending")
     if code in SOCKET_ERRORS:
-        return call + " " + SOCKET_ERRORS[code]
+        result = call + " " + SOCKET_ERRORS[code]
+        if call == "necp_client_action" and code == 45:
+            return result + " " + NECP_ACTIONS.get(int(m[2], 16), "other")
+        if call in ("setsockopt", "getsockopt") and code == 42:
+            level, names = SOCKET_OPTIONS.get(int(m[2], 16), ("other", {}))
+            return result + " " + level + "_" + names.get(int(m[3], 16), "other")
+        return result
     return None
 
 

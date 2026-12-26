@@ -402,6 +402,20 @@ class StoreTest(unittest.TestCase):
                              [("connect ENETUNREACH", 2), ("connectx pending", 1), ("connectx returned", 1),
                               ("sendmsg_x ENOTSUP", 1), ("setsockopt ENODEV", 1), ("stderr records", 1)])
 
+    def test_store_only_identifies_known_unsupported_network_calls(self):
+        result = session["iphone_services"].socket_result
+        self.assertEqual(result(b"[9] necp_client_action(0x5, 0xb, 0xfeef, 0x10) = errno 0x2d\n"),
+                         "necp_client_action ENOTSUP COPY_ROUTE_STATISTICS")
+        self.assertEqual(result(b"[9] necp_client_action(0x5, 0xf00d, 0xb, 0x10) = errno 0x2d\n"),
+                         "necp_client_action ENOTSUP other")
+        self.assertEqual(result(b"[9] setsockopt(0x5, 0xffff, 0x1136, 0xfeef) = errno 0x2a\n"),
+                         "setsockopt ENOPROTOOPT SO_MAX_PACING_RATE")
+        self.assertEqual(result(b"[9] setsockopt(0x5, 0x6, 0x21b, 0xfeef) = errno 0x2a\n"),
+                         "setsockopt ENOPROTOOPT TCP_ENABLE_L4S")
+        self.assertEqual(result(b"[9] getsockopt(0x5, 0x6, 0x1136, 0xfeef) = errno 0x2a\n"),
+                         "getsockopt ENOPROTOOPT TCP_other")
+        self.assertIsNone(result(b"[9] setsockopt(0x5, 0xffff, 0x1136, 0xfeef) = errno 0x2a private\n"))
+
     def test_network_cancellations_are_separate_from_unavailable_hosts(self):
         with tempfile.TemporaryDirectory() as work:
             path = Path(work) / "events"
