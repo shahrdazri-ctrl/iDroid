@@ -677,6 +677,12 @@ class SessionTest(unittest.TestCase):
             flags = check["screen_flags"](b"P", " ".join(b[0] for b in text))
             return choose(flags, text, 800, 1600, True)
         self.assertEqual(row(heading + nearby + manual + question), (.5025, 1255/1600))
+        identity = line("Bring it nearby", 422) + line("to verify your identity.", 467)
+        self.assertEqual(row(heading + identity + manual + question), (.5025, 1255/1600))
+        for alert in ("verification", "verify", "enter code", "resend", "submit", "confirm", "payment"):
+            self.assertIsNone(row(heading + identity + manual + line(alert, 998) + question))
+        for body in ("nearby to verify your account", "nearby to verify your number", "verify your identity"):
+            self.assertIsNone(row(heading + line(body, 450) + manual + question))
         for alert in ("verification", "verify", "code", "resend", "submit", "confirm", "payment",
                       "allow", "agree", "terms", "error", "enter one-time passcode"):
             self.assertIsNone(row(heading + nearby + manual + line(alert, 998) + question), alert)
@@ -1027,6 +1033,14 @@ class SessionTest(unittest.TestCase):
         no = [("don’t", 185, 840, 76, 37, 93), ("allow", 271, 840, 81, 35, 96)]
         yes = ("allow", 501, 841, 76, 36, 99)
         self.assertEqual(choose(labels + no + [yes], 800, 1600), (539/800, 859/1600))
+        for app in ("“cameraprobe”", "camera probe"):
+            title = f"allow {app} to access your camera? view a synthetic camera test pattern"
+            heading = [(s, 130, 565, 90, 33, 97) for s in title.split()]
+            self.assertEqual(choose(heading + no + [yes], 800, 1600), (539/800, 859/1600))
+            self.assertIsNone(choose(heading + no, 800, 1600))
+            self.assertIsNone(choose(heading + no + [yes, yes], 800, 1600))
+            self.assertIsNone(choose([*heading, ("allow", *heading[0][1:]), *no, yes], 800, 1600))
+            self.assertIsNone(choose([*heading, ("location", *heading[0][1:]), *no, yes], 800, 1600))
         stacked = [("don't", 320, 905, 75, 35, 96), ("allow", 405, 905, 75, 35, 96)]
         ok = ("ok", 375, 811, 50, 35, 98)
         self.assertEqual(choose(labels + stacked + [ok], 800, 1600), (.5, 828.5/1600))

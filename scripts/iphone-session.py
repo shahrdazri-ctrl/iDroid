@@ -561,7 +561,8 @@ def registration_controls(boxes, width, height):
     """Separate the QR sign-in option from verification or code entry."""
     labels = [question_text(b[0]).strip(".,:") for b in boxes]
     # The description between Use Another Apple Device and Sign In
-    # Manually can say "sign in and verify". This is explanatory text
+    # Manually can say "sign in and verify" or "verify your identity".
+    # This is explanatory text
     # above both the manual option and the registration question.
     if (labels.count("verify") == 1 and labels.count("manually") == 1 and
             labels.count("don't") == 1 and "another" in labels and
@@ -569,7 +570,9 @@ def registration_controls(boxes, width, height):
                                           "passcode", "sent", "one-time", "type", "submit"))):
         i, j, k, m = (labels.index(word) for word in ("another", "verify", "manually", "don't"))
         if (i + 3 < j < k - 2 and k < m and labels[i:i+3] == ["another", "apple", "device"] and
-                labels[j-3:j] == ["sign", "in", "and"] and labels[k-2:k] == ["sign", "in"] and
+                (labels[j-3:j] == ["sign", "in", "and"] or
+                 ("nearby" in labels[i+3:j] and labels[j:j+3] == ["verify", "your", "identity"])) and
+                labels[k-2:k] == ["sign", "in"] and
                 labels[m:m+3] == ["don't", "have", "an"] and
                 {"nearby", "iphone", "ipad"}.intersection(labels[i+3:j]) and
                 all(v > k for v, token in enumerate(labels) if token == "enter") and
@@ -986,11 +989,12 @@ def observe_screen(proc, kernel, sock, frames, name, action, target, registratio
                           "question" if " don t have " in words else "creation link" if " create " in words else "other")
                     if not row:
                         # Report only a fixed category, without row contents or positions.
-                        if registration_barrier(boxes) == "verification-step":
+                        if registration_barrier(registration_controls(boxes, *frame[:2])) == "verification-step":
                             print("Settings registration context", *(mark.replace(" ", "-") for mark in (
                                 "qr", "verify", "verification", "code", "scan", "enter", "passcode",
                                 "another apple device", "one time", "six digit", "resend", "nearby",
-                                "sign in and verify", "verify your", "verify this", "verify the",
+                                "sign in and verify", "verify your", "verify your identity", "verify your account",
+                                "verify this", "verify the", "to verify", "to sign in", "bring",
                                 "enter your", "your password", "iphone", "ipad")
                                 if " " + mark + " " in words))
                         first = [b for b in boxes if b[0].replace("’", "'") in ("don't", "create")]
@@ -998,7 +1002,7 @@ def observe_screen(proc, kernel, sock, frames, name, action, target, registratio
                               "ambiguous" if len(first) != 1 else
                               "outside link area" if not .46 < first[0][2] / frame[1] < .95 else
                               "low confidence" if first[0][5] < 80 else
-                              (registration_barrier(boxes) or "other controls")
+                              (registration_barrier(registration_controls(boxes, *frame[:2])) or "other controls")
                               if registration_link(boxes, *frame[:2], frame) else
                               "line geometry" if next((b for b in boxes if question_text(b[0]) == "account"
                                                        and b[2] > frame[1] * .46), None) else "word boundaries")
@@ -1486,30 +1490,44 @@ def other_permission(words):
 
 def pattern_permission(boxes, width, height):
     """Only our fixture's prompt on the opt-in, synthetic camera guest."""
+    return pattern_controls(boxes, width, height)[0]
+
+
+def pattern_controls(boxes, width, height):
+    """Return a tap target or a fixed diagnostic without reporting any screen text."""
     words = intro_words(boxes)
     if ((" cameraprobe " not in words and " camera probe " not in words)
             or " synthetic camera test pattern " not in words
             or " access " not in words or " don t allow " not in words or
             other_permission(words)):
-        return None
+        return None, "purpose-unconfirmed"
     labels = [(question_text(b[0]).strip(".,:!"), *b[1:]) for b in boxes]
     left = list(row_positions(labels, width, height, ("don't", "allow"), .30, .88, minimum=85))
     if len(left) != 1:
-        return None
+        return None, "negative-button-unconfirmed"
     x, y = left[0]
     options = []
     for i, b in enumerate(labels):
         if b[0] not in ("allow", "ok") or (i and labels[i-1][0] == "don't"):
             continue
+        # A question beginning "Allow CameraProbe to access your camera?"
+        # contains a third Allow above both buttons. Only exclude that
+        # precise heading, with an independent positive choice still required.
+        if (b[0] == "allow" and b[2] / height < y - .10 and
+                intro_words(boxes[i:i+9]).startswith((" allow cameraprobe to access your camera ",
+                                                      " allow camera probe to access your camera "))):
+            continue
         if b[5] < 90 or not .009 < b[4] / height < .048:
-            return None
+            return None, "positive-button-unreadable"
         bx, by = iphone_store.center(b, width, height)
         right = .16 < x < .46 and .54 < bx < .84 and abs(y - by) < .01
         stacked = .39 < x < .61 and abs(x - bx) < .04 and .035 < abs(y - by) < .11
         if not .3 < by < .88 or not (right or stacked):
-            return None
+            return None, "button-position-unconfirmed"
         options.append((bx, by))
-    return options[0] if len(options) == 1 else None
+    if len(options) != 1:
+        return None, "extra-button" if options else "missing-button"
+    return options[0], "matched"
 
 
 def pattern_prompt(frame, mode):
@@ -1524,7 +1542,7 @@ def pattern_prompt(frame, mode):
             ("ocr-unavailable", "ocr-error", "privacy-prompt", "terms-text", "sign-in-error")):
         print("CameraProbe  conflicting permission or unreadable frame")
         return None
-    point = pattern_permission(boxes, width, height)
+    point, status = pattern_controls(boxes, width, height)
     if not point:
         side, top, channel = ((width // 14, height // 6, 0) if mode == "11" else
                               (width // 10, height // 5, 1))
@@ -1532,12 +1550,13 @@ def pattern_prompt(frame, mode):
                         for y in range(top, height - top))
         _, parts = recognize(b"C", width - 2 * side, height - 2 * top, gray, mode)
         boxes = [(s, x + side, y + top, w, h, confidence) for s, x, y, w, h, confidence in parts]
-        point = pattern_permission(boxes, width, height)
+        point, status = pattern_controls(boxes, width, height)
     words = intro_words(boxes)
     print("CameraProbe  synthetic prompt", *(token.replace(" ", "-") for token in (
         "cameraprobe", "camera probe", "synthetic", "camera", "pattern", "synthetic camera test pattern",
         "access", "don t allow", "allow", "ok", "microphone", "location", "use your camera",
-        "would like", "your camera") if " " + token + " " in words), "matched" if point else "unconfirmed")
+        "would like", "your camera", "allow cameraprobe", "allow camera probe")
+        if " " + token + " " in words), status)
     return point
 
 
