@@ -103,11 +103,24 @@ final class PhonePerformance {
                 && (available < reserve || available - threshold < 384 * MIB));
     }
 
+    // Use the same memory sample for replay and foreground compilation.
     // The pool needs two workers to make progress when a slow pipeline
-    // occupies one. Leave more headroom on smaller phones during cold launch.
-    static int compileWorkers(long total, boolean limited) {
-        if (limited || total <= 0) return 2;
-        return total <= 9L * 1024 * MIB ? 3 : 4;
+    // occupies one. Keep another core free on smaller phones during boot.
+    enum GpuStart {
+        LIMITED(2, true), COMPACT(3, false), FULL(4, false);
+
+        final int workers;
+        final boolean deferReplay;
+        GpuStart(int workers, boolean deferReplay) {
+            this.workers = workers;
+            this.deferReplay = deferReplay;
+        }
+    }
+
+    static GpuStart gpuStart(long total, long available, long threshold, boolean low) {
+        if (total <= 0 || available < 0 || threshold < 0 || lowMemory(total, available, threshold, low))
+            return GpuStart.LIMITED;
+        return total <= 9L * 1024 * MIB ? GpuStart.COMPACT : GpuStart.FULL;
     }
 
     // A large foreground app may use several GiB well after boot. React to

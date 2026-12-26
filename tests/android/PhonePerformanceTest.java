@@ -108,10 +108,19 @@ public class PhonePerformanceTest {
                 && large.sampleMemory(11000*mib, 2500*mib, threshold, false)
                 && large.sampleMemory(0, 0, 0, false)
                 && large.sampleMemory(11000*mib, 2500*mib, threshold, false), "interrupted recovery");
-        check(PhonePerformance.compileWorkers(7400*mib, false) == 3
-                && PhonePerformance.compileWorkers(11000*mib, false) == 4
-                && PhonePerformance.compileWorkers(11000*mib, true) == 2
-                && PhonePerformance.compileWorkers(0, false) == 2, "compile concurrency bounds");
+        PhonePerformance.GpuStart small = PhonePerformance.gpuStart(7400*mib, 2200*mib, 512*mib, false);
+        PhonePerformance.GpuStart larger = PhonePerformance.gpuStart(11000*mib, 2300*mib, 512*mib, false);
+        check(small.workers == 3 && !small.deferReplay && larger.workers == 4 && !larger.deferReplay,
+                "compile concurrency bounds and replay on healthy 8 GB and 12 GB profiles");
+        for (PhonePerformance.GpuStart decision : Arrays.asList(
+                PhonePerformance.gpuStart(7400*mib, 1279*mib, 512*mib, false),
+                PhonePerformance.gpuStart(11000*mib, 1535*mib, 512*mib, false),
+                PhonePerformance.gpuStart(11000*mib, 2000*mib, 1700*mib, false),
+                PhonePerformance.gpuStart(7400*mib, 3500*mib, 768*mib, true),
+                PhonePerformance.gpuStart(0, 2000*mib, 512*mib, false),
+                PhonePerformance.gpuStart(7400*mib, -1, 512*mib, false),
+                PhonePerformance.gpuStart(7400*mib, 3500*mib, -1, false)))
+            check(decision.workers == 2 && decision.deferReplay, "one pressure decision for pool and replay");
         System.out.println("PhonePerformanceTest OK");
     }
 }

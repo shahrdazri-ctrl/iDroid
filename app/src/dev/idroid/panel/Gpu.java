@@ -244,9 +244,12 @@ final class Gpu {
                 if (!hasMacBundle) return Collections.emptyList();
             }
             invalidateStaleCache(c, dir, host, bundleDst);
-            boolean limited = device == Device.PHONE && constrained(c);
-            int compileWorkers = device == Device.PHONE ? workers(c, limited) : 0;
-            if (device == Device.PHONE) ShaderPrecompile.prepare(ShaderPrecompile.dir(dir), limited);
+            int compileWorkers = 0;
+            if (device == Device.PHONE) {
+                PhonePerformance.GpuStart start = startup(c);
+                compileWorkers = start.workers;
+                ShaderPrecompile.prepare(ShaderPrecompile.dir(dir), start.deferReplay);
+            }
             // Inspect the previous boot's log before clearing it (preferTurnip).
             List<Attempt> order = attempts(c, home, policy);
             log.delete();
@@ -952,32 +955,24 @@ final class Gpu {
         return allowed;
     }
 
-    private static int workers(Context c, boolean limited) {
-        if (limited) return 2;
+    private static PhonePerformance.GpuStart startup(Context c) {
         try {
+            android.os.PowerManager power = c.getSystemService(android.os.PowerManager.class);
+            if (power != null && (power.isPowerSaveMode() || Build.VERSION.SDK_INT >= 29
+                    && power.getCurrentThermalStatus() >= android.os.PowerManager.THERMAL_STATUS_MODERATE))
+                return PhonePerformance.GpuStart.LIMITED;
             android.app.ActivityManager am = c.getSystemService(android.app.ActivityManager.class);
-            if (am == null) return 2;
+            if (am == null) return PhonePerformance.GpuStart.LIMITED;
             android.app.ActivityManager.MemoryInfo info = new android.app.ActivityManager.MemoryInfo();
             am.getMemoryInfo(info);
-            return PhonePerformance.compileWorkers(info.totalMem, info.lowMemory);
-        } catch (RuntimeException unavailable) { return 2; }
+            return PhonePerformance.gpuStart(info.totalMem, info.availMem, info.threshold, info.lowMemory);
+        } catch (RuntimeException unavailable) { return PhonePerformance.GpuStart.LIMITED; }
     }
 
     static boolean constrained(Context c) {
-        try { return underPressure(c); }
-        catch (RuntimeException unavailable) { return true; }
-    }
-
-    private static boolean underPressure(Context c) {
-        android.os.PowerManager power = c.getSystemService(android.os.PowerManager.class);
-        if (power != null && (power.isPowerSaveMode() || Build.VERSION.SDK_INT >= 29
-                && power.getCurrentThermalStatus() >= android.os.PowerManager.THERMAL_STATUS_MODERATE))
-            return true;
-        android.app.ActivityManager am = c.getSystemService(android.app.ActivityManager.class);
-        if (am == null) return true;
-        android.app.ActivityManager.MemoryInfo m = new android.app.ActivityManager.MemoryInfo();
-        am.getMemoryInfo(m);
-        return m.totalMem <= 0 || PhonePerformance.lowMemory(m.totalMem, m.availMem, m.threshold, m.lowMemory);
+        // Guest initialization can take many seconds after gpu-host starts.
+        // Re-sample for the kernel's boost decision at that point.
+        return startup(c) == PhonePerformance.GpuStart.LIMITED;
     }
 
     /** An APK reinstall can change all the timestamps without changing any GPU code. */
