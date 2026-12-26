@@ -218,6 +218,22 @@ It removes its test files and leaves the installed APK and guest alone.
 The desktop JVM and Android handle the lifetime of an inflater passed to
 `InflaterInputStream` differently. Run both tests after changing extraction.
 
+For a full Android pass, select **android_session** when running **APK**
+manually. The optional step boots a clean Android 16 x86-64 emulator with
+a 1080 × 2316 display at 480 dpi. It runs the decoder check and a test-only
+package built with the APK's DEX files and Android resources. The package
+has no network permission. It reads the guest commands back from a private
+pipe and stages the unencrypted fixtures through a local file, an asset
+slice and a streaming document provider. It also sends a short stream and
+a complete stream that ends with a provider error. Neither may publish an app.
+
+To run just that package locally, prepare `build/apk` and the three
+fixtures in `build/sideload` or point `PROBE_DIR` at their directory.
+On a Linux x86-64 host with `ANDROID_NDK` set, run
+`ANDROID_SERIAL=emulator-5554 scripts/test-android-panel.sh` against
+a disposable emulator. The script removes its own test package on exit.
+Use `--build-only` to check compilation without installing anything.
+
 ### Running an iPhone session on ARM64 Linux
 
 In **Actions → Test → Run workflow**, select **iphone_session**. The job

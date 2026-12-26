@@ -39,6 +39,10 @@ on:
         type: boolean
         description: Validate with Xcode 26.6 on an Intel Mac if the Xcode 27 pool is unavailable
         default: false
+      android_session:
+        type: boolean
+        description: Test the installer and Apple commands on a disposable Android 16 emulator
+        default: false
 
 # A pull request's newer push ends its older run. A run on main or a tag goes to its end: it is
 # the one whose kept builds (the caches below) every pull request reads, and ended early it keeps
@@ -436,6 +440,41 @@ jobs:
           name: ${{ env.NAME }}
           path: out/
           if-no-files-found: error
+
+      - name: Android runtime, private pipes and document providers
+        if: github.event_name == 'workflow_dispatch' && inputs.android_session
+        timeout-minutes: 18
+        run: |
+          # Hosted Linux runner only. Use a fresh emulator home and a
+          # separate test package. No Apple firmware or accounts are used.
+          test -c /dev/kvm
+          if [ ! -w /dev/kvm ]; then
+            command -v setfacl >/dev/null || { sudo apt-get update -q && sudo apt-get install -y -q acl; }
+            sudo setfacl -m "u:$(id -u):rw" /dev/kvm
+          fi
+          sdk="$ANDROID_HOME/cmdline-tools/latest/bin"
+          image='system-images;android-36;default;x86_64'
+          "$sdk/sdkmanager" 'emulator' 'platform-tools' 'build-tools;37.0.0' "$image" >/dev/null
+          export PATH="$ANDROID_HOME/platform-tools:$PATH"
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/s23-avd" ANDROID_SERIAL=emulator-5588
+          mkdir -p "$ANDROID_AVD_HOME"
+          echo no | "$sdk/avdmanager" create avd -n panel -k "$image" >/dev/null
+          "$ANDROID_HOME/emulator/emulator" -avd panel -port 5588 -no-window -no-audio -no-snapshot \
+            -no-boot-anim -no-metrics -accel on -camera-back none -camera-front none \
+            -gpu swiftshader -memory 3072 -cores 2 >"$RUNNER_TEMP/emulator.log" 2>&1 &
+          runner=$!
+          trap 'kill "$runner" 2>/dev/null || true' EXIT
+          for i in $(seq 1 100); do
+            if ! kill -0 "$runner" 2>/dev/null; then tail -30 "$RUNNER_TEMP/emulator.log"; exit 1; fi
+            if [ "$(timeout 5 adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]; then break; fi
+            sleep 3
+          done
+          test "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1
+          adb shell wm size 1080x2316
+          adb shell wm density 480
+          adb shell getprop ro.build.version.sdk
+          scripts/test-ipa-art.sh
+          scripts/test-android-panel.sh
 
   # Both publishing jobs say build's result themselves: the implicit success() looks at every job
   # before, and ios, skipped where its parts are kept, would skip them too.

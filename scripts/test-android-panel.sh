@@ -1,0 +1,73 @@
+#!/bin/bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Use the production APK's dex and compiled resources, in a separate app
+# with no Internet or guest permissions. Only install on an explicit AVD.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+case "${1:-}" in
+  --build-only) ;;
+  "") [[ ${ANDROID_SERIAL:-} =~ ^emulator-[0-9]+$ ]] || {
+    echo "Set ANDROID_SERIAL to a disposable Android emulator serial" >&2
+    exit 1
+  } ;;
+  *) echo "usage: $0 [--build-only]" >&2; exit 2 ;;
+esac
+out=$(mktemp -d)
+installed=false
+package=dev.shahrdazri.s23lab.wireprobe
+adb=("${ADB:-adb}")
+if [ -n "${ANDROID_ADB_SERVER_PORT:-}" ]; then adb+=(-P "$ANDROID_ADB_SERVER_PORT"); fi
+adb+=(-s "${ANDROID_SERIAL:-}")
+cleanup() {
+  if $installed; then "${adb[@]}" uninstall "$package" || true; fi
+  rm -rf -- "$out"
+}
+trap cleanup EXIT
+sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$HOME/dev/env/android-sdk}}"
+jar="$sdk/platforms/android-37.0/android.jar"
+if [ ! -f "$jar" ]; then jar="$sdk/platforms/android-37/android.jar"; fi
+bt=${ANDROID_BUILD_TOOLS:-$sdk/build-tools/37.0.0}
+sources=tests/android-session
+mkdir -p "$out"/{classes,dex,assets}
+cp "${PROBE_DIR:-build/sideload}"/{LaunchProbe-1,CameraProbe,DevProbe}.ipa "$out/assets"
+"$bt/aapt2" link -I "$jar" --manifest "$sources/AndroidManifest.xml" \
+    -o "$out/unsigned.apk" build/apk/res.zip
+javac --release 8 -encoding UTF-8 -Xlint:-options -cp "$jar:build/apk/classes" \
+    -d "$out/classes" "$sources"/*.java
+"$bt/d8" --min-api 26 --classpath build/apk/classes --lib "$jar" --output "$out/dex" \
+    "$out/classes/dev/idroid/panel/"*.class
+# Preserve every production class even if a future build needs multidex.
+n=0
+for dex in build/apk/dex/classes*.dex; do
+  zip -jq "$out/unsigned.apk" "$dex"
+  n=$((n+1))
+done
+cp "$out/dex/classes.dex" "$out/classes$((n+1)).dex"
+zip -jq "$out/unsigned.apk" "$out/classes$((n+1)).dex"
+for abi in x86_64:x86_64 arm64-v8a:aarch64; do
+  cc="$ANDROID_NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/${abi#*:}-linux-android26-clang"
+  lib="$out/lib/${abi%:*}"
+  mkdir -p "$lib"
+  "$cc" -shared -O2 -fPIC -Wl,-z,max-page-size=16384 app/jni/ipa.c -o "$lib/libidroidpanel.so"
+done
+(cd "$out"; zip -q0 unsigned.apk lib/*/libidroidpanel.so assets/*.ipa)
+"$bt/zipalign" -P 16 4 "$out/unsigned.apk" "$out/aligned.apk"
+# A throwaway test key, independent of all APK signing configuration.
+keytool -genkeypair -alias test -dname "CN=Android test" -keyalg RSA -validity 2 \
+    -keystore "$out/test.p12" -storepass android -keypass android
+"$bt/apksigner" sign --ks "$out/test.p12" --ks-pass pass:android \
+    --out "$out/test.apk" "$out/aligned.apk"
+"$bt/apksigner" verify "$out/test.apk"
+if [ "${1:-}" = --build-only ]; then
+  echo "Android instrumentation APK compiled and verified"
+  exit 0
+fi
+# adb install can replace an app implicitly, so also require a clean target.
+if "${adb[@]}" shell pm path "$package" | grep -q '^package:'; then
+  echo "The emulator already contains the test package" >&2
+  exit 1
+fi
+"${adb[@]}" install -t "$out/test.apk"
+installed=true
+"${adb[@]}" shell am instrument -w "$package/dev.idroid.panel.AppleWireTest" | tee "$out/report"
+grep -Eq 'Passed [0-9]+ Android pipe and IPA checks' "$out/report"
