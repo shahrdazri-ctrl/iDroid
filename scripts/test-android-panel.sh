@@ -28,9 +28,22 @@ jar="$sdk/platforms/android-37.0/android.jar"
 if [ ! -f "$jar" ]; then jar="$sdk/platforms/android-37/android.jar"; fi
 bt=${ANDROID_BUILD_TOOLS:-$sdk/build-tools/37.0.0}
 sources=tests/android-session
+manifest="$sources/AndroidManifest.xml"
+instrument=()
+if [ "${IDROID_AVD_CAMERAS:-0}" = 1 ]; then
+  # Only the disposable CI image configured with two software patterns.
+  # Never grant camera access to the production app or a local test.
+  [[ ${GITHUB_ACTIONS:-} = true && ${GITHUB_EVENT_NAME:-} = workflow_dispatch &&
+     ${ANDROID_SERIAL:-} = emulator-5588 && -n ${RUNNER_TEMP:-} &&
+     ${ANDROID_AVD_HOME:-} = "$RUNNER_TEMP/s23-avd" && -z ${1:-} ]] || exit 1
+  test "$("${adb[@]}" shell getprop ro.kernel.qemu | tr -d '\r')" = 1
+  sed '/<application /i\    <uses-permission android:name="android.permission.CAMERA" />' "$manifest" > "$out/AndroidManifest.xml"
+  manifest="$out/AndroidManifest.xml"
+  instrument=(-e synthetic_camera 1)
+fi
 mkdir -p "$out"/{classes,dex,assets}
 cp "${PROBE_DIR:-build/sideload}"/{LaunchProbe-1,CameraProbe,DevProbe}.ipa "$out/assets"
-"$bt/aapt2" link -I "$jar" --manifest "$sources/AndroidManifest.xml" \
+"$bt/aapt2" link -I "$jar" --manifest "$manifest" \
     -o "$out/unsigned.apk" build/apk/res.zip
 javac --release 8 -encoding UTF-8 -Xlint:-options -cp "$jar:build/apk/classes" \
     -d "$out/classes" "$sources"/*.java
@@ -77,6 +90,12 @@ else
   "${adb[@]}" install -t "$out/test.apk"
 fi
 installed=true
-"${adb[@]}" shell am instrument -w "$package/dev.idroid.panel.AppleWireTest" | tee "$out/report"
+if [ ${#instrument[@]} -ne 0 ]; then
+  "${adb[@]}" shell pm grant "$package" android.permission.CAMERA
+fi
+timeout 180 "${adb[@]}" shell am instrument -w "${instrument[@]}" "$package/dev.idroid.panel.AppleWireTest" | tee "$out/report"
 grep -Eq 'Passed [0-9]+ Android pipe and IPA checks' "$out/report"
 grep -q 'Passed 32 Android camera orientation checks' "$out/report"
+if [ ${#instrument[@]} -ne 0 ]; then
+  grep -q 'Passed Android synthetic camera streams and resume' "$out/report"
+fi

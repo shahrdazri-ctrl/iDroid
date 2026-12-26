@@ -236,6 +236,13 @@ On ARM64-capable images, the installer tests use the panel library from
 the signed APK. The camera test compares JPEG conversion with a full-size
 Android Canvas reference across eight EXIF orientations and four display
 rotations. It uses a generated pattern and needs no camera permission.
+The manual APK job also boots the emulator with software patterns for
+both lenses. Only on that fresh CI emulator, the build declares and grants
+camera permission to the disposable instrumentation package. It runs the
+production CameraLink in a foreground activity. It reads both cameras'
+preview and photo bytes over the private socket and checks timestamps,
+pause and resume, and a second shutter request while the camera reopens.
+No frames are saved. The camera setting in the production APK is untouched.
 If the emulator advertises ARM64 translation, the workflow also launches
 the built APK, checks the iPhone 14 row and Start button at three display
 sizes and opens the processor and kernel report. The report describes

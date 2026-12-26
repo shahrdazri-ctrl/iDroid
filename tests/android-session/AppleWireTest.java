@@ -19,6 +19,7 @@ import java.nio.file.StandardCopyOption;
 
 /** Android's own pipe permissions, content providers, libcore and JNI in a private test app. */
 public final class AppleWireTest extends Instrumentation {
+    private boolean cameras;
     private int passes;
 
     private void check(boolean valid, String name) {
@@ -116,6 +117,7 @@ public final class AppleWireTest extends Instrumentation {
 
     @Override public void onCreate(Bundle params) {
         super.onCreate(params);
+        cameras = params != null && "1".equals(params.getString("synthetic_camera"));
         start();
     }
 
@@ -125,8 +127,10 @@ public final class AppleWireTest extends Instrumentation {
             commands(getTargetContext());
             archives(getTargetContext());
             int frames = CameraFrameTest.compare(getTargetContext());
+            if (cameras) CameraSession.verify(this);
             report.putString("stream", "Passed " + passes + " Android pipe and IPA checks\n"
-                    + "Passed " + frames + " Android camera orientation checks");
+                    + "Passed " + frames + " Android camera orientation checks"
+                    + (cameras ? "\nPassed Android synthetic camera streams and resume" : ""));
             finish(Activity.RESULT_OK, report);
         } catch (Throwable ex) {
             report.putString("stream", "Failed after " + passes + " checks " + android.util.Log.getStackTraceString(ex));

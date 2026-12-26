@@ -466,7 +466,7 @@ jobs:
           sed -i -E '/^hw\.lcd\.(width|height|density)[[:space:]]*=/d' "$config"
           printf '%s\n' hw.lcd.width=1440 hw.lcd.height=3088 hw.lcd.density=640 >> "$config"
           "$ANDROID_HOME/emulator/emulator" -avd panel -port 5588 -no-window -no-audio -no-snapshot \
-            -no-boot-anim -no-metrics -accel on -camera-back none -camera-front none \
+            -no-boot-anim -no-metrics -accel on -camera-back emulated -camera-front emulated \
             -gpu swiftshader -memory 3072 -cores 2 >"$RUNNER_TEMP/emulator.log" 2>&1 &
           runner=$!
           trap 'kill "$runner" 2>/dev/null || true' EXIT
@@ -480,7 +480,7 @@ jobs:
           adb shell wm density 480
           adb shell getprop ro.build.version.sdk
           scripts/test-ipa-art.sh
-          scripts/test-android-panel.sh
+          IDROID_AVD_CAMERAS=1 scripts/test-android-panel.sh
           python3 scripts/android-setup-check.py
 
   # Both publishing jobs say build's result themselves: the implicit success() looks at every job
