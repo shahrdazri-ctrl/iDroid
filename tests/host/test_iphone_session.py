@@ -579,6 +579,8 @@ class SessionTest(unittest.TestCase):
                      background="?", interruption="-")
         codes = dict(error="av -11800", underlying="os -12787")
         self.assertTrue(compare(flags.get, codes))
+        self.assertTrue(compare(flags.get, dict(codes, underlying="os -12780")))
+        self.assertFalse(compare(flags.get, dict(codes, underlying="os -12781")))
         for name in flags:
             for value in "+-?":
                 if value != flags[name]:

@@ -1919,7 +1919,8 @@ def compare_capture(result, issues):
     """A single data-only control for the observed synthetic startup error."""
     return (all(result(name) == "+" for name in ("allowed", "configuration", "foreground", "enabled"))
             and result("frames") == "?" and result("background") == "?" and result("interruption") == "-"
-            and issues == {"error": "av -11800", "underlying": "os -12787"})
+            and issues in ({"error": "av -11800", "underlying": "os -12787"},
+                           {"error": "av -11800", "underlying": "os -12780"}))
 
 
 def capture_probe(proc, kernel, frames, camera):

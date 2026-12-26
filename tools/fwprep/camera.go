@@ -175,9 +175,14 @@ func configureCameraProfile(source []byte, lenses map[string]cameraLens, withMic
 		name := profileLensName(unique)
 		if unique == padFrontCamera && !hasFront {
 			// Presented as the phone's front camera: under its own name, with the phone's port
-			// type, iPadOS never opened it. Its distortion correction is the Apple ISP's.
+			// type, iPadOS never opened it.
 			name = "Front Camera"
 			device["uniqueName"] = name
+		}
+		if name == ultraWideCamera || unique == padFrontCamera {
+			// The bridge receives processed Android buffers. Neither ultra-wide
+			// stream provides an Apple ISP distortion map or expanded sensor
+			// margins. Keep the advertised dimensions equal to the source.
 			delete(device, "geometricDistortionCorrection")
 			delete(device, "GeometricDistortionCorrectionExpandsImageDimensions")
 		}
