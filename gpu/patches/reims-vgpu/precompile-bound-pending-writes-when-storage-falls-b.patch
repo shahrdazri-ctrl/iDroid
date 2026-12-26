@@ -1,0 +1,263 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: shahrd Azri <shahrdazri@gmail.com>
+Date: Sat, 26 Dec 2026 14:47:11 -0400
+Subject: [PATCH] precompile: bound pending writes when storage falls behind
+ the compiler
+
+Charge the retained capacity and message size while optional recordings are in flight. Keep one large library cacheable if the queue is idle. Release the reservation and allow another sighting on overflow, failed writes or a disconnected writer. In the stalled writer test a burst of 48 one MiB libraries holds 15 MiB of payload.
+
+Signed-off-by: shahrd Azri <shahrdazri@gmail.com>
+Upstream-Status: Pending
+---
+ crates/reims-vgpu/src/graphics/precompile.rs | 155 +++++++++++++++++--
+ 1 file changed, 146 insertions(+), 9 deletions(-)
+
+diff --git a/crates/reims-vgpu/src/graphics/precompile.rs b/crates/reims-vgpu/src/graphics/precompile.rs
+index 7accbbf9c02e87d91648a6941588f715ad40c5bd..9d517d78d41b748bc40c2a688bbcedad19cf955f 100644
+--- a/crates/reims-vgpu/src/graphics/precompile.rs
++++ b/crates/reims-vgpu/src/graphics/precompile.rs
+@@ -20,7 +20,8 @@
+ //! [`CAP_BYTES`], and when the replay asks. Each file a prune removes leaves the index the
+ //! recording consults under the same lock, so a library or create removed is sent again the next
+ //! time it is seen; and every first sighting of a create in a run carries its bytes, so the writer
+-//! makes again an entry removed while it was on its way.
++//! makes again an entry removed while it was on its way. When the writer falls behind the
++//! compiler, a sighting that does not fit the queue leaves the index free for a later try.
+ 
+ use std::collections::{HashMap, HashSet};
+ use std::fs;
+@@ -42,6 +43,9 @@ pub(crate) const CONTEXT: u32 = (1 << (64 - RGFX_CONTEXT_OBJ_ID_SHIFT)) - 1;
+ const MAGIC: &[u8; 8] = b"RVGPC001";
+ const CAP_BYTES: u64 = 128 << 20;
+ const KEEP_BYTES: u64 = 96 << 20;
++// Keep at most one eighth of the disk budget in pending writes. A single
++// larger library can still be recorded when the writer is idle.
++const QUEUE_BYTES: usize = 16 << 20;
+ const LIMITS: Limits = Limits {
+     cap: CAP_BYTES,
+     keep: KEEP_BYTES,
+@@ -88,6 +92,19 @@ enum Write {
+     Prune,
+ }
+ 
++impl Write {
++    fn charge(&self) -> usize {
++        size_of::<Self>()
++            + match self {
++                Self::Blob(_, bytes) => bytes.capacity(),
++                Self::Entry { bytes, keys, .. } => {
++                    bytes.capacity() + keys.capacity() * size_of::<LibraryKey>()
++                }
++                Self::Prune => return 0,
++            }
++    }
++}
++
+ struct Store {
+     dir: PathBuf,
+     started: Instant,
+@@ -104,6 +121,24 @@ struct Store {
+ struct Index {
+     seen: HashSet<Hash>,
+     blobs: HashSet<LibraryKey>,
++    pending: usize,
++}
++
++impl Store {
++    /// The queue itself never blocks a foreground compile. Charge the
++    /// allocated buffers until the writer finishes, including during
++    /// pruning. The caller undoes the index insertion on refusal.
++    fn enqueue(&self, index: &mut Index, write: Write) -> bool {
++        let charge = write.charge();
++        if charge as u64 > CAP_BYTES
++            || index.pending != 0 && charge > QUEUE_BYTES.saturating_sub(index.pending)
++            || self.writes.send(write).is_err()
++        {
++            return false;
++        }
++        index.pending += charge;
++        true
++    }
+ }
+ 
+ /// Removes entry `hash` from the disk and the index together, so a sighting is never taken as
+@@ -258,8 +293,8 @@ fn open(dir: PathBuf) -> Option<Store> {
+     fs::create_dir_all(dir.join("blobs")).ok()?;
+     let (quarantine, marker_stays) = recover(&dir);
+     let index = Arc::new(Mutex::new(Index {
+-        seen: HashSet::new(),
+         blobs: names(&dir.join("blobs")),
++        ..Index::default()
+     }));
+     let (writes, queue) = channel::<Write>();
+     let (at, writer_index) = (dir.clone(), Arc::clone(&index));
+@@ -288,6 +323,7 @@ fn write_all(
+     let prune_here = |index: &Mutex<Index>| prune(dir, limits, index);
+     let mut total = prune_here(index);
+     for write in queue {
++        let charge = write.charge();
+         match write {
+             Write::Blob(key, bytes) => {
+                 let path = dir.join("blobs").join(hex(&key));
+@@ -320,6 +356,10 @@ fn write_all(
+             }
+             Write::Prune => total = prune_here(index),
+         }
++        if charge != 0 {
++            let mut kept = lock(index);
++            kept.pending = kept.pending.saturating_sub(charge);
++        }
+         if total > limits.cap {
+             total = prune_here(index);
+         }
+@@ -337,14 +377,19 @@ fn queue_library(store: &Store, key: LibraryKey, bytes: Vec<u8>) {
+     if store.quarantine.libraries.contains(&key) {
+         return;
+     }
+-    if lock(&store.index).blobs.insert(key) {
+-        let _ = store.writes.send(Write::Blob(key, bytes));
++    let mut index = lock(&store.index);
++    if index.blobs.insert(key) && !store.enqueue(&mut index, Write::Blob(key, bytes)) {
++        index.blobs.remove(&key);
+     }
+ }
+ 
+ /// Keeps a create's form and libraries ([`super::decode::precompile_form`]).
+ pub(crate) fn note_pipeline(form: &[u8], libraries: &[(u32, LibraryKey)]) {
+     let Some(store) = store() else { return };
++    queue_pipeline(store, form, libraries);
++}
++
++fn queue_pipeline(store: &Store, form: &[u8], libraries: &[(u32, LibraryKey)]) {
+     let mut bytes = Vec::with_capacity(form.len() + 48 + libraries.len() * 36);
+     bytes.extend_from_slice(MAGIC);
+     bytes.extend_from_slice(&(form.len() as u32).to_le_bytes());
+@@ -358,13 +403,16 @@ pub(crate) fn note_pipeline(form: &[u8], libraries: &[(u32, LibraryKey)]) {
+     if store.quarantine.holds(&hash, libraries) {
+         return;
+     }
+-    if !lock(&store.index).seen.insert(hash) {
++    let mut index = lock(&store.index);
++    if !index.seen.insert(hash) {
+         return;
+     }
+     let ms = store.started.elapsed().as_millis() as u64;
+     bytes.extend_from_slice(&ms.to_le_bytes());
+     let keys = libraries.iter().map(|(_, key)| *key).collect();
+-    let _ = store.writes.send(Write::Entry { hash, bytes, keys });
++    if !store.enqueue(&mut index, Write::Entry { hash, bytes, keys }) {
++        index.seen.remove(&hash);
++    }
+ }
+ 
+ /// Every entry kept, the first seen first; none where the marker of a host that ended is still
+@@ -677,10 +725,9 @@ mod tests {
+         (hash, bytes)
+     }
+ 
+-    #[test]
+-    fn recording_hands_the_compile_buffer_to_the_writer_once() {
++    fn stalled_writer() -> (Store, std::sync::mpsc::Receiver<Write>) {
+         let (writes, queue) = channel();
+-        let mut store = Store {
++        let store = Store {
+             dir: PathBuf::new(),
+             started: Instant::now(),
+             quarantine: Quarantine::default(),
+@@ -688,6 +735,96 @@ mod tests {
+             index: Arc::new(Mutex::new(Index::default())),
+             writes,
+         };
++        (store, queue)
++    }
++
++    #[test]
++    fn a_stalled_writer_does_not_pin_an_entire_burst_of_libraries() {
++        let (store, queue) = stalled_writer();
++        for n in 1..=48 {
++            queue_library(&store, [n; 32], vec![n; 1 << 20]);
++        }
++        let mut held = 0;
++        for write in queue.try_iter() {
++            let Write::Blob(_, buffer) = write else {
++                panic!("only libraries queued");
++            };
++            held += buffer.capacity();
++        }
++        let charge = (1 << 20) + size_of::<Write>();
++        let count = QUEUE_BYTES / charge;
++        assert_eq!(held, count << 20);
++        let index = lock(&store.index);
++        assert_eq!(index.pending, count * charge);
++        assert_eq!(index.blobs.len(), count);
++        assert!(!index.blobs.contains(&[48; 32]));
++    }
++
++    #[test]
++    fn failed_writes_release_both_space_and_index_entries() {
++        let (store, queue) = stalled_writer();
++        let dir = scratch("failed-write");
++        fs::remove_dir(dir.join("blobs")).unwrap();
++        queue_library(&store, [1; 32], vec![9; 128]);
++        queue_pipeline(&store, &[0; 64], &[(24, [1; 32])]);
++        let index = Arc::clone(&store.index);
++        drop(store);
++        assert!(lock(&index).pending > 0);
++        write_all(&dir, &index, queue, LIMITS);
++        let kept = lock(&index);
++        assert!(kept.blobs.is_empty() && kept.seen.is_empty());
++        assert_eq!(kept.pending, 0);
++        let _ = fs::remove_dir_all(&dir);
++    }
++
++    #[test]
++    fn the_writer_releases_a_large_allocation_and_retries_the_skipped_pipeline() {
++        let (mut store, queue) = stalled_writer();
++        let dir = scratch("backlog");
++        let first = [1; 32];
++        let later = [2; 32];
++        let libraries = [(24, first)];
++        let form = [0; 64];
++        let mut buffer = Vec::with_capacity(QUEUE_BYTES + 1);
++        buffer.push(9);
++        queue_library(&store, first, buffer);
++        queue_library(&store, later, vec![8]);
++        queue_pipeline(&store, &form, &libraries);
++        {
++            let index = lock(&store.index);
++            assert!(index.pending > QUEUE_BYTES);
++            assert_eq!(index.blobs, HashSet::from([first]));
++            assert!(index.seen.is_empty());
++        }
++        let (writes, next) = channel();
++        store.writes = writes;
++        write_all(&dir, &store.index, queue, LIMITS);
++        assert_eq!(lock(&store.index).pending, 0);
++        queue_library(&store, later, vec![8]);
++        queue_pipeline(&store, &form, &libraries);
++        let index = Arc::clone(&store.index);
++        drop(store);
++        write_all(&dir, &index, next, LIMITS);
++        assert_eq!(lock(&index).pending, 0);
++        assert_eq!(names(&dir.join("blobs")), HashSet::from([first, later]));
++        assert_eq!(names(&dir.join("entries")).len(), 1);
++        let _ = fs::remove_dir_all(&dir);
++    }
++
++    #[test]
++    fn a_disconnected_writer_keeps_no_reservations() {
++        let (store, queue) = stalled_writer();
++        drop(queue);
++        queue_library(&store, [1; 32], vec![8]);
++        queue_pipeline(&store, &[0; 64], &[(24, [1; 32])]);
++        let index = lock(&store.index);
++        assert!(index.blobs.is_empty() && index.seen.is_empty());
++        assert_eq!(index.pending, 0);
++    }
++
++    #[test]
++    fn recording_hands_the_compile_buffer_to_the_writer_once() {
++        let (mut store, queue) = stalled_writer();
+         let key = [1; 32];
+         let rejected = [2; 32];
+         store.quarantine.libraries.insert(rejected);
