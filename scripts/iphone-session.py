@@ -2466,6 +2466,10 @@ def store_error_signals(events):
               b"-1202": "untrusted certificate", b"-1203": "certificate root",
               b"-1206": "client certificate required"}
     url = re.compile(rb"(?:NSURLErrorDomain|kCFErrorDomainCFNetwork)\s+Code=(-[0-9]{4})\b")
+    # Keep the domain and small NSError code only. A library error, a
+    # cancelled XPC request and a network failure need different fixes.
+    service = re.compile(rb"\b(AMSErrorDomain|ASDErrorDomain|SKErrorDomain|NSCocoaErrorDomain|"
+                         rb"NSPOSIXErrorDomain|AKAuthenticationError) Code=(-?[0-9]{1,4})(?=[ \t\r\n,}]|$)")
     categories = (b"AMSErrorDomain", b"ASDErrorDomain", b"SKErrorDomain", b"NSURLErrorDomain",
                   b"NSCocoaErrorDomain", b"AKAuthenticationError", b"NSPOSIXErrorDomain",
                   b"NSXPCConnection", b"NSUnderlyingError", b"failed to load", b"not connected",
@@ -2484,6 +2488,8 @@ def store_error_signals(events):
         for code in url.findall(line):
             if code in errors:
                 totals[errors[code]] += 1
+        for domain, code in service.findall(line):
+            totals[f"{domain.decode('ascii')} {int(code)}"] += 1
         for label in categories:
             if label in line:
                 totals[label.decode("ascii")] += 1

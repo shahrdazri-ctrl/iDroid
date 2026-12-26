@@ -263,8 +263,21 @@ class StoreTest(unittest.TestCase):
                              b"private payload ASDErrorDomain\n"
                              b"ikernel:   write fd 2: NSURLErrorDomain Code=-12020\n")
             self.assertEqual(session["store_error_signals"](path),
-                             [("AMSErrorDomain", 2), ("ASDErrorDomain", 1), ("NSURLErrorDomain", 2),
+                             [("AMSErrorDomain", 2), ("AMSErrorDomain -1202", 1),
+                              ("ASDErrorDomain", 1), ("NSURLErrorDomain", 2),
                               ("host not found", 1), ("stderr records", 4)])
+
+    def test_store_service_codes_are_bounded_and_require_a_known_domain(self):
+        with tempfile.TemporaryDirectory() as work:
+            path = Path(work) / "events"
+            path.write_bytes(b"Error Domain=ASDErrorDomain Code=509 private message\n"
+                             b"NSCocoaErrorDomain Code=4099, name=secret\n"
+                             b"AMSErrorDomain Code=123456\n"
+                             b"AMSErrorDomain Code=31@example.invalid\n"
+                             b"UnknownDomain Code=123\n")
+            self.assertEqual(session["store_error_signals"](path),
+                             [("AMSErrorDomain", 2), ("ASDErrorDomain", 1), ("ASDErrorDomain 509", 1),
+                              ("NSCocoaErrorDomain", 1), ("NSCocoaErrorDomain 4099", 1)])
 
     def test_store_lookup_counts_exclude_unrelated_apps_and_unknown_names(self):
         with tempfile.TemporaryDirectory() as work:
