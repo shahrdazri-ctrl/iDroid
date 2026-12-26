@@ -216,7 +216,9 @@ list and 16 short stereo CAF files. Each file has a different impulse
 position. The app uses NSFileCoordinator and reads the project back with
 AVAudioFile on the first launch and again after reboot. It opens a system
 document picker on its audio folder and the session launches Files
-separately. A successful read, a presented picker and a visible track list
+separately. After reboot it also asks UIDocumentBrowserViewController to
+reveal the first audio track in place, without importing a copy. A successful
+read, a presented picker, a matching location and a visible track list
 are independent results. If browsing stalls, check the service exit counts
 for DocumentManager, PhotosFileProvider and fileproviderd. A single exit
 can be normal when leaving a picker. These checks use no GarageBand files,

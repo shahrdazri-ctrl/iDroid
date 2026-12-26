@@ -82,16 +82,40 @@ private func coordinateSession(_ folder: URL, firstLaunch: Bool) {
 }
 
 @MainActor
-private func showFiles(_ folder: URL) {
+private func showFiles(_ folder: URL, firstLaunch: Bool) {
     guard let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene })
             .first(where: { $0.activationState == .foregroundActive }),
-          let view = scene.windows.first(where: { $0.isKeyWindow })?.rootViewController,
+          let window = scene.windows.first(where: { $0.isKeyWindow }),
+          let view = window.rootViewController,
           view.presentedViewController == nil else {
-        sessionResult("picker", [false])
+        sessionResult(firstLaunch ? "picker" : "browser", [false])
+        return
+    }
+    let audio = folder.appendingPathComponent("Audio Files", isDirectory: true)
+    if !firstLaunch {
+        // FileProvider must resolve the existing location after a full boot.
+        // UIKit expects this controller at the root. Do not accept a copy
+        // imported into another folder or inspect any user-selected URL.
+        let browser = UIDocumentBrowserViewController(forOpening: [.audio])
+        browser.allowsDocumentCreation = false
+        browser.allowsPickingMultipleItems = false
+        let track = audio.appendingPathComponent("Track 1.caf")
+        window.rootViewController = browser
+        DispatchQueue.main.async {
+            let visible = browser.viewIfLoaded?.window === window
+            sessionResult("browser", [visible])
+            guard visible else { return }
+            browser.revealDocument(at: track, importIfNeeded: false) { url, error in
+                let success = error == nil && url?.isFileURL == true
+                let same = success && url?.resolvingSymlinksInPath().standardizedFileURL ==
+                    track.resolvingSymlinksInPath().standardizedFileURL
+                sessionResult("revealed", [success, same])
+            }
+        }
         return
     }
     let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.audio], asCopy: false)
-    picker.directoryURL = folder.appendingPathComponent("Audio Files", isDirectory: true)
+    picker.directoryURL = audio
     picker.modalPresentationStyle = .fullScreen
     view.present(picker, animated: false) { sessionResult("picker", [true]) }
 }
@@ -100,15 +124,14 @@ func exerciseDocuments(firstLaunch: Bool) {
     guard let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first else { return }
     let folder = docs.appendingPathComponent("Studio Session", isDirectory: true)
     Task.detached { coordinateSession(folder, firstLaunch: firstLaunch) }
-    guard firstLaunch else { return }
     // Do not cover the SwiftUI view during the launch, camera and Metal
     // checks. The host requests the picker once those checks have returned.
     Task.detached {
-        let trigger = docs.appendingPathComponent("DevProbe-open")
+        let trigger = docs.appendingPathComponent(firstLaunch ? "DevProbe-open" : "DevProbe-browse")
         for _ in 0..<240 {
             if FileManager.default.fileExists(atPath: trigger.path) {
                 try? FileManager.default.removeItem(at: trigger)
-                await showFiles(folder)
+                await showFiles(folder, firstLaunch: firstLaunch)
                 return
             }
             try? await Task.sleep(nanoseconds: 500_000_000)

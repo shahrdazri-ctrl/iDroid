@@ -1000,6 +1000,27 @@ def document_markers(proc, kernel, frames, app, code, start):
         print(app, label, *(sorted(flags) or ("none-recognized",)))
 
 
+def browse_project(proc, kernel, frames, docs):
+    # The app resolves only its existing Track 1.caf. Do not open a
+    # document from a URL returned to the host, or log a URL or file name.
+    status, result = docs / "DevProbe-browser", docs / "DevProbe-revealed"
+    trigger = docs / "DevProbe-browse"
+    if any(os.path.lexists(path) for path in (status, result, trigger)):
+        print("Browser  stale markers")
+        return
+    before = frames.count
+    trigger.touch(exist_ok=False)
+    wait_for(proc, 10, lambda: developer_states(status, 1) != "?" or not foreground(kernel, b"D"))
+    state = developer_states(status, 1)
+    print("Browser  visible controller", STATUS[state])
+    if state != "+":
+        return
+    document_markers(proc, kernel, frames, "Browser", b"D", before)
+    success, same = developer_states(result, 2)
+    print("Browser  reveal completed", STATUS[success])
+    print("Browser  same location", STATUS[same] if success == "+" else STATUS["?"])
+
+
 def document_session(proc, kernel, frames, reboot=False):
     var = kernel.parent / "root/private/var"
     docs = developer_documents(var)
@@ -1015,7 +1036,11 @@ def document_session(proc, kernel, frames, reboot=False):
     print("DevProbe  16 stereo file reads", "after reboot" if reboot else "on first launch", STATUS[read])
     if read == "+":
         print("DevProbe  coordinated read within five seconds", STATUS[timing])
-    if reboot or not foreground(kernel, b"D"):
+    if reboot:
+        if frames is not None and read == "+" and foreground(kernel, b"D"):
+            browse_project(proc, kernel, frames, docs)
+        return
+    if not foreground(kernel, b"D"):
         return
     start = frames.count
     (docs / "DevProbe-open").touch(exist_ok=False)

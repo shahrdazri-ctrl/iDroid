@@ -168,6 +168,36 @@ class SessionTest(unittest.TestCase):
                 self.assertNotIn("unexpected", output.getvalue())
                 self.assertFalse((docs / "DevProbe-open").exists())
 
+    def test_browser_verifies_a_fresh_result_only_after_reading_on_reboot(self):
+        session = check["document_session"]
+        with tempfile.TemporaryDirectory() as temp:
+            home = Path(temp)
+            docs = home / "root/private/var/mobile/Containers/Data/Application/test/Documents"
+            docs.mkdir(parents=True)
+            (docs / "DevProbe-view").write_bytes(b"+")
+            read = docs / "DevProbe-reread"
+            trigger = docs / "DevProbe-browse"
+            out = io.StringIO()
+            def wait(proc, seconds, condition):
+                if trigger.is_file():
+                    (docs / "DevProbe-browser").write_bytes(b"+")
+                    (docs / "DevProbe-revealed").write_bytes(b"+-")
+                return condition()
+            seen = mock.Mock()
+            with contextlib.redirect_stdout(out), mock.patch.dict(session.__globals__, {
+                    "foreground": lambda *args: True, "document_markers": seen, "wait_for": wait}):
+                read.write_bytes(b"-+")
+                frames = mock.Mock(count=51)
+                session(None, home / "ikernel", frames, reboot=True)
+                self.assertFalse(trigger.exists())
+                read.write_bytes(b"++")
+                session(None, home / "ikernel", frames, reboot=True)
+                session(None, home / "ikernel", frames, reboot=True)
+            seen.assert_called_once_with(None, home / "ikernel", frames, "Browser", b"D", 51)
+            self.assertIn("reveal completed ok", out.getvalue())
+            self.assertIn("same location unavailable", out.getvalue())
+            self.assertIn("stale markers", out.getvalue())
+
     def test_files_observation_does_not_select_or_log_files(self):
         flags = check["screen_flags"]
         self.assertEqual(flags(b"F", "On My iPhone\niCloud Drive\nPrivate project\nTrack 2.caf\nTrack 11.caf"),
