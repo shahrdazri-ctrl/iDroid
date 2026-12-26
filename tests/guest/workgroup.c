@@ -5,6 +5,7 @@
 // traps if the port does not answer as one), and thread_policy_get's "default" flag tells
 // a real-time thread from an ordinary one (the HAL asks before changing an I/O context).
 #include <mach/mach.h>
+#include <mach/mach_time.h>
 #include <mach/thread_policy.h>
 #include <os/workgroup.h>
 #include <pthread.h>
@@ -23,10 +24,33 @@ static void check(int ok, const char* what) {
 }
 
 static void* member(void* p) {
+  // A zero answer here used to make audio clients skip the join and
+  // trap on their first interval (GarageBand, #2176). Exercise the same
+  // decision on the rendering thread, then a second buffer on that thread.
+  int usable = os_workgroup_max_parallel_threads((os_workgroup_t)p, NULL) >= 1;
+  check(usable, "audio member has render capacity");
+  if (!usable) return NULL;
   os_workgroup_join_token_s token;
   int r = os_workgroup_join((os_workgroup_t)p, &token);
   check(r == 0, "a thread joins the work group");
-  if (r == 0) os_workgroup_leave((os_workgroup_t)p, &token);
+  if (r != 0) return NULL;
+  mach_timebase_info_data_t tb;
+  int clock_ok = mach_timebase_info(&tb) == KERN_SUCCESS && tb.numer && tb.denom;
+  check(clock_ok, "audio interval clock");
+  if (clock_ok) {
+    os_workgroup_interval_t interval = (os_workgroup_interval_t)p;
+    uint64_t ticks = (256ull * 1000000000ull / 48000) * tb.denom / tb.numer;
+    for (int i = 0; i < 2; ++i) {
+      uint64_t start = mach_absolute_time();
+      r = os_workgroup_interval_start(interval, start, start + ticks, NULL);
+      check(r == 0, "begin a 256-frame audio buffer");
+      if (r) break;
+      r = os_workgroup_interval_finish(interval, NULL);
+      check(r == 0, "finish the audio buffer");
+      if (r) break;
+    }
+  }
+  os_workgroup_leave((os_workgroup_t)p, &token);
   return NULL;
 }
 
@@ -41,8 +65,10 @@ int main(void) {
     check(wg_create_with_port("copy", port) != NULL, "a work group from the port");
     check(wg_create_with_port("not one", mach_task_self()) == NULL, "none from a port that is no work interval");
     pthread_t t;
-    pthread_create(&t, NULL, member, wg);
-    pthread_join(t, NULL);
+    if (pthread_create(&t, NULL, member, wg) == 0)
+      pthread_join(t, NULL);
+    else
+      check(0, "create audio member");
   }
 
   // An ordinary thread: timeshare, and not "the default" (which THREAD_EXTENDED_POLICY

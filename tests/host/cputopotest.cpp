@@ -117,6 +117,21 @@ int main() {
           "above 5% splits middle cluster to P");
   }
 
+  // Synthetic Snapdragon 8 Gen 2 for Galaxy layout. Some cpufreq
+  // inventories report the two pairs of middle cores separately.
+  for (bool split : {false, true}) {
+    const cpu_topo::Policy p[] = {
+        make_policy(2000000, "0-2"), make_policy(3360000, "7"),
+        make_policy(2800000, split ? "3-4" : "3-6"), make_policy(2800000, "5-6"),
+    };
+    const cpu_topo::Info r = cpu_topo::classify(8, p, split ? 4 : 3);
+    check(has_exact_cpus(r.e_mask, {0, 1, 2}) && has_exact_cpus(r.p_mask, {3, 4, 5, 6, 7}),
+          "Galaxy S23 Ultra efficiency and performance masks");
+    check(cpu_topo::qos_max_parallelism(r, 0, 0x2) == 5 && cpu_topo::qos_max_parallelism(r, 0, 0x3) == 5 &&
+              cpu_topo::qos_max_parallelism(r, 1, 0x0) == 3 && cpu_topo::qos_max_parallelism(r, 6, 0x1) == 8,
+          "Galaxy S23 Ultra real-time, background and interactive thread capacity");
+  }
+
   // 6. Exynos 2400e 4-cluster 10-core layout (SM-S731N)
   {
     const cpu_topo::Policy p[] = {
