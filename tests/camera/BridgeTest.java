@@ -152,6 +152,11 @@ public final class BridgeTest {
     }
 
     public static void main(String[] args) throws Exception {
+        android.os.HandlerThread thread = new android.os.HandlerThread("jpeg-test");
+        thread.start();
+        android.os.Handler handler = new android.os.Handler(thread.getLooper());
+        handler.getLooper().quitSafely();
+        assert !handler.post(() -> { throw new AssertionError("post after decoder shutdown"); });
         Kernel.dir = Files.createTempDirectory(Path.of("."),"sock");
         try {
             new BridgeTest().session(true,Path.of(args[0],"single.bin"));

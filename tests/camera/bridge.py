@@ -58,30 +58,37 @@ stubs = {
     }''',
     'android.os.SystemClock': 'class SystemClock {public static long uptimeMillis(){return System.nanoTime()/1000000;}}',
     'android.os.Process': 'class Process {public static int myUid(){return 1000;}}',
-    'android.os.Build': '''class Build {public static class VERSION {public static int SDK_INT=35;}
+    'android.os.Build': '''class Build {public static String MANUFACTURER="samsung",MODEL="SM-S918B",DEVICE="dm3q";
+        public static class VERSION {public static int SDK_INT=35;}
         public static class VERSION_CODES {public static int P=28,Q=29,R=30,S=31;}}''',
+    'android.os.Looper': '''class Looper extends ScheduledThreadPoolExecutor {
+        Looper(){super(1);setExecuteExistingDelayedTasksAfterShutdownPolicy(false);}
+        public void quitSafely(){shutdown();}
+    }''',
     'android.os.HandlerThread': '''class HandlerThread {
-        ScheduledThreadPoolExecutor exec = new ScheduledThreadPoolExecutor(1);
-        public HandlerThread(String name){
-            exec.setExecuteExistingDelayedTasksAfterShutdownPolicy(false);
-            // Android's Handler declines a post after quitSafely instead of throwing.
-            exec.setRejectedExecutionHandler(new ThreadPoolExecutor.DiscardPolicy());
-        }
+        final Looper exec = new Looper();
+        public HandlerThread(String name){}
         public void start(){}
-        public ScheduledThreadPoolExecutor getLooper(){return exec;}
-        public void quitSafely(){exec.shutdown();}
+        public Looper getLooper(){return exec;}
+        public boolean quitSafely(){exec.quitSafely();return true;}
     }''',
     'android.os.Handler': '''class Handler {
-        final ScheduledThreadPoolExecutor exec;
+        final Looper exec;
         final Map<Runnable,Future<?>> timers=new ConcurrentHashMap<>();
-        public Handler(ScheduledThreadPoolExecutor exec){this.exec=exec;}
+        public Handler(Looper exec){this.exec=exec;}
+        public Looper getLooper(){return exec;}
         public static final Semaphore commands = new Semaphore(0);
-        public void post(Runnable r){
-            exec.execute(guard(r));
-            if(Thread.currentThread().getName().equals("camera-peer"))exec.execute(commands::release);
+        public boolean post(Runnable r){
+            // Android declines the post after quitSafely, including a concurrent shutdown.
+            boolean command=Thread.currentThread().getName().equals("camera-peer");
+            try{exec.execute(guard(()->{r.run(); if(command)commands.release();}));return true;}
+            catch(RejectedExecutionException closed){return false;}
         }
         Runnable guard(Runnable r){return ()->{try{r.run();}catch(Throwable t){t.printStackTrace(); System.exit(2);}};}
-        public void postDelayed(Runnable r,long ms){timers.put(r,exec.schedule(guard(r),ms,TimeUnit.MILLISECONDS));}
+        public boolean postDelayed(Runnable r,long ms){
+            try{timers.put(r,exec.schedule(guard(r),ms,TimeUnit.MILLISECONDS));return true;}
+            catch(RejectedExecutionException closed){return false;}
+        }
         public void removeCallbacks(Runnable r){Future<?> f=timers.remove(r); if(f!=null)f.cancel(false);}
     }''',
     'android.widget.Toast': '''class Toast {public static int LENGTH_LONG;
