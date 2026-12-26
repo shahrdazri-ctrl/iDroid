@@ -283,6 +283,13 @@ immediately and three seconds later. The App Store opened for the first
 time after this check and still showed What's New with an error marker.
 The test sent no Get request.
 
+In the [run without tracing](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/52008664541/job/160810484482)
+the App Store showed a single Continue button on What's New. Two reads
+agreed on the button and the screen changed after the tap. Reading the
+affected line separately confirmed “could not” in the body of the page.
+It did not identify the subject of the error. The test withheld the
+second tap. No categories or Get button were confirmed.
+
 The [offline audio test](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/51980017682/job/160714989759)
 used AVAudioEngine to mix 16 stereo tracks at 48 kHz. DevProbe exported
 the audio, reopened it and checked the stereo samples on both boots.
@@ -309,6 +316,14 @@ to begin streaming. No frames crossed the camera socket. The separate
 confirmed that 1,024 repeated queries reused one default configuration.
 An override took effect and clearing it restored the original configuration.
 The caller's copy remained valid after the stream closed.
+
+The [full HD camera test](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/52008042523/job/160808435383)
+confirmed a 1920 × 1080 source and an active matching format in
+CameraProbe. The authorized app was in front with an active, enabled
+connection. As with VGA, AVFoundation returned −11800 with OSStatus
+−12787 both with and without the preview layer. The provider did not
+receive an output configuration or start a stream. Changing the
+resolution alone did not recover the preview.
 
 In [apps mode](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/51985971415/job/160738953956),
 LaunchProbe reached the foreground and created its local record. The

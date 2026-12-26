@@ -1923,6 +1923,7 @@ def capture_probe(proc, kernel, frames, camera):
     if camera.full_hd:
         print("CameraProbe  testing a 1920 x 1080 source, session and video output")
         (doc / "CameraProbe-fullHD").touch(exist_ok=False)
+    print("CameraProbe  provider before request", *camera_stages(state / "session-capture"))
     (doc / "CameraProbe-start").touch(exist_ok=False)
     wait_for(proc, 25, lambda: result("requested") == "+" or not active())
     for _ in range(3):
@@ -2963,7 +2964,8 @@ def camera_error_signals(events):
 CAPTURE_STAGES = ("loaded", "factory", "made-device", "configured", "requested",
                   "missing-outputs", "opening", "opened", "first-frame", "device-properties",
                   "clock", "stream-array", "read-stream", "stream-properties", "formats", "made-format",
-                  "write-stream", "chose-format", "rejected-format", "invalidated-stream", "invalidated-device")
+                  "write-stream", "chose-format", "rejected-format", "invalidated-stream", "invalidated-device",
+                  "unsupported-stream-property", "unsupported-device-property", "frame-rate", "lens-properties")
 
 
 def camera_stages(result):

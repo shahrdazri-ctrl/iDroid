@@ -494,6 +494,7 @@ static int stream_copy(CFTypeRef o, CFStringRef k, CFAllocatorRef a,
       CFRelease(fmt);
     }
   }
+  if (!*out) CAMERA_STAGE(unsupportedStream);
   return *out ? 0 : -12784;
 }
 // Convert normalized controls to the same wire encoding as Fig's window and
@@ -695,6 +696,7 @@ static int set(CFTypeRef o, CFStringRef k, CFTypeRef v) {
   else
     [state->properties removeObjectForKey:(NSString *)k];
   if (CFEqual(k, CFSTR("MinimumFrameRate")) || CFEqual(k, CFSTR("MaximumFrameRate"))) {
+    CAMERA_STAGE(frameRate);
     int cap = state->maxFrameRate >= 60 ? 60 : 30;
     int val = 0;
     if (v && [(id)v respondsToSelector:@selector(doubleValue)]) {
@@ -1249,6 +1251,7 @@ static int device_copy(CFTypeRef o, CFStringRef k, CFAllocatorRef a,
     CAMERA_STAGE(streamArray);
     *out = CFRetain(*(CFArrayRef *)CMBaseObjectGetDerivedStorage(o));
   }
+  if (!*out) CAMERA_STAGE(unsupportedDevice);
   return *out ? 0 : -12784;
 }
 static void dispose(CFTypeRef dev) {
@@ -1306,6 +1309,10 @@ int ISPCaptureDeviceCreate(CFAllocatorRef alloc, CFTypeRef deviceID,
     state->unique = CFRetain((CFStringRef)name);
     state->defaults = [stream_defaults(state) retain];
     state->properties = [device[@"iDroidLensProperties"] mutableCopy];
+#ifdef IDROID_CAMERA_TEST_LENSES
+    if (state->properties[@"FocalLength"] && state->properties[@"PixelSize"] && state->properties[@"LensFNumber"])
+      CAMERA_STAGE(lensProperties);
+#endif
     state->sceneMeta = (struct SceneMeta){
         SCENE_META_AE_STABLE, 400, 32.0f, 1.0f / 100.0f, 256};
     [streams addObject:(id)stream];

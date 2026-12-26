@@ -592,15 +592,18 @@ class SessionTest(unittest.TestCase):
             self.assertEqual(report(path), ["unavailable"])
             path.write_bytes(b"-" * len(check["CAPTURE_STAGES"]))
             self.assertEqual(report(path), ["no-marker"])
-            path.write_bytes(b"++++++---" + b"-" * 12)
+            path.write_bytes(b"++++++---" + b"-" * 16)
             self.assertEqual(report(path),
                              ["loaded", "factory", "made-device", "configured", "requested", "missing-outputs"])
-            path.write_bytes(b"++++--+-+" + b"-" * 12)
+            path.write_bytes(b"++++--+-+" + b"-" * 16)
             self.assertEqual(report(path)[-1], "first-frame")
-            path.write_bytes(b"-" * 9 + b"-++++++++-++")
+            path.write_bytes(b"-" * 9 + b"-++++++++-++----")
             self.assertEqual(report(path), ["clock", "stream-array", "read-stream", "stream-properties",
                                             "formats", "made-format", "write-stream", "chose-format",
                                             "invalidated-stream", "invalidated-device"])
+            path.write_bytes(b"-" * 21 + b"++++")
+            self.assertEqual(report(path), ["unsupported-stream-property", "unsupported-device-property",
+                                            "frame-rate", "lens-properties"])
             path.write_bytes(b"---unknown")
             self.assertEqual(report(path), ["unavailable"])
 

@@ -616,9 +616,17 @@ To compare against the full sensor size, select **camera_1080p** under
 the matching capture preset, checks the active format and requires
 1920 × 1080 video buffers. The default check continues to use a VGA
 source and preset. Both modes keep the same synthetic permission guard.
+Choose **camera_lenses** for the same full HD test with synthetic
+calibration. It adds the four optional values that CameraLink can read
+from Camera2 for each lens, including the effective pixel size at the
+selected resolution. The values are test data. Android still reads its
+own camera characteristics.
 
 The test provider reports when iOS first queries the device clock,
 stream list, formats and controls, and when it configures a stream.
+The comparison also checks whether these markers appeared before the
+app requested access, whether the provider had lens data and whether
+it received unsupported queries or a frame rate setting.
 Each marker carries a single bit. No stream properties are recorded.
 The synthetic NV12 source listens on CameraLink's socket from boot. The
 session opens Camera and counts lens connections, complete frame writes

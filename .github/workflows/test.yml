@@ -84,6 +84,7 @@ on:
           - web_catalog
           - system_gpu
           - camera_1080p
+          - camera_lenses
           - store_after_reboot
           - store_after_storekit
           - store_quiet
@@ -151,9 +152,9 @@ jobs:
           echo "::error::Choose iphone_session without verify_store or store_compositor for web_catalog."
           exit 1
       - name: Require the synthetic camera for the full HD comparison
-        if: inputs.session_comparison == 'camera_1080p' && (!inputs.iphone_session || !inputs.iphone_gpu || !inputs.camera_probe)
+        if: (inputs.session_comparison == 'camera_1080p' || inputs.session_comparison == 'camera_lenses') && (!inputs.iphone_session || !inputs.iphone_gpu || !inputs.camera_probe)
         run: |
-          echo "::error::Select iphone_session, iphone_gpu and camera_probe for camera_1080p."
+          echo "::error::Select iphone_session, iphone_gpu and camera_probe for the camera comparisons."
           exit 1
       - name: Validate the optional App Store comparisons
         if: >-
@@ -933,7 +934,8 @@ jobs:
           IDROID_PUBLISH_ROUTE: ${{ inputs.session_comparison == 'ethernet' && '1' || '0' }}
           IDROID_WEB_CATALOG: ${{ (inputs.session_comparison == 'web_catalog' || inputs.session_comparison == 'system_gpu') && '1' || '0' }}
           IDROID_CAMERA_PROBE: ${{ inputs.camera_probe && inputs.iphone_gpu && '1' || '0' }}
-          IDROID_CAMERA_FULL_HD: ${{ inputs.session_comparison == 'camera_1080p' && '1' || '0' }}
+          IDROID_CAMERA_FULL_HD: ${{ (inputs.session_comparison == 'camera_1080p' || inputs.session_comparison == 'camera_lenses') && '1' || '0' }}
+          IDROID_CAMERA_LENSES: ${{ inputs.session_comparison == 'camera_lenses' && '1' || '0' }}
           IDROID_IPA_LIFECYCLE: ${{ inputs.ipa_lifecycle && '1' || '0' }}
         run: |
           set -euo pipefail
@@ -956,7 +958,19 @@ jobs:
             -dark no -keyboards en_US -reducetransparency yes
           # Synthetic Camera2 inventory only. No Android camera or microphone
           # is present on the CI host. Test AVFoundation discovery in iOS.
-          if [ "${IDROID_CAMERA_PROBE:-0}" = 1 ]; then
+          if [ "${IDROID_CAMERA_LENSES:-0}" = 1 ]; then
+          # Supply the optional properties CameraLink normally gets from
+          # Camera2. All values are synthetic, including the effective
+          # pixel sizes at this output resolution.
+          echo "Using calibrated test lenses at 1920 x 1080"
+          cat > "$D/cameras.json" <<'JSON'
+          {
+            "Back Camera": {"width": 1920, "height": 1080, "PixelSize": 5.0, "FocalLength": 6.3, "LensFNumber": 1.7, "hasAutoFocus": true},
+            "Back Ultra Wide Camera": {"width": 1920, "height": 1080, "PixelSize": 2.8, "FocalLength": 2.2, "LensFNumber": 2.2, "hasAutoFocus": true},
+            "Front Camera": {"width": 1920, "height": 1080, "PixelSize": 2.6, "FocalLength": 3.3, "LensFNumber": 2.2, "hasAutoFocus": true}
+          }
+          JSON
+          elif [ "${IDROID_CAMERA_PROBE:-0}" = 1 ]; then
           # CameraLink's default on the S23 Ultra is one preview stream
           # per lens. A larger still stream requires an explicit opt-in.
           cat > "$D/cameras.json" <<'JSON'

@@ -12,7 +12,8 @@ enum {
   stage_loaded, stage_factory, stage_madeDevice, stage_configured, stage_requested, stage_missingOutputs,
   stage_opening, stage_opened, stage_firstFrame, stage_deviceProperties, stage_clock, stage_streamArray,
   stage_readStream, stage_streamProperties, stage_formats, stage_madeFormat, stage_writeStream,
-  stage_choseFormat, stage_rejectedFormat, stage_invalidatedStream, stage_invalidatedDevice, stageCount
+  stage_choseFormat, stage_rejectedFormat, stage_invalidatedStream, stage_invalidatedDevice,
+  stage_unsupportedStream, stage_unsupportedDevice, stage_frameRate, stage_lensProperties, stageCount
 };
 
 static void markCameraStage(unsigned stage) {
@@ -37,4 +38,5 @@ static void markCameraStage(unsigned stage) {
 }
 
 #define CAMERA_STAGE(name) markCameraStage(stage_##name)
+#define IDROID_CAMERA_TEST_LENSES 1
 #include "../../guest/camera/provider.m"
