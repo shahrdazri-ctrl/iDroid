@@ -73,6 +73,38 @@ def center(box, width, height):
     return ((box[1] + box[3] / 2) / width, (box[2] + box[4] / 2) / height)
 
 
+def offline_catalog(flags, boxes):
+    """A signed-out storefront error before any attempt to get an app."""
+    if set(flags) not in ({"connection-error", "retry", "store-tabs"},
+                          {"connection-error", "retry", "store-tabs", "store-text"}):
+        return False
+    # Require the error alone. Never retry a login or purchase.
+    words = " " + " ".join(re.findall(r"[a-z0-9]+", " ".join(b[0] for b in boxes))) + " "
+    return (barrier((), boxes) in (None, "error") and
+            any(" " + text + " " in words for text in (
+                "cannot connect", "unable to connect", "could not connect", "cannot load", "no internet")) and
+            not any(" " + text + " " in words for text in (
+                "account", "install", "get", "download", "password", "email", "code", "ok", "restore",
+                "payment", "purchase", "order", "cancel", "verify", "proceed", "update", "try again later")))
+
+
+def retry_point(flags, boxes, width, height):
+    """Only the isolated Retry button above a visible navigation bar."""
+    bar = tab_geometry(boxes, width, height)
+    matches = [b for b in boxes if b[0] == "retry"]
+    print("Store check  connection page", *sorted(bar),
+          "one-retry" if len(matches) == 1 else "retry-unconfirmed")
+    if not offline_catalog(flags, boxes) or not bar or len(matches) != 1:
+        return None
+    button = matches[0]
+    x, y = center(button, width, height)
+    if (button[5] < 85 or not .43 < x < .57 or not .34 < y < .82 or
+            not .05 < button[3] / width < .23 or not .009 < button[4] / height < .042 or
+            any(b is not button and abs(center(b, width, height)[1] - y) < .022 for b in boxes)):
+        return None
+    return x, y
+
+
 def tabs(flags, boxes, width, height):
     """Feature copy that happens to mention the tabs is not a navigation bar."""
     if "store-tabs" not in flags or barrier(flags, boxes):

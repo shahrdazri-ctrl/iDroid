@@ -182,6 +182,42 @@ class StoreTest(unittest.TestCase):
             self.assertFalse(check(self.frames, self.active, self.read, self.tap))
             self.tap.assert_not_called()
 
+    @mock.patch("time.sleep")
+    def test_retry_once_only_on_a_confirmed_empty_catalog(self, _):
+        check = session["store_first_run"]
+        env = dict(IDROID_STORE_COMPOSITOR="1", IDROID_VERIFY_STORE="1",
+                   GITHUB_EVENT_NAME="workflow_dispatch", IDROID_TARGET="local",
+                   RUNNER_OS="Linux", RUNNER_ARCH="ARM64")
+        tabs = category("today")[1][:5]
+        error = [box("cannot", 263, 600), box("connect", 342, 600), box("retry", 365, 799)]
+        failed = page(error + tabs)
+        with mock.patch.dict(os.environ, env, clear=True):
+            for after in ([failed, failed], [category("today")]):
+                self.read.side_effect = [failed, failed, *after]
+                self.assertTrue(check(self.frames, self.active, self.read, self.tap))
+                self.tap.assert_called_once_with((.5, 811 / 1600))
+                self.tap.reset_mock()
+            for unsafe in ("sign in", "agree", "cancel", "purchase", "payment", "apple account", "confirm",
+                           "install", "retry", "verify", "get", "password", "continue", "download"):
+                other = page(error + tabs + [box(t, 80, 800) for t in unsafe.split()])
+                self.read.side_effect = [failed, other]
+                check(self.frames, self.active, self.read, self.tap)
+            for bad in (box("retry", 270, 799), box("retry", 365, 150),
+                        box("retry", 365, 799, confidence=40), box("retry", 365, 850)):
+                self.read.side_effect = [failed, page(error[:2] + tabs + [bad])]
+                check(self.frames, self.active, self.read, self.tap)
+            self.tap.assert_not_called()
+
+    def test_store_service_error_signals_never_export_guest_text(self):
+        with tempfile.TemporaryDirectory() as work:
+            path = Path(work) / "events"
+            path.write_bytes(b"ikernel:   write fd 2: private@example.com NSURLErrorDomain Code=-1003 \n"
+                             b"ikernel: [pid 8 fd 2] AMSErrorDomain Code=-1202 http://example.invalid\n"
+                             b"ikernel:   write fd 1: ASDErrorDomain\n"
+                             b"ikernel:   write fd 2: NSURLErrorDomain Code=-12020\n")
+            self.assertEqual(session["store_error_signals"](path),
+                             [("AMSErrorDomain", 1), ("NSURLErrorDomain", 2), ("host not found", 1)])
+
     def test_opt_out_confirmation_reads_whole_line_and_never_uses_the_turn_on_label(self):
         choose = session["personalization_choice"]
         frame = (800, 1600, 0, b"\xff" * (800 * 1600 * 4))

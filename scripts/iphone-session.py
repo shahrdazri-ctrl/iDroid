@@ -6,8 +6,9 @@ No account, purchases or screenshots. Exercise the
 panel's public HTTPS checks, Settings, App Store, account creation page and
 public TestFlight and GarageBand listings. Touch only known navigation rows in
 signed-out Settings, an informational store welcome page and the local LaunchProbe.
-The optional manual store check may select one other category and Apple's
-free TestFlight Get button. The independent camera test may allow only
+The manual store check may decline personalization, retry catalog loading,
+select one other category and press Apple's free TestFlight Get button.
+The independent camera test may allow only
 CameraProbe's synthetic video pattern on the disposable Linux guest.
 Never enter text, accept terms, approve downloads or make purchases.
 Report fixed results, never screen contents.
@@ -1955,8 +1956,8 @@ def store_first_run(frames, active, read, tap):
             ("GITHUB_EVENT_NAME", "workflow_dispatch"), ("IDROID_TARGET", "local"),
             ("RUNNER_OS", "Linux"), ("RUNNER_ARCH", "ARM64"))):
         return False
-    declined = False
-    for attempt in range(16):
+    declined = retried = False
+    for attempt in range(22):
         if attempt:
             time.sleep(3)
         if frames.closed or not frames.last or not active():
@@ -1982,6 +1983,30 @@ def store_first_run(frames, active, read, tap):
             continue
         if (not flags or intro_flags(flags, True) or intro_flags(flags, False)
                 or "loading" in flags and not iphone_store.barrier((f for f in flags if f != "loading"), boxes)):
+            continue
+        if iphone_store.offline_catalog(flags, boxes):
+            # A first load can fail before the system resolver and store
+            # services are ready. Retry only the public catalog once.
+            if frames.last != frame:
+                continue
+            other = read(b"I", frame, "red")
+            if not iphone_store.offline_catalog(*other):
+                print("Store check  connection page unconfirmed")
+                return False
+            if retried:
+                print("Store check  connection error persisted after retry")
+                return True  # still try the direct TestFlight link
+            first = iphone_store.retry_point(flags, boxes, *frame[:2])
+            second = iphone_store.retry_point(*other, *frame[:2])
+            if not iphone_store.matching_point(first, second):
+                print("Store check  no input on uncertain Retry")
+                return True
+            if frames.closed or not active() or frames.last != frame:
+                continue
+            print("Store check  retrying public catalog once")
+            tap(first)
+            retried = True
+            time.sleep(12)
             continue
         reason = iphone_store.barrier(flags, boxes)
         if reason:
@@ -2225,6 +2250,34 @@ def camera_stages(result):
     return [name for name, flag in zip(CAPTURE_STAGES, values) if flag == "+"] or ["no-marker"]
 
 
+def store_error_signals(events):
+    """Fixed categories only. Never return a URL, identifier or guest log line."""
+    totals = Counter()
+    errors = {b"-1001": "timeout", b"-1003": "host not found", b"-1004": "host unreachable",
+              b"-1005": "connection lost", b"-1006": "DNS", b"-1009": "offline",
+              b"-1011": "bad response", b"-1012": "authentication cancelled",
+              b"-1013": "authentication required", b"-1022": "transport security",
+              b"-1200": "secure connection", b"-1201": "certificate date",
+              b"-1202": "untrusted certificate", b"-1203": "certificate root",
+              b"-1206": "client certificate required"}
+    url = re.compile(rb"(?:NSURLErrorDomain|kCFErrorDomainCFNetwork)\s+Code=(-[0-9]{4})\b")
+    categories = (b"AMSErrorDomain", b"ASDErrorDomain", b"SKErrorDomain", b"NSURLErrorDomain",
+                  b"NSCocoaErrorDomain", b"AKAuthenticationError", b"NSPOSIXErrorDomain",
+                  b"NSXPCConnection", b"NSUnderlyingError", b"failed to load", b"not connected",
+                  b"no storefront", b"network unavailable", b"cannot connect", b"bag load failed",
+                  b"invalid response", b"no such process", b"connection invalidated")
+    for line in event_lines(events):
+        if b"write fd 2:" not in line and b" fd 2]" not in line:
+            continue
+        for code in url.findall(line):
+            if code in errors:
+                totals[errors[code]] += 1
+        for label in categories:
+            if label in line:
+                totals[label.decode("ascii")] += 1
+    return sorted(totals.items())
+
+
 def service_exits(events):
     """Report counts by known service and reason, never guest messages or paths."""
     names = (b"com.apple.DocumentManager.Service", b"PhotosFileProvider", b"fileproviderd",
@@ -2392,6 +2445,11 @@ def boot(home, job, developer, offscreen, phase="standard"):
         args = [str(kernel), "--root", str(root), "--panel-port", "0", "--panel-socket",
                 str(address), "--audio-socket", str(address.with_name("audio")),
                 "--phone-display", display, *gpu_args, *rendering_args(offscreen, compositor), "/sbin/launchd"]
+        if compositor:
+            # The guest has no account. This log stays inside the temporary
+            # directory and is never attached to CI or copied to Android.
+            args[-1:-1] = ["--only", "AppStore,appstored,amsaccountsd,itunesstored",
+                           "--log", "trap", "--guest-env", "OS_ACTIVITY_DT_MODE=1"]
         events = Path(work) / "events"
         with events.open("xb") as log:
             proc = subprocess.Popen(args, cwd=home, start_new_session=True, stdin=subprocess.DEVNULL,
@@ -2402,6 +2460,8 @@ def boot(home, job, developer, offscreen, phase="standard"):
         finally:
             print("Guest processes observed at exit", *sorted(processes(kernel)))
             print("Settings exit evidence", *(settings_events(events) or ("none",)))
+            if compositor:
+                print("Store service diagnostics", store_error_signals(events) or "no recognized errors")
             if camera is not None:
                 print("Camera  provider event counts", camera_events(events) or "unavailable")
                 print("Camera  provider stages", *camera_stages(capture))

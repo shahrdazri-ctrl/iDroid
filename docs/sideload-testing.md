@@ -331,7 +331,13 @@ It stops on an unrecognized choice. The test requests Vulkan
 composition with the APK's vibrancy clamp and reads the resulting frames
 back through the panel link. It uses the same browsing and free TestFlight
 checks. The observer waits through slow launch and category transitions.
-It can repeat screen reads while a page loads, but sends at most one
+It can tap Retry once on an otherwise empty catalog with a connection
+error, after two matching screen reads. It never retries authentication
+or a download. It can still check the TestFlight link when the public
+catalog fails. The session counts known store error categories from a
+temporary trace of the App Store and three store services. The trace
+stays in the disposable runner's temporary directory. Only fixed names
+and counts go to the workflow output. The test sends at most one
 category selection and one Get tap. The log counts swap, present and
 error events in the first 16 MiB
 of the temporary graphics log. This run omits the sideload and additional
