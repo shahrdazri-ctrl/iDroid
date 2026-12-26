@@ -182,6 +182,37 @@ def check_link_filters():
     print("Verified App Store and TestFlight browser filters on the installed APK")
 
 
+def installed_version():
+    report = adb("shell", "dumpsys", "package", PACKAGE)
+    codes = set(re.findall(r"^\s*versionCode=(\d+)\b", report, re.MULTILINE))
+    if len(codes) != 1:
+        raise RuntimeError("Expected one installed version of the test package")
+    return int(codes.pop())
+
+
+def check_upgrade():
+    """Only on a clean disposable AVD with the same-job fixture installed."""
+    if installed_version() != 1:
+        raise RuntimeError("Expected the lower-version test build")
+    private = ("shell", "run-as", PACKAGE)
+    uid = adb(*private, "id", "-u")
+    if not uid.isdecimal() or int(uid) < 10000:
+        raise RuntimeError("No private Android app UID")
+    marker = "files/upgrade-test"
+    adb(*private, "mkdir", "-p", "files")
+    adb(*private, "touch", marker)
+    inode = adb(*private, "stat", "-c", "%i", marker)
+    if not inode.isdecimal() or int(inode) == 0:
+        raise RuntimeError("Could not identify the app's private test file")
+    adb("install", "--no-incremental", "-r", "-t", "build/apk/idroid.apk", timeout=120)
+    if installed_version() <= 1 or adb(*private, "id", "-u") != uid:
+        raise RuntimeError("Expected a higher version under the same Android app UID")
+    # A fresh install may reuse a UID. The file must survive as well.
+    if adb(*private, "stat", "-c", "%i", marker) != inode:
+        raise RuntimeError("The private file changed during the Android upgrade")
+    print("Passed Android upgrade with private file and app UID intact")
+
+
 def main():
     if os.environ.get("GITHUB_ACTIONS") != "true" or os.environ.get("ANDROID_SERIAL") != "emulator-5588":
         raise SystemExit("Run this check in the manual APK workflow on a fresh emulator")
@@ -203,8 +234,10 @@ def main():
         adb("shell", "svc", "power", "stayon", "true")
         # Avoid first-launch page faults against the AVD's incremental
         # install server during display reconfiguration.
-        adb("install", "--no-incremental", "-t", "build/apk/idroid.apk", timeout=120)
+        fixture = os.path.join(os.environ["RUNNER_TEMP"], "upgrade-fixture.apk")
+        adb("install", "--no-incremental", "-t", fixture, timeout=120)
         installed = True
+        check_upgrade()
         print("Production APK installed on x86-64 Android with ARM64 translation")
         check_link_filters()
         for w, h, dpi, steps in display_steps():

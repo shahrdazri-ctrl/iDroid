@@ -382,6 +382,14 @@ jobs:
             echo "::warning::no ANDROID_KEYSTORE secret: signed with a key made for this run"
           fi
 
+      - name: Lower-version fixture for the Android upgrade check
+        if: github.event_name == 'workflow_dispatch' && inputs.android_session
+        run: |
+          # Use the current sources with a lower version code and this
+          # job's signing identity. Only the normal build goes into out/.
+          VERSION_NAME=0.0-upgrade-fixture VERSION_CODE=1 scripts/build-apk.sh
+          mv build/apk/idroid.apk "$RUNNER_TEMP/upgrade-fixture.apk"
+
       - name: APK
         id: apk
         run: |

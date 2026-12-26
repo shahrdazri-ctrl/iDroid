@@ -86,6 +86,35 @@ class GuideTest(unittest.TestCase):
                 self.assertRaisesRegex(SystemExit, "ARM64 translation unavailable"):
             main()
 
+    def test_upgrade_uses_version_code_uid_and_private_marker(self):
+        upgrade = guide["check_upgrade"]
+        package = guide["PACKAGE"]
+        for version, uid, error in (("123", "10112", False), ("1", "10112", True), ("123", "10113", True)):
+            adb = mock.Mock(side_effect=["  versionCode=1 minSdk=33", "10112", "", "", "101342", "Success",
+                                         "  versionCode=" + version + " targetSdk=37", uid, "101342"])
+            with mock.patch.dict(upgrade.__globals__, adb=adb):
+                if error:
+                    with self.assertRaisesRegex(RuntimeError, "higher version"):
+                        upgrade()
+                    self.assertNotIn("stat", adb.call_args.args)
+                else:
+                    upgrade()
+                    self.assertIn(mock.call("install", "--no-incremental", "-r", "-t",
+                                            "build/apk/idroid.apk", timeout=120), adb.call_args_list)
+                    adb.assert_called_with("shell", "run-as", package, "stat", "-c", "%i", "files/upgrade-test")
+        adb = mock.Mock(side_effect=["versionCode=1", "10112", "", "", "101342", "Success",
+                                     "versionCode=2", "10112", "101343"])
+        with mock.patch.dict(upgrade.__globals__, adb=adb), self.assertRaisesRegex(RuntimeError, "private file"):
+            upgrade()
+
+    def test_upgrade_stops_before_writing_on_wrong_or_ambiguous_build(self):
+        upgrade = guide["check_upgrade"]
+        for status in ("versionCode=33", "longVersionCode=1", "versionCode=1\n versionCode=2", "versionCode=1x"):
+            adb = mock.Mock(return_value=status)
+            with mock.patch.dict(upgrade.__globals__, adb=adb), self.assertRaises(RuntimeError):
+                upgrade()
+            self.assertEqual(adb.call_count, 1)
+
     def test_system_dialog_reports_only_known_roles(self):
         value = guide["summary"]([
             {"package": "android", "text": "System UI isn’t responding (private)",

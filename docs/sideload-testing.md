@@ -240,8 +240,16 @@ the failed check into a pass.
 It cannot establish that the native store can load a page or sign in.
 
 For a full Android pass, select **android_session** when running **APK**
-manually. The optional step boots a clean Android 16 x86-64 emulator with
-a 1080 × 2316 display at 480 dpi. It runs the decoder check and a test-only
+manually. The optional step boots a clean Android 16 x86-64 emulator at
+1440 × 3088 and 640 dpi. Before checking setup it installs the current
+sources at version code 1, writes a private marker and installs the
+normal APK with the same signing key. The version code must increase
+and both the app UID and file inode must survive. This checks Android
+package replacement without a firmware download. It cannot test a data
+migration from an earlier revision. The guide visits QHD+, HD+ and FHD+,
+finishing at 1080 × 2316 and 480 dpi for the runtime checks.
+
+The job runs the decoder check and a test-only
 package built with the APK's DEX files and Android resources. The package
 has no network permission. It reads the guest commands back from a private
 pipe and stages the unencrypted fixtures through a local file, an asset
