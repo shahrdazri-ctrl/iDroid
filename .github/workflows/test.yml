@@ -49,7 +49,7 @@ on:
     inputs:
       alternate_mac:
         type: boolean
-        description: Validate with Xcode 26.6 on macOS 26 if the Xcode 27 pool is unavailable
+        description: Cross-build iPhone tests on Intel with Xcode 26.6 (no native arm64 Mac reference run)
         default: false
 
 # A newer push to a pull request or a ci/** branch ends its older run. A run on main goes to its
@@ -530,7 +530,7 @@ jobs:
           INPUTS=$(git ls-files -s -- tests/guest tests/abi 'guest/installer/*.h' guest/location/host-fix.h guest/panel \
             scripts/build-guest.sh scripts/test-abi.sh scripts/abi-compare.py)
           [ -n "$INPUTS" ]
-          echo "key=guest-xcode-${XCODE_VERSION}-$(printf '%s\n' "$INPUTS" | sha256sum | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          echo "key=guest-xcode-${XCODE_VERSION}${{ inputs.alternate_mac && '-intel' || '' }}-$(printf '%s\n' "$INPUTS" | sha256sum | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
       - uses: actions/cache/restore@v6
         id: kept
         with:
@@ -541,7 +541,7 @@ jobs:
   guest-build:
     needs: [plan, guest-kept]
     if: needs.plan.outputs.guest == 'true' && needs.guest-kept.outputs.hit != 'true'
-    runs-on: ${{ inputs.alternate_mac && 'macos-26' || 'xcode-27' }}
+    runs-on: ${{ inputs.alternate_mac && 'macos-26-intel' || 'xcode-27' }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
@@ -554,12 +554,20 @@ jobs:
           xcrun --sdk macosx clang -Wall -fobjc-arc -framework Foundation \
             tests/guest/installtxn.m -o build/host/install-transaction
           build/host/install-transaction
+      - name: Check Metal tools for the alternate SDK
+        if: inputs.alternate_mac
+        run: |
+          if ! xcrun --sdk iphoneos metal -v >/dev/null 2>&1; then
+            xcodebuild -downloadComponent MetalToolchain
+          fi
+          echo "Intel cross-build. Guest ABI tests use the checked-in arm64 XNU reference. The native arm64 Mac comparison runs on the regular workflow." >> "$GITHUB_STEP_SUMMARY"
       - name: Guest tests (arm64e, iOS SDK)
         run: |
           scripts/build-guest.sh
           rm -rf build/guest/*.dSYM
       # The same ABI tests on this Mac's own XNU: the kept records have to be what it answers.
       - name: ABI tests on XNU
+        if: ${{ !inputs.alternate_mac }}
         run: |
           sw_vers -productVersion; uname -m
           scripts/test-abi.sh xnu
@@ -592,7 +600,8 @@ jobs:
           name: ikernel
           path: build/android
       # The kept guest programs, or the ones guest-build has just made, which are kept here:
-      # saved and read on Linux alike, and only after guest-build passed (its tests on XNU).
+      # saved and read on Linux alike. Intel cross-builds have their own cache key.
+      # The regular cache requires guest-build to pass its native tests on XNU.
       # Kept ones that went between guest-kept's look and this (GitHub drops old caches) leave
       # no artifact to take either, and the download fails: run it again.
       - uses: actions/cache/restore@v6
