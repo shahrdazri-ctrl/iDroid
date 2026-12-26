@@ -39,6 +39,19 @@ def summary(nodes):
     for package in ("com.android.systemui", "android", "com.google.android.apps.nexuslauncher"):
         if any(n.get("package") == package for n in nodes):
             state.append(package)
+    system = [n for n in nodes if n.get("package") == "android"]
+    for role in ("aerr_wait", "aerr_close", "aerr_restart", "aerr_report", "button1", "button2", "alertTitle"):
+        if any(n.get("resource-id") == "android:id/" + role for n in system):
+            state.append(role)
+    # Identify only shared Android errors and the known test subjects. No
+    # button on a system dialog is ever pressed by this test.
+    labels = " ".join(n.get("text", "") for n in system).lower()
+    for text, tag in (("isn't responding", "not-responding"), ("isn’t responding", "not-responding"),
+                      ("keeps stopping", "crash-loop"), ("s23 lab", "s23-lab"),
+                      ("system ui", "system-ui"), ("pixel launcher", "launcher"),
+                      ("process system", "system-process"), ("permission", "permission")):
+        if text in labels and tag not in state:
+            state.append(tag)
     for n in app:
         label = n.get("text", "")
         if label.lower() in ("start", "this device", "processor", "linux kernel") or label.startswith("iPhone 14 · "):
@@ -51,6 +64,21 @@ def summary(nodes):
         if re.fullmatch(r"(?:\[\d+,\d+\]){2}", bounds):
             state.append(f"{label}={bounds}")
     return " ".join(state)
+
+
+def android_failures(events):
+    """Identify Android crashes and ANRs without retaining messages or stack traces."""
+    counts = {}
+    for line in events.splitlines():
+        match = re.search(r"\b(am_anr|am_crash)\b[^\[]*\[\d+,\d+,([^,\]]+),", line)
+        if not match:
+            continue
+        app = match[2].split(":")[0]
+        role = {PACKAGE: "panel", "system_server": "system", "com.android.systemui": "system-ui",
+                "com.google.android.apps.nexuslauncher": "launcher"}.get(app, "other")
+        key = role + "-" + match[1]
+        counts[key] = counts.get(key, 0) + 1
+    return " ".join(f"{key}={counts[key]}" for key in sorted(counts)) or "no recorded crash or ANR"
 
 
 def start_point(nodes, width, height):
@@ -100,6 +128,18 @@ def wait(path, predicate, name, stable=False):
         previous = found
         time.sleep(1)
     raise RuntimeError(f"Missing {name} in the first-run guide ({state})")
+
+
+def display_steps():
+    # Begin at the 1080 x 2316 / 480 dpi test panel used by the APK job.
+    # Step through FHD+ between both extremes. Apply density first when
+    # shrinking so no intermediate layout is a tablet or narrower than
+    # 360 dp. Keep the final device check on the S23 Lab default.
+    previous = 480
+    for w, h, dpi in ((1440, 3088, 640), (1080, 2316, 480), (720, 1544, 320), (1080, 2316, 480)):
+        settings = (("size", f"{w}x{h}"), ("density", dpi))
+        yield w, h, dpi, settings[::-1] if dpi < previous else settings
+        previous = dpi
 
 
 def display_setting(key, target):
@@ -154,16 +194,17 @@ def main():
         # this fresh AVD. Leave all app permissions at their defaults.
         adb("shell", "settings", "put", "secure", "immersive_mode_confirmations", "confirmed")
         adb("shell", "svc", "power", "stayon", "true")
-        adb("install", "-t", "build/apk/idroid.apk", timeout=120)
+        # Avoid first-launch page faults against the AVD's incremental
+        # install server during display reconfiguration.
+        adb("install", "--no-incremental", "-t", "build/apk/idroid.apk", timeout=120)
         installed = True
         print("Production APK installed on x86-64 Android with ARM64 translation")
         check_link_filters()
-        for w, h, dpi in ((720, 1544, 320), (1440, 3088, 640), (1080, 2316, 480)):
-            # Don't launch in the transitory tablet configuration between
-            # applying the display size and its density.
+        for w, h, dpi, steps in display_steps():
+            print(f"Checking Android layout  {w} x {h} at {dpi} dpi", flush=True)
             adb("shell", "am", "force-stop", PACKAGE)
-            display_setting("size", f"{w}x{h}")
-            display_setting("density", dpi)
+            for key, setting in steps:
+                display_setting(key, setting)
             launch = adb("shell", "am", "start", "-W", "-n", ACTIVITY)
             if "Status: ok" not in launch.splitlines():
                 raise RuntimeError("Android did not start MainActivity")
@@ -175,6 +216,14 @@ def main():
         wait(path, lambda nodes: {"This device", "Processor", "Linux kernel"} <=
              {node.get("text") for node in nodes}, "processor and kernel checks")
         print("Device checks displayed. No iOS image requested.")
+    except (RuntimeError, subprocess.SubprocessError):
+        try:
+            events = adb("logcat", "-d", "-b", "events", "-v", "brief", "-t", "2000",
+                         "am_crash:I", "am_anr:I", "*:S", timeout=10)
+            print("Android error counters", android_failures(events), flush=True)
+        except subprocess.SubprocessError:
+            print("Android error counters unavailable", flush=True)
+        raise
     finally:
         adb("shell", "rm", "-f", path)
         if installed:

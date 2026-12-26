@@ -55,6 +55,40 @@ class GuideTest(unittest.TestCase):
                        {"package": "com.android.systemui"}):
             self.assertIsNone(self.point(self.row, {**self.button, **update}))
 
+    def test_resize_has_no_tablet_or_undersized_intermediate_layout(self):
+        width, height, density = 1080, 2316, 480
+        visited = set()
+        for w, h, dpi, steps in guide["display_steps"]():
+            for key, value in steps:
+                if key == "size":
+                    width, height = map(int, value.split("x"))
+                else:
+                    self.assertEqual("density", key)
+                    density = value
+                self.assertGreaterEqual(width * 160 / density, 360)
+                self.assertLess(width * 160 / density, 600)
+            self.assertEqual((width, height, density), (w, h, dpi))
+            visited.add((w, h, dpi))
+        self.assertEqual({(1080, 2316, 480), (1440, 3088, 640), (720, 1544, 320)}, visited)
+        self.assertEqual((1080, 2316, 480), (width, height, density))
+
+    def test_system_dialog_reports_only_known_roles(self):
+        value = guide["summary"]([
+            {"package": "android", "text": "System UI isn’t responding (private)",
+             "resource-id": "android:id/alertTitle"},
+            {"package": "android", "text": "Wait", "resource-id": "android:id/aerr_wait"},
+            {"package": "private", "text": "S23 Lab", "resource-id": "android:id/aerr_close"}])
+        self.assertEqual(set(value.split()), {"nodes=3", "panel=0", "android", "not-responding",
+                                             "aerr_wait", "alertTitle", "system-ui"})
+
+    def test_crash_counts_do_not_log_app_or_event_details(self):
+        counts = guide["android_failures"]
+        event = "I/am_anr  (  514): [0,312," + guide["PACKAGE"] + ":guest,123,private]\n"
+        self.assertEqual(counts(event * 2 + "I/am_crash: [0,432,com.android.systemui,1,private]\n"
+                                "I/am_anr: [0,10,unrelated,7,private]\nI/am_kill: [0,7,other,0]"),
+                         "other-am_anr=1 panel-am_anr=2 system-ui-am_crash=1")
+        self.assertEqual(counts("I/am_crash: malformed"), "no recorded crash or ANR")
+
     def test_links_are_package_scoped_without_launching_the_handler(self):
         check = guide["check_link_filters"]
         handler = guide["PACKAGE"] + "/dev.idroid.panel.SendActivity"
