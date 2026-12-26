@@ -31,6 +31,8 @@ import android.widget.Toast;
 final class GuestQuickActions {
     static final String ACTION = "dev.idroid.panel.GUEST_QUICK_ACTIONS";
     static final String APPS = "dev.idroid.panel.APPLE_APPS";
+    static final String APP_REFERENCE = "dev.idroid.panel.APP_REFERENCE";
+    private static final AppleLink.Share incoming = new AppleLink.Share();
     private final MainActivity activity;
     private final PanelView panel;
     private final Ui ui;
@@ -42,7 +44,17 @@ final class GuestQuickActions {
     private boolean active;
     private Dialog dialog;
     private boolean restarting;
-    private char waitingForHome;
+    private Runnable waitingForHome;
+
+    static void shareLink(Context context, CharSequence text) {
+        String key = incoming.offer(text, SystemClock.elapsedRealtime());
+        if (key == null) return;
+        new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(
+                () -> incoming.discard(key), AppleLink.Share.LIFETIME_MS);
+        context.startActivity(new Intent(context, MainActivity.class).setAction(APPS)
+                .putExtra(APP_REFERENCE, key)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP));
+    }
 
     GuestQuickActions(MainActivity activity, PanelView panel) {
         this.panel = panel;
@@ -73,7 +85,7 @@ final class GuestQuickActions {
     }
 
     private void close() {
-        waitingForHome = 0;
+        waitingForHome = null;
         if (dialog != null) dialog.dismiss();
         dialog = null;
     }
@@ -82,7 +94,7 @@ final class GuestQuickActions {
         dialog = modal;
         modal.setOnDismissListener(d -> {
             if (dialog == d) {
-                waitingForHome = 0;
+                waitingForHome = null;
                 dialog = null;
                 updateButton();
             }
@@ -92,8 +104,12 @@ final class GuestQuickActions {
 
     // A tap in Android can open the guest UI, never enter credentials,
     // accept an invitation, buy an app or change the account.
-    void showApps() {
+    void showApps(String key) {
         if (!active || restarting || (dialog != null && dialog.isShowing())) return;
+        if (incoming.available(key, SystemClock.elapsedRealtime())) {
+            whenReady(() -> showAppleLink(incoming.take(key, SystemClock.elapsedRealtime())));
+            return;
+        }
         String[] choices = {
             activity.getString(R.string.apple_settings),
             activity.getString(R.string.apple_store),
@@ -118,37 +134,41 @@ final class GuestQuickActions {
     }
 
     private void openWhenReady(char command) {
+        whenReady(() -> launch(command));
+    }
+
+    private void whenReady(Runnable action) {
         if (!active || restarting) return;
         if (panel.isHomeReady()) {
-            launch(command);
+            action.run();
             return;
         }
         // The user can open this menu from Settings before starting iOS.
         // The existing SpringBoard observer delivers readiness. No polling.
-        waitingForHome = command;
+        waitingForHome = action;
         track(Dialogs.builder(activity).setTitle(R.string.apple_apps)
                 .setMessage(R.string.apple_wait)
                 .setNegativeButton(android.R.string.cancel, null).show());
     }
 
     void homeReady() {
-        if (!active || waitingForHome == 0 || dialog == null || !dialog.isShowing()
+        if (!active || waitingForHome == null || dialog == null || !dialog.isShowing()
                 || !panel.isHomeReady()) return;
-        char command = waitingForHome;
+        Runnable action = waitingForHome;
         close();
         updateButton();
-        launch(command);
+        action.run();
     }
 
     private void launch(char command) {
         if (command == 'K') NetworkCheck.showApple(activity);
-        else if (command == 'J') showAppleLink();
+        else if (command == 'J') showAppleLink(null);
         else guest(command);
     }
 
-    // Collect only after springboard is ready. The invitation never goes
-    // into an Intent, saved state, file, preference or the Android log.
-    private void showAppleLink() {
+    // Show the canonical link only after SpringBoard is ready. Always require
+    // review and a tap, including when another application supplied the text.
+    private void showAppleLink(String initial) {
         EditText input = new EditText(activity);
         input.setSingleLine();
         input.setHint(R.string.apple_link_hint);
@@ -160,6 +180,7 @@ final class GuestQuickActions {
         input.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
         input.setImeOptions(android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
         input.setSaveEnabled(false);
+        if (initial != null) input.setText(initial);
         Dialogs.Modal modal = Dialogs.builder(activity).setTitle(R.string.apple_link)
                 .setMessage(R.string.apple_link_help).setView(input)
                 .setPositiveButton(R.string.apple_link_open, null)
@@ -331,7 +352,7 @@ final class GuestQuickActions {
         apps.setBackground(new RippleDrawable(ColorStateList.valueOf(activity.getColor(R.color.quick_ripple)),
                 background(18, activity.getColor(R.color.quick_tile_top), activity.getColor(R.color.quick_tile_bottom),
                         activity.getColor(R.color.quick_tile_stroke)), null));
-        apps.setOnClickListener(v -> { close(); showApps(); });
+        apps.setOnClickListener(v -> { close(); showApps(null); });
         LinearLayout.LayoutParams appsLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         appsLp.setMargins(dp(5), dp(5), dp(5), dp(5));

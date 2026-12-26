@@ -23,6 +23,24 @@ public final class AppleLinkTest {
         expect("https://apps.apple.com/cn/app/%E6%B5%8B%E8%AF%95/id1234567890?l=zh", "[s1234567890]");
         expect("https://testflight.apple.com/join/a1B2c3D4", "[t6131423263334434]");
         expect("https://testflight.apple.com/join/UPBKTRIr/?source=any", "[t5550424b54524972]");
+        AppleLink.Share share = new AppleLink.Share();
+        String listing = share.offer("https://apps.apple.com/us/app/a-name/id899247664?tracking=ignore", 12);
+        if (listing == null || listing.contains("899247664") || share.take("wrong", 12) != null
+                || !"https://apps.apple.com/app/id899247664".equals(share.take(listing, 13))
+                || share.take(listing, 14) != null) throw new AssertionError("one-use listing");
+        String stale = share.offer("https://testflight.apple.com/join/abcd1234", 15);
+        String fresh = share.offer("https://testflight.apple.com/join/Ab12cD34?tracking=ignore", 16);
+        share.discard(stale);
+        if (share.take(stale, 17) != null || fresh == null || fresh.contains("Ab12cD34")
+                || !"https://testflight.apple.com/join/Ab12cD34".equals(share.take(fresh, 18)))
+            throw new AssertionError("new share supersedes stale link");
+        String timed = share.offer("https://apps.apple.com/app/id1", 20);
+        if (!share.available(timed, 20 + AppleLink.Share.LIFETIME_MS - 1)
+                || share.take(timed, 20 + AppleLink.Share.LIFETIME_MS) != null)
+            throw new AssertionError("late delivery");
+        String cancelled = share.offer("https://apps.apple.com/app/id2", 21);
+        share.discard(cancelled);
+        if (share.available(cancelled, 22)) throw new AssertionError("cancelled delivery");
         for (String link : new String[]{null, "", "id899247664", "https:apps.apple.com/app/id1",
                 "http://apps.apple.com/app/id1", "https://apps.apple.com.evil.example/app/id1",
                 "https://apps.apple.com@evil.example/app/id1", "https://x@apps.apple.com/app/id1",
@@ -33,8 +51,10 @@ public final class AppleLinkTest {
                 "https://testflight.apple.com/join/AABB%2fC", "https://testflight.apple.com/join/ABCd123!",
                 "https://testflight.apple.com/join/abcd1234/other", "https://example.org/join/abcd1234",
                 "https://testflight.apple.com/join/12345678\nhttps://apps.apple.com/app/id1",
-                "https://apps.apple.com/app/id1?" + new String(new char[2048]).replace((char)0, 'a')})
+                "https://apps.apple.com/app/id1?" + new String(new char[2048]).replace((char)0, 'a')}) {
+            if (share.offer(link, 24) != null) throw new AssertionError("invalid share");
             expect(link, null);
+        }
         System.out.println("AppleLinkTest passed");
     }
 }

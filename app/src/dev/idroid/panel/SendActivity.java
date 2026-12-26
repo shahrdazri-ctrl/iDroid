@@ -45,6 +45,16 @@ public final class SendActivity extends Activity {
         Intent intent = getIntent();
         ArrayList<Uri> files = SharedFiles.files(intent);
         if (files.isEmpty()) {
+            if (intent != null && Intent.ACTION_SEND.equals(intent.getAction())
+                    && "text/plain".equalsIgnoreCase(intent.getType()) && !intent.hasExtra(Intent.EXTRA_STREAM)
+                    && Device.current(this) == Device.PHONE && Device.PHONE.installed(this)) {
+                // Files always win over accompanying text. Do not read the clipboard,
+                // HTML, the subject or any arbitrary URI supplied by the sender.
+                CharSequence text = intent.getCharSequenceExtra(Intent.EXTRA_TEXT);
+                if (text == null && intent.getClipData() != null && intent.getClipData().getItemCount() == 1)
+                    text = intent.getClipData().getItemAt(0).getText();
+                GuestQuickActions.shareLink(this, text);
+            }
             finish();
             return;
         }

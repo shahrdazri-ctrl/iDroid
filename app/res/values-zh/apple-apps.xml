@@ -22,7 +22,7 @@
     <string name="apple_store_help">请检查 iOS“设置”中“屏幕使用时间”对安装应用的限制。如果仍找不到商店，请重新启动 iOS 以刷新应用注册信息。</string>
     <string name="apple_testflight_help">在此菜单中选择 TestFlight 以打开其 App Store 页面。安装后，请在 iOS 中打开邀请。</string>
     <string name="apple_link">打开 App Store 或 TestFlight 链接</string>
-    <string name="apple_link_help">粘贴来自 apps.apple.com 的应用链接或来自 testflight.apple.com/join 的公开邀请。只有应用 ID 或邀请码会传到 iOS。请在 iOS 中检查并确认安装。</string>
+    <string name="apple_link_help">检查或粘贴来自 apps.apple.com 的应用链接或来自 testflight.apple.com/join 的公开邀请。也可在 Android 中将链接分享到 iOS。只有应用 ID 或邀请码会传到 iOS。请在 iOS 中检查并确认安装。</string>
     <string name="apple_link_hint">粘贴 Apple 链接</string>
     <string name="apple_link_open">在 iOS 中打开</string>
     <string name="apple_link_invalid">请使用 HTTPS 的 App Store 应用链接，或带有八位邀请码的 TestFlight 加入链接。</string>

@@ -703,8 +703,10 @@ public class MainActivity extends Activity {
         if (quickActions == null) return;
         boolean apps = GuestQuickActions.APPS.equals(intent.getAction());
         if (!apps && !GuestQuickActions.ACTION.equals(intent.getAction())) return;
-        // The launcher is exported. An intent can only display a chooser.
-        // Commands and URLs are never accepted from outside the app.
+        // The launcher is exported. An intent can only display a chooser
+        // or review a link staged by SendActivity. Never read a URL here.
+        appReference = apps ? intent.getStringExtra(GuestQuickActions.APP_REFERENCE) : null;
+        if (appReference != null) intent.removeExtra(GuestQuickActions.APP_REFERENCE);
         showAppsMenu = apps;
         if (resumed && hasWindowFocus()) showQuickActions();
         else pendingQuickActions = true;
@@ -713,12 +715,14 @@ public class MainActivity extends Activity {
     private void showQuickActions() {
         pendingQuickActions = false;
         if (quickActions == null) return;
-        if (showAppsMenu) quickActions.showApps();
+        if (showAppsMenu) quickActions.showApps(appReference);
         else quickActions.show();
+        appReference = null;
         showAppsMenu = false;
     }
 
     private boolean showAppsMenu;
+    private String appReference;  // opaque, single-use and deliberately absent from saved state
     private boolean pendingQuickActions;
     private boolean recreatePendingQuickActions;
 

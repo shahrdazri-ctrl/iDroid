@@ -22,7 +22,7 @@
     <string name="apple_store_help">請檢查 iOS「設定」中「螢幕使用時間」對安裝 App 的限制。如果仍找不到商店，請重新啟動 iOS 來更新 App 註冊資訊。</string>
     <string name="apple_testflight_help">在此選單中選擇 TestFlight 來打開其 App Store 頁面。安裝後，請在 iOS 中打開邀請。</string>
     <string name="apple_link">打開 App Store 或 TestFlight 連結</string>
-    <string name="apple_link_help">貼上來自 apps.apple.com 的 App 連結或來自 testflight.apple.com/join 的公開邀請。只有 App ID 或邀請碼會傳到 iOS。請在 iOS 中檢查並確認安裝。</string>
+    <string name="apple_link_help">檢查或貼上來自 apps.apple.com 的 App 連結或來自 testflight.apple.com/join 的公開邀請。也可在 Android 中將連結分享到 iOS。只有 App ID 或邀請碼會傳到 iOS。請在 iOS 中檢查並確認安裝。</string>
     <string name="apple_link_hint">貼上 Apple 連結</string>
     <string name="apple_link_open">在 iOS 中打開</string>
     <string name="apple_link_invalid">請使用 HTTPS 的 App Store 連結，或包含八位邀請碼的 TestFlight 加入連結。</string>
