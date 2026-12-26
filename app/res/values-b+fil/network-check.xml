@@ -17,7 +17,7 @@
     <string name="net_in_progress">Sinusuri ang %s…</string>
     <string name="net_busy">May naunang pagsusuri pang tumatakbo sa %s. Subukan muli mamaya.</string>
     <string name="net_previous">Nakaraang pagsusuri\n\n%s</string>
-    <string name="net_report">%1$s · example.com\nInterface (en0 IPv4) · %2$s\nDNS · %3$s\nHTTPS · %4$s</string>
+    <string name="net_report">%1$s · example.com\nInterface (en0) · %2$s\nDNS · %3$s\nHTTPS · %4$s</string>
     <string name="net_ok">Pumasa</string>
     <string name="net_failed">Nabigo</string>
     <string name="net_timeout">Nag-time out</string>

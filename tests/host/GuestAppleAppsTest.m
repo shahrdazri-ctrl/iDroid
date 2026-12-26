@@ -39,6 +39,32 @@
 #import "../../guest/installer/apple_apps.h"
 #import "../../guest/installer/network_check.h"
 
+static void networkAddresses(void) {
+  struct sockaddr_in v4 = {.sin_family = AF_INET};
+  struct sockaddr_in6 v6 = {.sin6_family = AF_INET6};
+  struct addrinfo a = {.ai_addrlen = sizeof v4, .ai_addr = (struct sockaddr *)&v4};
+  struct addrinfo aaaa = {.ai_addrlen = sizeof v6, .ai_addr = (struct sockaddr *)&v6};
+  const char *bad4[] = {"0.0.0.0", "127.0.0.2", "169.254.1.1", "224.0.0.1", "255.255.255.255", NULL};
+  const char *bad6[] = {"::", "::1", "::ffff:127.0.0.1", "fe80::1", "ff02::1", NULL};
+  assert(!diagnosticAnswer(NULL));
+  for (int i = 0; bad4[i]; i++) {
+    assert(inet_pton(AF_INET, bad4[i], &v4.sin_addr) == 1);
+    assert(!diagnosticAnswer(&a));
+  }
+  for (int i = 0; bad6[i]; i++) {
+    assert(inet_pton(AF_INET6, bad6[i], &v6.sin6_addr) == 1);
+    assert(!diagnosticAnswer(&aaaa));
+  }
+  assert(inet_pton(AF_INET6, "fd00:1234::2", &v6.sin6_addr) == 1 && diagnosticAnswer(&aaaa));
+  assert(inet_pton(AF_INET6, "64:ff9b::c000:201", &v6.sin6_addr) == 1 && diagnosticAnswer(&aaaa));
+  assert(!diagnosticAddress(aaaa.ai_addr, sizeof v6 - 1));
+  a.ai_next = &aaaa;
+  assert(diagnosticAnswer(&a));  // unusable A, then a valid synthesized AAAA
+  a.ai_next = NULL;
+  assert(inet_pton(AF_INET, "100.64.1.1", &v4.sin_addr) == 1 && diagnosticAnswer(&a));
+  assert(!diagnosticAddress(a.ai_addr, sizeof v4 - 1));
+}
+
 static void destinations(void) {
   LSApplicationWorkspace *ws = [LSApplicationWorkspace new];
   ws.acceptsPage = ws.canLaunch = YES;
@@ -155,6 +181,7 @@ static void checks(void) {
 
 int main(void) {
   @autoreleasepool {
+    networkAddresses();
     destinations();
     links();
     checks();

@@ -17,7 +17,7 @@
     <string name="net_in_progress">Kontrola %s…</string>
     <string name="net_busy">Předchozí kontrola stále běží v %s. Zkuste to později.</string>
     <string name="net_previous">Předchozí kontrola\n\n%s</string>
-    <string name="net_report">%1$s · example.com\nRozhraní (en0 IPv4) · %2$s\nDNS · %3$s\nHTTPS · %4$s</string>
+    <string name="net_report">%1$s · example.com\nRozhraní (en0) · %2$s\nDNS · %3$s\nHTTPS · %4$s</string>
     <string name="net_ok">Úspěch</string>
     <string name="net_failed">Selhalo</string>
     <string name="net_timeout">Vypršel časový limit</string>

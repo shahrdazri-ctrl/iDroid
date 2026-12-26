@@ -17,7 +17,7 @@
     <string name="net_in_progress">กำลังตรวจสอบ %s…</string>
     <string name="net_busy">การตรวจสอบก่อนหน้ายังทำงานอยู่ใน %s โปรดลองอีกครั้งภายหลัง</string>
     <string name="net_previous">การตรวจสอบก่อนหน้า\n\n%s</string>
-    <string name="net_report">%1$s · example.com\nอินเทอร์เฟซ (en0 IPv4) · %2$s\nDNS · %3$s\nHTTPS · %4$s</string>
+    <string name="net_report">%1$s · example.com\nอินเทอร์เฟซ (en0) · %2$s\nDNS · %3$s\nHTTPS · %4$s</string>
     <string name="net_ok">ผ่าน</string>
     <string name="net_failed">ไม่สำเร็จ</string>
     <string name="net_timeout">หมดเวลา</string>

@@ -17,7 +17,7 @@
     <string name="net_in_progress">Memeriksa %s…</string>
     <string name="net_busy">Pemeriksaan sebelumnya masih berjalan di %s. Coba lagi nanti.</string>
     <string name="net_previous">Pemeriksaan sebelumnya\n\n%s</string>
-    <string name="net_report">%1$s · example.com\nAntarmuka (en0 IPv4) · %2$s\nDNS · %3$s\nHTTPS · %4$s</string>
+    <string name="net_report">%1$s · example.com\nAntarmuka (en0) · %2$s\nDNS · %3$s\nHTTPS · %4$s</string>
     <string name="net_ok">Berhasil</string>
     <string name="net_failed">Gagal</string>
     <string name="net_timeout">Waktu habis</string>

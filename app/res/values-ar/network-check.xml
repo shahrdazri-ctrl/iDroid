@@ -17,7 +17,7 @@
     <string name="net_in_progress">جارٍ فحص %s…</string>
     <string name="net_busy">لا يزال فحص سابق قيد التشغيل في %s. حاول مرة أخرى لاحقًا.</string>
     <string name="net_previous">الفحص السابق\n\n%s</string>
-    <string name="net_report">%1$s · example.com\nالواجهة (en0 IPv4) · %2$s\nDNS · %3$s\nHTTPS · %4$s</string>
+    <string name="net_report">%1$s · example.com\nالواجهة (en0) · %2$s\nDNS · %3$s\nHTTPS · %4$s</string>
     <string name="net_ok">نجح</string>
     <string name="net_failed">فشل</string>
     <string name="net_timeout">انتهت المهلة</string>

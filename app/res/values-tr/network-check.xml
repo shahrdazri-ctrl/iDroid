@@ -17,7 +17,7 @@
     <string name="net_in_progress">%s denetleniyor…</string>
     <string name="net_busy">%s içinde önceki bir denetim hâlâ çalışıyor. Daha sonra yeniden deneyin.</string>
     <string name="net_previous">Önceki denetim\n\n%s</string>
-    <string name="net_report">%1$s · example.com\nArayüz (en0 IPv4) · %2$s\nDNS · %3$s\nHTTPS · %4$s</string>
+    <string name="net_report">%1$s · example.com\nArayüz (en0) · %2$s\nDNS · %3$s\nHTTPS · %4$s</string>
     <string name="net_ok">Başarılı</string>
     <string name="net_failed">Başarısız</string>
     <string name="net_timeout">Zaman aşımı</string>

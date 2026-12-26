@@ -17,7 +17,7 @@
     <string name="net_in_progress">Se verifică %s…</string>
     <string name="net_busy">O verificare anterioară încă rulează în %s. Încearcă din nou mai târziu.</string>
     <string name="net_previous">Verificarea anterioară\n\n%s</string>
-    <string name="net_report">%1$s · example.com\nInterfață (en0 IPv4) · %2$s\nDNS · %3$s\nHTTPS · %4$s</string>
+    <string name="net_report">%1$s · example.com\nInterfață (en0) · %2$s\nDNS · %3$s\nHTTPS · %4$s</string>
     <string name="net_ok">Reușit</string>
     <string name="net_failed">Eșuat</string>
     <string name="net_timeout">Timp expirat</string>

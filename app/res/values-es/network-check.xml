@@ -17,7 +17,7 @@
     <string name="net_in_progress">Comprobando %s…</string>
     <string name="net_busy">Todavía hay una comprobación anterior en curso en %s. Inténtalo más tarde.</string>
     <string name="net_previous">Comprobación anterior\n\n%s</string>
-    <string name="net_report">%1$s · example.com\nInterfaz (en0 IPv4) · %2$s\nDNS · %3$s\nHTTPS · %4$s</string>
+    <string name="net_report">%1$s · example.com\nInterfaz (en0) · %2$s\nDNS · %3$s\nHTTPS · %4$s</string>
     <string name="net_ok">Correcto</string>
     <string name="net_failed">Falló</string>
     <string name="net_timeout">Tiempo de espera agotado</string>

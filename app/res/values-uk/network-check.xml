@@ -17,7 +17,7 @@
     <string name="net_in_progress">Перевірка %s…</string>
     <string name="net_busy">Попередня перевірка ще триває в %s. Спробуйте пізніше.</string>
     <string name="net_previous">Попередня перевірка\n\n%s</string>
-    <string name="net_report">%1$s · example.com\nІнтерфейс (en0 IPv4) · %2$s\nDNS · %3$s\nHTTPS · %4$s</string>
+    <string name="net_report">%1$s · example.com\nІнтерфейс (en0) · %2$s\nDNS · %3$s\nHTTPS · %4$s</string>
     <string name="net_ok">Успішно</string>
     <string name="net_failed">Помилка</string>
     <string name="net_timeout">Час очікування вичерпано</string>

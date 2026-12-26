@@ -18,7 +18,7 @@
     <string name="net_in_progress">%s की जांच हो रही है…</string>
     <string name="net_busy">%s में पिछली जांच अभी भी चल रही है। बाद में प्रयास करें।</string>
     <string name="net_previous">पिछली जांच\n\n%s</string>
-    <string name="net_report">%1$s · example.com\nइंटरफ़ेस (en0 IPv4) · %2$s\nDNS · %3$s\nHTTPS · %4$s</string>
+    <string name="net_report">%1$s · example.com\nइंटरफ़ेस (en0) · %2$s\nDNS · %3$s\nHTTPS · %4$s</string>
     <string name="net_ok">सफल</string>
     <string name="net_failed">विफल</string>
     <string name="net_timeout">समय समाप्त</string>

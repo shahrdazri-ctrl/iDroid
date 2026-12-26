@@ -1,10 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #import <Foundation/Foundation.h>
-#include <ifaddrs.h>
-#include <net/if.h>
-#include <netdb.h>
-#include <netinet/in.h>
+#include "network_addresses.h"
 #import "apple_path.h"
 
 // A fixed destination. Even a server redirect must not trigger a second request.
@@ -40,8 +37,11 @@ static BOOL guestInterfaceUp(void) {
   if (getifaddrs(&list)) return NO;
   BOOL up = NO;
   for (struct ifaddrs *i = list; i; i = i->ifa_next) {
-    if (i->ifa_addr && i->ifa_addr->sa_family == AF_INET && (i->ifa_flags & IFF_UP) &&
-        !strcmp(i->ifa_name, "en0") && ((struct sockaddr_in *)i->ifa_addr)->sin_addr.s_addr) up = YES;
+    if (i->ifa_name && !strcmp(i->ifa_name, "en0") && (i->ifa_flags & IFF_UP) && i->ifa_addr &&
+        diagnosticAddress(i->ifa_addr, i->ifa_addr->sa_len)) {
+      up = YES;
+      break;
+    }
   }
   freeifaddrs(list);
   return up;
@@ -258,10 +258,9 @@ static void checkNetwork(BOOL apple) {
     @autoreleasepool {
       if (apple) { checkAppleServices(fd, finish); return; }
       write(fd, guestInterfaceUp() ? "+" : "-", 1);
-      struct addrinfo hints = {.ai_family = AF_INET, .ai_socktype = SOCK_STREAM}, *answer = NULL;
+      struct addrinfo hints = {.ai_family = AF_UNSPEC, .ai_socktype = SOCK_STREAM}, *answer = NULL;
       int err = getaddrinfo("example.com.", NULL, &hints, &answer);
-      BOOL found = !err && answer && answer->ai_addr && answer->ai_family == AF_INET &&
-                   ((struct sockaddr_in *)answer->ai_addr)->sin_addr.s_addr;
+      BOOL found = !err && diagnosticAnswer(answer);
       if (answer) freeaddrinfo(answer);
       if (NSProcessInfo.processInfo.systemUptime - start >= 10) { finish('T'); return; }
       // URLSession can resolve through Network.framework even when libc fails.

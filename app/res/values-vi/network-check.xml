@@ -17,7 +17,7 @@
     <string name="net_in_progress">Đang kiểm tra %s…</string>
     <string name="net_busy">Đang có lượt kiểm tra khác chạy trong %s. Vui lòng thử lại sau.</string>
     <string name="net_previous">Lần kiểm tra trước\n\n%s</string>
-    <string name="net_report">%1$s · example.com\nGiao diện (en0 IPv4) · %2$s\nDNS · %3$s\nHTTPS · %4$s</string>
+    <string name="net_report">%1$s · example.com\nGiao diện (en0) · %2$s\nDNS · %3$s\nHTTPS · %4$s</string>
     <string name="net_ok">Đạt</string>
     <string name="net_failed">Thất bại</string>
     <string name="net_timeout">Hết thời gian chờ</string>
