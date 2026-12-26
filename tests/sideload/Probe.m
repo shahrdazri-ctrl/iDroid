@@ -4,7 +4,7 @@
 extern int probeBuild(void);
 #ifdef IDROID_SESSION_TEST
 extern void sessionStoreCheck(UIViewController *presenter);
-extern void sessionAudioCheck(void);
+extern void sessionAudioCheck(NSUInteger number);
 #endif
 
 @interface Probe : UIViewController
@@ -49,8 +49,8 @@ extern void sessionAudioCheck(void);
   if (NSProcessInfo.processInfo.systemUptime - self.started >= 30) self.run[@"lateTap"] = @YES;
   [self update];
 #ifdef IDROID_SESSION_TEST
+  if (self.runs.count <= 3 && [self.run[@"taps"] integerValue] == 1) sessionAudioCheck(self.runs.count);
   if (self.runs.count == 1) {
-    if ([self.run[@"taps"] integerValue] == 1) sessionAudioCheck();
     // No more input on this launch. A product view must never receive a tap.
     if ([self.run[@"taps"] integerValue] == 2 && [self.run[@"lateTap"] boolValue]) sessionStoreCheck(self);
   }

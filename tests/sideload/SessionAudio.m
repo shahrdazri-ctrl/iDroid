@@ -6,8 +6,10 @@
 #import <Foundation/Foundation.h>
 #include <math.h>
 
-static void reportAudio(NSURL *directory, NSString *step) {
-  [step writeToURL:[directory URLByAppendingPathComponent:@"AudioProbe.txt"]
+static void reportValue(NSURL *directory, NSUInteger number, NSString *name, NSString *value) {
+  NSString *path = number == 1 ? [name stringByAppendingString:@".txt"]
+                                : [NSString stringWithFormat:@"%@-%lu.txt",name,(unsigned long)number];
+  [value writeToURL:[directory URLByAppendingPathComponent:path]
         atomically:YES encoding:NSUTF8StringEncoding error:nil];
 }
 
@@ -52,19 +54,29 @@ static BOOL roundTrip(NSURL *file, AVAudioFormat *format) {
   return YES;
 }
 
-static void render(NSURL *directory, NSURL *file) {
+static void render(NSURL *directory, NSURL *file, NSUInteger number) {
   AVAudioFormat *format = [[AVAudioFormat alloc] initStandardFormatWithSampleRate:48000 channels:2];
-  reportAudio(directory, @"file");
+  reportValue(directory, number, @"AudioProbe", @"file");
   if (!roundTrip(file, format)) return;
-  reportAudio(directory, @"session");
+  reportValue(directory, number, @"AudioProbe", @"session");
   AVAudioSession *session = AVAudioSession.sharedInstance;
-  if (![session setCategory:AVAudioSessionCategoryPlayback error:nil] || ![session setActive:YES error:nil]) return;
+  // Compare the same playback-only signal across the three lifecycle
+  // launches. Measurement asks iOS to minimize speaker processing.
+  AVAudioSessionMode mode = number == 1 ? AVAudioSessionModeDefault : AVAudioSessionModeMeasurement;
+  if (![session setCategory:AVAudioSessionCategoryPlayback mode:mode options:0 error:nil] ||
+      ![session setActive:YES error:nil]) return;
   AVAudioEngine *engine = [AVAudioEngine new];
   AVAudioPlayerNode *player = [AVAudioPlayerNode new];
   __block unsigned samples = 0, matches = 0, result = 0;
   BOOL tapped = NO;
   @try {
-    reportAudio(directory, @"engine");
+    NSString *channels = @"automatic";
+    if (number == 3) {
+      channels = session.maximumOutputNumberOfChannels < 2 ? @"unsupported" :
+                 [session setPreferredOutputNumberOfChannels:2 error:nil] ? @"accepted" : @"rejected";
+    }
+    reportValue(directory, number, @"AudioRequest", channels);
+    reportValue(directory, number, @"AudioProbe", @"engine");
     AVAudioFile *audio = [[AVAudioFile alloc] initForReading:file error:nil];
     if (!audio) return;
     [engine attachNode:player];
@@ -88,7 +100,7 @@ static void render(NSURL *directory, NSURL *file) {
     }];
     tapped = YES;
     if (![engine startAndReturnError:nil]) return;
-    reportAudio(directory, @"playing");
+    reportValue(directory, number, @"AudioProbe", @"playing");
     // Let the host attach to the speaker even on a cold audio service.
     [NSThread sleepForTimeInterval:1.0];
     // The selected port can be empty until the engine starts I/O.
@@ -99,34 +111,38 @@ static void render(NSURL *directory, NSURL *file) {
                       [type isEqual:AVAudioSessionPortHeadphones] ? @"headphones" :
                       [type isEqual:AVAudioSessionPortUSBAudio] ? @"usb" :
                       [type isEqual:AVAudioSessionPortLineOut] ? @"line" : @"other";
-    [route writeToURL:[directory URLByAppendingPathComponent:@"AudioRoute.txt"]
-            atomically:YES encoding:NSUTF8StringEncoding error:nil];
+    reportValue(directory, number, @"AudioRoute", route);
+    reportValue(directory, number, @"AudioMode",
+                [session.mode isEqual:AVAudioSessionModeMeasurement] ? @"measurement" :
+                [session.mode isEqual:AVAudioSessionModeDefault] ? @"default" : @"other");
+    NSInteger actual = session.outputNumberOfChannels;
+    reportValue(directory, number, @"AudioChannels",
+                actual == 2 ? @"stereo" : actual == 1 ? @"mono" : actual > 2 ? @"multi" : @"none");
     dispatch_semaphore_t done = dispatch_semaphore_create(0);
     [player scheduleFile:audio atTime:nil completionCallbackType:AVAudioPlayerNodeCompletionDataPlayedBack
         completionHandler:^(AVAudioPlayerNodeCompletionCallbackType type) { dispatch_semaphore_signal(done); }];
     [player play];
     if (dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 10 * NSEC_PER_SEC)) == 0)
-      reportAudio(directory, @"finished");
+      reportValue(directory, number, @"AudioProbe", @"finished");
   } @finally {
     [player stop];
     [engine stop];
     if (tapped) [engine.mainMixerNode removeTapOnBus:0];
     unsigned check = __atomic_load_n(&result, __ATOMIC_ACQUIRE);
     NSString *stage = check == 1 ? @"preserved" : check == 2 ? @"changed" : @"unavailable";
-    [stage writeToURL:[directory URLByAppendingPathComponent:@"AudioMix.txt"]
-           atomically:YES encoding:NSUTF8StringEncoding error:nil];
+    reportValue(directory, number, @"AudioMix", stage);
     [session setActive:NO error:nil];
   }
 }
 
-void sessionAudioCheck(void) {
+void sessionAudioCheck(NSUInteger number) {
   dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
     @autoreleasepool {
       NSURL *dir = [NSFileManager.defaultManager URLsForDirectory:NSDocumentDirectory
                                                        inDomains:NSUserDomainMask].firstObject;
       NSURL *file = [dir URLByAppendingPathComponent:@"SessionCalibration.caf"];
       @try {
-        render(dir, file);
+        render(dir, file, number);
       } @catch (NSException *exception) {
         // The status file already holds the failed stage. No exception text.
       } @finally {

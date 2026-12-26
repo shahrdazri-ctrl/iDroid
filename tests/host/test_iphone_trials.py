@@ -95,9 +95,10 @@ class UpdateTest(unittest.TestCase):
             self.assertEqual(run(None, self.kernel, None, None, 1), [])
             sideload.assert_not_called()
             self.assertEqual(group.call_count, 2)
-            self.assertEqual(run(None, self.kernel, None, None, 2), [])
+            audio = self.home / "audio"
+            self.assertEqual(run(None, self.kernel, None, None, 2, audio), [])
             stage.assert_not_called()
-            self.assertEqual(sideload.call_args.args[-3:], (None, None, 2))
+            self.assertEqual(sideload.call_args.args[-3:], (None, audio, 2))
             output = io.StringIO()
             sideload.side_effect = RuntimeError("private@example.com")
             group.return_value = False

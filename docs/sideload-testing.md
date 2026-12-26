@@ -302,6 +302,15 @@ full-screen test button's colour, the foreground process and the current
 tap count. It never retries a tap. It requires all three entries in one
 LaunchTrials.json. The first launch alone presents StoreKit.
 
+These three launches play the same test signal over the private audio
+socket. The first uses default playback, the second asks for Apple's
+[measurement mode](https://developer.apple.com/documentation/avfaudio/avaudiosession/mode-swift.struct/measurement)
+to reduce processing and the third also requests two output channels
+if supported. Each trial records its own active mode, channel count and
+request outcome. Check the independent tones on the host as well as
+the channel count reported by iOS. The audio test does not use a
+microphone or change playback policy in any other app.
+
 The same option installs GroupProbe and verifies that its share extension
 is present. It checks the containing app's private preferences, group
 file and shared preferences across relaunch and update. IsolationProbe
@@ -406,7 +415,7 @@ the test bundle. A failed lookup in a trace can be a normal fallback.
 The test also starts a second session on the same root at the standard iPhone
 14 size, reopens DevProbe without installing it again and checks that the
 launch count and an app-local Keychain test item survived the restart. It
-also looks for the account registration link below the two sign-in choices.
+also looks for the account registration link above or below the two sign-in choices.
 Two independent label checks must agree on the same unchanging page
 before the test opens the link. A low-confidence question also needs an
 exact, high-confidence match when read in isolation. It never submits the form.

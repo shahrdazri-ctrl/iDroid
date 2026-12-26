@@ -1353,19 +1353,23 @@ def speaker(address):
         return calibration_result(pcm[:len(pcm) // frame * frame], bits) + f"  {len(pcm) // frame} frames"
 
 
-def audio_stage(mobile, mixer=False):
+def audio_stage(mobile, mixer=False, number=1):
     name = "AudioMix.txt" if mixer else "AudioProbe.txt"
     allowed = ((b"preserved", b"changed", b"unavailable") if mixer else
                (b"file", b"session", b"engine", b"playing", b"finished"))
-    return audio_status(mobile, name, allowed)
+    return audio_status(mobile, name, allowed, number)
 
 
-def audio_route(mobile):
+def audio_route(mobile, number=1):
     return audio_status(mobile, "AudioRoute.txt",
-                        (b"speaker", b"headphones", b"usb", b"line", b"other", b"none", b"receiver"))
+                        (b"speaker", b"headphones", b"usb", b"line", b"other", b"none", b"receiver"), number)
 
 
-def audio_status(mobile, name, allowed):
+def audio_status(mobile, name, allowed, number=1):
+    if number not in (1, 2, 3):
+        return "unavailable"
+    if number != 1:
+        name = name.removesuffix(".txt") + f"-{number}.txt"
     for path in (mobile / "Containers/Data/Application").glob("*/Documents/" + name):
         if not path.with_name("LaunchTrials.json").is_file() or path.is_symlink() or not path.is_file():
             continue
@@ -1925,7 +1929,7 @@ def sideload(proc, kernel, sock, frames, job, audio, number=1):
         panel.touch(sock, 2, 0.5, 0.5)
         if not wait_for(proc, 8, lambda: probe_record(mobile, number).get("taps", 0) >= (2 if late else 1)):
             raise RuntimeError("LaunchProbe did not receive a tap")
-        if number != 1:
+        if audio is None:
             continue
         if not late:
             try:
@@ -1934,9 +1938,14 @@ def sideload(proc, kernel, sock, frames, job, audio, number=1):
                 status = "speaker unavailable"
             print("LaunchProbe  speaker", status)
         else:
-            print("LaunchProbe  audio file and engine stage", audio_stage(mobile))
-            print("LaunchProbe  app mixer stereo", audio_stage(mobile, mixer=True))
-            print("LaunchProbe  selected output", audio_route(mobile))
+            print("LaunchProbe  audio file and engine stage", audio_stage(mobile, number=number))
+            print("LaunchProbe  app mixer stereo", audio_stage(mobile, mixer=True, number=number))
+            print("LaunchProbe  selected output", audio_route(mobile, number))
+            print("LaunchProbe  audio mode and output",
+                  audio_status(mobile, "AudioMode.txt", (b"default", b"measurement", b"other"), number),
+                  audio_status(mobile, "AudioRequest.txt",
+                               (b"automatic", b"unsupported", b"accepted", b"rejected"), number),
+                  audio_status(mobile, "AudioChannels.txt", (b"mono", b"stereo", b"multi", b"none"), number))
     if probe_record(mobile, number).get("lateTap") is not True:
         raise RuntimeError("LaunchProbe did not confirm its late tap")
     print("LaunchProbe  displayed, recorded two taps, persisted data and stayed responsive after 30 seconds")
@@ -1982,7 +1991,7 @@ def group_trial(proc, kernel, sock, frames, number, isolated=False):
     return shown and registered and value == expected and not frames.closed and foreground(kernel, target)
 
 
-def lifecycle_checks(proc, kernel, sock, frames, number):
+def lifecycle_checks(proc, kernel, sock, frames, number, audio=None):
     """Record independent failures without losing subsequent Apple app results."""
     missing = []
     def check(label, operation):
@@ -1995,7 +2004,7 @@ def lifecycle_checks(proc, kernel, sock, frames, number):
     if number > 1:
         def present():
             job = stage_probe(kernel.parent, "LaunchProbe-2.ipa") if number == 3 else None
-            sideload(proc, kernel, sock, frames, job, None, number)
+            sideload(proc, kernel, sock, frames, job, audio, number)
         check("LaunchProbe", present)
     check("GroupProbe", lambda: group_trial(proc, kernel, sock, frames, number))
     if number == 1:
@@ -2381,7 +2390,7 @@ def inspect(proc, kernel, sock, address, job, developer, camera=None, phase="sta
             raise RuntimeError("display asleep")
     lifecycle = os.getenv("IDROID_IPA_LIFECYCLE") == "1"
     if phase == "relaunch":
-        return lifecycle_checks(proc, kernel, sock, frames, 2), False
+        return lifecycle_checks(proc, kernel, sock, frames, 2, address.with_name("audio")), False
     if job is None:
         wide = phase == "wide"
         compositor = phase == "store-gpu"
@@ -2400,7 +2409,7 @@ def inspect(proc, kernel, sock, address, job, developer, camera=None, phase="sta
             reopen_developer(proc, kernel, frames)
             document_session(proc, kernel, frames, reboot=True)
             if lifecycle:
-                failed = lifecycle_checks(proc, kernel, sock, frames, 3)
+                failed = lifecycle_checks(proc, kernel, sock, frames, 3, address.with_name("audio"))
             print("Looking for the signed-out registration link in Settings after reboot")
             launch(proc, kernel, sock, frames, "Preferences", b"P", registration=True)
             print("Requesting the App Store again at the stock iPhone 14 size")
