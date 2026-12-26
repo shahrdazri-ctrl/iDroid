@@ -525,6 +525,15 @@ from a change in storefront availability. With **store_sheet** enabled,
 the test reuses the earlier DevProbe results and runs LaunchProbe only
 if the store still shows the connection error.
 
+Use **store_overlay** with **store_compositor** to add Apple's
+[StoreKit recommendation](https://developer.apple.com/documentation/storekit/skoverlay)
+to the same prelaunch check. Once both storefront APIs return a region,
+DevProbe requests a dismissible TestFlight card for its active scene.
+The test records the presentation callback separately from two screen
+reads of the bottom card. It sends no input to the card. It returns
+Home and checks native App Store browsing and installation separately.
+Only the session build of DevProbe contains the recommendation.
+
 Select **store_sheet** with **store_compositor** to compare StoreKit
 after a persistent connection error. This takes the place of the account
 shortcut check. The comparison runs only if no Get was sent and two

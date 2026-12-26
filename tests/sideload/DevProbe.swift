@@ -147,6 +147,44 @@ func sessionResult(_ name: String, _ checks: [Bool]) {
     try? Data(flags.utf8).write(to: docs.appendingPathComponent("DevProbe-" + name), options: .atomic)
 }
 
+// Observe StoreKit's own recommendation UI separately from a product
+// sheet. A presentation callback does not mean a listing was visible.
+// Never copy error descriptions, underlying requests or account data.
+private final class Recommendation: NSObject, SKOverlayDelegate {
+    private var overlay: SKOverlay?
+    @MainActor static let current = Recommendation()
+
+    @MainActor func present() {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+            .filter { $0.activationState == .foregroundActive }
+        guard scenes.count == 1, scenes[0].keyWindow != nil, overlay == nil,
+              UIApplication.shared.applicationState == .active,
+              SKPaymentQueue.default().storefront != nil else {
+            sessionResult("overlay", Array(repeating: false, count: 9))
+            return
+        }
+        let config = SKOverlay.AppConfiguration(appIdentifier: "899247664", position: .bottom)
+        config.userDismissible = true
+        let recommendation = SKOverlay(configuration: config)
+        overlay = recommendation
+        recommendation.delegate = self
+        recommendation.present(in: scenes[0])
+    }
+
+    func storeOverlayDidFinishPresentation(_ overlay: SKOverlay, transitionContext: SKOverlay.TransitionContext) {
+        sessionResult("overlay", [true, true, false, false, false, false, false, false, false])
+    }
+
+    func storeOverlayDidFailToLoad(_ overlay: SKOverlay, error: Error) {
+        let issue = error as NSError
+        let store = issue.domain == SKErrorDomain
+        let code = store ? SKError.Code(rawValue: issue.code) : nil
+        sessionResult("overlay", [true, false, store, issue.domain == NSURLErrorDomain, code == .overlayTimeout,
+                                  code == .overlayInvalidConfiguration, code == .overlayPresentedInBackgroundScene,
+                                  code == .overlayCancelled, code == .storeProductNotAvailable])
+    }
+}
+
 // Compare the same public TestFlight sheet as LaunchProbe, this time
 // after Storefront.current and the payment queue both returned a region
 // in this process. A fresh host-side marker selects this comparison only
@@ -156,8 +194,14 @@ private func compareStoreSheet() async {
     let files = FileManager.default
     guard let docs = files.urls(for: .documentDirectory, in: .userDomainMask).first else { return }
     let trigger = docs.appendingPathComponent("DevProbe-show-testflight")
+    let overlay = docs.appendingPathComponent("DevProbe-show-overlay")
     for _ in 0..<100 {
         guard !Task.isCancelled else { return }
+        if files.fileExists(atPath: overlay.path) {
+            guard !files.fileExists(atPath: trigger.path), (try? files.removeItem(at: overlay)) != nil else { return }
+            Recommendation.current.present()
+            return
+        }
         if files.fileExists(atPath: trigger.path) {
             guard (try? files.removeItem(at: trigger)) != nil else { return }
             guard UIApplication.shared.applicationState == .active,

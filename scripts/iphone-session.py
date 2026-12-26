@@ -2616,6 +2616,47 @@ def same_process_store_sheet(proc, kernel, frames):
         marker.unlink(missing_ok=True)
 
 
+def store_recommendation(proc, kernel, frames):
+    """Observe the public TestFlight recommendation. Do not tap or count it as store browsing."""
+    if (not disposable_store() or os.getenv("IDROID_STORE_OVERLAY") != "1"
+            or os.getenv("IDROID_STORE_AFTER_STOREKIT") != "1"):
+        raise RuntimeError("The recommendation check requires a disposable StoreKit first launch")
+
+    def active():
+        return not frames.closed and foreground(kernel, b"D") and "DevRunner" in processes(kernel)
+
+    docs = developer_documents(kernel.parent / "root/private/var")
+    sample = developer_states(docs / "DevProbe-storefront", 4) if docs else "????"
+    if sample[1] != "+" or sample[3] != "+" or not active():
+        print("StoreKit recommendation  no active app with a confirmed storefront")
+        return
+    marker = docs / "DevProbe-show-overlay"
+    outcome = docs / "DevProbe-overlay"
+    if any(p.exists() or p.is_symlink() for p in (marker, outcome, docs / "DevProbe-show-testflight")):
+        raise RuntimeError("The recommendation check requires a fresh fixture")
+    labels = ("requested", "presented", "store-error", "url-error", "timeout", "invalid-config",
+              "background-scene", "cancelled", "product-unavailable")
+    print("StoreKit recommendation  requesting TestFlight")
+    before = frames.count
+    marker.touch(exist_ok=False)
+    try:
+        wait_for(proc, 45, lambda: not active() or "?" not in developer_states(outcome, len(labels)))
+        state = developer_states(outcome, len(labels))
+        print("StoreKit recommendation  callback",
+              *(["unconfirmed"] if "?" in state else [k for k, v in zip(labels, state) if v == "+"] or ["skipped"]))
+        if (state != "++-------" or marker.exists() or not active()
+                or not wait_for(proc, 8, lambda: not active() or frames.count > before) or not active()):
+            return
+
+        def visible(a, b):
+            return iphone_store.testflight_recommendation(*a) and iphone_store.testflight_recommendation(*b)
+
+        card = iphone_store.read_twice(frames, active, read_panel, b"T", visible, 5)
+        print("StoreKit recommendation  TestFlight and Get visible", "verified" if card else "unconfirmed")
+    finally:
+        marker.unlink(missing_ok=True)
+
+
 def storekit_first(proc, kernel, sock, frames):
     """Compare a fresh launch after the public storefront queries in DevProbe."""
     if not disposable_store() or os.getenv("IDROID_STORE_AFTER_STOREKIT") != "1":
@@ -2629,6 +2670,8 @@ def storekit_first(proc, kernel, sock, frames):
     developer_session(proc, kernel, sock, frames, stage_probe(kernel.parent, "DevProbe.ipa"))
     if not completed_storefront_query(var) or frames.closed or not foreground(kernel, b"D"):
         raise RuntimeError("StoreKit comparison could not confirm the initial storefront queries")
+    if os.getenv("IDROID_STORE_OVERLAY") == "1":
+        store_recommendation(proc, kernel, frames)
     home_button(proc, kernel, sock)
     if frames.closed or not foreground(kernel, b"-") or "AppStore" in processes(kernel):
         raise RuntimeError("StoreKit comparison lost Home before the first store launch")
@@ -3469,6 +3512,8 @@ def main():
     warm = os.getenv("IDROID_STORE_REBOOT") == "1"
     first = os.getenv("IDROID_STORE_AFTER_STOREKIT") == "1"
     quiet = os.getenv("IDROID_STORE_QUIET") == "1"
+    if os.getenv("IDROID_STORE_OVERLAY") == "1" and not first:
+        sys.exit("The StoreKit recommendation requires the storefront query before store launch.")
     comparisons = (stock, warm, first, quiet, *(os.getenv(key) == "1" for key in STORE_LINKS),
                    os.getenv("IDROID_STORE_IPHONE14") == "1")
     if sum(comparisons) > 1:

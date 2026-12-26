@@ -275,6 +275,8 @@ class SessionTest(unittest.TestCase):
                         self.assertEqual(run.call_args.args[0][-2], "^TestDisposableStoreJob$")
                 with mock.patch.dict(os.environ, IDROID_STOCK_STORE_JOB="other"), self.assertRaises(SystemExit):
                     main()
+                with mock.patch.dict(os.environ, IDROID_STORE_OVERLAY="1"), self.assertRaises(SystemExit):
+                    main()
                 with mock.patch.dict(os.environ, IDROID_STORE_AFTER_STOREKIT="1"):
                     for key, value in (("IDROID_STORE_COMPOSITOR", "0"), ("IDROID_STOCK_STORE_JOB", "adprivacyd"),
                                        ("IDROID_STORE_REBOOT", "1")):
@@ -284,6 +286,10 @@ class SessionTest(unittest.TestCase):
                     main()
                     boot.assert_called_once_with(Path(work).resolve(), None, None, True, phase="store-gpu")
                     self.assertEqual(run.call_args.args[0][0], "build/host/fwprep")
+                    with mock.patch.dict(os.environ, IDROID_STORE_OVERLAY="1"):
+                        boot.reset_mock()
+                        main()
+                        boot.assert_called_once_with(Path(work).resolve(), None, None, True, phase="store-gpu")
                 with mock.patch.dict(os.environ, IDROID_STORE_REBOOT="1"), \
                         mock.patch.dict(main.__globals__, prepare_reboot=mock.Mock()) as env:
                     boot.reset_mock()

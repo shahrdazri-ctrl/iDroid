@@ -247,6 +247,22 @@ def native_testflight_result(flags, boxes, width, height):
     return False
 
 
+def testflight_recommendation(flags, boxes, width, height):
+    """Observe the bottom StoreKit card. Never return a tap target."""
+    if (barrier(flags, boxes) or has_price(boxes)
+            or not {"testflight-title", "get-button-text"} <= set(flags)
+            or {"store-tabs", "product-details", "garageband-title"}.intersection(flags)):
+        return False
+    titles = [b for b in boxes if b[0] == "testflight"]
+    buttons = [b for b in boxes if b[0] == "get"]
+    if len(titles) != 1 or len(buttons) != 1 or min(titles[0][5], buttons[0][5]) < 85:
+        return False
+    tx, ty = center(titles[0], width, height)
+    bx, by = center(buttons[0], width, height)
+    return (.12 < tx < .65 and .68 < bx < .97 and .62 < ty < .97 and .62 < by < .97
+            and abs(ty - by) < .047)
+
+
 def read_twice(frames, active, read, action, ready, tries):
     """Keep the exact frame alongside the two readings for the pre-tap check."""
     for attempt in range(tries):

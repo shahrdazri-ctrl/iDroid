@@ -873,6 +873,64 @@ class StoreTest(unittest.TestCase):
             stage.assert_called_with(Path(tmp), "DevProbe.ipa")
             home.assert_called_with(*args[:3])
 
+    def test_recommendation_needs_both_labels_on_the_same_card(self):
+        visible = store.testflight_recommendation
+        title, get = box("testflight", 200, 1350, 150), box("get", 637, 1371)
+        self.assertTrue(visible(*page([title, get]), 800, 1600))
+        for labels in ([title], [get], [self.title, get], [title, self.get], [title, get, get],
+                       [title, box("get", 632, 1360, confidence=50)], [title, box("get", 615, 1186)],
+                       [title, get, box("confirm", 61, 580)], [title, get, box("€1.99", 405, 1322)],
+                       [title, get, box("reviews", 41, 90)], [title, get] + category("apps")[1]):
+            self.assertFalse(visible(*page(labels), 800, 1600))
+
+    def test_recommendation_is_observed_only_in_fresh_active_fixture_after_callback(self):
+        observe = session["store_recommendation"]
+        env = dict(GITHUB_EVENT_NAME="workflow_dispatch", IDROID_TARGET="local",
+                   RUNNER_OS="Linux", RUNNER_ARCH="ARM64", IDROID_VERIFY_STORE="1",
+                   IDROID_STORE_COMPOSITOR="1", IDROID_STORE_AFTER_STOREKIT="1", IDROID_STORE_OVERLAY="1")
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, env, clear=True), \
+                mock.patch.object(session["panel"], "touch") as touch, mock.patch.object(store, "request_get") as get:
+            kernel = Path(tmp) / "ikernel"
+            docs = kernel.parent / "root/private/var/mobile/Containers/Data/Application/fixture/Documents"
+            docs.mkdir(parents=True)
+            (docs / "DevProbe-view").write_bytes(b"+")
+            front = docs / "DevProbe-storefront"
+            marker = docs / "DevProbe-show-overlay"
+            outcome = docs / "DevProbe-overlay"
+            def answer(proc, limit, condition):
+                if limit == 45:
+                    self.assertTrue(marker.exists())
+                    self.assertFalse(condition())
+                    marker.unlink()
+                    outcome.write_bytes(response)
+                    if changed:
+                        self.frames.count += 1
+                return condition()
+            self.read.return_value = page([box("testflight", 200, 1350, 150), box("get", 637, 1371)])
+            with mock.patch.dict(observe.__globals__, foreground=lambda k, code: code == b"D",
+                                 processes=lambda *_: {"DevRunner"}, read_panel=self.read,
+                                 wait_for=mock.Mock(side_effect=answer)) as context:
+                for key in env:
+                    with mock.patch.dict(os.environ, {key: "0"}), self.assertRaises(RuntimeError):
+                        observe(None, kernel, self.frames)
+                for sample in (b"---+", b"-++-", b"+++?", b"++++private"):
+                    front.write_bytes(sample)
+                    observe(None, kernel, self.frames)
+                context["wait_for"].assert_not_called()
+                front.write_bytes(b"-+++")
+                for response, changed in ((b"++-------private", True), (b"+-+-----+", True),
+                                          (b"++-------", False), (b"++-------", True)):
+                    outcome.unlink(missing_ok=True)
+                    observe(None, kernel, self.frames)
+                    self.assertEqual(self.read.call_count, 2 if changed and response == b"++-------" else 0)
+                    self.assertFalse(marker.exists())
+                self.assertIn("TestFlight and Get visible verified", self.output.getvalue())
+                self.assertNotIn("private", self.output.getvalue())
+                with self.assertRaisesRegex(RuntimeError, "fresh fixture"):
+                    observe(None, kernel, self.frames)
+                touch.assert_not_called()
+                get.assert_not_called()
+
     def test_same_process_sheet_needs_a_current_storefront_and_new_presentation(self):
         compare = session["same_process_store_sheet"]
         env = dict(GITHUB_EVENT_NAME="workflow_dispatch", IDROID_TARGET="local",
