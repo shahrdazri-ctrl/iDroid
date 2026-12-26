@@ -12,6 +12,9 @@
     <string name="apple_wait">正在等待 iOS 主屏幕。取消可保留当前打开的应用。</string>
     <string name="apple_check">检查 Apple 服务</string>
     <string name="apple_consent">检查 iOS 登录助手、应用注册状态和网络状态，测试 account.apple.com、apps.apple.com、testflight.apple.com 和 www.icloud.com 的 HTTPS 连接，并在 itunes.apple.com 查询美国区 TestFlight 公开信息。Apple 可以看到你的 IP 地址。不会发送 Cookie、账户详情或文件，也不会跟随重定向。</string>
+    <string name="apple_tls_consent">还会测试与 account.apple.com、appleid.cdn-apple.com、idmsa.apple.com 和 gsa.apple.com 的安全连接。TLS 测试不会发送登录信息。</string>
+    <string name="apple_tls_report">Apple 账户连接（TLS）\naccount.apple.com · %1$s\nappleid.cdn-apple.com · %2$s\nidmsa.apple.com · %3$s\ngsa.apple.com · %4$s</string>
+    <string name="apple_tls_help">请检查 Android 的日期和时间，并确认网络允许访问这些 Apple 服务。如果证书错误仍然存在，请联系网络管理员。</string>
     <string name="apple_report">iOS 状态\n登录助手 · %1$s\nApp Store · %2$s\nTestFlight · %3$s\n\niOS 中的 HTTPS 连接\naccount.apple.com · %4$s\napps.apple.com · %5$s\ntestflight.apple.com · %6$s\nwww.icloud.com · %7$s\n\n这些检查无法确认是否已登录、设备是否已获批准或是否有权安装应用。</string>
     <string name="apple_agent_ok">存在</string>
     <string name="apple_agent_missing">缺失</string>

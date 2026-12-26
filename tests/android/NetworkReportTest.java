@@ -58,6 +58,22 @@ public final class NetworkReportTest {
         apple("V++-+R++H++T++++", true, null);
         apple("V++-+R++?++-++++", true, null);
         apple("V++-+R++H++-+++++", true, null);
+        apple("IX", false, null);
+        apple("IXAC++", false, null);
+        apple("IXAC++-", false, "++-TTTTT???????TTTT");
+        apple("IXAC++-+R+++++-++++", false, "++-+R+++++-++++TTTT");
+        apple("IXAC++-+R+++++-+++++D", false, "++-+R+++++-+++++DTT");
+        apple("IXAC++-+R+++++-+++++DST", true, "++-+R+++++-+++++DST");
+        apple("IXAC++-+R+++++-++++++++", true, "++-+R+++++-++++++++");
+        apple("IXAC++-+R+++++-++++H+++", true, null);
+        apple("IXAC++-+R+++++-++++++R+", true, null);
+        apple("IXAC++-+R+++++-+++++++--", true, null);
+        apple("IXXX++-+R+++++-++++++++", true, null);
+        if (!NetworkReport.hasAccountTLS(NetworkReport.appleStages("IXAC++-+R+++++-++++++++"))
+                || NetworkReport.hasAccountTLS(NetworkReport.appleStages("V++-+R+++++-++++"))
+                || !NetworkReport.routeIssue(NetworkReport.appleStages("IXAC++-+R+++++-++-+++++"))
+                || NetworkReport.routeIssue(NetworkReport.appleStages("IXAC++-+R+++++-++++--ST")))
+            throw new AssertionError("TLS and route status must be independent");
         for (String value : new String[]{"V++-+R+++++-++++", "V++-+R++++-+++++", "A++-+R++", "V++-"})
             if (NetworkReport.routeIssue(NetworkReport.appleStages(value))) throw new AssertionError(value);
         for (String value : new String[]{"V++-+R+++-++++++", "V++-+R+++++-+++-", "V++-+R+++++-++C+"})

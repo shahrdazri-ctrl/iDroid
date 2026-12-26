@@ -44,3 +44,57 @@ static NSString *checkApplePath(void) {
   char store = reachability(SCNetworkReachabilityCreateWithName(NULL, "apps.apple.com"));
   return [NSString stringWithFormat:@"%@%c%c%c", ready ? path : @"????", route, account, store];
 }
+
+// Apple lists these four TCP 443 destinations for account authentication
+// in support.apple.com/101555. Check the guest's normal name resolution,
+// certificate validation and connection setup. Send no application bytes.
+// State transitions, timeouts and writes all run on the same serial queue.
+static NSArray<NSString *> *accountHosts(void) {
+  return @[@"account.apple.com", @"appleid.cdn-apple.com", @"idmsa.apple.com", @"gsa.apple.com"];
+}
+
+static void checkAccountTransport(dispatch_queue_t queue, void (^complete)(NSData *)) {
+  NSArray<NSString *> *hosts = accountHosts();
+  __block struct { char status[4]; } checks = {{0}};
+  if (hosts.count != sizeof checks.status) {
+    dispatch_async(queue, ^{ complete(nil); });
+    return;
+  }
+  __block NSUInteger remaining = hosts.count;
+  for (NSUInteger i = 0; i < hosts.count; i++) {
+    nw_endpoint_t endpoint = nw_endpoint_create_host(hosts[i].UTF8String, "443");
+    nw_parameters_t params = nw_parameters_create_secure_tcp(NW_PARAMETERS_DEFAULT_CONFIGURATION,
+                                                             NW_PARAMETERS_DEFAULT_CONFIGURATION);
+    nw_connection_t connection = nw_connection_create(endpoint, params);
+    void (^done)(char) = ^(char result) {
+      if (checks.status[i]) return;
+      checks.status[i] = result;
+      if (--remaining == 0) {
+        complete([NSData dataWithBytes:checks.status length:sizeof checks.status]);
+      }
+    };
+    if (!connection) {
+      dispatch_async(queue, ^{ done('-'); });
+      continue;
+    }
+    nw_connection_set_queue(connection, queue);
+    nw_connection_set_state_changed_handler(connection, ^(nw_connection_state_t state, nw_error_t error) {
+      if (state == nw_connection_state_ready) {
+        done('+');
+      } else if (state == nw_connection_state_failed) {
+        nw_error_domain_t domain = error ? nw_error_get_error_domain(error) : nw_error_domain_invalid;
+        done(domain == nw_error_domain_dns ? 'D' : domain == nw_error_domain_tls ? 'S' : '-');
+      } else {
+        return;
+      }
+      nw_connection_cancel(connection);
+    });
+    nw_connection_start(connection);
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 10 * NSEC_PER_SEC), queue, ^{
+      if (!checks.status[i]) {
+        done('T');
+        nw_connection_cancel(connection);
+      }
+    });
+  }
+}

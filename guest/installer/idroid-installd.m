@@ -927,7 +927,7 @@ static void turnOffGuestBluetooth(void) {
 // Only fixed actions and Settings pages are accepted.
 static void runAction(char command) {
   if (command == 'B') { turnOffGuestBluetooth(); return; }
-  if (command == 'D' || command == 'K') { checkNetwork(command == 'K'); return; }
+  if (command == 'D' || command == 'K' || command == 'Y') { checkNetwork(command); return; }
   if (command == 'P' || command == 'I' || command == 'T' || command == 'U' || command == 'M' ||
       command == 'H' || command == 'O') {
     dlopen("/System/Library/Frameworks/CoreServices.framework/CoreServices", RTLD_LAZY);

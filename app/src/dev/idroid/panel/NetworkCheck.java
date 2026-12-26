@@ -96,7 +96,8 @@ final class NetworkCheck {
             dialog.setMessage(host(a) + a.getString(R.string.net_not_running)).show();
             return;
         }
-        String consent = apple ? a.getString(R.string.apple_consent) : a.getString(R.string.net_consent, device.system);
+        String consent = apple ? a.getString(R.string.apple_consent) + "\n\n" + a.getString(R.string.apple_tls_consent)
+                : a.getString(R.string.net_consent, device.system);
         dialog.setMessage(host(a) + consent)
                 .setPositiveButton(R.string.net_run, (d, w) -> run(a, device, apple)).show();
     }
@@ -208,7 +209,13 @@ final class NetworkCheck {
                 registration(c, codes.charAt(1)), registration(c, codes.charAt(2)),
                 status(c, codes.charAt(3)), status(c, codes.charAt(4)),
                 status(c, codes.charAt(5)), status(c, codes.charAt(6)));
-        if (codes.length() == NetworkReport.APPLE_SIZE - 1) {
+        if (NetworkReport.hasAccountTLS(codes)) {
+            String tls = codes.substring(NetworkReport.APPLE_PATH_STAGES);
+            details += "\n\n" + c.getString(R.string.apple_tls_report, status(c, tls.charAt(0)),
+                    status(c, tls.charAt(1)), status(c, tls.charAt(2)), status(c, tls.charAt(3)));
+            if (!"++++".equals(tls)) details += "\n\n" + c.getString(R.string.apple_tls_help);
+        }
+        if (codes.length() >= NetworkReport.APPLE_PATH_STAGES) {
             boolean v4 = codes.charAt(9) == '+', v6 = codes.charAt(10) == '+';
             String ip = v4 && v6 ? "IPv4 + IPv6" : v4 ? "IPv4" : v6 ? "IPv6" : c.getString(R.string.net_unknown);
             details += "\n\n" + c.getString(R.string.apple_path_report, status(c, codes.charAt(7)),

@@ -54,7 +54,7 @@ def processes(kernel):
 
 
 def command(directory, value):
-    if value not in (b"P", b"I", b"K", b"U", b"T", b"M", b"G", b"H", b"O"):
+    if value not in (b"P", b"I", b"K", b"Y", b"U", b"T", b"M", b"G", b"H", b"O"):
         raise ValueError("unexpected session action")
     # Exercise the Android share-link format using GarageBand's public
     # product number. The guest receives no user-supplied URL or receipt.
@@ -73,6 +73,11 @@ def signal_fifo(path, value):
 
 
 def report(data):
+    if data.startswith(b"IXAC"):
+        if len(data) != 23 or not re.fullmatch(rb"[+DST-]{4}", data[19:]):
+            raise RuntimeError("invalid sign-in transport report")
+        account_transport(data[19:])
+        data = b"V" + data[4:19]
     if len(data) != 16 or data[0] != ord("V"):
         raise RuntimeError("incomplete service report")
     result = data[1:].decode("ascii", errors="replace")
@@ -112,9 +117,10 @@ def service_registration(home):
     return b"+" in result[:2] and result[2:3] == b"+"
 
 
-def account_transport(home):
-    """Read four fixed TLS results from the test-only session helper."""
-    result = session_flags(home / "root/private/var/idroid/session-transport", rb"[+DST-]{4}")
+def account_transport(result):
+    """Emit only the four fixed TLS states from the normal app diagnostic."""
+    if not re.fullmatch(rb"[+DST-]{4}", result):
+        return False
     for host, code in zip(("account.apple.com", "appleid.cdn-apple.com", "idmsa.apple.com", "gsa.apple.com"),
                           result.decode("ascii")):
         print(f"Apple Account  TLS  {host}  {STATUS[code]}")
@@ -1147,6 +1153,19 @@ def sideload(proc, kernel, sock, frames, job, audio):
     observe_product(proc, kernel, frames, mobile)
 
 
+def request_service_report(proc, home):
+    check = home / "network-check.report"
+    fd = os.open(check, os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_RDONLY, 0o600)
+    try:
+        command(home, b"Y")
+        wait_for(proc, 30, lambda: os.fstat(fd).st_size >= 23)
+        data = os.read(fd, 24)
+    finally:
+        os.close(fd)
+        check.unlink()
+    return data
+
+
 def inspect(proc, kernel, sock, address, job, developer, offscreen=False):
     home = kernel.parent
     ready = home / "root/private/var/idroid/home-ready"
@@ -1173,22 +1192,13 @@ def inspect(proc, kernel, sock, address, job, developer, offscreen=False):
         print("Requesting the App Store again at the stock iPhone 14 size")
         launch(proc, kernel, sock, frames, "AppStore", b"I")
         service_registration(home)
-        account_transport(home)
+        network_evidence(report(request_service_report(proc, home)))
         return
-    check = home / "network-check.report"
-    fd = os.open(check, os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_RDONLY, 0o600)
-    try:
-        command(home, b"K")
-        wait_for(proc, 30, lambda: os.fstat(fd).st_size >= 16)
-        data = os.read(fd, 17)
-    finally:
-        os.close(fd)
-        check.unlink()
+    data = request_service_report(proc, home)
     account = launch(proc, kernel, sock, frames, "Preferences", b"P")
     store = launch(proc, kernel, sock, frames, "AppStore", b"I")
     outcome = report(data)
     service_registration(home)
-    account_transport(home)
     signup = launch(proc, kernel, sock, frames, "MobileSafari", b"U")
     print("Requesting the App Store account page on a fresh iPhone")
     launch(proc, kernel, sock, frames, "AppStore", b"M")
@@ -1377,7 +1387,6 @@ def main():
     ready.unlink()
     (var / "idroid/session-front").unlink(missing_ok=True)
     (var / "idroid/session-service").unlink(missing_ok=True)
-    (var / "idroid/session-transport").unlink(missing_ok=True)
     print("Rebooting the same iPhone root to verify application state")
     boot(home, None, None, offscreen)
 

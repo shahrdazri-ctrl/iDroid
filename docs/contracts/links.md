@@ -85,6 +85,32 @@ only to the guest's loopback relay to the host resolver. An IPv6-only configd
 service also uses the local relay so the host can perform DNS64. A scoped
 host address is never copied into the guest's DNSAgent configuration.
 
+### S23 Lab service diagnostics
+
+An explicit `Y` on the guest quick-actions FIFO requests an Apple service
+check. The panel first shows the destinations and creates a new private
+`network-check.report` file. The iPhone helper opens it once through
+`/dev/idroid-network-report`. Its fixed 23-byte reply uses the private
+`IXAC` magic and one ASCII status per stage. No account identifier, token,
+URL parameter, response body or address is returned.
+
+| Offset | Length | Field |
+| --- | --- | --- |
+| 0 | 4 | `IXAC` |
+| 4 | 3 | AuthenticationServicesAgent, App Store registration, TestFlight registration |
+| 7 | 5 | Account, App Store, TestFlight and iCloud HTTPS, public US TestFlight metadata |
+| 12 | 4 | NWPath status, IPv4, IPv6, DNS |
+| 16 | 3 | Default route, account and store reachability |
+| 19 | 4 | TLS connections to account.apple.com, appleid.cdn-apple.com, idmsa.apple.com and gsa.apple.com |
+
+`+` means the individual operation succeeded, `-` means unavailable and
+`?` means unknown. Other codes are `D` for DNS failure, `S` for TLS failure,
+`T` for timeout, `N` for offline, `H` for HTTP error, `R` for redirect and
+`C` for a required connection. A busy helper returns just `B`. Legacy `K`
+still requests the 16-byte `V` record with bytes 4 through 18 above, without
+the additional TLS probes. Diagnostic requests never submit an account or
+complete a sign-in.
+
 ### What holds for every link
 
 - **L1. A link is optional.** `ikernel` boots with none. A link that is not given means the

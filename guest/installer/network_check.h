@@ -175,26 +175,40 @@ static BOOL hasSignInAgent(void) {
 
 // One explicitly requested connectivity check. No account APIs, app downloads,
 // user-supplied URLs, cookies, credentials, persistent cache or redirects.
-// 'V', three prerequisites, four HTTPS results, catalog and seven path flags.
-static void checkAppleServices(int fd, void (^finish)(char)) {
+// K retains V and its original set of destinations. Y also checks the four
+// sign-in TLS endpoints, after the panel obtains separate, explicit consent.
+static void checkAppleServices(int fd, BOOL signInTLS, void (^finish)(char)) {
   dlopen("/System/Library/Frameworks/CoreServices.framework/CoreServices", RTLD_LAZY);
   LSApplicationWorkspace *ws = [NSClassFromString(@"LSApplicationWorkspace") defaultWorkspace];
-  char local[] = {'V', hasSignInAgent() ? '+' : '-', registeredApp(ws, kAppleStoreApp), registeredApp(ws, kTestFlightApp)};
-  if (write(fd, local, sizeof local) != sizeof local) { finish('-'); return; }
+  char local[] = {'I', 'X', 'A', 'C', hasSignInAgent() ? '+' : '-', registeredApp(ws, kAppleStoreApp),
+                  registeredApp(ws, kTestFlightApp)};
+  size_t offset = signInTLS ? 0 : 3;
+  if (!signInTLS) local[3] = 'V';
+  size_t count = sizeof local - offset;
+  if (write(fd, local + offset, count) != (ssize_t)count) { finish('-'); return; }
 
   NSArray<NSString *> *sites = @[@"https://account.apple.com/", @"https://apps.apple.com/",
                                 @"https://testflight.apple.com/", @"https://www.icloud.com/"];
   NSURLSession *session = diagnosticSession();
   dispatch_queue_t queue = dispatch_queue_create("dev.idroid.service-check", DISPATCH_QUEUE_SERIAL);
-  __block struct { char codes[12]; } result = {{0}};
-  __block NSUInteger remaining = sites.count + 2;
+  // Header requests (4), TestFlight metadata (1), reachability (7), TLS (4).
+  __block struct { char codes[16]; } result = {{0}};
+  NSUInteger length = signInTLS ? 16 : 12;
+  __block NSUInteger remaining = sites.count + 2 + (signInTLS ? 1 : 0);
   void (^publish)(void) = ^{
     remaining = 0;
-    for (NSUInteger i = 0; i < sizeof result.codes; i++)
-      if (!result.codes[i]) result.codes[i] = i < 5 ? 'T' : '?';
-    write(fd, result.codes, sizeof result.codes - 1);
-    finish(result.codes[sizeof result.codes - 1]);
+    for (NSUInteger i = 0; i < length; i++)
+      if (!result.codes[i]) result.codes[i] = i < 5 || i >= 12 ? 'T' : '?';
+    write(fd, result.codes, length - 1);
+    finish(result.codes[length - 1]);
   };
+  if (signInTLS) {
+    checkAccountTransport(queue, ^(NSData *codes) {
+      if (!remaining) return;
+      if (codes.length == 4) memcpy(result.codes + 12, codes.bytes, 4);
+      if (--remaining == 0) publish();
+    });
+  }
   // Keep reachability and the listing independent of the four header
   // requests. A hung configd or resolver never holds the installer FIFO.
   dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
@@ -236,7 +250,7 @@ static void checkAppleServices(int fd, void (^finish)(char)) {
 }
 
 // 每次检查只打开一次结果文件。即使 Android 超时后重试，迟到的写入也只会落到旧文件。
-static void checkNetwork(BOOL apple) {
+static void checkNetwork(char command) {
   int fd = open("/dev/idroid-network-report", O_WRONLY | O_CLOEXEC);
   if (fd < 0) return;
   static dispatch_semaphore_t idle;
@@ -256,7 +270,7 @@ static void checkNetwork(BOOL apple) {
   NSTimeInterval start = NSProcessInfo.processInfo.systemUptime;
   dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
     @autoreleasepool {
-      if (apple) { checkAppleServices(fd, finish); return; }
+      if (command != 'D') { checkAppleServices(fd, command == 'Y', finish); return; }
       write(fd, guestInterfaceUp() ? "+" : "-", 1);
       struct addrinfo hints = {.ai_family = AF_UNSPEC, .ai_socktype = SOCK_STREAM}, *answer = NULL;
       int err = getaddrinfo("example.com.", NULL, &hints, &answer);

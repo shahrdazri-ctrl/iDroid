@@ -41,7 +41,8 @@ In **S23 Lab → Settings → Apps → Apple Account and apps**, choose
 **Apple Account in Settings** to open the native sign-in flow. Apple also
 offers [account creation](https://account.apple.com/account) in Safari.
 Web sign-in and system sign-in are separate. **Check Apple services**
-tests helper files, registrations and connectivity from inside the guest.
+tests helper files, registrations and connectivity from inside the guest,
+including TLS to the four [Apple Account hosts](https://support.apple.com/en-gb/101555).
 It cannot establish whether Apple will authorize a sign-in.
 
 For an App Store listing or a public TestFlight invitation, share the link

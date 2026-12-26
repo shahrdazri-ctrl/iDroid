@@ -74,20 +74,18 @@ class SessionTest(unittest.TestCase):
             self.assertNotIn("192.0.2.1", log.getvalue())
 
     def test_account_transport_reports_only_validated_connection_states(self):
-        with tempfile.TemporaryDirectory() as temp, contextlib.redirect_stdout(io.StringIO()) as output:
-            home = Path(temp)
+        with contextlib.redirect_stdout(io.StringIO()) as output:
             report = check["account_transport"]
-            path = home / "root/private/var/idroid/session-transport"
-            path.parent.mkdir(parents=True)
-            self.assertFalse(report(home))
-            path.write_bytes(b"++++")
-            self.assertTrue(report(home))
-            path.write_bytes(b"+DST")
-            self.assertFalse(report(home))
+            self.assertTrue(report(b"++++"))
+            self.assertFalse(report(b"+DST"))
             self.assertIn("idmsa.apple.com  TLS error", output.getvalue())
-            for invalid in (b"+++\xff", b"++++private", b"+++", b"nope"):
-                path.write_bytes(invalid)
-                self.assertFalse(report(home))
+            base = b"IXAC++-R+DH+++-++++"
+            self.assertEqual(check["report"](base + b"+++-"), "++-R+DH+++-++++")
+            self.assertIn("gsa.apple.com  unavailable", output.getvalue())
+            for invalid in (b"+++\xff", b"++++private", b"+++", b"nope", b"++H+"):
+                self.assertFalse(report(invalid))
+                with self.assertRaises(RuntimeError):
+                    check["report"](base + invalid)
             self.assertNotIn("private", output.getvalue())
             self.assertNotIn("nope", output.getvalue())
 
@@ -328,7 +326,7 @@ class SessionTest(unittest.TestCase):
             path.unlink()
             os.mkfifo(path, 0o600)
             with open(path, "rb", buffering=0, opener=lambda p, flags: os.open(p, flags | os.O_NONBLOCK)) as reader:
-                for value in (b"K", b"P", b"I", b"T", b"U", b"M", b"H", b"O"):
+                for value in (b"K", b"Y", b"P", b"I", b"T", b"U", b"M", b"H", b"O"):
                     check["command"](path.parent, value)
                     self.assertEqual(reader.read(1), value)
                 check["command"](path.parent, b"G")

@@ -116,6 +116,8 @@ static void links(void) {
 }
 
 static void checks(void) {
+  NSArray *expected = @[@"account.apple.com", @"appleid.cdn-apple.com", @"idmsa.apple.com", @"gsa.apple.com"];
+  assert([accountHosts() isEqualToArray:expected]);
   uint32_t agent[8] = {0xfeedfacf, 0x0100000c, 0, 2, 1, 8};
   assert(agentHeaderPresent(agent, 40) && !agentHeaderPresent(agent, 39));
   agent[5] = 4096;

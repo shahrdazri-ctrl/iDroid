@@ -5,18 +5,26 @@ package dev.idroid.panel;
 final class NetworkReport {
     // 'A': three local prerequisites and four HTTPS results. 'V' adds
     // the public TestFlight record, NWPath and SCNetworkReachability.
-    static final int APPLE_SIZE = 16;
+    // 'IXAC' includes the same 15 stages followed by four TLS handshakes.
+    static final int APPLE_PATH_STAGES = 15;
+    static final int APPLE_SIZE = 4 + APPLE_PATH_STAGES + 4;
 
     static boolean appleComplete(byte[] codes, int n) {
         if (n <= 0) return false;
-        return codes[0] == 'V' ? n >= APPLE_SIZE : codes[0] != 'A' || n >= 8;
+        if (codes[0] == 'I') return n >= APPLE_SIZE;
+        return codes[0] == 'V' ? n >= 1 + APPLE_PATH_STAGES : codes[0] != 'A' || n >= 8;
     }
 
     static String appleStages(String codes) {
-        if (codes.startsWith("V") && codes.length() >= 4 && codes.length() <= APPLE_SIZE) {
-            String complete = codes + "V???TTTTT???????".substring(codes.length());
-            if (!complete.matches("V[+-][+?-]{2}[+HDNRST-]{5}[+?-]{4}[+?C-]{3}")) return null;
-            return complete.substring(1);
+        boolean tls = codes.startsWith("IXAC");
+        if (tls || codes.startsWith("V")) {
+            String stages = codes.substring(tls ? 4 : 1);
+            String missing = tls ? "???TTTTT???????TTTT" : "???TTTTT???????";
+            if (stages.length() < 3 || stages.length() > missing.length()) return null;
+            String complete = stages + missing.substring(stages.length());
+            if (!complete.matches("[+-][+?-]{2}[+HDNRST-]{5}[+?-]{4}[+?C-]{3}" +
+                    (tls ? "[+DST-]{4}" : ""))) return null;
+            return complete;
         }
         if (!codes.matches("A[+-][+?-]{2}[+HDNRST-]{0,4}")) return null;
         // The caller waits for the deadline. A missing reply cannot imply
@@ -25,7 +33,7 @@ final class NetworkReport {
     }
 
     static boolean routeIssue(String stages) {
-        if (stages.length() != APPLE_SIZE - 1) return false;
+        if (stages.length() < APPLE_PATH_STAGES) return false;
         // Lack of one address family is normal. Compare the default path,
         // DNS, default route and both public names, never the IP versions.
         for (int i : new int[]{8, 11, 12, 13, 14}) {
@@ -33,6 +41,10 @@ final class NetworkReport {
             if (code == '-' || code == 'C') return true;
         }
         return false;
+    }
+
+    static boolean hasAccountTLS(String stages) {
+        return stages.length() == APPLE_PATH_STAGES + 4;
     }
 
     static boolean complete(byte[] codes, int n) {

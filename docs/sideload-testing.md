@@ -199,14 +199,17 @@ the test commands.
 Read the results in **Boot a disposable iPhone and check Apple apps and a
 sideload**. A foreground process, a visible page and a successful StoreKit
 lookup are separate results. The check uses no accounts. It can navigate
-from signed-out Settings to manual sign-in and past a recognized informational
-welcome page. It never enters text, accepts terms or starts a purchase. The
+from signed-out Settings to manual sign-in, scroll an identified feature list
+and continue past a recognized informational welcome page. It never enters
+text, accepts terms or starts a purchase. The
 screen check reports only known markers. The TestFlight and GarageBand
 checks request public product pages. They do not install either application.
 The test also starts a second session on the same root at the standard iPhone
 14 size, reopens DevProbe without installing it again and checks that the
-launch count and an app-local Keychain test item survived the restart. No
-Apple Account credentials or user data are involved.
+launch count and an app-local Keychain test item survived the restart. It
+also looks for the account registration question below the sign-in choices.
+Both boots check which IP families and DNS settings configd has received.
+No Apple Account credentials or user data are involved.
 
 The disposable DevProbe also creates a local test project with a property
 list and 16 short stereo CAF files. Each file has a different impulse
@@ -383,6 +386,13 @@ Proposed release criteria for the tested set:
   regression before promoting the candidate. Keep untested combinations listed.
 
 ### 4. Separate local startup from Apple services
+
+In **S23 Lab → Settings → Apps → Apple Account and apps → Check Apple services**,
+review the listed destinations before starting the test. A working web page can
+coexist with a blocked authentication server. The report includes independent
+TLS handshakes to the [four account hosts listed by Apple](https://support.apple.com/en-gb/101555).
+These use the guest's certificate checks and send no application data. A pass
+confirms connectivity to that host at test time. It gives no account access.
 
 Test a signed-out launch, offline launch, cancelled sign-in and service timeout
 before any account-dependent flow. In apps you maintain, show the local first screen
