@@ -381,6 +381,69 @@ public class AppleAppsTest {
         actions.setActive(false);
     }
 
+    private static String share(MainActivity main, String url) {
+        GuestQuickActions.shareLink(main, url);
+        Intent launch = shadowOf(main).getNextStartedActivity();
+        assertNotNull(launch);
+        String key = launch.getStringExtra(GuestQuickActions.APP_REFERENCE);
+        assertNotNull(key);
+        return key;
+    }
+
+    @Test public void newShareReplacesAWaitingLinkAndCancellationConsumesIt() throws IOException {
+        prepare();
+        MainActivity main = Robolectric.buildActivity(MainActivity.class).get();
+        PanelView panel = new PanelView(main);
+        GuestQuickActions actions = new GuestQuickActions(main, panel);
+        actions.setActive(true);
+        String app = "https://apps.apple.com/app/id408709785";
+        String invite = "https://testflight.apple.com/join/ABcd0123";
+        String first = share(main, app);
+        actions.showApps(first);
+        row(R.string.apple_wait);
+        String second = share(main, invite);
+        actions.showApps(second);
+        row(R.string.apple_wait);
+        actions.showApps(first);  // late delivery cannot replace the new share
+        ReflectionHelpers.setField(panel, "ready", true);
+        actions.homeReady();
+        row(invite);
+        assertNull(find(latest().getWindow().getDecorView(), app));
+        latest().cancel();
+        idle();
+        ReflectionHelpers.setField(panel, "ready", false);
+        String cancelled = share(main, invite);
+        actions.showApps(cancelled);
+        row(R.string.apple_wait);
+        latest().cancel();
+        idle();
+        ReflectionHelpers.setField(panel, "ready", true);
+        actions.homeReady();
+        actions.showApps(cancelled);
+        row(R.string.apple_store);
+        assertNull(find(latest().getWindow().getDecorView(), invite));
+        assertNull(shadowOf(main).getNextStartedActivity());
+        actions.setActive(false);
+    }
+
+    @Test public void expiredShareDuringStartupOffersPasteWithoutRevealingIt() throws IOException {
+        prepare();
+        MainActivity main = Robolectric.buildActivity(MainActivity.class).get();
+        PanelView panel = new PanelView(main);
+        GuestQuickActions actions = new GuestQuickActions(main, panel);
+        actions.setActive(true);
+        String invite = "https://testflight.apple.com/join/ABcd0123";
+        actions.showApps(share(main, invite));
+        row(R.string.apple_wait);
+        shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(AppleLink.Share.LIFETIME_MS));
+        ReflectionHelpers.setField(panel, "ready", true);
+        actions.homeReady();
+        row(R.string.apple_link_expired);
+        assertNull(find(latest().getWindow().getDecorView(), invite));
+        assertNull(shadowOf(main).getNextStartedActivity());
+        actions.setActive(false);
+    }
+
     public static class PanelActivity extends MainActivity {
         boolean focus = true;
         boolean small;

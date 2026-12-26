@@ -107,6 +107,10 @@ The Android panel accepts text shares and browser VIEW intents for HTTPS
 product links on apps.apple.com and invitations on testflight.apple.com.
 It strips queries and fragments. The exported activity passes a one-use
 reference, valid in that process for two minutes, to the review dialog.
+While waiting for the Home Screen, a newer share replaces the pending
+one. Cancelling the wait discards its reference. If the wait exceeds
+two minutes, the review dialog asks for a new link. No link is opened
+until the user reviews and accepts it.
 Browser links mixed with streams or unrelated clip items are rejected.
 A text share may start with a single page title, including Apple's
 leading text-direction mark. The title is discarded. Only the second

@@ -1,5 +1,6 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <resources>
+    <string name="apple_link_expired">分享的連結在 iOS 啟動期間已過期。請重新分享 App Store 或 TestFlight 連結，或貼到下方。</string>
     <string name="apple_store_graphics">目前畫面由 CPU 合成。如果 App Store 中沒有「繼續」按鈕，請嘗試選擇 Turnip 圖形驅動程式，儲存工作後再重新啟動 iOS。</string>
     <string name="apple_tweaks_help">外掛模組可能讀取登入資訊或干擾 Apple 服務。如果已啟用外掛注入，請在 S23 Lab → 設定 → 裝置中關閉，然後重新啟動 iOS 再登入。</string>
     <string name="apple_apps">Apple 帳號與 App</string>

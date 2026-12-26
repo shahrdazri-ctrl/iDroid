@@ -47,6 +47,7 @@ final class GuestQuickActions {
     private Dialog dialog;
     private boolean restarting;
     private Runnable waitingForHome;
+    private String waitingShare;
 
     static void shareLink(Context context, CharSequence text) {
         String key = incoming.offer(text, SystemClock.elapsedRealtime());
@@ -86,8 +87,14 @@ final class GuestQuickActions {
         if (floating != null) floating.setVisibility(show ? View.VISIBLE : View.GONE);
     }
 
-    private void close() {
+    private void cancelWait() {
+        if (waitingShare != null) incoming.discard(waitingShare);
+        waitingShare = null;
         waitingForHome = null;
+    }
+
+    private void close() {
+        cancelWait();
         if (dialog != null) dialog.dismiss();
         dialog = null;
     }
@@ -96,7 +103,7 @@ final class GuestQuickActions {
         dialog = modal;
         modal.setOnDismissListener(d -> {
             if (dialog == d) {
-                waitingForHome = null;
+                cancelWait();
                 dialog = null;
                 updateButton();
             }
@@ -132,9 +139,17 @@ final class GuestQuickActions {
     // A tap in Android can open the guest UI, never enter credentials,
     // accept an invitation, buy an app or change the account.
     void showApps(String key) {
-        if (!active || restarting || (dialog != null && dialog.isShowing())) return;
-        if (incoming.available(key, SystemClock.elapsedRealtime())) {
-            whenReady(() -> showAppleLink(incoming.take(key, SystemClock.elapsedRealtime())));
+        if (!active || restarting) return;
+        boolean shared = incoming.available(key, SystemClock.elapsedRealtime());
+        if (dialog != null && dialog.isShowing()) {
+            // A second share supersedes the first even while SpringBoard
+            // is starting. Leave an open review or another action alone.
+            if (!shared || waitingShare == null || waitingShare.equals(key)) return;
+            close();
+        }
+        if (shared) {
+            if (!panel.isHomeReady()) waitingShare = key;
+            whenReady(() -> showAppleLink(key));
             return;
         }
         AppRow[] rows = {
@@ -222,6 +237,7 @@ final class GuestQuickActions {
         if (!active || waitingForHome == null || dialog == null || !dialog.isShowing()
                 || !panel.isHomeReady()) return;
         Runnable action = waitingForHome;
+        waitingShare = null;  // transfer the reference to the review action
         close();
         updateButton();
         action.run();
@@ -229,7 +245,8 @@ final class GuestQuickActions {
 
     // Show the canonical link only after SpringBoard is ready. Always require
     // review and a tap, including when another application supplied the text.
-    private void showAppleLink(String initial) {
+    private void showAppleLink(String key) {
+        String initial = key == null ? null : incoming.take(key, SystemClock.elapsedRealtime());
         EditText input = new EditText(activity);
         input.setSingleLine();
         input.setHint(R.string.apple_link_hint);
@@ -242,8 +259,9 @@ final class GuestQuickActions {
         input.setImeOptions(android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
         input.setSaveEnabled(false);
         if (initial != null) input.setText(initial);
+        int help = key != null && initial == null ? R.string.apple_link_expired : R.string.apple_link_help;
         Dialogs.Modal modal = Dialogs.builder(activity).setTitle(R.string.apple_link)
-                .setMessage(accountHelp(Kernel.generation(), R.string.apple_link_help)).setView(input)
+                .setMessage(accountHelp(Kernel.generation(), help)).setView(input)
                 .setPositiveButton(R.string.apple_link_open, null)
                 .setNegativeButton(android.R.string.cancel, null).create();
         modal.setOnShowListener(d -> modal.getButton(android.content.DialogInterface.BUTTON_POSITIVE)
