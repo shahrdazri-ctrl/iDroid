@@ -10,6 +10,7 @@ Never enter text or act on permissions, terms, products or purchases. Report nam
 processes, frame counts and fixed results, never screen contents.
 """
 import contextlib
+from collections import Counter
 import json
 import math
 import os
@@ -29,7 +30,8 @@ import panel
 WATCH = frozenset(("launchd", "SpringBoard", "backboardd", "configd", "idroid-dns",
                    "idroid-installd", "lsd", "Preferences", "AppStore", "accountsd",
                    "akd", "appleaccountd", "amsaccountsd", "appstored", "itunesstored",
-                   "MobileSafari", "Runner", "DevRunner", "cameracaptured"))
+                   "MobileSafari", "Runner", "DevRunner", "cameracaptured", "Files",
+                   "DocumentsApp", "fileproviderd", "PhotosFileProvi", "com.apple.Docum"))
 STATUS = {"+": "ok", "-": "unavailable", "?": "unknown", "H": "HTTP error",
           "R": "redirect", "D": "DNS error", "N": "offline", "T": "timeout", "S": "TLS error"}
 
@@ -211,6 +213,14 @@ def screen_flags(action, text):
         if any(s in words for s in (" editors choice ", " app of the day ", " game of the day ",
                                     " new apps ", " top charts ", " try it free ", " in app purchases ")):
             flags.append("catalog-text")
+    if action == b"F":
+        for label in ("browse", "recents", "on my iphone", "icloud drive", "locations", "shared",
+                      "audio files", "studio session", "no items", "not available", "content unavailable",
+                      "couldn t communicate", "unable to load", "folder is empty"):
+            if " " + label + " " in words:
+                flags.append(label.replace(" ", "-"))
+        if len(set(re.findall(r"\btrack ([1-9]|1[0-6])\b", words))) >= 2:
+            flags.append("test-tracks")
     if action == b"L":
         if " launchprobe " in words or " launch probe " in words:
             flags.append("probe-title")
@@ -838,6 +848,64 @@ def previous_session(var):
     return developer_states(matches[0], 2)
 
 
+def developer_documents(var):
+    root = var / "mobile/Containers/Data/Application"
+    matches = list(root.glob("*/Documents/DevProbe-view"))
+    if len(matches) != 1:
+        return None
+    view = matches[0]
+    if view.parent.is_symlink() or view.parent.parent.is_symlink() or developer_states(view, 1) != "+":
+        return None
+    return view.parent
+
+
+def document_markers(proc, kernel, frames, app, code, start):
+    # The document manager can appear before its provider is ready. Track
+    # first results and later availability separately. Never select a file.
+    front = wait_for(proc, 20, lambda: foreground(kernel, code) and frames.count > start)
+    print(app, " foreground with new frames", front)
+    if not front:
+        return
+    for label, delay in (("initial", 4), ("settled", 15)):
+        if wait_for(proc, delay, lambda: frames.closed or not foreground(kernel, code)):
+            print(app, " left foreground")
+            return
+        frame = frames.last
+        flags = set(panel_flags(b"F", frame))
+        flags.update(read_panel(b"F", frame, "6")[0])
+        print(app, label, *(sorted(flags) or ("none-recognized",)))
+
+
+def document_session(proc, kernel, frames, reboot=False):
+    var = kernel.parent / "root/private/var"
+    docs = developer_documents(var)
+    if docs is None:
+        print("DevProbe  no unique Documents directory")
+        return
+    path = docs / ("DevProbe-reread" if reboot else "DevProbe-read")
+    wait_for(proc, 25, lambda: developer_states(path, 2) != "??"
+             or not reboot and developer_states(docs / "DevProbe-written", 1) == "-")
+    read, timing = developer_states(path, 2)
+    if not reboot:
+        print("DevProbe  coordinated project write", STATUS[developer_states(docs / "DevProbe-written", 1)])
+    print("DevProbe  16 stereo file reads", "after reboot" if reboot else "on first launch", STATUS[read])
+    if read == "+":
+        print("DevProbe  coordinated read within five seconds", STATUS[timing])
+    if reboot or not foreground(kernel, b"D"):
+        return
+    start = frames.count
+    (docs / "DevProbe-open").touch(exist_ok=False)
+    picker = docs / "DevProbe-picker"
+    wait_for(proc, 20, lambda: developer_states(picker, 1) != "?")
+    print("DevProbe  presented document picker", STATUS[developer_states(picker, 1)])
+    document_markers(proc, kernel, frames, "Picker", b"D", start)
+    start = frames.count
+    (var / "idroid/session-files").touch(exist_ok=False)
+    document_markers(proc, kernel, frames, "Files", b"F", start)
+    registered, opened = developer_states(var / "idroid/session-files-launch", 2)
+    print("Files  registration", STATUS[registered], " launch request", STATUS[opened])
+
+
 def reopen_developer(proc, kernel, frames):
     # Launch what was registered before the reboot, without requesting
     # another install or passing any stored credentials through the host.
@@ -952,6 +1020,7 @@ def inspect(proc, kernel, sock, address, job, developer, offscreen=False):
             raise RuntimeError("display asleep")
     if job is None:
         reopen_developer(proc, kernel, frames)
+        document_session(proc, kernel, frames, reboot=True)
         print("Requesting the App Store again at the stock iPhone 14 size")
         launch(proc, kernel, sock, frames, "AppStore", b"I")
         return
@@ -982,6 +1051,7 @@ def inspect(proc, kernel, sock, address, job, developer, offscreen=False):
     reachable = network_evidence(outcome)
     sideload(proc, kernel, sock, frames, job, address.with_name("audio"))
     camera_and_metal = developer_session(proc, kernel, sock, frames, developer)
+    document_session(proc, kernel, frames)
     # TestFlight is a separate download and should be absent from a clean root.
     # A response from a public page is not an authorization check.
     if not account or not store or not signup or not listing or outcome[:2] != "++":
@@ -994,6 +1064,46 @@ def inspect(proc, kernel, sock, address, job, developer, offscreen=False):
         raise RuntimeError("the guest could not enumerate all three cameras or render and read back both Metal frames")
 
 
+def event_lines(events):
+    """Use complete kernel records and skip overlong lines in bounded chunks."""
+    with events.open("rb") as stream:
+        while line := stream.readline(1600):
+            if line.endswith(b"\n"):
+                yield line
+            else:
+                while line and not line.endswith(b"\n"):
+                    line = stream.readline(1600)
+
+
+def service_exits(events):
+    """Report counts by known service and reason, never guest messages or paths."""
+    names = (b"com.apple.DocumentManager.Service", b"PhotosFileProvider", b"fileproviderd",
+             b"bird", b"cloudd", b"filecoordinationd", b"accountsd", b"appleaccountd", b"akd",
+             b"AuthenticationServicesAgent", b"AKAppSSOExtension", b"amsaccountsd", b"appstored",
+             b"itunesstored", b"AppStore", b"cameracaptured")
+    binary = b"(" + b"|".join(re.escape(name) for name in names) + b")"
+    base = rb"ikernel: (?:jetsam: )?pid [0-9]+ \(/(?:System|usr|Applications)/[^\r\n]*/" + binary
+    pattern = re.compile(base + rb", host [0-9]+\) (.*)\n")
+    totals = Counter()
+    for line in event_lines(events):
+        match = pattern.fullmatch(line)
+        if not match:
+            continue
+        detail = match[2]
+        if closing := re.fullmatch(rb"ended by pid [0-9]+ \((launchd|runningboardd|SpringBoard)\): signal 9", detail):
+            reason = closing[1].decode("ascii") + " kill"
+        elif detail.startswith(b"ended without notice: host signal "):
+            reason = "host signal"
+        elif detail.startswith(b"shed "):
+            reason = "pressure"
+        elif detail.startswith(b"idle-exit after "):
+            reason = "idle"
+        else:
+            continue
+        totals[match[1].decode("ascii"), reason] += 1
+    return sorted(totals.items())
+
+
 def settings_events(events):
     """Classify exits even if a busy guest has rotated past the panel's 256 KB tail."""
     path = rb"/(?:System/)?Applications/Preferences\.app/Preferences"
@@ -1003,23 +1113,18 @@ def settings_events(events):
     signal = re.compile(base + rb"ended without notice: (host signal|exit status) ([0-9]{1,3})\n")
     normal = re.compile(rb"ikernel: app exit \(pid [0-9]+ " + path + rb"\) status (0|0x[0-9a-f]{1,4})\n")
     observed = set()
-    with events.open("rb") as stream:
-        while line := stream.readline(1600):
-            if not line.endswith(b"\n"):
-                while line and not line.endswith(b"\n"):
-                    line = stream.readline(1600)
-                continue
-            if b"Preferences.app/Preferences" not in line:
-                continue
-            if m := parent.fullmatch(line):
-                who = m[2] if m[2] in (b"runningboardd", b"SpringBoard", b"launchd", b"Preferences") else b"other"
-                observed.add("guest " + who.decode("ascii") + " signal " + m[3].decode("ascii"))
-            elif memory.fullmatch(line):
-                observed.add("memory pressure")
-            elif m := signal.fullmatch(line):
-                observed.add(m[2].decode("ascii") + " " + m[3].decode("ascii"))
-            elif m := normal.fullmatch(line):
-                observed.add("wait status " + str(int(m[1], 0)))
+    for line in event_lines(events):
+        if b"Preferences.app/Preferences" not in line:
+            continue
+        if m := parent.fullmatch(line):
+            who = m[2] if m[2] in (b"runningboardd", b"SpringBoard", b"launchd", b"Preferences") else b"other"
+            observed.add("guest " + who.decode("ascii") + " signal " + m[3].decode("ascii"))
+        elif memory.fullmatch(line):
+            observed.add("memory pressure")
+        elif m := signal.fullmatch(line):
+            observed.add(m[2].decode("ascii") + " " + m[3].decode("ascii"))
+        elif m := normal.fullmatch(line):
+            observed.add("wait status " + str(int(m[1], 0)))
     return sorted(observed)[:8]
 
 
@@ -1084,6 +1189,8 @@ def boot(home, job, developer, offscreen):
         finally:
             print("Guest processes observed at exit", *sorted(processes(kernel)))
             print("Settings exit evidence", *(settings_events(events) or ("none",)))
+            for (service, reason), count in service_exits(events):
+                print("Guest service exits", service, reason, count)
             subprocess.run(["java", "-cp", "build/session-tools", "dev.idroid.panel.StageLaunchProbe",
                             "--events", str(events)], check=False)
             if proc.poll() is None:

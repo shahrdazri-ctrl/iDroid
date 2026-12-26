@@ -32,6 +32,14 @@ Opening an Apple page, reading product metadata and writing a local
 Keychain item do not establish system sign-in. Protected executables
 remain unsupported.
 
+The [offscreen ARM64 guest job](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/51934159034/job/160575548442)
+passed both Metal pixel checks and enumerated the synthetic back wide,
+back ultra wide and front cameras through AVFoundation. This job used
+software Vulkan for the probe and camera service. The earlier CPU-only
+run exposed no cameras, as expected when the guest lacks a GPU. The
+separate host test for Android presentation failed on that revision and
+passed after the [follow-up fix](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/51936997757).
+
 ## Display and startup checks
 
 - The [S23 Ultra](https://news.samsung.com/global/take-your-passions-further-with-the-new-samsung-galaxy-s23-series-designed-for-a-premium-experience-today-and-beyond)

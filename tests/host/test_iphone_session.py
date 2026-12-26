@@ -129,6 +129,64 @@ class SessionTest(unittest.TestCase):
             (doc / "DevProbe-view").write_text("-")
             self.assertEqual(results(mobile), "?" * 11)
 
+    def test_document_checks_use_only_one_known_fixture_and_a_fresh_reboot_result(self):
+        with tempfile.TemporaryDirectory() as temp:
+            home = Path(temp)
+            var = home / "root/private/var"
+            root = var / "mobile/Containers/Data/Application"
+            docs = root / "test/Documents"
+            docs.mkdir(parents=True)
+            locate = check["developer_documents"]
+            self.assertIsNone(locate(var))
+            (docs / "DevProbe-view").write_bytes(b"+")
+            (docs / "DevProbe-read").write_bytes(b"++")
+            self.assertEqual(locate(var), docs)
+            (root / "duplicate").symlink_to(docs.parent)
+            self.assertIsNone(locate(var))
+            (root / "duplicate").unlink()
+            test = check["document_session"]
+            for state, text in [(b"+unexpected", "unknown"), (b"-+", "unavailable"), (b"+-", "ok")]:
+                (docs / "DevProbe-reread").write_bytes(state)
+                output = io.StringIO()
+                with mock.patch.dict(test.__globals__, {"wait_for": lambda p, s, ready: ready()}), \
+                        contextlib.redirect_stdout(output):
+                    test(None, home / "ikernel", None, reboot=True)
+                self.assertIn("after reboot " + text, output.getvalue())
+                self.assertNotIn("unexpected", output.getvalue())
+                self.assertFalse((docs / "DevProbe-open").exists())
+
+    def test_files_observation_does_not_select_or_log_files(self):
+        flags = check["screen_flags"]
+        self.assertEqual(flags(b"F", "On My iPhone\niCloud Drive\nPrivate project\nTrack 2.caf\nTrack 11.caf"),
+                         ("on-my-iphone", "icloud-drive", "test-tracks"))
+        self.assertEqual(flags(b"F", "Track 1\nTrack 1\nTrack 99\nUndisclosed Name"), ())
+        self.assertEqual(flags(b"P", "On My iPhone\nStudio Session\nTrack 1\nTrack 2"), ())
+        markers = check["document_markers"]
+        frames = mock.Mock(last=(800, 1600, 0, b"fixture"))
+        state = iter((True, False, False))
+        output = io.StringIO()
+        with mock.patch.object(check["panel"], "touch") as touch, contextlib.redirect_stdout(output), \
+                mock.patch.dict(markers.__globals__, {"wait_for": lambda *args: next(state),
+                                "read_panel": lambda *args: (("test-tracks",), [("secret",)])}):
+            markers(None, None, frames, "Picker", b"D", 0)
+            touch.assert_not_called()
+        self.assertIn("settled test-tracks", output.getvalue())
+        self.assertNotIn("secret", output.getvalue())
+
+    def test_service_exits_ignore_unknown_services_and_union_termination_counts(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "ikernel.log"
+            event = ("ikernel: pid 20 (/System/Library/private/PhotosFileProvider.appex/PhotosFileProvider, "
+                     "host 5) ended by pid 1 (launchd): signal 9\n")
+            path.write_text(event * 3 + event.replace("PhotosFileProvider", "private") +
+                            event.replace("launchd", "user") + "x" * 1600 + event +
+                            "ikernel: jetsam: pid 3 (/usr/libexec/accountsd, host 15) idle-exit after 240 s clean\n" +
+                            event.replace("PhotosFileProvider", "com.apple.DocumentManager.Service")
+                            .replace("launchd", "runningboardd"))
+            self.assertEqual(check["service_exits"](path), [
+                (("PhotosFileProvider", "launchd kill"), 3), (("accountsd", "idle"), 1),
+                (("com.apple.DocumentManager.Service", "runningboardd kill"), 1)])
+
     def test_settings_exit_summary_never_reports_guest_text(self):
         with tempfile.TemporaryDirectory() as tmp:
             log = Path(tmp) / "events"

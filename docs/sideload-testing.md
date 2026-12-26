@@ -208,6 +208,17 @@ The test also starts a second session on the same root at the standard iPhone
 launch count and an app-local Keychain test item survived the restart. No
 Apple Account credentials or user data are involved.
 
+The disposable DevProbe also creates a local test project with a property
+list and 16 short stereo CAF files. Each file has a different impulse
+position. The app uses NSFileCoordinator and reads the project back with
+AVAudioFile on the first launch and again after reboot. It opens a system
+document picker on its audio folder and the session launches Files
+separately. A successful read, a presented picker and a visible track list
+are independent results. If browsing stalls, check the service exit counts
+for DocumentManager, PhotosFileProvider and fileproviderd. A single exit
+can be normal when leaving a picker. These checks use no GarageBand files,
+account data, microphone input or selected user documents.
+
 Selecting **iphone_gpu** as well builds the phone's Metal bundle and a native
 Linux GPU host using the pinned patch series. Mesa's software Vulkan driver
 serves `cameracaptured`, `DevRunner`, `Preferences` and `AppStore`.

@@ -65,15 +65,18 @@ static void observeSession(void) {
       if (access(kHomeReady, F_OK) == 0) {
         static dispatch_once_t once;
         dispatch_once(&once, ^{ accountTransport(); });
-        BOOL developer = unlink("/private/var/idroid/session-dev") == 0;
-        if (developer || unlink(launch) == 0) {
+        BOOL files = unlink("/private/var/idroid/session-files") == 0;
+        BOOL developer = !files && unlink("/private/var/idroid/session-dev") == 0;
+        if (files || developer || unlink(launch) == 0) {
           dlopen("/System/Library/Frameworks/CoreServices.framework/CoreServices", RTLD_LAZY);
           LSApplicationWorkspace *ws = [NSClassFromString(@"LSApplicationWorkspace") defaultWorkspace];
-          NSString *probe = developer ? @"dev.idroid.tests.developer" : @"dev.idroid.tests.launch";
+          NSString *probe = files ? @"com.apple.DocumentsApp" :
+                            developer ? @"dev.idroid.tests.developer" : @"dev.idroid.tests.launch";
           char registration = registeredApp(ws, probe);
           BOOL requested = registration == '+' && [ws respondsToSelector:@selector(openApplicationWithBundleID:)] &&
                            [ws openApplicationWithBundleID:probe];
-          NSString *result = developer ? @"/private/var/idroid/session-dev-launch" : @"/private/var/idroid/session-launch";
+          NSString *result = files ? @"/private/var/idroid/session-files-launch" :
+                             developer ? @"/private/var/idroid/session-dev-launch" : @"/private/var/idroid/session-launch";
           [[NSString stringWithFormat:@"%c%c", registration, requested ? '+' : '-']
               writeToFile:result atomically:YES encoding:NSUTF8StringEncoding error:nil];
         }
@@ -81,6 +84,7 @@ static void observeSession(void) {
         NSString *code = [app isEqual:@"com.apple.Preferences"] ? @"P" :
                          [app isEqual:kAppleStoreApp] ? @"I" :
                          [app isEqual:@"com.apple.mobilesafari"] ? @"U" :
+                         [app isEqual:@"com.apple.DocumentsApp"] ? @"F" :
                          [app isEqual:@"dev.idroid.tests.developer"] ? @"D" :
                          [app isEqual:@"dev.idroid.tests.launch"] ? @"L" : @"-";
         if (![last isEqual:code] && [code writeToFile:status atomically:YES encoding:NSUTF8StringEncoding error:nil])

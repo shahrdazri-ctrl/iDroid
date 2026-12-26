@@ -132,7 +132,7 @@ private struct ProbeView: View {
 // The disposable SwiftUI build exercises StoreKit 2 separately from the
 // legacy payment queue, without requesting a transaction, receipt or login.
 // Each worker publishes only boolean results to its own app container.
-private func sessionResult(_ name: String, _ checks: [Bool]) {
+func sessionResult(_ name: String, _ checks: [Bool]) {
     guard let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first else { return }
     let flags = checks.map { $0 ? "+" : "-" }.joined()
     try? Data(flags.utf8).write(to: docs.appendingPathComponent("DevProbe-" + name), options: .atomic)
@@ -140,6 +140,7 @@ private func sessionResult(_ name: String, _ checks: [Bool]) {
 
 private func exerciseDeveloperSession(launches: Int) {
     sessionResult("view", [true])
+    exerciseDocuments(firstLaunch: launches == 1)
     Task.detached {
         let storefront = await Storefront.current
         sessionResult("store", [storefront != nil])

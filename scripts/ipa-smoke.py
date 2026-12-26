@@ -109,8 +109,11 @@ def build_developer(out, *, session=False):
             # name. Keep the independent LaunchProbe test on the CPU path.
             info["CFBundleExecutable"] = "DevRunner"
             info["NSCameraUsageDescription"] = "Check availability of test cameras without capturing images."
+            # Publish only the disposable fixture's Documents directory in Files.
+            info["UIFileSharingEnabled"] = True
+            info["LSSupportsOpeningDocumentsInPlace"] = True
         (app / "Info.plist").write_bytes(plistlib.dumps(info))
-        session_args = ["-D", "IDROID_SESSION_TEST"] if session else []
+        session_args = ["-D", "IDROID_SESSION_TEST", SRC / "SessionDocuments.swift"] if session else []
         subprocess.run(["xcrun", "--sdk", "iphoneos", "swiftc", *session_args, "-parse-as-library", "-swift-version", "5",
                         "-target", "arm64-apple-ios16.0", "-sdk", sdk, "-O", "-module-name", "DevProbe",
                         SRC / "DevProbe.swift", "-Xlinker", "-rpath", "-Xlinker", "/usr/lib/swift",
