@@ -51,6 +51,8 @@
 #include "wifi.h"
 #include "memobj.h"
 #include "network_route.h"
+#include "route_message.h"
+#include "device_id.h"
 #include "path.h"
 #include "shm.h"
 #include "tcp_endpoints.h"
@@ -1077,6 +1079,7 @@ uint32_t host_ifindex_to_guest(uint32_t hif) {
 // Linux allocates its unique local address (autobind). Its queue and address therefore
 // follow the socket through dup and fork without another descriptor to close or inherit.
 std::atomic<bool> g_has_routes{false};
+int subscribe_route(int fd, const sockaddr_un& name, socklen_t len);
 
 Sys open_route_socket(int type) {
   if (type != SOCK_RAW) return Sys::fail(d::err(EPROTOTYPE));
@@ -1091,9 +1094,12 @@ Sys open_route_socket(int type) {
     close(fd);
     return Sys::fail(d::err(e));
   }
+  if (int e = subscribe_route(fd, name, len)) {
+    close(fd);
+    return Sys::fail(e);
+  }
   set_local_dgram(fd, true);
   meta_install_fresh(fd, false);
-  g_has_routes = true;
   return Sys::ok(fd);
 }
 
@@ -4534,6 +4540,24 @@ struct NecpDescriptor {
   std::vector<Fd> fds;
   std::unique_ptr<NecpState, Unmap> state;
 };
+// A routing socket's receive queue follows its open file description. Fork
+// shares the last published route, so either process can observe a change
+// first without sending a second notification. Descriptor lists, like NECP's,
+// are private to the process. All list changes are under g_necp_lock.
+struct RouteState {
+  shm::Lock lock;
+  NetworkRoute route;
+};
+struct RouteListener {
+  struct Unmap {
+    void operator()(RouteState* state) const { munmap(state, sizeof *state); }
+  };
+  std::vector<NecpDescriptor::Fd> fds;
+  std::unique_ptr<RouteState, Unmap> state;
+  sockaddr_un name{};
+  socklen_t length = 0;
+};
+std::vector<RouteListener> g_routes;
 std::mutex g_necp_lock;
 std::vector<NecpDescriptor> g_necp;
 std::atomic<bool> g_has_necp{false};
@@ -4674,7 +4698,7 @@ bool have_clients() {
 }
 
 void stop_unused_route_watch() {
-  if (have_clients() || g_route_source < 0) return;
+  if (!g_routes.empty() || have_clients() || g_route_source < 0) return;
   close(g_route_source);
   g_route_source = -1;
 }
@@ -4687,6 +4711,76 @@ constexpr uint64_t kRouteGraceTicks = 15ull * commpage::kFrequency;
 uint64_t g_route_last_up = 0;      // guarded by g_necp_lock
 NetworkRoute g_route_last;       // guarded by g_necp_lock
 bool g_route_seen_up = false;      // guarded by g_necp_lock
+
+// Only pin a descriptor while actually sending. Check the pinned socket's
+// original autobind name, even if another thread has replaced the guest fd.
+// A stale entry must never deliver a routing record to an unrelated socket.
+int pin_route_socket(const RouteListener& listener) {
+  for (const auto& f : listener.fds) {
+    int copy = fcntl(f.number, F_DUPFD_CLOEXEC, 0);
+    if (copy < 0) continue;
+    sockaddr_un local{};
+    socklen_t len = sizeof local;
+    if (!getsockname(copy, reinterpret_cast<sockaddr*>(&local), &len) &&
+        len == listener.length && !memcmp(&listener.name, &local, len) && net_route_fd(copy))
+      return copy;
+    close(copy);
+  }
+  return -1;
+}
+
+void notify_routes(const NetworkRoute& route) {
+  // Darwin bsd/net/route.h: PF_ROUTE listeners receive one message per
+  // datagram. No guest calls, blocking writes or file-table scans here.
+  constexpr uint16_t en0 = 4;
+  auto has_default = [](const NetworkRoute& r) {
+    return r.addr && (!r.published || (r.flags & 1));
+  };
+  for (auto& listener : g_routes) {
+    shm::Hold hold(listener.state->lock);
+    auto& before = listener.state->route;
+    if (before == route) continue;
+    int fd = pin_route_socket(listener);
+    if (fd < 0) continue;  // descriptor pressure: retry on the next tick
+    std::vector<uint8_t> message;
+    message.reserve(144);
+    bool delivered = false;
+    auto emit = [&] {
+      if (send(fd, message.data(), message.size(), MSG_DONTWAIT | MSG_NOSIGNAL) >= 0)
+        delivered = true;
+      message.clear();
+    };
+    const bool address = before.addr != route.addr || before.mask != route.mask;
+    if (has_default(before) && !has_default(route)) {
+      route_message::default_route(message, 0x02 /* RTM_DELETE */, before.gateway);
+      emit();
+    }
+    if (address && before.addr) {
+      route_message::ipv4(message, 0x0d /* RTM_DELADDR */, en0, before.addr,
+                          before.mask, before.mask != UINT32_MAX);
+      emit();
+    }
+    // Transport and cost can change with an unchanged address and gateway.
+    const bool up = route.addr || (wifi::enabled() && wifi::powered());
+    route_message::interface(message, false, en0, "en0", 6, up ? 0x8863 : 0x8822,
+                             1500, device_id::mac_wifi(), 6);
+    emit();
+    if (address && route.addr) {
+      route_message::ipv4(message, 0x0c /* RTM_NEWADDR */, en0, route.addr,
+                          route.mask, route.mask != UINT32_MAX);
+      emit();
+    }
+    if (has_default(route) && (!has_default(before) || before.gateway != route.gateway || address)) {
+      const uint8_t type = has_default(before) ? 0x03 /* RTM_CHANGE */ : 0x01 /* RTM_ADD */;
+      route_message::default_route(message, type, route.gateway);
+      emit();
+    }
+    close(fd);
+    // When the entire queue was full, a later periodic tick can still
+    // invalidate the old snapshot without waiting for a second route change.
+    if (delivered) before = route;
+  }
+}
 
 void refresh_route() {
   auto route = network_route();
@@ -4712,6 +4806,8 @@ void refresh_route() {
       g_route_last = {};
     }
   }
+  notify_routes(route);
+  if (g_necp.empty()) return;
   // Preserve main's DNS-only changes, and notify same-address transport/cost changes too.
   const uint32_t dns_hash = route.routed() ? host_dns4_hash() : 0;
   uint32_t generation = 0;
@@ -4736,6 +4832,22 @@ void refresh_route() {
     for (auto& c : state.clients()) c.read = false;
     state.sync(desc.fds.front().number);
   }
+}
+
+int subscribe_route(int fd, const sockaddr_un& name, socklen_t len) {
+  void* p = mmap(nullptr, sizeof(RouteState), PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
+  if (p == MAP_FAILED) return d::err(errno);
+  std::lock_guard<std::mutex> lock(g_necp_lock);
+  g_has_routes = true;
+  start_route_watch();  // subscribe before sampling, including PF_ROUTE-only processes
+  refresh_route();
+  auto& listener = g_routes.emplace_back();
+  listener.name = name;
+  listener.length = len;
+  listener.fds.push_back({fd, false});
+  listener.state.reset(new (p) RouteState);
+  listener.state->route = g_route_last;  // a read of the initial snapshot is not a change
+  return 0;
 }
 
 Sys necp_open() {
@@ -5328,14 +5440,14 @@ Sys net_dgram_write(int fd, iovec* iov, int count) {
   return sent(true, r);
 }
 
-bool necp_has_route_watch() { return g_has_necp.load(std::memory_order_acquire); }
+bool necp_has_route_watch() { return g_has_necp || g_has_routes; }
 
 // A network-v4 file can outlive its publisher, e.g. a standalone guest
 // running against the app root. Check even when inotify is available.
 void necp_route_tick() {
-  if (!g_has_necp) return;
+  if (!necp_has_route_watch()) return;
   std::lock_guard<std::mutex> lock(g_necp_lock);
-  if (have_clients()) refresh_route();
+  if (!g_routes.empty() || have_clients()) refresh_route();
   else stop_unused_route_watch();
 }
 
@@ -5409,12 +5521,18 @@ void net_fd_closed(int fd) {
   ctl_close(fd);
   meta_close(fd);
   wifi::on_fd_closed(fd);
-  if (!g_has_necp) return;
+  if (!necp_has_route_watch()) return;
   std::lock_guard<std::mutex> lock(g_necp_lock);
   if (fd == g_route_source) {
     g_route_source = -1;
     start_route_watch();
     return;
+  }
+  if (!g_routes.empty()) {
+    for (auto& listener : g_routes) std::erase(listener.fds, fd);
+    std::erase_if(g_routes, [](const auto& r) { return r.fds.empty(); });
+    g_has_routes = !g_routes.empty();
+    stop_unused_route_watch();
   }
   auto* desc = necp_descriptor(fd);
   if (!desc) return;
@@ -5429,15 +5547,25 @@ void net_fd_closed(int fd) {
 void necp_duplicated(int from, int to, bool clofork, bool fileport) {
   clear_local_dgram(to);
   meta_duplicate(from, to);
-  if (!g_has_necp || from == to) return;
+  if (!necp_has_route_watch() || from == to) return;
   std::lock_guard<std::mutex> lock(g_necp_lock);
   if (auto* desc = necp_descriptor(from)) desc->fds.push_back({to, clofork, fileport});
+  for (auto& listener : g_routes)
+    if (std::find(listener.fds.begin(), listener.fds.end(), from) != listener.fds.end())
+      listener.fds.push_back({to, clofork, fileport});
 }
 
 // Darwin's FD_CLOFORK (sys/fcntl.h) has no Linux fcntl counterpart.
 int necp_clofork(int fd, int flags) {
-  if (!g_has_necp) return 0;
+  if (!necp_has_route_watch()) return 0;
   std::lock_guard<std::mutex> lock(g_necp_lock);
+  for (auto& listener : g_routes) {
+    for (auto& f : listener.fds) {
+      if (f.number != fd) continue;
+      if (flags >= 0) f.clofork = flags & 2;
+      return f.clofork ? 2 : 0;
+    }
+  }
   for (auto& desc : g_necp) {
     for (auto& f : desc.fds) {
       if (f.number != fd) continue;
@@ -5495,14 +5623,14 @@ void necp_reset(NecpReset how) {
       g_has_nstat.store(false, std::memory_order_release);
     }
   }
-  if (!g_has_necp) return;
+  if (!necp_has_route_watch()) return;
   std::lock_guard<std::mutex> lock(g_necp_lock);
   if (g_route_source >= 0) close(g_route_source);
   g_route_source = -1;
   // Keep these numbers occupied until any surviving clients have their new
   // watch and epoll. Otherwise a just-closed fd still looks open to the child.
   std::vector<int> closing;
-  for (auto& desc : g_necp) {
+  auto reset_fds = [&](auto& desc) {
     std::erase_if(desc.fds, [&](const auto& f) {
       // fileport owns its private duplicate across exec and has already closed
       // it in a forked child. Only remove the child's bookkeeping here.
@@ -5512,10 +5640,14 @@ void necp_reset(NecpReset how) {
       closing.push_back(f.number);
       return true;
     });
-  }
+  };
+  for (auto& desc : g_necp) reset_fds(desc);
+  for (auto& listener : g_routes) reset_fds(listener);
   std::erase_if(g_necp, [](const auto& d) { return d.fds.empty(); });
+  std::erase_if(g_routes, [](const auto& d) { return d.fds.empty(); });
   g_has_necp = !g_necp.empty();
-  if (how != NecpReset::Spawn && have_clients()) {
+  g_has_routes = !g_routes.empty();
+  if (how != NecpReset::Spawn && (!g_routes.empty() || have_clients())) {
     start_route_watch();
     refresh_route();
   }

@@ -240,9 +240,16 @@ BindResult bind_carplay_socket(int, const CarPlayLink& link) {
 }
 bool watch_carplay_socket(int, const CarPlayLink& link, int) { return allow_watch && active == link; }
 bool enabled() { return false; }
+bool powered() { return false; }
 int open_kev_socket() { return -1; }
 void on_fd_closed(int) {}
 }  // namespace wifi
+namespace device_id {
+const uint8_t* mac_wifi() {
+  static const uint8_t mac[6] = {2, 1, 2, 3, 4, 5};
+  return mac;
+}
+}  // namespace device_id
 namespace bluetooth::audio {
 bool call(const char*, int, const uint64_t*, trap::Sys*) { return false; }
 void closed(int) {}
@@ -1250,6 +1257,118 @@ static bool publish_route(bool up, uint32_t addr = 0x0a000001, uint32_t flags = 
   return true;
 }
 
+// Use the same inotify descriptor, temporary publisher and tick as the NECP
+// tests below. A configd-style subscriber opens no NECP descriptor of its own.
+static void route_monitor() {
+  const auto sock = [] {
+    auto opened = call(B_socket, {17 /* PF_ROUTE */, SOCK_RAW, 0});
+    return opened.err ? -1 : static_cast<int>(opened.v0);
+  };
+  const auto read_record = [](int fd, uint8_t type, uint32_t address = 0) {
+    uint8_t msg[192]{};
+    ssize_t n = recv(fd, msg, sizeof msg, MSG_DONTWAIT);
+    uint16_t len, index;
+    memcpy(&len, msg, 2);
+    memcpy(&index, msg + (type < 0x0c ? 4 : 12), 2);
+    if (n < 20 || len != n || msg[2] != 5 || msg[3] != type || index != 4) return false;
+    if (type == 0x0e)
+      return n == 136 && msg[112] == 24 && msg[113] == 18 && !memcmp(msg + 120, "en0", 3);
+    if (type == 0x0c || type == 0x0d) {
+      address = htonl(address);
+      return n == 68 && msg[37] == 2 && !memcmp(msg + 40, &address, 4);
+    }
+    if (!address) return n == 144 && msg[109] == 18;  // directly attached
+    address = htonl(address);
+    return n == 140 && msg[109] == 2 && !memcmp(msg + 112, &address, 4);
+  };
+  constexpr uint32_t ip = 0x0a000001, gw = 0x0a000002;
+  int first = sock();
+  check("PF_ROUTE alone schedules updates without an initial event",
+        first >= 0 && trap::necp_has_route_watch() && route_source >= 0 && !readable(first));
+  if (first < 0) return;
+  check("PF_ROUTE offline subscription learns the new address and default route",
+        publish_route(true, ip, 1, gw) && read_record(first, 0x0e) &&
+        read_record(first, 0x0c, ip) && read_record(first, 1, gw) && !readable(first));
+  int second = sock();
+  check("PF_ROUTE stable publication and second subscription stay quiet",
+        second >= 0 && publish_route(true, ip, 1, gw) && !readable(first) && !readable(second));
+  int alias = dup(first);
+  if (alias >= 0) trap::necp_duplicated(first, alias);
+  trap::net_fd_closed(first);
+  close(first);
+  int replacement[2];
+  if (socketpair(AF_UNIX, SOCK_DGRAM, 0, replacement)) abort();
+  check("PF_ROUTE aliases share a queue and subscribers receive independent changes",
+        publish_route(true, ip, 1) && read_record(alias, 0x0e) && read_record(alias, 3) &&
+        !readable(alias) && read_record(second, 0x0e) && read_record(second, 3) &&
+        !readable(second) && !readable(replacement[1]));
+  // Also simulate a replaced descriptor whose close hook has not yet run.
+  check("PF_ROUTE replacement cannot redirect an event", dup2(replacement[0], second) == second &&
+        publish_route(true, ip, 0x0767) && read_record(alias, 0x0e) && !readable(alias) &&
+        !readable(replacement[1]));
+  trap::net_fd_closed(second);
+  close(second);
+  close(replacement[0]);
+  close(replacement[1]);
+  route_addr = 0;
+  mock_time += 5 * commpage::kFrequency;
+  trap::necp_route_tick();
+  check("PF_ROUTE grace covers a short outage", !readable(alias));
+  mock_time += 15 * commpage::kFrequency;
+  trap::necp_route_tick();
+  check("PF_ROUTE timer reports a persistent outage",
+        read_record(alias, 2) && read_record(alias, 0x0d, ip) &&
+        read_record(alias, 0x0e) && !readable(alias));
+  trap::necp_before_fork();
+  pid_t child = fork();
+  trap::necp_after_fork();
+  if (!child) {
+    trap::necp_reset(trap::NecpReset::Fork);
+    _exit(publish_route(true, ip) && readable(alias) ? 0 : 1);
+  }
+  int status = 0;
+  bool child_sent = child > 0 && waitpid(child, &status, 0) == child &&
+                    WIFEXITED(status) && !WEXITSTATUS(status);
+  route_addr = htonl(ip);
+  trap::necp_route_tick();
+  check("PF_ROUTE fork observes a change once across the shared socket",
+        child_sent && read_record(alias, 0x0e) && read_record(alias, 0x0c, ip) &&
+        read_record(alias, 1) && !readable(alias));
+  int filled = 0;
+  char padding[256]{};
+  while (filled < 8192 && send(alias, padding, sizeof padding, MSG_DONTWAIT) > 0) ++filled;
+  const bool congested = filled > 0 && filled < 8192 && publish_route(true, ip, 0x0767);
+  while (recv(alias, padding, sizeof padding, MSG_DONTWAIT) > 0) {}
+  trap::necp_route_tick();
+  check("PF_ROUTE retries a lost wakeup after a full queue drains",
+        congested && read_record(alias, 0x0e) && !readable(alias));
+  int transient = dup(alias);
+  if (transient >= 0) trap::necp_duplicated(alias, transient, true);
+  trap::necp_before_fork();
+  child = fork();
+  trap::necp_after_fork();
+  if (!child) {
+    trap::necp_reset(trap::NecpReset::Spawn);
+    bool clean = fcntl(transient, F_GETFD) == -1 && errno == EBADF &&
+                 fcntl(route_source, F_GETFD) == -1 && errno == EBADF;
+    trap::necp_reset(trap::NecpReset::Exec);
+    _exit(clean && fcntl(route_source, F_GETFD) >= 0 && !readable(alias) ? 0 : 1);
+  }
+  check("PF_ROUTE spawn drops CLOFORK and rearms the watch only on exec",
+        transient >= 0 && child > 0 && waitpid(child, &status, 0) == child &&
+        WIFEXITED(status) && !WEXITSTATUS(status));
+  trap::net_fd_closed(transient);
+  close(transient);
+  mock_time += 16 * commpage::kFrequency;
+  check("PF_ROUTE withdraws the previous publication", publish_route(false) &&
+        read_record(alias, 2) && read_record(alias, 0x0d, ip) && read_record(alias, 0x0e));
+  trap::net_fd_closed(alias);
+  close(alias);
+  check("PF_ROUTE last close retires the timer and watch",
+        !trap::necp_has_route_watch() && fcntl(route_source, F_GETFD) == -1 && errno == EBADF);
+  route_source = -1;
+}
+
 static void necp_monitor() {
   const char* tmp = getenv("TMPDIR");
   if (!tmp || !*tmp) tmp = access("/data/local/tmp", W_OK) == 0 ? "/data/local/tmp" : "/tmp";
@@ -1282,6 +1401,7 @@ static void necp_monitor() {
   char locked = 0;
   check("NECP publisher owns the route lock", read(ready[0], &locked, 1) == 1 && locked);
   close(ready[0]);
+  route_monitor();
   const uint8_t params[] = {250, 4, 0, 0, 0, 0, 0, 0, 0};
   memcpy(gmem + kData, params, sizeof params);
   auto add = [](int fd) {
