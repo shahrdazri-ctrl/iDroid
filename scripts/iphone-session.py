@@ -691,6 +691,32 @@ def pull_sheet(sock, start):
     panel.touch(sock, 2, x, .84)
 
 
+def after_store_drag(kernel, sock, frames, target):
+    """A full-screen welcome may refuse dismissal. Try a single nonselecting scroll."""
+    if frames.closed or not foreground(kernel, target):
+        return
+    frame = frames.last
+    flags, boxes = read_panel(b"I", frame)
+    print("AppStore  after drag", *(flags or ("none-recognized",)))
+    if frames.last != frame:
+        return
+    title = store_sheet_heading(flags, boxes, frame)
+    if not title:
+        return
+    second = store_sheet_heading(*read_panel(b"I", frame, "6"), frame)
+    if (not second or any(abs(a - b) >= .01 for a, b in zip(title, second)) or
+            frames.closed or frame != frames.last or not foreground(kernel, target)):
+        return
+    print("AppStore  scroll confirmed feature list after unchanged drag")
+    scroll_sheet(sock)
+    time.sleep(3)
+    if not frames.closed and foreground(kernel, target):
+        after, boxes = read_panel(b"I", frames.last)
+        print("AppStore  after feature scroll", *(after or ("none-recognized",)))
+        for markers in store_regions(frames.last):
+            print("AppStore  scrolled section", *markers)
+
+
 def observe_screen(proc, kernel, sock, frames, name, action, target, registration=False):
     # StoreKit and WebKit can launch a foreground process long before
     # rendering their first page, particularly on the CI CPU renderer.
@@ -710,7 +736,13 @@ def observe_screen(proc, kernel, sock, frames, name, action, target, registratio
         if not foreground(kernel, target) or name not in processes(kernel) or frames.closed:
             return
         frame = frames.last
-        flags, boxes = read_panel(action, frame, "6" if attempt % 2 else "11")
+        # A busy background can change through both sparse reads. Give the
+        # successful segmentation mode another chance on the settled sheet.
+        mode = "6" if attempt % 2 else "11"
+        if action == b"P" and not registration and attempt == 2:
+            time.sleep(1)
+            frame = frames.last
+        flags, boxes = read_panel(action, frame, mode)
         print(f"{name}  visible markers", *(flags or ("none-recognized",)))
         if attempt == 0 and action in (b"I", b"M", b"T", b"G") and "store-intro" in flags:
             for markers in store_regions(frame):
@@ -750,9 +782,7 @@ def observe_screen(proc, kernel, sock, frames, name, action, target, registratio
                         print("AppStore  drag down from informational title")
                         pull_sheet(sock, heading)
                         time.sleep(4)
-                        if not frames.closed and foreground(kernel, target):
-                            after = panel_flags(action, frames.last)
-                            print("AppStore  after drag", *(after or ("none-recognized",)))
+                        after_store_drag(kernel, sock, frames, target)
                         return
                     heading_candidate = (frame, heading)
                     time.sleep(1)
@@ -1223,6 +1253,41 @@ def document_session(proc, kernel, frames, reboot=False):
     print("Files  registration", STATUS[registered], " launch request", STATUS[opened])
 
 
+def camera_style_row(flags, boxes, width, height):
+    """The optional style picker on a fresh synthetic Camera, never a permission alert."""
+    if not {"choose", "look", "photographic", "styles", "set-up-later"} <= set(flags):
+        return None
+    if set(flags) - {"choose", "look", "photographic", "styles", "set-up-later", "photo", "camera"}:
+        return None
+    words = intro_words(boxes)
+    if words.count(" set up later ") != 1 or any(" " + part + " " in words for part in (
+            "allow", "permission", "access", "location", "microphone", "agree", "accept", "terms",
+            "tracking", "consent", "settings", "share", "sign in", "account", "password", "continue")):
+        return None
+    hits = list(row_positions(boxes, width, height, ("set", "up", "later"), .57, .965, minimum=85))
+    return hits[0] if len(hits) == 1 and .36 < hits[0][0] < .64 else None
+
+
+def defer_camera_styles(kernel, frames):
+    frame = frames.last
+    if not frame or frames.closed or not foreground(kernel, b"C"):
+        return False
+    first, second = (read_panel(b"C", frame, mode) for mode in ("11", "6"))
+    flags = set(first[0]) | set(second[0])
+    print("Camera  visible markers", *(sorted(flags) or ("none-recognized",)))
+    # On this ephemeral root both reads must recognize a single matching
+    # navigation label. Never answer a permission dialog or take a photo.
+    a, b = (camera_style_row(flags, boxes, *frame[:2]) for _, boxes in (first, second))
+    if (not a or not b or any(abs(x - y) >= .01 for x, y in zip(a, b)) or
+            frames.closed or frames.last != frame or not foreground(kernel, b"C")):
+        return False
+    print("Camera  defer optional Photographic Styles setup")
+    panel.touch(frames.sock, 0, *a)
+    time.sleep(.08)
+    panel.touch(frames.sock, 2, *a)
+    return True
+
+
 def camera_session(proc, kernel, frames, camera):
     # Only the offscreen test runs this. A foreground app and a working
     # stream do not imply the preview layer actually showed the pixels.
@@ -1243,7 +1308,9 @@ def camera_session(proc, kernel, frames, camera):
             if phase is not None and camera.sent:
                 seen.add(phase)
             return len(seen) == 2 and len(camera.sent) == 2
-        wait_for(proc, 35, changed)
+        if not wait_for(proc, 15, changed):
+            deferred = not camera.sent and defer_camera_styles(kernel, frames)
+            wait_for(proc, 35 if deferred else 20, changed)
         front = not frames.closed and foreground(kernel, b"C")
         print("Camera  still foreground", front, " panel updates", frames.count - before)
         if front and len(seen) < 2:
@@ -1431,14 +1498,21 @@ def inspect(proc, kernel, sock, address, job, developer, camera=None):
         camera_session(proc, kernel, frames, camera)
     # TestFlight is a separate download and should be absent from a clean root.
     # A response from a public page is not an authorization check.
-    if not account or not store or not signup or not listing or outcome[:2] != "++":
-        raise RuntimeError("a guest prerequisite or application startup failed")
+    problems = [label for label, ready in (
+        ("Settings", account), ("App Store", store), ("Safari registration", signup),
+        ("TestFlight listing", listing), ("sign-in helper and store registration", outcome[:2] == "++"))
+                if not ready]
     if any(c not in "+R" for c in outcome[3:5]):
-        raise RuntimeError("account or store HTTPS unavailable from this guest")
+        problems.append("account or store HTTPS")
     if not reachable:
-        raise RuntimeError("guest reachability or public TestFlight lookup failed")
+        problems.append("guest reachability or public TestFlight lookup")
     if camera is not None and not camera_and_metal:
-        raise RuntimeError("the guest could not enumerate all three cameras or render and read back both Metal frames")
+        problems.append("camera inventory or Metal readback")
+    # Once both probes have run, reboot tests are independent. Keep the
+    # original failure visible, even if a fresh launch later works.
+    if problems:
+        print("First boot checks failed", *problems)
+    return problems
 
 
 def event_lines(events):
@@ -1471,9 +1545,11 @@ def service_exits(events):
     names = (b"com.apple.DocumentManager.Service", b"PhotosFileProvider", b"fileproviderd",
              b"bird", b"cloudd", b"filecoordinationd", b"accountsd", b"appleaccountd", b"akd",
              b"AuthenticationServicesAgent", b"AKAppSSOExtension", b"amsaccountsd", b"appstored",
-             b"itunesstored", b"devicecheckd", b"AppStore", b"cameracaptured", b"Camera")
+             b"itunesstored", b"devicecheckd", b"AppStore", b"cameracaptured", b"Camera",
+             b"MobileSafari", b"com.apple.WebKit.WebContent", b"com.apple.WebKit.Networking",
+             b"com.apple.WebKit.GPU", b"SafariViewService")
     binary = b"(" + b"|".join(re.escape(name) for name in names) + b")"
-    base = rb"ikernel: (?:jetsam: )?pid [0-9]+ \(/(?:System|usr|Applications)/[^\r\n]*/" + binary
+    base = rb"ikernel: (?:jetsam: )?pid [0-9]+ \(/(?:System|usr|Applications|private/preboot/Cryptexes)/[^\r\n]*/" + binary
     pattern = re.compile(base + rb", host [0-9]+\) (.*)\n")
     totals = Counter()
     for line in event_lines(events):
@@ -1485,6 +1561,8 @@ def service_exits(events):
             reason = closing[1].decode("ascii") + " kill"
         elif detail.startswith(b"ended without notice: host signal "):
             reason = "host signal"
+        elif detail.startswith(b"ended without notice: exit status "):
+            reason = "host exit"
         elif detail.startswith(b"shed "):
             reason = "pressure"
         elif detail.startswith(b"idle-exit after "):
@@ -1579,7 +1657,7 @@ def boot(home, job, developer, offscreen):
                                     env={"PATH": os.defpath, "HOME": work, "TMPDIR": work, "LC_ALL": "C"},
                                     stdout=subprocess.DEVNULL, stderr=log)
         try:
-            inspect(proc, kernel, sock, address, job, developer, camera)
+            return inspect(proc, kernel, sock, address, job, developer, camera)
         finally:
             print("Guest processes observed at exit", *sorted(processes(kernel)))
             print("Settings exit evidence", *(settings_events(events) or ("none",)))
@@ -1610,7 +1688,7 @@ def main():
     job = stage_probe(home)
     developer = stage_probe(home, "DevProbe.ipa")
     offscreen = os.getenv("IDROID_SESSION_GPU") == "1"
-    boot(home, job, developer, offscreen)
+    problems = boot(home, job, developer, offscreen)
     # Match the workflow's cleanup of this disposable directory's ikernel.
     # Keep the same data partition, preferences, app and Keychain databases.
     subprocess.run(["bash", "-ec", ". scripts/device.sh; dkill"], check=True)
@@ -1622,6 +1700,8 @@ def main():
     (var / "idroid/session-resolver").unlink(missing_ok=True)
     print("Rebooting the same iPhone root to verify application state")
     boot(home, None, None, offscreen)
+    if problems:
+        raise RuntimeError("failed first boot checks " + ", ".join(problems))
 
 
 if __name__ == "__main__":

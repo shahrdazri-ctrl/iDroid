@@ -252,6 +252,20 @@ class SessionTest(unittest.TestCase):
                 (("PhotosFileProvider", "launchd kill"), 3), (("accountsd", "idle"), 1),
                 (("com.apple.DocumentManager.Service", "runningboardd kill"), 1)])
 
+    def test_browser_exit_reasons_never_include_addresses(self):
+        with tempfile.TemporaryDirectory() as temp:
+            events = Path(temp) / "events"
+            events.write_text(
+                "ikernel: pid 44 (/private/preboot/Cryptexes/App/System/Applications/MobileSafari.app/MobileSafari, "
+                "host 45) ended by pid 42 (runningboardd): signal 9\n"
+                "ikernel: pid 24 (/System/Library/Private/com.apple.WebKit.WebContent, host 32) "
+                "ended without notice: host signal 11 private\n"
+                "ikernel: pid 19 (/Applications/MobileSafari.app/MobileSafari, host 25) "
+                "ended without notice: exit status 3 private\n")
+            self.assertEqual(check["service_exits"](events), [
+                (("MobileSafari", "host exit"), 1), (("MobileSafari", "runningboardd kill"), 1),
+                (("com.apple.WebKit.WebContent", "host signal"), 1)])
+
     def test_settings_exit_summary_never_reports_guest_text(self):
         with tempfile.TemporaryDirectory() as tmp:
             log = Path(tmp) / "events"
@@ -629,9 +643,14 @@ class SessionTest(unittest.TestCase):
                     "foreground": lambda *args: True, "processes": lambda *_: {"AppStore"},
                     "store_regions": lambda *_: []}), contextlib.redirect_stdout(io.StringIO()):
             observe(None, None, None, frames, "AppStore", b"I", b"I")
-            self.assertEqual([c.args[1] for c in touch.call_args_list], [0] + [1] * 18 + [2])
-            self.assertGreater(touch.call_args.args[3], touch.call_args_list[0].args[3])
+            self.assertEqual([c.args[1] for c in touch.call_args_list],
+                             [0] + [1] * 18 + [2] + [0] + [1] * 12 + [2])
+            self.assertGreater(touch.call_args_list[19].args[3], touch.call_args_list[0].args[3])
+            self.assertLess(touch.call_args.args[3], touch.call_args_list[20].args[3])
             touch.reset_mock()
+            observe.__globals__["read_panel"] = lambda *args: (flags + ("privacy-prompt",), boxes)
+            check["after_store_drag"](None, None, frames, b"I")
+            touch.assert_not_called()
             def changing(*args):
                 frames.last = (*frame[:2], frames.last[2] + 1, frame[3])
                 return flags, boxes
@@ -772,6 +791,37 @@ class SessionTest(unittest.TestCase):
         flags = check["screen_flags"](b"C", "Allow Camera to access your location? private@example.org")
         self.assertEqual(set(flags), {"allow", "camera", "access", "location"})
         self.assertEqual(check["screen_flags"](b"C", "Video Photo"), ("photo", "video"))
+
+    def test_only_defer_styles_on_a_fresh_unchanged_camera_sheet(self):
+        defer = check["defer_camera_styles"]
+        frame = (540, 1158, 0, b"\xff" * 540 * 1158 * 4)
+        frames = mock.Mock(last=frame, closed=False)
+        title = "choose a look photographic styles photo"
+        boxes = [(s, 50, 236, 41, 23, 92) for s in title.split()]
+        items = [(s, 187 + i * 56, 981, 52, 25, 96) for i, s in enumerate(("set", "up", "later"))]
+        flags = check["screen_flags"](b"C", title + " set up later")
+        recognize = mock.Mock(return_value=(flags, boxes + items))
+        with mock.patch("time.sleep"), mock.patch.object(check["panel"], "touch") as touch, \
+                mock.patch.dict(defer.__globals__, {"read_panel": recognize, "foreground": lambda *_: True}), \
+                contextlib.redirect_stdout(io.StringIO()):
+            self.assertTrue(defer(None, frames))
+            self.assertEqual([call.args[1] for call in touch.call_args_list], [0, 2])
+            touch.reset_mock()
+            for label in ("permission", "tracking", "allow", "microphone", "location", "account", "settings"):
+                recognize.return_value = flags, boxes + items + [(label, 20, 523, 89, 22, 96)]
+                self.assertFalse(defer(None, frames))
+            for invalid in (items[:-1], items * 2, [(*items[0][:5], 82), *items[1:]],
+                            [(s, x, 400, w, h, v) for s, x, _, w, h, v in items]):
+                recognize.return_value = flags, boxes + invalid
+                self.assertFalse(defer(None, frames))
+            recognize.side_effect = [(flags, boxes + items), (flags + ("access",), boxes + items)]
+            self.assertFalse(defer(None, frames))
+            def changing(*args):
+                frames.last = (*frame[:2], 1, frame[3])
+                return flags, boxes + items
+            recognize.side_effect = changing
+            self.assertFalse(defer(None, frames))
+            touch.assert_not_called()
 
     def test_camera_chart_and_viewfinder_detector(self):
         camera = check["iphone_camera"]
