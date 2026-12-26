@@ -232,6 +232,29 @@ public class MainActivity extends Activity {
         new Thread(() -> ShaderPrecompile.pause(dir), "shader-pause").start();
     }
 
+    // Run potentially blocking resource queries off the UI and the shared
+    // ForkJoinPool. Reuse one worker while the panel is active, release it
+    // after the app goes into the background. No independent wake-up timer.
+    private static final class PanelSamples {
+        static final java.util.concurrent.Executor worker = new java.util.concurrent.ThreadPoolExecutor(
+                0, 1, 30, java.util.concurrent.TimeUnit.SECONDS, new java.util.concurrent.LinkedBlockingQueue<>(),
+                r -> new Thread(r, "panel-resources"));
+        private static final PhonePerformance.ForecastClock clock = new PhonePerformance.ForecastClock();
+
+        @android.annotation.TargetApi(30)
+        static float forecast(android.os.PowerManager power) {
+            if (power == null || !clock.due(android.os.SystemClock.elapsedRealtime())) return Float.NaN;
+            float value = Float.NaN;
+            try {
+                value = power.getThermalHeadroom(10);
+            } catch (RuntimeException unavailable) {
+                // Thermal status callbacks still work on many such devices.
+            }
+            clock.sampled(android.os.SystemClock.elapsedRealtime(), value);
+            return value;
+        }
+    }
+
     // Modern Android versions no longer deliver the RUNNING_LOW callbacks.
     // Piggyback on the foreground panel tick. Never block Choreographer on
     // an ActivityManager binder call or let a late reading cross a restart.
@@ -246,7 +269,9 @@ public class MainActivity extends Activity {
         android.app.ActivityManager.MemoryInfo m = new android.app.ActivityManager.MemoryInfo();
         memorySamplePending = m;
         boolean pollHeat = Build.VERSION.SDK_INT >= 29 && thermalListener == null && powerManager != null;
-        java.util.concurrent.ForkJoinPool.commonPool().execute(() -> {
+        boolean forecast = panel.highRefreshGuest() && !powerSave
+                && (external == null || external.activeDisplay() == null);
+        PanelSamples.worker.execute(() -> {
             try {
                 android.app.ActivityManager manager = getSystemService(android.app.ActivityManager.class);
                 if (manager != null) manager.getMemoryInfo(m);
@@ -255,6 +280,8 @@ public class MainActivity extends Activity {
                 m.totalMem = 0;
             }
             int heat = pollHeat ? currentThermalStatus() : -1;
+            float prediction = forecast && Build.VERSION.SDK_INT >= 30
+                    ? PanelSamples.forecast(powerManager) : Float.NaN;
             volumeHandler.post(() -> {
                 if (m != memorySamplePending) return;
                 memorySamplePending = null;
@@ -262,11 +289,12 @@ public class MainActivity extends Activity {
                 boolean limited = phonePerformance.sampleMemory(m.totalMem, m.availMem, m.threshold, m.lowMemory);
                 nextMemorySample = now + phonePerformance.memoryDelay();
                 if (heat >= 0 && thermalListener == null) thermalStatus = heat;
+                if (panel.highRefreshGuest()) phonePerformance.forecast(prediction, now);
                 if (limited && camera != null) camera.memoryPressure();
                 syncDisplayRefreshRate();
                 if (boot != null && boot == Kernel.stats && m.totalMem > 0)
                     boot.resources(m.availMem, limited, powerSave, thermalStatus,
-                            panel.performanceSnapshot().requestedHz);
+                            panel.performanceSnapshot().requestedHz, prediction, phonePerformance.forecastLimited(now));
             });
         });
     }

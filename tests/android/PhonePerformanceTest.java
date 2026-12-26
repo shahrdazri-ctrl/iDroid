@@ -40,6 +40,31 @@ public class PhonePerformanceTest {
         check(PhonePerformance.candidate(60, 120, 60) == 60, "Android cap");
         check(PhonePerformance.candidate(90, 144, 120) == 90, "unsupported 120");
         check(PhonePerformance.candidate(90, Float.NaN, 0) == 90, "invalid mode");
+        PhonePerformance.ForecastClock clock = new PhonePerformance.ForecastClock();
+        check(clock.due(0), "first sample");
+        clock.sampled(200, 0.72f);
+        check(!clock.due(10199) && clock.due(10200), "10 seconds between calls");
+        clock.sampled(10200, Float.NaN);
+        check(!clock.due(70199) && clock.due(70200), "unsupported sensor backs off");
+        PhonePerformance prediction = new PhonePerformance();
+        for (float value : new float[]{Float.NaN, Float.POSITIVE_INFINITY, -1, 0, 0.89f}) {
+            prediction.forecast(value, 0);
+            check(prediction.runtimeLimit(0, false, 0) == 0, "cool or unsupported forecast");
+        }
+        prediction.forecast(0.90f, 1000);
+        check(prediction.runtimeLimit(0, false, 1000) == 60, "anticipate severe throttling");
+        check(prediction.runtimeLimit(3, false, 3000) == 30, "actual severity wins");
+        prediction.forecast(0.81f, 11000);
+        prediction.forecast(Float.NaN, 21000);
+        check(prediction.runtimeLimit(0, false, 31000) == 60 && prediction.coolingDelay(31000) == 0,
+                "hold within dead band across missing value");
+        prediction.forecast(0.75f, 32000);
+        check(prediction.runtimeLimit(0, false, 32000) == 60
+                && prediction.runtimeLimit(0, false, 47000) == 0, "cool after sustained recovery");
+        prediction.forecast(1.12f, 48000);
+        check(prediction.runtimeLimit(0, false, 48000) == 60, "forecast alone never forces 30 Hz");
+        check(!prediction.forecastLimited(78000) && prediction.runtimeLimit(0, false, 78000) == 60
+                && prediction.runtimeLimit(0, false, 93000) == 0, "stale forecast expires");
         PhonePerformance p = new PhonePerformance();
         check(p.thermalLimit(0, 0) == 0 && p.thermalLimit(1, 50) == 0, "cool");
         check(p.thermalLimit(2, 100) == 60 && p.thermalLimit(3, 110) == 30, "throttle");

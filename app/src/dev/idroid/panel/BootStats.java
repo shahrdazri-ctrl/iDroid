@@ -9,11 +9,13 @@ final class BootStats {
     long sampled = -1, fps = -1;
     int displayHz;
     private int readings, memoryCaps, saverReadings, peakThermal, lastLayerHz;
+    private int forecasts, forecastCaps, peakForecast;
     private long lowestAvailable = Long.MAX_VALUE;
 
     // Aggregate only foreground phone readings for this boot. The current
     // memory level in Settings can be very different after leaving an app.
-    synchronized void resources(long available, boolean memoryCap, boolean saver, int thermal, int layerHz) {
+    synchronized void resources(long available, boolean memoryCap, boolean saver, int thermal, int layerHz,
+                                float forecast, boolean forecastCap) {
         if (available < 0 || ended()) return;
         readings++;
         lowestAvailable = Math.min(lowestAvailable, available);
@@ -21,6 +23,11 @@ final class BootStats {
         if (saver) saverReadings++;
         peakThermal = Math.max(peakThermal, thermal);
         lastLayerHz = layerHz;
+        if (Float.isFinite(forecast) && forecast >= 0) {
+            forecasts++;
+            peakForecast = Math.max(peakForecast, Math.round(100 * forecast));
+        }
+        if (forecastCap) forecastCaps++;
     }
 
     synchronized String resourceReport() {
@@ -28,6 +35,8 @@ final class BootStats {
         return "samples=" + readings + ", min available=" + (lowestAvailable >> 20)
                 + " MiB, RAM limited=" + memoryCaps + ", power saver=" + saverReadings
                 + ", peak Android thermal status=" + peakThermal
+                + (forecasts == 0 ? "" : ", 10 s thermal forecasts=" + forecasts
+                    + ", peak=" + peakForecast + "% of severe, forecast limited=" + forecastCaps)
                 + ", last layer request=" + (lastLayerHz > 0 ? lastLayerHz + " Hz" : "unknown");
     }
     boolean failed, gpu, serviceGpu;

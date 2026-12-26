@@ -82,15 +82,16 @@ public class BootStatsTest {
             throw new AssertionError("effective panel override wins over portrait preference");
         slowBoot();
         BootStats stats = new BootStats(0, 0);
-        stats.resources(-1, true, true, 5, 30);
+        stats.resources(-1, true, true, 5, 30, 1.1f, true);
         if (!stats.resourceReport().equals("no foreground readings")) throw new AssertionError("invalid memory");
-        stats.resources(2100L << 20, false, false, 0, 120);
-        stats.resources(985L << 20, true, true, 3, 30);
-        stats.resources(2000L << 20, false, false, 1, 120);
+        stats.resources(2100L << 20, false, false, 0, 120, 0.5f, false);
+        stats.resources(985L << 20, true, true, 3, 30, 0.96f, true);
+        stats.resources(2000L << 20, false, false, 1, 120, Float.NaN, false);
         stats.failed = true;
-        stats.resources(500L << 20, true, true, 5, 30);
+        stats.resources(500L << 20, true, true, 5, 30, 1.1f, true);
         for (String field : new String[]{"samples=3", "min available=985 MiB", "RAM limited=1",
-                "power saver=1", "thermal status=3", "last layer request=120 Hz"})
+                "power saver=1", "thermal status=3", "10 s thermal forecasts=2",
+                "peak=96% of severe", "forecast limited=1", "last layer request=120 Hz"})
             if (!stats.resourceReport().contains(field)) throw new AssertionError(field);
         carPlay(BootStats.CarPlayMode.DISPLAY, "", "");
         carPlay(BootStats.CarPlayMode.DISPLAY, "--sileo --panel 1x1@1", "--sileo --panel 1x1@1");

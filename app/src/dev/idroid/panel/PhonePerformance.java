@@ -11,13 +11,40 @@ final class PhonePerformance {
     private int heatLimit;
     private boolean memoryLimited;
     private int lowSamples, goodSamples;
-    private long releaseAt;
+    private long releaseAt, forecastUntil;
+
+    // PowerManager forecasts are process-wide and rate limited. Only one worker
+    // samples across activity replacements. Back off on phones without a sensor.
+    static final class ForecastClock {
+        private long next;
+
+        boolean due(long now) { return now >= next; }
+
+        void sampled(long now, float value) {
+            next = now + (validForecast(value) ? 10_000 : 60_000);
+        }
+    }
+
+    static boolean validForecast(float value) {
+        return Float.isFinite(value) && value >= 0;
+    }
+
+    // A value of 1 predicts Android's SEVERE threshold. Trim 120 Hz work
+    // a little before it, with a dead band for noise. Never infer a severe
+    // status from a forecast. If readings stop, fall back to status callbacks.
+    void forecast(float value, long now) {
+        if (!validForecast(value)) return;
+        boolean hot = value >= 0.90f || (now < forecastUntil && value >= 0.80f);
+        forecastUntil = hot ? now + 30_000 : 0;
+    }
+
+    boolean forecastLimited(long now) { return now < forecastUntil; }
 
     // Android PowerManager thermal levels MODERATE and SEVERE. Reduce immediately.
     // Hold the 60 Hz ceiling through a cooling interval to avoid switching modes
-    // repeatedly near the thermal threshold. No periodic sensor polling.
+    // repeatedly near the thermal threshold.
     int thermalLimit(int status, long now) {
-        if (status >= 2) {
+        if (status >= 2 || forecastLimited(now)) {
             heatLimit = status >= 3 ? 30 : 60;
             releaseAt = 0;
         } else if (heatLimit != 0) {

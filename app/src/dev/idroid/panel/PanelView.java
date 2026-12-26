@@ -1959,6 +1959,9 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
 
     boolean isPhonePanel() { return phoneDisplayPrefs != null; }
 
+    // The guest's peak stays available while a temporary vote lowers appliedHz.
+    boolean highRefreshGuest() { return isPhonePanel() && requestedHz > 60; }
+
     private boolean boostLimited() {
         return runtimeLimit != 0 || saverOn || (appliedHz > 0 && appliedHz < requestedHz);
     }
@@ -2184,7 +2187,7 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
         int action = e.getActionMasked();
         if (action == MotionEvent.ACTION_DOWN) {
             if (velocity != null) velocity.recycle();
-            DisplayLink.press(this, !saverOn && hasWindowFocus() ? requestedHz : 0);
+            DisplayLink.press(this, !boostLimited() && hasWindowFocus() ? appliedHz : 0);
             velocity = VelocityTracker.obtain();
             scroll.down(e.getX(), e.getY(), ViewConfiguration.get(getContext()).getScaledTouchSlop());
         } else if (action == MotionEvent.ACTION_CANCEL || action == MotionEvent.ACTION_POINTER_DOWN) {
