@@ -71,3 +71,4 @@ fi
 installed=true
 "${adb[@]}" shell am instrument -w "$package/dev.idroid.panel.AppleWireTest" | tee "$out/report"
 grep -Eq 'Passed [0-9]+ Android pipe and IPA checks' "$out/report"
+grep -q 'Passed 32 Android camera orientation checks' "$out/report"

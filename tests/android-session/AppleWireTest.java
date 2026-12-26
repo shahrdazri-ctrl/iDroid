@@ -124,7 +124,9 @@ public final class AppleWireTest extends Instrumentation {
         try {
             commands(getTargetContext());
             archives(getTargetContext());
-            report.putString("stream", "Passed " + passes + " Android pipe and IPA checks");
+            int frames = CameraFrameTest.compare(getTargetContext());
+            report.putString("stream", "Passed " + passes + " Android pipe and IPA checks\n"
+                    + "Passed " + frames + " Android camera orientation checks");
             finish(Activity.RESULT_OK, report);
         } catch (Throwable ex) {
             report.putString("stream", "Failed after " + passes + " checks " + android.util.Log.getStackTraceString(ex));
