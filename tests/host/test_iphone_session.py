@@ -255,7 +255,7 @@ class SessionTest(unittest.TestCase):
                     main()
                     self.assertEqual(run.call_args.args[0][-2], "^TestDisposableStoreJob$")
                     self.assertTrue(run.call_args.kwargs["check"])
-                for service in ("stock_store_job", "commcenter", "adprivacyd"):
+                for service in ("stock_store_job", "commcenter", "adprivacyd", "networkserviceproxy", "symptomsd"):
                     with mock.patch.dict(os.environ, IDROID_STOCK_STORE_JOB=service):
                         with mock.patch.dict(os.environ, IDROID_STORE_COMPOSITOR="0"), self.assertRaises(SystemExit):
                             main()

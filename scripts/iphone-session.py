@@ -2696,14 +2696,15 @@ def camera_stages(result):
 def store_error_signals(events):
     """Fixed categories only. Never return a URL, identifier or guest log line."""
     totals = Counter()
-    errors = {b"-1001": "timeout", b"-1003": "host not found", b"-1004": "host unreachable",
+    errors = {b"-999": "request cancelled", b"-1000": "invalid URL", b"-1001": "timeout",
+              b"-1002": "unsupported URL", b"-1003": "host not found", b"-1004": "host unreachable",
               b"-1005": "connection lost", b"-1006": "DNS", b"-1009": "offline",
               b"-1011": "bad response", b"-1012": "authentication cancelled",
               b"-1013": "authentication required", b"-1022": "transport security",
               b"-1200": "secure connection", b"-1201": "certificate date",
               b"-1202": "untrusted certificate", b"-1203": "certificate root",
               b"-1206": "client certificate required"}
-    url = re.compile(rb"(?:NSURLErrorDomain|kCFErrorDomainCFNetwork)\s+Code=(-[0-9]{4})\b")
+    url = re.compile(rb"\b(?:NSURLErrorDomain|kCFErrorDomainCFNetwork)\s+(?:Code=|error )(-[0-9]{3,4})\b")
     # Keep the domain and small NSError code only. A library error, a
     # cancelled XPC request and a network failure need different fixes.
     service = re.compile(rb"\b(AMSErrorDomain|ASDErrorDomain|SKErrorDomain|NSCocoaErrorDomain|"
@@ -2748,6 +2749,7 @@ def service_exits(events):
              b"AuthenticationServicesAgent", b"AKAppSSOExtension", b"amsaccountsd", b"appstored",
              b"itunesstored", b"devicecheckd", b"AppStore", b"cameracaptured", b"Camera",
              b"fairplayd", b"fairplayd.H2", b"locationd", b"CommCenter", b"adprivacyd",
+             b"networkserviceproxy", b"symptomsd",
              b"MobileSafari", b"com.apple.WebKit.WebContent", b"com.apple.WebKit.Networking",
              b"com.apple.WebKit.GPU", b"SafariViewService")
     binary = b"(" + b"|".join(re.escape(name) for name in names) + b")"
@@ -2987,7 +2989,7 @@ def main():
         subprocess.run(["build/host/fwprep", "locale", "-root", str(home / "root"),
                         "-reducetransparency", "no"], check=True)
     comparison = os.getenv("IDROID_STOCK_STORE_JOB", "0")
-    if comparison not in {"0", "1", "stock_store_job", "commcenter", "adprivacyd"}:
+    if comparison not in {"0", "1", "stock_store_job", "commcenter", "adprivacyd", "networkserviceproxy", "symptomsd"}:
         sys.exit("Unknown store comparison.")
     stock = comparison != "0"
     if (stock or os.getenv("IDROID_STORE_SHEET") == "1") and os.getenv("IDROID_STORE_COMPOSITOR") != "1":

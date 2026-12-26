@@ -369,6 +369,17 @@ class StoreTest(unittest.TestCase):
                              [("connect ENETUNREACH", 2), ("connectx pending", 1), ("connectx returned", 1),
                               ("sendmsg_x ENOTSUP", 1), ("setsockopt ENODEV", 1), ("stderr records", 1)])
 
+    def test_network_cancellations_are_separate_from_unavailable_hosts(self):
+        with tempfile.TemporaryDirectory() as work:
+            path = Path(work) / "events"
+            path.write_bytes(b"Error Domain=NSURLErrorDomain Code=-999 private\n"
+                             b"(NSURLErrorDomain error -1004.) no message\n"
+                             b"kCFErrorDomainCFNetwork Code=-1003\n"
+                             b"NSURLErrorDomain error -99999 ignored\n")
+            self.assertEqual(session["store_error_signals"](path),
+                             [("NSURLErrorDomain", 3), ("host not found", 1), ("host unreachable", 1),
+                              ("request cancelled", 1)])
+
     def test_store_lookup_counts_exclude_unrelated_apps_and_unknown_names(self):
         with tempfile.TemporaryDirectory() as work:
             folder = Path(work) / "private/var/log"

@@ -85,6 +85,8 @@ on:
           - system_gpu
           - commcenter
           - adprivacyd
+          - networkserviceproxy
+          - symptomsd
           - stock_store_job
         default: standard
       camera_probe:
@@ -144,7 +146,10 @@ jobs:
           echo "::error::Choose iphone_session without verify_store or store_compositor for web_catalog."
           exit 1
       - name: Validate the optional App Store comparisons
-        if: (inputs.store_sheet || inputs.session_comparison == 'stock_store_job' || inputs.session_comparison == 'commcenter' || inputs.session_comparison == 'adprivacyd') && !inputs.store_compositor
+        if: >-
+          (inputs.store_sheet ||
+          contains(fromJSON('["stock_store_job","commcenter","adprivacyd","networkserviceproxy","symptomsd"]'),
+          inputs.session_comparison)) && !inputs.store_compositor
         run: |
           echo "::error::Select store_compositor for store_sheet and original service comparisons."
           exit 1

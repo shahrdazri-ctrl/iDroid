@@ -405,10 +405,11 @@ then presents the TestFlight product controller. The test observes the
 sheet without touching its controls. This preserves the native App Store
 browsing and installation results even when the sheet loads.
 
-With **store_compositor**, choose **commcenter** or **adprivacyd** under
-**session_comparison** to compare the unmodified cellular or ad privacy
-service on demand. Each run restores just that one firmware job on the
-fresh test root. These comparisons leave its hardware requirements,
+With **store_compositor**, choose **commcenter**, **adprivacyd**,
+**networkserviceproxy** or **symptomsd** under **session_comparison**
+to compare the unmodified cellular, ad privacy or network services on
+demand. Each run restores just that service's original variants on the
+fresh test root. These comparisons leave the hardware requirements,
 permissions and user choices intact. The runner has no cellular modem.
 
 Selecting **stock_store_job** under **session_comparison** with **store_compositor** runs a separate

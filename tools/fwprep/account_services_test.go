@@ -98,6 +98,10 @@ func TestDisposableStoreJob(t *testing.T) {
 		label = "com.apple.CommCenter"
 	case "adprivacyd":
 		label = "com.apple.ap.adprivacyd"
+	case "networkserviceproxy":
+		label = "com.apple.networkserviceproxy"
+	case "symptomsd":
+		label = "com.apple.symptomsd"
 	default:
 		t.Fatal("unknown store comparison")
 	}
@@ -162,7 +166,8 @@ func compareStoreService(t *testing.T, root, label string) {
 }
 
 func TestStoreServiceComparisonPreservesRequirements(t *testing.T) {
-	for _, label := range []string{"com.apple.fairplayd.H2", "com.apple.CommCenter", "com.apple.ap.adprivacyd"} {
+	for _, label := range []string{"com.apple.fairplayd.H2", "com.apple.CommCenter", "com.apple.ap.adprivacyd",
+		"com.apple.networkserviceproxy", "com.apple.symptomsd"} {
 		t.Run(label, func(t *testing.T) { checkStoreServiceRequirements(t, label) })
 	}
 }
