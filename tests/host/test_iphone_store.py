@@ -192,11 +192,15 @@ class StoreTest(unittest.TestCase):
         error = [box("cannot", 263, 600), box("connect", 342, 600), box("retry", 365, 799)]
         failed = page(error + tabs)
         with mock.patch.dict(os.environ, env, clear=True):
-            for after in ([failed, failed], [category("today")]):
-                self.read.side_effect = [failed, failed, *after]
-                self.assertTrue(check(self.frames, self.active, self.read, self.tap))
-                self.tap.assert_called_once_with((.5, 811 / 1600))
-                self.tap.reset_mock()
+            self.read.side_effect = [failed, failed, category("today")]
+            self.assertTrue(check(self.frames, self.active, self.read, self.tap))
+            self.tap.assert_called_once_with((.5, 811 / 1600))
+            self.tap.reset_mock()
+            self.read.side_effect = [failed] * 6
+            self.assertTrue(check(self.frames, self.active, self.read, self.tap))
+            self.assertEqual(self.tap.call_args_list, [mock.call((.5, 811/1600)),
+                                                       mock.call((370/800, 1462/1600))])
+            self.tap.reset_mock()
             for unsafe in ("sign in", "agree", "cancel", "purchase", "payment", "apple account", "confirm",
                            "install", "retry", "verify", "get", "password", "continue", "download"):
                 other = page(error + tabs + [box(t, 80, 800) for t in unsafe.split()])
@@ -208,6 +212,17 @@ class StoreTest(unittest.TestCase):
                 check(self.frames, self.active, self.read, self.tap)
             self.tap.assert_not_called()
 
+    def test_alternative_tab_requires_a_shared_row_and_two_matching_error_screens(self):
+        tabs = category("today")[1][:5]
+        error = [box("cannot", 263, 600), box("connect", 342, 600), box("retry", 365, 799)]
+        failed = page(error + tabs)
+        for heading, expected in (("apps", "games"), ("games", "apps"), ("today", "apps")):
+            other = page([box(heading, 50, 155)] + error + tabs)
+            self.assertEqual(store.other_public_tab(failed, other, 800, 1600)[0], expected)
+        for other in (page(error + tabs[:2]), category("apps"), page(tabs + error + [box("payment", 200, 130)]),
+                      page(error + [box(t, x+20, y) for t, x, y, *_ in tabs])):
+            self.assertIsNone(store.other_public_tab(failed, other, 800, 1600))
+
     def test_store_service_error_signals_never_export_guest_text(self):
         with tempfile.TemporaryDirectory() as work:
             path = Path(work) / "events"
@@ -217,6 +232,24 @@ class StoreTest(unittest.TestCase):
                              b"ikernel:   write fd 2: NSURLErrorDomain Code=-12020\n")
             self.assertEqual(session["store_error_signals"](path),
                              [("AMSErrorDomain", 1), ("NSURLErrorDomain", 2), ("host not found", 1)])
+
+    def test_account_shortcut_after_two_stable_offline_readings_only(self):
+        check = session["confirmed_store_error"]
+        tabs = category("today")[1][:5]
+        error = [box("cannot", 263, 600), box("connect", 342, 600), box("retry", 365, 799)]
+        failed = page(error + tabs)
+        self.read.side_effect = [failed, failed]
+        self.assertTrue(check(self.frames, self.active, self.read))
+        for word in ("install", "account", "get", "agree", "cancel", "password", "code", "allow"):
+            self.read.side_effect = [failed, page(tabs + error + [box(word, 50, 60)])]
+            self.assertFalse(check(self.frames, self.active, self.read))
+        def update(*args):
+            self.frames.last = (*self.frame[:2], 2, self.frame[3])
+            return failed
+        self.read.side_effect = update
+        self.assertFalse(check(self.frames, self.active, self.read))
+        self.frames.closed = True
+        self.assertFalse(check(self.frames, self.active, self.read))
 
     def test_opt_out_confirmation_reads_whole_line_and_never_uses_the_turn_on_label(self):
         choose = session["personalization_choice"]

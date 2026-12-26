@@ -1969,7 +1969,7 @@ def store_first_run(frames, active, read, tap):
             ("GITHUB_EVENT_NAME", "workflow_dispatch"), ("IDROID_TARGET", "local"),
             ("RUNNER_OS", "Linux"), ("RUNNER_ARCH", "ARM64"))):
         return False
-    declined = retried = False
+    declined = retried = switched = False
     for attempt in range(22):
         if attempt:
             time.sleep(3)
@@ -2006,19 +2006,30 @@ def store_first_run(frames, active, read, tap):
             if not iphone_store.offline_catalog(*other):
                 print("Store check  connection page unconfirmed")
                 return False
-            if retried:
-                print("Store check  connection error persisted after retry")
-                return True  # still try the direct TestFlight link
-            first = iphone_store.retry_point(flags, boxes, *frame[:2])
-            second = iphone_store.retry_point(*other, *frame[:2])
-            if not iphone_store.matching_point(first, second):
-                print("Store check  no input on uncertain Retry")
+            if switched:
+                print("Store check  another public category also reported a connection error")
                 return True
+            pair = ((flags, boxes), other)
+            retry = None
+            if not retried:
+                points = [iphone_store.retry_point(*page, *frame[:2]) for page in pair]
+                if iphone_store.matching_point(*points):
+                    retry = points[0]
+            tab = iphone_store.other_public_tab(*pair, *frame[:2])
             if frames.closed or not active() or frames.last != frame:
                 continue
-            print("Store check  retrying public catalog once")
-            tap(first)
-            retried = True
+            if retry:
+                print("Store check  retrying public catalog once")
+                tap(retry)
+                retried = True
+            elif retried and tab:
+                # Changing to another empty tab does not count as browsing.
+                print("Store check  checking another public category after a connection error", tab[0])
+                tap(tab[1])
+                switched = True
+            else:
+                print("Store check  no further confirmed catalog controls")
+                return True  # still try the direct TestFlight link
             time.sleep(12)
             continue
         reason = iphone_store.barrier(flags, boxes)
@@ -2027,6 +2038,17 @@ def store_first_run(frames, active, read, tap):
             return False
         return True
     return False
+
+
+def confirmed_store_error(frames, active, read):
+    """Only an unchanged connection-error page on a fresh store tab."""
+    frame = frames.last
+    if not frame or frames.closed or not active():
+        return False
+    for mode in ("11", "red"):
+        if not iphone_store.offline_catalog(*read(b"I", frame, mode)):
+            return False
+    return not frames.closed and active() and frames.last == frame
 
 
 def verify_store(proc, kernel, sock, frames, outcome):
@@ -2059,7 +2081,8 @@ def verify_store(proc, kernel, sock, frames, outcome):
     elif ready:
         # A product can still open directly if the category navigation did
         # not load. Require an actual product page before deciding to tap.
-        if not browsed and active() and confirmed_feature_list(kernel, frames):
+        if not browsed and active() and (confirmed_feature_list(kernel, frames) or
+                                         compositor and confirmed_store_error(frames, active, read_panel)):
             # A URL sent to the already-frontmost store can leave the
             # framebuffer unchanged. Open the link from SpringBoard so
             # the foreground and frame checks describe a fresh transition.
@@ -2099,6 +2122,13 @@ def verify_store(proc, kernel, sock, frames, outcome):
                "TestFlight registration": registered, "TestFlight launch": launched}
     for label, ok in results.items():
         print("Store result ", label, "verified" if ok else "unverified")
+    if (compositor and ready and not sent and not browsed and
+            confirmed_store_error(frames, active, read_panel)):
+        # Distinguish a failed public feed from the account view after
+        # first-run setup. The account page is observed without any input.
+        print("Store check  opening the account shortcut from an empty catalog")
+        home_button(proc, kernel, sock)
+        launch(proc, kernel, sock, frames, "AppStore", b"M")
     return [label for label, ok in results.items() if not ok]
 
 

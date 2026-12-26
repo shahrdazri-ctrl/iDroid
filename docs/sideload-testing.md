@@ -341,13 +341,18 @@ composition with the APK's vibrancy clamp and reads the resulting frames
 back through the panel link. It uses the same browsing and free TestFlight
 checks. The observer waits through slow launch and category transitions.
 It can tap Retry once on an otherwise empty catalog with a connection
-error, after two matching screen reads. It never retries authentication
-or a download. It can still check the TestFlight link when the public
-catalog fails. The session counts known store error categories from a
+error, after two matching screen reads. If the error persists, it can
+try another public tab once before checking for two loaded categories.
+It never retries authentication or a download. It can still check the
+TestFlight link when the public catalog fails. If the store still shows
+only the same connection error and no Get was sent, it requests the
+account shortcut and observes the result without interacting with it.
+The session counts known store error categories from a
 temporary trace of the App Store and three store services. The trace
 stays in the disposable runner's temporary directory. Only fixed names
-and counts go to the workflow output. The test sends at most one
-category selection and one Get tap. The log counts swap, present and
+and counts go to the workflow output. After the initial load, the test
+selects at most one more category and taps Get at most once.
+The log counts swap, present and
 error events in the first 16 MiB
 of the temporary graphics log. This run omits the sideload and additional
 boot tests. Linux software Vulkan can help diagnose a missing button but

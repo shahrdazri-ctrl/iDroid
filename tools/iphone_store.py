@@ -105,6 +105,23 @@ def retry_point(flags, boxes, width, height):
     return x, y
 
 
+def other_public_tab(a, b, width, height):
+    """An empty Today page can fail independently of the Apps or Games feed."""
+    if not offline_catalog(*a) or not offline_catalog(*b):
+        return None
+    left, right = (tab_geometry(boxes, width, height) for _, boxes in (a, b))
+    # The normal bottom row must be intact, even on the error page.
+    shared = {key for key in left if matching_point(left[key], right.get(key))}
+    if len(shared) < 3:
+        return None
+    headings = {s[0] for _, boxes in (a, b) for s in boxes
+                if s[0] in TABS and center(s, width, height)[1] < .28}
+    for name in ("apps", "games"):
+        if name in shared and name not in headings:
+            return name, left[name]
+    return None
+
+
 def tabs(flags, boxes, width, height):
     """Feature copy that happens to mention the tabs is not a navigation bar."""
     if "store-tabs" not in flags or barrier(flags, boxes):
