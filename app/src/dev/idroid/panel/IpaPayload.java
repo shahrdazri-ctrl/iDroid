@@ -560,13 +560,24 @@ final class IpaPayload {
                 windowStart = -1;
             }
             if (windowStart < 0 || pos < windowStart || pos - windowStart > windowSize - size) {
-                // Shuffled directories can jump across the archive on every
-                // access. Read only the requested fields on a random miss.
+                // A repacker can move a group of records or reverse the
+                // directory. Read adjacent records together in either
+                // direction, without reading the gaps in a random order.
+                long start = pos;
                 int count = sorted != null && at > 0 ? size : (int)Math.min(window.length, cdEnd - pos);
+                if (sorted != null && at > 0 && pos == sorted[at].at && size == sorted[at].readSize) {
+                    for (int i = at + 1; i < sorted.length; i++) {
+                        Location next = sorted[i];
+                        if (next.readSize > window.length - count) break;
+                        if (next.at + next.readSize == start) start = next.at;
+                        else if (next.at != start + count) break;
+                        count += next.readSize;
+                    }
+                }
                 windowStart = -1;
-                readFully(pos, window, count);
+                readFully(start, window, count);
                 windowSize = count;
-                windowStart = pos;
+                windowStart = start;
             }
             return (int)(pos - windowStart);
         }

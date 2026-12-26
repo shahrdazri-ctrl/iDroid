@@ -493,6 +493,21 @@ to the share parser and do not exercise a Samsung browser.
   stress runs each read all 512 entries correctly, including CRC checks.
   The production installer continues to unpack one entry at a time.
 
+- Some IPA packers list files in a different order than they store
+  them. The installer now reads adjacent directory records together
+  in either direction, within its existing buffer. A Linux file trace
+  counted positional reads of a single test package during indexing
+  and iteration. The three 8,000-entry files gave identical checksums
+  over the ordered names, offsets, sizes and CRCs. The test excludes
+  extraction, app registration and launch.
+
+  | Central directory | Before | After |
+  | --- | ---: | ---: |
+  | 8,000 entries reversed | 8,031 | 47 |
+  | 8,000 entries with one moved group | 7,477 | 46 |
+  | 8,000 entries shuffled | 8,031 | 8,025 |
+  | 50,000 entries in order | 183 | 183 |
+
 ## Display and startup checks
 
 - Home swipes and ordinary scrolling now use the same refresh limit.

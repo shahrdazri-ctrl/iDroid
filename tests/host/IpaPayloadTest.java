@@ -116,6 +116,7 @@ public final class IpaPayloadTest {
                 checkDecoderReuse(home);
                 checkConcurrentAssets(home);
                 checkDirectoryBoundaries(home);
+                checkDirectoryRuns(home);
                 System.out.println("IPA concurrent asset and directory boundary checks passed");
                 System.out.println("IPA decoder reuse and CRC checks passed");
                 return;
@@ -306,6 +307,7 @@ public final class IpaPayloadTest {
             checkDecoderReuse(home);
             checkConcurrentAssets(home);
             checkDirectoryWindows(home);
+            checkDirectoryRuns(home);
             checkDirectoryBoundaries(home);
             checkProviderSlices(home);
             checkExtraction(home);
@@ -793,6 +795,39 @@ public final class IpaPayloadTest {
                 check(e.getName().equals("Payload/Reader.app/data/" + i));
                 try (InputStream in = cd.open(e, decoder)) {
                     check(in.read() == (i & 255) && in.read() == -1);
+                }
+            }
+            check(cd.next() == null);
+        }
+    }
+
+    // The first physical group appears backwards in the second half
+    // of the directory. Both halves span multiple 64 KiB read windows.
+    private static void checkDirectoryRuns(File home) throws IOException {
+        int count = 3072;
+        String prefix = "Payload/Reader.app/Assets/";
+        Object[][] entries = new Object[count][];
+        for (int i = 0; i < count; i++) {
+            entries[i] = new Object[]{prefix + (10000 + i), 3, i % 97 == 0 ? 0120777 : 0100644,
+                                      String.valueOf((char)('A' + i % 26))};
+        }
+        byte[] zip = zipWithEntries(entries, false);
+        int size = 46 + prefix.length() + 5, first = zip.length - 22 - size * count;
+        byte[] records = java.util.Arrays.copyOfRange(zip, first, first + size * count);
+        for (int i = 0; i < count; i++) {
+            int to = i < count / 2 ? count - 1 - i : i - count / 2;
+            System.arraycopy(records, i * size, zip, first + to * size, size);
+        }
+        File file = new File(home, "runs.ipa");
+        write(file, zip);
+        try (RandomAccessFile input = new RandomAccessFile(file, "r")) {
+            IpaPayload.CdEntries cd = new IpaPayload.CdEntries(input.getChannel());
+            check(cd.payloadBytes == count);
+            for (int i = 0; i < count; i++) {
+                IpaPayload.CdEntries.CdEntry entry = cd.next();
+                check(entry.getName().equals(prefix + (10000 + i)) && entry.symlink == (i % 97 == 0));
+                try (InputStream in = cd.open(entry)) {
+                    check(in.read() == 'A' + i % 26 && in.read() == -1);
                 }
             }
             check(cd.next() == null);
