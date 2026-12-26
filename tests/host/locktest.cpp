@@ -961,6 +961,17 @@ int main() {
             "com.apple.WebKit.WebContent.xpc/com.apple.WebKit.WebContent";
         const int64_t held_old = now - 140 * kSec;
         const int64_t held_recent = now - 40 * kSec;
+        auto reap_background = [&](const char* path, const M& status, int64_t held_since) {
+          return proc::is_reapable_idle_managed_appex(path, empty_dirty, status, true,
+                                                        held_since, now, 30 * kSec);
+        };
+        if (reap_background(sso, ms_appex_idle, now - 60 * kSec + 1) ||
+            reap_background(sso, ms_appex_recent, held_old) ||
+            !reap_background(sso, ms_appex_idle, now - 60 * kSec) ||
+            !reap_background(otherSso, ms_appex_idle, held_recent)) {
+          printf("is_reapable_idle_managed_appex(account approval): FAILED\n");
+          failures++;
+        }
         if (proc::is_reapable_idle_managed_appex(kPoster, empty_dirty, ms_appex_idle, false,
                                                  held_old, now, 120 * kSec) ||
             proc::is_reapable_idle_managed_appex(kPoster, empty_dirty, ms_appex_idle, true,

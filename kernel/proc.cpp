@@ -2006,6 +2006,8 @@ bool is_webkit_helper(std::string_view gp) {
 // A sign-in sheet can spend a while waiting for the user to approve it on another
 // device. Its XPC transactions end between steps. Give just the system participants
 // extra time, never an app's own PlugIns with a look-alike name.
+constexpr int64_t kAccountIdleAfterNs = 60'000'000'000LL;
+
 bool is_system_sso(std::string_view path) {
   return path.ends_with("/AKAppSSOExtension.appex/AKAppSSOExtension") &&
          (path.starts_with("/System/Library/") ||
@@ -2028,7 +2030,6 @@ bool DirtyState::busy(int64_t now_ns, const char* path, int64_t idle_since_ns) c
   const int64_t since = std::max(clean_at_ns, idle_since_ns);
   if (dirty() || now_ns < since) return true;
   const int64_t age = now_ns - since;
-  constexpr int64_t kAccountIdleAfterNs = 60'000'000'000LL;
   return age < kIdleAfterNs ||
          (age < kAccountIdleAfterNs && path && is_account_service(path));
 }
@@ -2253,6 +2254,9 @@ bool is_reapable_idle_managed_appex(const char* path, const DirtyState& dirty,
     idle_at_ns = std::max(idle_at_ns, dirty.clean_at_ns);
     if (dirty.flags & (DirtyState::kDefer | DirtyState::kDeferAlways)) need_idle = base_idle * 2;
   }
+  // RunningBoard can suspend the sign-in sheet without kIdleExit or any
+  // dirty tracking when the user switches to Android for approval.
+  if (is_system_sso(path)) need_idle = std::max(need_idle, kAccountIdleAfterNs);
   if (now_ns < idle_at_ns || (now_ns - idle_at_ns) < need_idle) return false;
   if (is_protected_daemon(path)) return false;
   const std::string_view gp(path);
