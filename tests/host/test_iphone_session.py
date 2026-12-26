@@ -20,6 +20,44 @@ with mock.patch.object(sys, "path", list(sys.path)):
 
 
 class SessionTest(unittest.TestCase):
+    def test_reboot_requires_an_existing_marker_and_persisted_preferences(self):
+        read = check["previous_session"]
+        reopen = check["reopen_developer"]
+        with tempfile.TemporaryDirectory() as temp, contextlib.redirect_stdout(io.StringIO()):
+            home = Path(temp)
+            var = home / "root/private/var"
+            doc = var / "mobile/Containers/Data/Application/probe/Documents"
+            doc.mkdir(parents=True)
+            (var / "idroid").mkdir()
+            path = doc / "DevProbe-previous"
+            self.assertEqual(read(var), "??")
+            for invalid in (b"+++", b"+", b"OK", b"\xff+"):
+                path.write_bytes(invalid)
+                self.assertEqual(read(var), "??")
+            path.write_bytes(b"++")
+            with self.assertRaisesRegex(RuntimeError, "fresh marker"):
+                reopen(None, home / "ikernel", None)
+            another = doc.parent.parent / "other/Documents/DevProbe-previous"
+            another.parent.mkdir(parents=True)
+            another.write_bytes(b"--")
+            self.assertEqual(read(var), "??")
+            another.unlink()
+            for result in (b"-+", b"+-", b"++"):
+                path.write_bytes(b"--")
+                frames = mock.Mock(count=1)
+                def update(proc, seconds, condition):
+                    self.assertFalse(condition())
+                    path.write_bytes(result)
+                    frames.count += 1
+                    return condition()
+                with mock.patch.dict(reopen.__globals__, {"foreground": lambda *a: True, "wait_for": update}):
+                    if result == b"++":
+                        reopen(None, home / "ikernel", frames)
+                    else:
+                        with self.assertRaisesRegex(RuntimeError, "lost on reboot"):
+                            reopen(None, home / "ikernel", frames)
+                (var / "idroid/session-dev").unlink()
+
     def test_account_transport_reports_only_validated_connection_states(self):
         with tempfile.TemporaryDirectory() as temp, contextlib.redirect_stdout(io.StringIO()) as output:
             home = Path(temp)
@@ -248,7 +286,10 @@ class SessionTest(unittest.TestCase):
         self.assertEqual(flags(b"U", "Create your Apple Account\nFirst Name"), ("account", "sign-up-form"))
         self.assertEqual(flags(b"H", "Apple Account\nSign In"), ("account", "sign-in", "account-web-sign-in"))
         self.assertEqual(flags(b"O", "iCloud Sign In"), ("sign-in", "icloud-sign-in"))
+        self.assertEqual(flags(b"O", "iCloud Your browser is not supported"), ("icloud-text", "browser-error"))
+        self.assertIn("account-creation-link", flags(b"P", "Don't have an Apple Account?"))
         self.assertEqual(flags(b"O", "Safari icloud.com"), ("safari-text",))
+        self.assertNotIn("icloud-sign-in", flags(b"O", "Safari icloud.com Sign in"))
         self.assertEqual(flags(b"I", "Cannot Connect. Retry"), ("connection-error", "retry"))
         self.assertEqual(flags(b"T", "TestFlight\nGet\nRatings\nSecret info"),
                          ("testflight-title", "get-button-text", "product-details"))
@@ -330,6 +371,8 @@ class SessionTest(unittest.TestCase):
                          (None, "interactive-text"))
         self.assertNotIn("welcome-text", new_flags)
         self.assertEqual(row(new_flags + ("continue-text",), new_items + [button], 800, 1600), (.5, 1317.5 / 1600))
+        on_store = [(w, 340, 150, 120, 35, 90) for w in "what's new on the app store".split()]
+        self.assertEqual(row(new_flags + ("continue-text",), on_store + [button], 800, 1600), (.5, 1317.5 / 1600))
         self.assertIsNone(row(new_flags + ("continue-text", "privacy-prompt"), new_items + [button], 800, 1600))
         self.assertIsNone(row(new_flags + ("continue-text",), new_items[1:] + [button], 800, 1600))
         for prompt in ("terms", "agree", "get", "install", "tracking", "subscribe", "allow", "pay"):
@@ -376,7 +419,7 @@ class SessionTest(unittest.TestCase):
             self.assertEqual(ocr.call_count, 3)
         labels = [(s,) for s in "what's new in the app store learn more private-example@example.com".split()]
         self.assertEqual(list(check["welcome_markers"]((360, 800, 0, frame), labels)),
-                         ["intro-heading", "one-blue-button", "learn-more-text"])
+                         ["intro-heading", "one-blue-button", "learn-more-text", "what-s-new-in-text"])
 
     def test_no_touch_on_unrecognized_screens_or_a_changed_screen(self):
         observe = check["observe_screen"]

@@ -766,7 +766,7 @@ jobs:
           scripts/build-offscreen.sh
       - name: Boot a disposable iPhone and check Apple apps and a sideload
         if: inputs.iphone_session
-        timeout-minutes: 14
+        timeout-minutes: 21
         run: |
           set -euo pipefail
           if ! command -v tesseract >/dev/null || ! tesseract --list-langs 2>/dev/null | grep -qx eng; then
@@ -782,6 +782,10 @@ jobs:
           install -m 755 build/guest/iDroidAudio.driver/iDroidAudio "$hal/"
           install -m 644 build/guest/iDroidAudio.driver/Info.plist "$hal/"
           build/host/fwprep job -root "$D/root"
+          # Match the APK's CPU-compositor defaults and the locale used
+          # for recognizing navigation labels on this disposable root.
+          build/host/fwprep locale -root "$D/root" -locale en_US -languages en-US \
+            -dark no -keyboards en_US -reducetransparency yes
           # Synthetic Camera2 inventory only. No Android camera or microphone
           # is present on the CI host. Test AVFoundation discovery in iOS.
           cat > "$D/cameras.json" <<'JSON'

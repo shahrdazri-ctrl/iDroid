@@ -203,6 +203,10 @@ from signed-out Settings to manual sign-in and past a recognized informational
 welcome page. It never enters text, accepts terms or starts a purchase. The
 screen check reports only known markers. The TestFlight and GarageBand
 checks request public product pages. They do not install either application.
+The test also starts a second session on the same root at the standard iPhone
+14 size, reopens DevProbe without installing it again and checks that the
+launch count and an app-local Keychain test item survived the restart. No
+Apple Account credentials or user data are involved.
 
 Selecting **iphone_gpu** as well builds the phone's Metal bundle and a native
 Linux GPU host using the pinned patch series. Mesa's software Vulkan driver

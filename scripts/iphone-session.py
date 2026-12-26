@@ -162,6 +162,9 @@ def screen_flags(action, text):
             flags.append("account")
         if any(s in words for s in (" sign in ", " sign into ", " email or phone ", " another apple device ")):
             flags.append("sign-in")
+        if action == b"P" and any(s in words for s in (" don t have an apple account ", " create apple account ",
+                                                        " create an apple account ", " create a free apple account ")):
+            flags.append("account-creation-link")
         if " create " in words and any(s in words for s in (" last name ", " first name ", " birthday ", " date of birth ")):
             flags.append("sign-up-form")
         if any(s in words for s in (" another apple device ", " sign in manually ", " sign in with email ",
@@ -175,8 +178,13 @@ def screen_flags(action, text):
             flags.append("settings-list")
         if action != b"P" and " safari " in words:
             flags.append("safari-text")
-        if action == b"O" and (" icloud " in words or " i cloud " in words) and "sign-in" in flags:
-            flags.append("icloud-sign-in")
+        if action == b"O":
+            # Exclude Safari's address bar when the page has not loaded.
+            if re.search(r"\bi ?cloud\b(?! com\b)", words):
+                flags.append("icloud-sign-in" if "sign-in" in flags else "icloud-text")
+            if any(s in words for s in (" unsupported browser ", " browser is not supported ",
+                                        " upgrade your browser ", " use a supported browser ")):
+                flags.append("browser-error")
         if action == b"H" and "account" in flags and "sign-in" in flags:
             flags.append("account-web-sign-in")
     if action in (b"I", b"T", b"M", b"G"):
@@ -369,7 +377,8 @@ def intro_flags(flags, button):
     return set(flags) in (expected | {"welcome-text"}, expected | {"whats-new-text"})
 
 
-INTRO_TITLES = (" welcome to the app store ", " what s new in the app store ", " what s new in app store ")
+INTRO_TITLES = (" welcome to the app store ", " what s new in the app store ", " what s new in app store ",
+                " what s new on the app store ", " what s new on app store ")
 
 
 def intro_words(boxes):
@@ -383,9 +392,22 @@ def welcome_markers(frame, boxes):
     spans = welcome_spans(width, height, rgba)
     yield "intro-heading" if any(t in words for t in INTRO_TITLES) else "other-heading"
     yield ("no-blue-button", "one-blue-button", "several-blue-buttons")[min(2, len(spans))]
-    for label in ("get started", "next", "done", "learn more", "privacy", "terms", "by continuing"):
+    for label in ("get started", "next", "done", "learn more", "privacy", "terms", "by continuing",
+                  "account", "purchases", "features", "notifications", "advertising", "personalized",
+                  "what s new on", "what s new in", "what s new with", "what s new for"):
         if " " + label + " " in words:
             yield label.replace(" ", "-") + "-text"
+    # On a fresh guest even an informational page may scroll at narrow
+    # widths. Report known landmarks only, without coordinates or contents.
+    for name, label in (("heading", "new"), ("store", "store"), ("label", "continue")):
+        for box in boxes:
+            if len(box) == 6 and box[0].strip(".,:?!") == label:
+                y = (box[2] + box[4] / 2) / height
+                band = "top" if y < .32 else "body" if y < .65 else "lower"
+                yield name + "-" + band
+                break
+    if boxes and all(len(box) == 6 for box in boxes) and not any(b[2] / height > .67 for b in boxes):
+        yield "no-lower-text"
 
 
 def store_intro_target(flags, boxes, width, height):
@@ -738,24 +760,53 @@ def home_button(proc, kernel, sock):
     time.sleep(1)
 
 
+def developer_states(path, length):
+    if path.is_file() and not path.is_symlink():
+        try:
+            with path.open("rb") as stream:
+                raw = stream.read(length + 1)
+            if len(raw) == length and all(c in b"+-" for c in raw):
+                return raw.decode("ascii")
+        except OSError:
+            pass
+    return "?" * length
+
+
 def developer_results(mobile):
     for view in (mobile / "Containers/Data/Application").glob("*/Documents/DevProbe-view"):
         states = []
         for key, length in (("view", 1), ("store", 1), ("local", 3), ("cameras", 3),
                             ("metal", 1), ("clear", 1), ("draw", 1)):
-            path = view.with_name("DevProbe-" + key)
-            raw = b""
-            if path.is_file() and not path.is_symlink():
-                try:
-                    with path.open("rb") as stream:
-                        raw = stream.read(length + 1)
-                except OSError:
-                    pass
-            valid = len(raw) == length and all(c in b"+-" for c in raw)
-            states.append(raw.decode("ascii") if valid else "?" * length)
+            states.append(developer_states(view.with_name("DevProbe-" + key), length))
         if states[0] == "+":
             return "".join(states)
     return "?" * 11
+
+
+def previous_session(var):
+    docs = var / "mobile/Containers/Data/Application"
+    matches = list(docs.glob("*/Documents/DevProbe-previous"))
+    if len(matches) != 1:
+        return "??"
+    return developer_states(matches[0], 2)
+
+
+def reopen_developer(proc, kernel, frames):
+    # Launch what was registered before the reboot, without requesting
+    # another install or passing any stored credentials through the host.
+    var = kernel.parent / "root/private/var"
+    if previous_session(var) != "--":
+        raise RuntimeError("expected a fresh marker from the first launch")
+    before = frames.count
+    (var / "idroid/session-dev").touch(exist_ok=False)
+    opened = wait_for(proc, 60, lambda: foreground(kernel, b"D") and frames.count > before
+                      and previous_session(var) != "--")
+    flags = previous_session(var)
+    print("DevProbe  after reboot  registered app in foreground", opened)
+    print("DevProbe  after reboot  app preferences", STATUS[flags[0]])
+    print("DevProbe  after reboot  existing local Keychain marker", STATUS[flags[1]])
+    if not opened or flags != "++":
+        raise RuntimeError("application registration, preferences or local Keychain lost on reboot")
 
 
 def developer_session(proc, kernel, sock, frames, job):
@@ -851,6 +902,11 @@ def inspect(proc, kernel, sock, address, job, developer, offscreen=False):
             time.sleep(0.1)
         if not wait_for(proc, 10, lambda: frames.on):
             raise RuntimeError("display asleep")
+    if job is None:
+        reopen_developer(proc, kernel, frames)
+        print("Requesting the App Store again at the stock iPhone 14 size")
+        launch(proc, kernel, sock, frames, "AppStore", b"I")
+        return
     check = home / "network-check.report"
     fd = os.open(check, os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_RDONLY, 0o600)
     try:
@@ -960,24 +1016,15 @@ def gpu_session(work, enabled):
                 proc.wait()
 
 
-def main():
-    if (os.getenv("GITHUB_EVENT_NAME") != "workflow_dispatch" or os.getenv("IDROID_TARGET") != "local"
-            or os.getenv("RUNNER_OS") != "Linux" or os.getenv("RUNNER_ARCH") != "ARM64"):
-        sys.exit("Use the manual iPhone session check on a disposable ARM64 runner.")
-    home = Path(os.environ["IDROID_LOCAL_DIR"]).resolve()
+def boot(home, job, developer, offscreen):
     kernel = home / "ikernel"
     root = home / "root"
-    if (root / "private/var/idroid/home-ready").exists() or processes(kernel):
-        sys.exit("Expected a fresh, stopped CI root.")
-    job = stage_probe(home)
-    developer = stage_probe(home, "DevProbe.ipa")
-    offscreen = os.getenv("IDROID_SESSION_GPU") == "1"
     with tempfile.TemporaryDirectory() as work, socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock, \
             gpu_session(work, offscreen) as gpu_args:
         address = Path(work) / "panel"
         args = [str(kernel), "--root", str(root), "--panel-port", "0", "--panel-socket",
                 str(address), "--audio-socket", str(address.with_name("audio")),
-                "--phone-display", "1080x2316@3", *gpu_args, "/sbin/launchd"]
+                "--phone-display", "1080x2316@3" if job else "1170x2532@3", *gpu_args, "/sbin/launchd"]
         events = Path(work) / "events"
         with events.open("xb") as log:
             proc = subprocess.Popen(args, cwd=home, start_new_session=True, stdin=subprocess.DEVNULL,
@@ -997,6 +1044,30 @@ def main():
                 except subprocess.TimeoutExpired:
                     proc.kill()
                     proc.wait()
+
+
+def main():
+    if (os.getenv("GITHUB_EVENT_NAME") != "workflow_dispatch" or os.getenv("IDROID_TARGET") != "local"
+            or os.getenv("RUNNER_OS") != "Linux" or os.getenv("RUNNER_ARCH") != "ARM64"):
+        sys.exit("Use the manual iPhone session check on a disposable ARM64 runner.")
+    home = Path(os.environ["IDROID_LOCAL_DIR"]).resolve()
+    var = home / "root/private/var"
+    ready = var / "idroid/home-ready"
+    if ready.exists() or processes(home / "ikernel"):
+        sys.exit("Expected a fresh, stopped CI root.")
+    job = stage_probe(home)
+    developer = stage_probe(home, "DevProbe.ipa")
+    offscreen = os.getenv("IDROID_SESSION_GPU") == "1"
+    boot(home, job, developer, offscreen)
+    # Match the workflow's cleanup of this disposable directory's ikernel.
+    # Keep the same data partition, preferences, app and Keychain databases.
+    subprocess.run(["bash", "-ec", ". scripts/device.sh; dkill"], check=True)
+    if processes(home / "ikernel") or previous_session(var) != "--":
+        raise RuntimeError("the first guest did not stop with a newly created test marker")
+    ready.unlink()
+    (var / "idroid/session-front").unlink(missing_ok=True)
+    print("Rebooting the same iPhone root to verify application state")
+    boot(home, None, None, offscreen)
 
 
 if __name__ == "__main__":

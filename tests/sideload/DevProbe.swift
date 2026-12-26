@@ -114,7 +114,7 @@ private struct ProbeView: View {
                     launches += 1
                     appeared = true
                     #if IDROID_SESSION_TEST
-                    exerciseDeveloperSession()
+                    exerciseDeveloperSession(launches: launches)
                     #endif
                 }
             }
@@ -138,7 +138,7 @@ private func sessionResult(_ name: String, _ checks: [Bool]) {
     try? Data(flags.utf8).write(to: docs.appendingPathComponent("DevProbe-" + name), options: .atomic)
 }
 
-private func exerciseDeveloperSession() {
+private func exerciseDeveloperSession(launches: Int) {
     sessionResult("view", [true])
     Task.detached {
         let storefront = await Storefront.current
@@ -157,6 +157,7 @@ private func exerciseDeveloperSession() {
         let storage = storageCheck().hasPrefix("Passed")
         let records = coreDataCheck().hasPrefix("Passed")
         let marker = markerCheck()
+        sessionResult("previous", [launches > 1, marker.hasPrefix("Existing marker")])
         sessionResult("local", [storage, records, marker.hasPrefix("Marker created") || marker.hasPrefix("Existing marker")])
     }
     Task.detached {
