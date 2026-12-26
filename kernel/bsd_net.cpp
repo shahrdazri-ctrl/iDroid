@@ -1655,7 +1655,13 @@ void handle_message(CtlSocket& s, const uint8_t* data, size_t len) {
 }  // namespace ntstat
 }  // namespace
 
-// Fast-path check for known socket descriptors without per-packet getsockopt();
+// Only call on newly opened files, pipes and stream/record bridges before
+// returning them to the guest. close and dup clear the slot as for sockets.
+void net_note_non_dgram(int fd) {
+  set_local_dgram(fd, false);
+}
+
+// Fast-path check for known descriptors without per-packet getsockopt();
 // unknown descriptors (e.g. fileport::copy(), post-dup, or post-fork) fall back to probing.
 bool local_dgram(int fd) {
   if (fd < 0) return false;

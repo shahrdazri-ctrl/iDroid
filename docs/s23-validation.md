@@ -362,6 +362,11 @@ host sent seven full frames. Some property requests still reported
 covers the software video path. It does not establish that still photos,
 other apps or the physical lenses work.
 
+The [repeat Full HD session](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/52015980740/job/160831604599)
+received matching buffers and sent eight complete frames with the same
+synthetic calibration. Settings also reached the registration age screen.
+It did not select an age or create an account.
+
 In [apps mode](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/51985971415/job/160738953956),
 LaunchProbe reached the foreground and created its local record. The
 first tap did not register, stopping the run before the video check.
@@ -812,6 +817,16 @@ room for the entire initial queue in half the track. Short reads keep
 their normal cushion. After starvation the player restores a 1,200-frame
 cushion, subject to track capacity. These figures describe software buffering.
 Android controls scheduling privileges and the physical audio route.
+
+An ARM64 Linux test counted Linux `SO_TYPE` calls inside the guest
+write path's descriptor check. Before recording a new bridge's type,
+1,024 checks each on a stream, a record socket and a pipe needed 3,072
+queries. With the existing descriptor cache populated at open time,
+the same checks needed none. Each closed descriptor number was then
+reused for a Unix datagram and classified correctly. The socket suite,
+speaker reconnection test and file descriptor suite passed in the same
+VM. This measures avoided system calls. Playback latency still requires
+a device measurement.
 
 In the [three-boot audio comparison](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/52009532433/job/160815230502)
 the test app requested a 256-frame buffer on the third launch. iOS

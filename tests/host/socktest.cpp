@@ -318,6 +318,7 @@ Sys dns4(const uint64_t* a);
 Sys resolve4(const uint64_t* a);
 Sys resolve_addresses(const uint64_t* a);
 bool local_dgram(int fd);
+void net_note_non_dgram(int fd);
 int net_lo_closing(int fd);
 void net_lo_closed(int port);
 uint32_t dns_scope_id(const char* zone);
@@ -411,6 +412,42 @@ static void darwin_in(size_t off, uint16_t port, uint32_t addr) {
 static bool readable(int fd, int ms = 0) {
   pollfd p{fd, POLLIN, 0};
   return poll(&p, 1, ms) == 1 && (p.revents & POLLIN);
+}
+
+static thread_local unsigned type_probes;
+extern "C" int __real_getsockopt(int, int, int, void*, socklen_t*);
+extern "C" int __wrap_getsockopt(int fd, int level, int opt, void* value, socklen_t* len) {
+  if (level == SOL_SOCKET && opt == SO_TYPE) ++type_probes;
+  return __real_getsockopt(fd, level, opt, value, len);
+}
+
+static void bridge_writes() {
+  for (int kind : {int(SOCK_STREAM), int(SOCK_SEQPACKET), 0}) {
+    int pair[2];
+    if ((kind ? socketpair(AF_UNIX, kind, 0, pair) : pipe(pair)) < 0) {
+      check("create bridge test descriptors", false);
+      return;
+    }
+    int fd = pair[1];
+    trap::net_note_non_dgram(fd);
+    unsigned before = type_probes;
+    bool valid = true;
+    for (unsigned i = 0; i < 1024; ++i) valid &= !trap::local_dgram(fd);
+    printf("bridge type %d checks 1024 probes %u\n", kind, type_probes - before);
+    check("bridge writes skip SO_TYPE", valid && before == type_probes);
+    int datagrams[2];
+    if (socketpair(AF_UNIX, SOCK_DGRAM, 0, datagrams) == 0) {
+      trap::net_fd_closed(fd);
+      check("reused bridge number detects a passed datagram",
+            dup2(datagrams[1], fd) == fd && trap::local_dgram(fd));
+      close(datagrams[0]);
+      close(datagrams[1]);
+    } else {
+      check("create datagram pair for bridge reuse", false);
+    }
+    close(pair[0]);
+    close(pair[1]);
+  }
 }
 
 // Simulate Network.bindSocket with loopback only. No test traffic leaves
@@ -2429,6 +2466,7 @@ static void dns_fallback() {
 int main() {
   setvbuf(stdout, nullptr, _IONBF, 0);
   if (!guest_map()) return 1;
+  bridge_writes();
   dns_fallback();
   route_fallback();
   loopback_handoff();

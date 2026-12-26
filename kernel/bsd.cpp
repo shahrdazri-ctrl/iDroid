@@ -101,6 +101,7 @@ bool stale_carplay_socket(int fd);
 int net_lo_closing(int fd);
 void net_lo_closed(int port);
 bool local_dgram(int fd);
+void net_note_non_dgram(int fd);
 Sys net_dgram_write(int fd, iovec* iov, int count);
 bool net_route_fd(int fd);
 Sys net_route_write(int fd, uint64_t buf, size_t len);
@@ -348,6 +349,7 @@ Sys open_bridge(int flags, const char* name, uint8_t stream, unsigned decoder = 
     close(fd);
     return Sys::fail(d::err(err));
   }
+  net_note_non_dgram(fd);
   return host(fd);
 }
 
@@ -407,6 +409,7 @@ Sys open_haptic(int flags) {
   // The app leaves with the connection open, and a write to it then is EPIPE: the driver has
   // asked for that (signal(SIGPIPE, SIG_IGN)), but the guest's sigaction records nothing yet.
   signal(SIGPIPE, SIG_IGN);
+  net_note_non_dgram(fd);
   return host(fd);
 }
 
@@ -430,6 +433,7 @@ Sys open_microphone(int dflags, bool demand) {
     close(fd);
     return Sys::fail(d::EACCES_);
   }
+  if (demand) net_note_non_dgram(fd);
   return host(fd);
 }
 
@@ -1085,7 +1089,9 @@ Sys do_open(ThreadHost* th, int64_t dirfd, uint64_t p, int dflags, int mode,
                        ? (!strcmp(g_exe_path, "/usr/sbin/coreaudiod") || !strcmp(g_exe_path, kMacDriverHelper))
                        : !strcmp(g_exe_path, "/usr/libexec/audiomxd");
     if (!allowed) return Sys::fail(d::EPERM_);
-    return host(hostlink::audio_open(lflags & O_CLOEXEC));
+    int fd = hostlink::audio_open(lflags & O_CLOEXEC);
+    if (fd >= 0) net_note_non_dgram(fd);
+    return host(fd);
   }
   if (!strcmp(host_path, hostlink::kVolumeDevice)) return host(hostlink::volume_open(lflags & O_CLOEXEC));
   if (!strcmp(host_path, "/dev/fsevents")) {
@@ -1135,6 +1141,9 @@ Sys do_open(ThreadHost* th, int64_t dirfd, uint64_t p, int dflags, int mode,
   if (unsigned ptn = 0; fd >= 0 && !strcmp(host_path, "/dev/ptmx") && ioctl(fd, 0x80045430u, &ptn) == 0)
     proc::forget_pty_owner(ptn);
   ILOG(kPath, "open %s -> %d", host_path, fd);
+  // A normal Linux open cannot yield a Unix datagram socket. Avoid an
+  // SO_TYPE probe on each write, without tracking read-only opens.
+  if (fd >= 0 && (lflags & O_ACCMODE) != O_RDONLY) net_note_non_dgram(fd);
   return host(fd);
 }
 
