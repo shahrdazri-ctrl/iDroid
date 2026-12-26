@@ -280,6 +280,27 @@ class SessionTest(unittest.TestCase):
                 self.assertNotIn("unexpected", output.getvalue())
                 self.assertFalse((docs / "DevProbe-open").exists())
 
+    def test_offline_mix_requires_a_new_export_on_reboot_and_reports_only_stages(self):
+        session = check["document_session"]
+        with tempfile.TemporaryDirectory() as temp:
+            home = Path(temp)
+            docs = home / "root/private/var/mobile/Containers/Data/Application/test/Documents"
+            docs.mkdir(parents=True)
+            (docs / "DevProbe-view").write_bytes(b"+")
+            (docs / "DevProbe-read").write_bytes(b"++")
+            (docs / "DevProbe-reread").write_bytes(b"++")
+            (docs / "DevProbe-mix").write_bytes(b"+++")
+            for reboot, marker, status in ((False, b"---", "engine ok export ok stereo samples ok"),
+                                            (True, b"++-", "engine ok export ok stereo samples unavailable"),
+                                            (True, b"+++secret", "engine unknown export unknown stereo samples unknown")):
+                (docs / "DevProbe-remix").write_bytes(marker)
+                out = io.StringIO()
+                with mock.patch.dict(session.__globals__, wait_for=lambda p, s, ready: ready(),
+                                     foreground=lambda *_: False), contextlib.redirect_stdout(out):
+                    session(None, home / "ikernel", None, reboot=reboot)
+                self.assertIn(status, out.getvalue())
+                self.assertNotIn("secret", out.getvalue())
+
     def test_browser_verifies_a_fresh_result_only_after_reading_on_reboot(self):
         session = check["document_session"]
         with tempfile.TemporaryDirectory() as temp:

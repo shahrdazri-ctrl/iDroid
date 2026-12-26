@@ -357,7 +357,14 @@ No Apple Account credentials or user data are involved.
 The disposable DevProbe also creates a local test project with a property
 list and 16 short stereo CAF files. Each file has a different impulse
 position. The app uses NSFileCoordinator and reads the project back with
-AVAudioFile on the first launch and again after reboot. It opens a system
+AVAudioFile on the first launch and again after reboot. It also mixes
+all 16 tracks in an offline AVAudioEngine, exports a temporary stereo
+CAF, and checks every sample on both channels. The first pass uses
+256-frame blocks. After reboot it changes the gain of every second
+track and renders 1,024 frames at a time. A short last block is part
+of both checks. This exercises audio editing without an audio device.
+
+The app opens a system
 document picker on its audio folder and the session launches Files
 separately. After reboot it also asks UIDocumentBrowserViewController to
 reveal the first audio track in place, without importing a copy. A successful

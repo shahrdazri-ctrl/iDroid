@@ -9,6 +9,8 @@ import UniformTypeIdentifiers
 
 private let tracks = 16
 private let samples: AVAudioFrameCount = 4800
+// Spread impulses across render blocks, away from their boundaries.
+private let spacing = 277
 
 private func writeTrack(_ url: URL, _ track: Int) throws {
     guard let format = AVAudioFormat(standardFormatWithSampleRate: 48000, channels: 2),
@@ -19,7 +21,7 @@ private func writeTrack(_ url: URL, _ track: Int) throws {
     // tracks, swapped channels and incomplete files. Nothing is played.
     for side in 0..<2 {
         channels[side].update(repeating: 0, count: Int(samples))
-        channels[side][track * 17 + side] = side == 0 ? 0.5 : -0.25
+        channels[side][track * spacing + side] = side == 0 ? 0.5 : -0.25
     }
     let file = try AVAudioFile(forWriting: url, settings: format.settings)
     try file.write(from: buffer)
@@ -37,25 +39,96 @@ private func writeSession(_ folder: URL) throws {
     try bytes.write(to: index, options: .atomic)
 }
 
-private func readSession(_ folder: URL) throws -> Bool {
+private func readSession(_ folder: URL) throws -> [AVAudioPCMBuffer]? {
     let index = try Data(contentsOf: folder.appendingPathComponent("Session.plist"))
     let order = try PropertyListDecoder().decode([Int].self, from: index)
-    guard order == Array(1...tracks) else { return false }
+    guard order == Array(1...tracks) else { return nil }
     let audio = folder.appendingPathComponent("Audio Files", isDirectory: true)
     let files = try FileManager.default.contentsOfDirectory(at: audio,
         includingPropertiesForKeys: [.isRegularFileKey, .fileSizeKey], options: [.skipsHiddenFiles])
-    guard files.count == tracks else { return false }
+    guard files.count == tracks else { return nil }
+    var buffers: [AVAudioPCMBuffer] = []
     for n in order {
         let file = try AVAudioFile(forReading: audio.appendingPathComponent("Track \(n).caf"))
         guard file.length == AVAudioFramePosition(samples), file.processingFormat.channelCount == 2,
               file.processingFormat.sampleRate == 48000,
               let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: samples)
-              else { return false }
+              else { return nil }
         try file.read(into: buffer)
         guard buffer.frameLength == samples, let channels = buffer.floatChannelData,
-              channels[0][n * 17] == 0.5, channels[1][n * 17 + 1] == -0.25 else { return false }
+              channels[0][n * spacing] == 0.5, channels[1][n * spacing + 1] == -0.25 else { return nil }
+        buffers.append(buffer)
     }
-    return true
+    return buffers
+}
+
+// Render the app's own fixture without requesting any audio input or
+// playing a sound. A second pass after boot changes both faders and the
+// render quantum. Validate every exported sample, including silent regions.
+private func mixSession(_ buffers: [AVAudioPCMBuffer], firstLaunch: Bool) {
+    let output = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".caf")
+    let engine = AVAudioEngine()
+    var stages = [false, false, false]
+    defer {
+        engine.stop()
+        try? FileManager.default.removeItem(at: output)
+        sessionResult(firstLaunch ? "mix" : "remix", stages)
+    }
+    let quantum: AVAudioFrameCount = firstLaunch ? 256 : 1024
+    guard buffers.count == tracks,
+          let format = AVAudioFormat(standardFormatWithSampleRate: 48000, channels: 2),
+          let block = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: quantum) else { return }
+    var players: [AVAudioPlayerNode] = []
+    let mixer = engine.mainMixerNode
+    for (index, track) in buffers.enumerated() {
+        let node = AVAudioPlayerNode()
+        engine.attach(node)
+        engine.connect(node, to: mixer, fromBus: 0, toBus: AVAudioNodeBus(index), format: format)
+        node.volume = firstLaunch || index.isMultiple(of: 2) ? 1 : 0.5
+        node.scheduleBuffer(track, completionHandler: nil)
+        players.append(node)
+    }
+    do {
+        try engine.enableManualRenderingMode(.offline, format: format, maximumFrameCount: quantum)
+        try engine.start()
+        for node in players { node.play() }
+        stages[0] = true
+        do {
+            let file = try AVAudioFile(forWriting: output, settings: format.settings)
+            var remaining = samples
+            var retries = 0
+            while remaining > 0 {
+                let count = min(quantum, remaining)
+                let status = try engine.renderOffline(count, to: block)
+                if status == .cannotDoInCurrentContext && retries < 8 {
+                    retries += 1
+                    continue
+                }
+                guard status == .success, block.frameLength == count else { return }
+                try file.write(from: block)
+                remaining -= count
+            }
+        }
+        stages[1] = true
+        let file = try AVAudioFile(forReading: output)
+        guard file.length == AVAudioFramePosition(samples), file.processingFormat.channelCount == 2,
+              file.processingFormat.sampleRate == 48000,
+              let mix = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: samples) else { return }
+        try file.read(into: mix)
+        guard mix.frameLength == samples, let data = mix.floatChannelData else { return }
+        for i in 0..<Int(samples) {
+            let n = i / spacing
+            let gain: Float = firstLaunch || !n.isMultiple(of: 2) ? 1 : 0.5
+            for side in 0..<2 {
+                let impulse = (1...tracks).contains(n) && i == n * spacing + side
+                let expected: Float = impulse ? gain * (side == 0 ? 0.5 : -0.25) : 0
+                guard abs(data[side][i] - expected) < 0.0001 else { return }
+            }
+        }
+        stages[2] = true
+    } catch {
+        // Report the last completed stage only. No file paths leave the guest.
+    }
 }
 
 private func coordinateSession(_ folder: URL, firstLaunch: Bool) {
@@ -72,13 +145,16 @@ private func coordinateSession(_ folder: URL, firstLaunch: Bool) {
         sessionResult("written", [problem == nil && written])
         if problem != nil || !written { return }
     }
-    var readable = false
+    var buffers: [AVAudioPCMBuffer]?
     let start = DispatchTime.now().uptimeNanoseconds
     coordinator.coordinate(readingItemAt: folder, options: .withoutChanges, error: &problem) { url in
-        readable = (try? readSession(url)) == true
+        buffers = try? readSession(url)
     }
     let fast = DispatchTime.now().uptimeNanoseconds - start < 5_000_000_000
-    sessionResult(firstLaunch ? "read" : "reread", [problem == nil && readable, fast])
+    sessionResult(firstLaunch ? "read" : "reread", [problem == nil && buffers != nil, fast])
+    if problem == nil, let buffers {
+        mixSession(buffers, firstLaunch: firstLaunch)
+    }
 }
 
 @MainActor
