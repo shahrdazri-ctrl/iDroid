@@ -731,6 +731,33 @@ class SessionTest(unittest.TestCase):
             observe(None, None, None, frames, "AppStore", b"I", b"I")
             touch.assert_not_called()
 
+    def test_store_description_only_allows_a_title_drag_after_an_unchanged_feature_list(self):
+        observe, title = check["observe_screen"], check["sheet_title_check"]
+        frame = (360, 800, 0, b"\xff" * 360 * 800 * 4)
+        frames = mock.Mock(last=frame, closed=False)
+        text = "what's new on the app store purchases notifications today games apps search"
+        flags = tuple(f for f in check["screen_flags"](b"I", text) if f != "store-tabs")
+        boxes = [(s, 143, 129 if i < 6 else 410, 55, 27, 98) for i, s in enumerate(text.split())]
+        boxes.append(("features", 120, 645, 92, 20, 86))
+        self.assertEqual(check["store_tab_position"](boxes, *frame[:2]), "feature-description")
+        self.assertIsNone(title(flags, boxes, frame)[0])
+        self.assertEqual(title(flags, boxes, frame, True)[0], (170.5/360, 142.5/800))
+        self.assertIsNone(title(flags, boxes[:10] + boxes[-1:], frame, True)[0])
+        for hazard in ("allow", "privacy", "settings", "skip", "buy", "account", "get", "continue"):
+            self.assertIsNone(title(flags, boxes + [(hazard, *boxes[1][1:])], frame, True)[0])
+        for changed in (False, True):
+            def read(action, current, mode="11"):
+                if changed and mode == "6" and touch.call_count >= 14:
+                    return flags + ("privacy-prompt",), boxes
+                return flags, boxes
+            with mock.patch("time.sleep"), mock.patch.object(check["panel"], "touch") as touch, \
+                    mock.patch.dict(observe.__globals__, read_panel=read, foreground=lambda *args: True,
+                                    processes=lambda *_: {"AppStore"}, store_regions=lambda *_: []), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                observe(None, None, None, frames, "AppStore", b"I", b"I")
+                self.assertEqual([c.args[1] for c in touch.call_args_list],
+                                 [0] + [1] * 12 + [2] + ([] if changed else [0] + [1] * 18 + [2]))
+
     def test_store_footer_after_scroll_still_requires_two_matching_readings(self):
         observe = check["observe_screen"]
         page = "what's new on the app store purchases notifications"

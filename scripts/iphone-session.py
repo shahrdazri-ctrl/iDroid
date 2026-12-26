@@ -776,9 +776,18 @@ def scroll_sheet(sock):
     panel.touch(sock, 2, .82, .22)
 
 
-def sheet_title_check(flags, boxes, frame):
-    """Identify the heading of a read-only What's New sheet above visible store tabs."""
-    if not frame or set(flags) != {"store-tabs", "store-text", "whats-new-text", "store-intro"}:
+def sheet_title_check(flags, boxes, frame, scrolled=False):
+    """Identify the heading of a read-only What's New sheet."""
+    if not frame:
+        return None, "other-screen"
+    expected = {"store-text", "whats-new-text", "store-intro"}
+    if set(flags) == expected:
+        # Some layouts list the tab names in the body, with no visible
+        # navigation bar. Require the whole feature list to have survived
+        # a scroll before trying to dismiss the sheet by its title.
+        if not scrolled or store_tab_position(boxes, *frame[:2]) != "feature-description":
+            return None, "other-screen"
+    elif set(flags) != expected | {"store-tabs"}:
         return None, "other-screen"
     # The loaded tabs behind a sheet disqualify every button. Only allow
     # dragging the title of the familiar informational feature list.
@@ -921,8 +930,9 @@ def observe_screen(proc, kernel, sock, frames, name, action, target, registratio
                 scroll_candidate = frame
             else:
                 scroll_candidate = None
-            if action == b"I" and tapped <= {"scroll"} and "store-tabs" in flags and "store-intro" in flags:
-                heading, status = sheet_title_check(flags, boxes, frame)
+            if (action == b"I" and tapped <= {"scroll"} and "store-intro" in flags
+                    and ("store-tabs" in flags or "scroll" in tapped and intro_flags(flags, False))):
+                heading, status = sheet_title_check(flags, boxes, frame, "scroll" in tapped)
                 print("AppStore  informational sheet title", status)
                 if status == "other-controls":
                     copy = intro_words(boxes)
@@ -931,15 +941,19 @@ def observe_screen(proc, kernel, sock, frames, name, action, target, registratio
                         ("offer-copy", ("subscribe", "free trial", "pre order", "price", "offer")),
                         ("settings-copy", ("settings",))) if any(" " + key + " " in copy for key in keys)))
                 if heading and frames.last == frame:
-                    confirmed = heading_candidate and heading_candidate[0] == frame and all(
+                    confirmed = heading_candidate and heading_candidate[0] == frame and heading_candidate[2] != mode and all(
                         abs(a - b) < .01 for a, b in zip(heading_candidate[1], heading))
                     if confirmed and foreground(kernel, target):
                         print("AppStore  drag down from informational title")
                         pull_sheet(sock, heading)
                         time.sleep(4)
-                        after_store_drag(kernel, sock, frames, target)
+                        if "scroll" not in tapped:
+                            after_store_drag(kernel, sock, frames, target)
+                        elif not frames.closed and foreground(kernel, target):
+                            after = panel_flags(b"I", frames.last)
+                            print("AppStore  after title drag", *(after or ("none-recognized",)))
                         return
-                    heading_candidate = (frame, heading)
+                    heading_candidate = (frame, heading, mode)
                     time.sleep(1)
                     continue
                 heading_candidate = None
