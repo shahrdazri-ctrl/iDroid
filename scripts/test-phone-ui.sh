@@ -43,4 +43,4 @@ classpath="$out/classes:$PWD/build/apk/classes:$out/lib/*:$PWD/app/libs/runtime/
 javac -encoding UTF-8 -cp "$classpath" -d "$out/classes" tests/android-ui/*Test.java
 java -Xmx2g -Djava.awt.headless=true -Drobolectric.offline=true "-Drobolectric.dependency.dir=$out/sdk" \
   -cp "$classpath" org.junit.runner.JUnitCore dev.idroid.panel.AppleAppsTest dev.idroid.panel.CameraOptionsTest \
-  dev.idroid.panel.IpaPickerTest
+  dev.idroid.panel.IpaPickerTest dev.idroid.panel.PanelPacingTest

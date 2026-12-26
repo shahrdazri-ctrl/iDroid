@@ -1966,6 +1966,18 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
         return runtimeLimit != 0 || saverOn || (appliedHz > 0 && appliedHz < requestedHz);
     }
 
+    // Android's edge gesture and the Home shortcut do not pass through
+    // trackScroll. Share the same live rate and resource limits on all
+    // three paths, including while a display mode change is pending.
+    int gestureRate(boolean focused) {
+        return focused && !boostLimited() ? appliedHz : 0;
+    }
+
+    private void paceDrag() {
+        int hz = gestureRate(hasWindowFocus());
+        if (hz >= 90) DisplayLink.drag(this, hz);
+    }
+
     private void updateBoostLimit() {
         PanelLink current = link;
         if (current != null) current.limitBoost(boostLimited(), isPhonePanel() && boostLimited() ? appliedHz : 0);
@@ -1975,7 +1987,7 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
         if (runtimeLimit == limit) return;
         runtimeLimit = limit;
         if (link != null) link.limitBoost(limit != 0 || saverOn, limit);
-        if (limit > 0) DisplayLink.fling(this, false);
+        if (limit > 0) endFling();
         if (requestedHz > 0) applyRateNow();
     }
 
@@ -2008,7 +2020,11 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
     /** Apply both votes on the UI thread so an old reader cannot undo a heat cap. */
     private void applyRate(int hz) {
         if (hz <= 0) return;
+        int previous = appliedHz;
         appliedHz = hz;
+        // Android's refresh preference can drop mid-gesture without
+        // changing the thermal limit. Discard any outstanding fast vote.
+        if (boostLimited() && (hz < previous || velocity != null)) endFling();
         updateBoostLimit();
         DisplayLink.frameRate(this, hz);
         Display display = getDisplay();
@@ -2190,8 +2206,15 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
         if (mac || watch || !DisplayLink.LOADED || Build.VERSION.SDK_INT < 31) return;
         int action = e.getActionMasked();
         if (action == MotionEvent.ACTION_DOWN) {
-            if (velocity != null) velocity.recycle();
-            DisplayLink.press(this, !boostLimited() && hasWindowFocus() ? appliedHz : 0);
+            if (velocity != null) {
+                velocity.recycle();
+                velocity = null;
+            }
+            int hz = gestureRate(hasWindowFocus());
+            // A zero period clears any pending ticket. Avoid tracking a
+            // velocity that cannot be used while the panel is limited.
+            DisplayLink.press(this, hz);
+            if (hz == 0) return;
             velocity = VelocityTracker.obtain();
             scroll.down(e.getX(), e.getY(), ViewConfiguration.get(getContext()).getScaledTouchSlop());
         } else if (action == MotionEvent.ACTION_CANCEL || action == MotionEvent.ACTION_POINTER_DOWN) {
@@ -2200,16 +2223,14 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
         if (velocity == null) return;
         velocity.addMovement(e);
         if (action == MotionEvent.ACTION_MOVE) {
-            if (scroll.move(e.getX(), e.getY(), e.getEventTime())
-                    && !boostLimited() && appliedHz >= 90 && hasWindowFocus())
-                DisplayLink.drag(this, appliedHz);
+            if (scroll.move(e.getX(), e.getY(), e.getEventTime())) paceDrag();
         } else if (action == MotionEvent.ACTION_UP) {
             ViewConfiguration config = ViewConfiguration.get(getContext());
             velocity.computeCurrentVelocity(1000);
             double speed = Math.hypot(velocity.getXVelocity(), velocity.getYVelocity());
             boolean fling = scroll.fling(e.getX(), e.getY(), e.getEventTime(), speed,
                     config.getScaledMinimumFlingVelocity());
-            DisplayLink.fling(this, fling && !boostLimited());
+            DisplayLink.fling(this, fling && gestureRate(hasWindowFocus()) > 0);
             velocity.recycle();
             velocity = null;
         }
@@ -2337,7 +2358,7 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
         if (!showsIos()) return false;
         endFling();
         if (!mac && !watch && DisplayLink.LOADED && Build.VERSION.SDK_INT >= 31) {
-            DisplayLink.press(this, !saverOn && hasWindowFocus() ? requestedHz : 0);
+            DisplayLink.press(this, gestureRate(hasWindowFocus()));
         }
         long now = SystemClock.uptimeMillis() * 1000000L;
         reconcileStaleStylus(now, false);
@@ -2346,10 +2367,7 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
 
     /** Updates the interactive bottom-edge Home swipe as Android reports right-edge progress. */
     void homeMove(float touchX, float progress) {
-        if (!mac && !watch && DisplayLink.LOADED && Build.VERSION.SDK_INT >= 31
-                && !saverOn && requestedHz >= 90 && hasWindowFocus()) {
-            DisplayLink.drag(this, requestedHz);
-        }
+        if (!mac && !watch && DisplayLink.LOADED && Build.VERSION.SDK_INT >= 31) paceDrag();
         slots.homeMove(homeLift(touchX, progress));
     }
 
@@ -2401,7 +2419,7 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
             return;
         }
         if (!mac && !watch && DisplayLink.LOADED && Build.VERSION.SDK_INT >= 31) {
-            DisplayLink.press(this, !saverOn && hasWindowFocus() ? requestedHz : 0);
+            DisplayLink.press(this, gestureRate(hasWindowFocus()));
         }
         link.keyPair(PanelLink.PAGE_CONSUMER, PanelLink.USAGE_HOME, true, PanelLink.USAGE_HOME, false);
     }

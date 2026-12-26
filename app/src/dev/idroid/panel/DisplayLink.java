@@ -140,7 +140,9 @@ final class DisplayLink {
 
     static synchronized void press(PanelView view, int guestHz) {
         if (view != owner || Build.VERSION.SDK_INT < 31) return;
-        Display d = view.getDisplay();
+        // Only a matched 120 Hz press can preserve a commit deadline.
+        // Still clear the native ticket for a capped or unfocused panel.
+        Display d = guestHz == 120 ? view.getDisplay() : null;
         onPress(ScrollPacing.retouchPeriodNanos(guestHz, d == null ? 0 : d.getRefreshRate()));
     }
 
