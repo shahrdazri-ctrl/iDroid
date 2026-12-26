@@ -751,6 +751,40 @@ def store_tab_position(boxes, width, height):
     return "unconfirmed"
 
 
+def store_error_layout(frame, boxes):
+    """A fixed description for a blocked first-run check. No text or input coordinates leave here."""
+    width, height, _, rgba = frame
+    if (width < 320 or height < 600 or len(rgba) != width * height * 4 or len(rgba) > panel.MAX_FRAME_BYTES or
+            any(len(b) != 6 for b in boxes)):
+        return ("invalid-frame",)
+    tokens = [b[0].strip(".,:!?") for b in boxes]
+    pairs = [i for i in range(len(tokens) - 1) if tokens[i:i + 2] == ["could", "not"]]
+    if len(pairs) != 1:
+        return ("ambiguous-phrase",)
+    left, right = boxes[pairs[0]:pairs[0] + 2]
+    confidence = "high-confidence" if min(left[5], right[5]) >= 80 else "low-confidence"
+    if min(left[2] + left[4], right[2] + right[4]) - max(left[2], right[2]) < min(left[4], right[4]) * .5:
+        return (confidence, "separate-rows")
+    gap = right[1] - left[1] - left[3]
+    if not -2 <= gap <= min(width * .05, max(left[4], right[4]) * 1.6):
+        return (confidence, "separate-columns")
+    y = (left[2] + left[4] / 2) / height
+    region = "heading" if y < .32 else "body" if y < .75 else "footer"
+    size = "large" if (left[4] + right[4]) / 2 > height * .023 else "small"
+    margin = round(.005 * height)
+    top = max(0, min(left[2], right[2]) - margin)
+    bottom = min(height, max(left[2] + left[4], right[2] + right[4]) + margin)
+    # Read the line separately in red. Never substitute this crop for a
+    # full screen or change whether the navigation check permits a tap.
+    _, line = recognize(b"I", width, bottom - top, rgba[4 * width * top:4 * width * bottom:4], "7")
+    words = intro_words(line)
+    context = [t.replace(" ", "-") for t in (
+        "could not", "could not be", "connect", "load", "save", "find", "set up", "complete", "download",
+        "install", "update", "sign in", "verify", "app store", "request", "purchases", "notifications",
+        "personalized", "account", "server", "network", "retry", "ok") if " " + t + " " in words]
+    return (confidence, "same-line", region, size, *context)
+
+
 def welcome_markers(frame, boxes):
     """Output only an allowlist of fixed categories, even on an unexpected dialog."""
     width, height, _, rgba = frame
@@ -1003,6 +1037,7 @@ def observe_screen(proc, kernel, sock, frames, name, action, target, registratio
     heading_candidate = None
     registration_candidate = None
     button_candidate = None
+    checked_error = False
     # The store can need two passes each for a scroll and for a button
     # that it revealed. Reserve a final read for the page after navigation.
     # The first Vulkan frame can be the launch screen for over 30 s.
@@ -1036,6 +1071,9 @@ def observe_screen(proc, kernel, sock, frames, name, action, target, registratio
                 print("AppStore  navigation check", reason)
                 if "store-intro" in flags:
                     print("AppStore  welcome markers", *welcome_markers(frame, boxes))
+                    if not checked_error and reason == "error" and " could not " in intro_words(boxes):
+                        print("AppStore  error layout", *store_error_layout(frame, boxes))
+                        checked_error = True
                 if row:
                     confirmed = (button_candidate and button_candidate[0] == frame and
                                  button_candidate[1] != mode and
@@ -3068,7 +3106,10 @@ def gpu_session(work, enabled, compositor=False):
     if os.getenv("VK_DRIVER_FILES"):
         env["VK_DRIVER_FILES"] = os.environ["VK_DRIVER_FILES"]
     with log.open("xb") as events:
-        options = ["--trace-frames"] if compositor else ["--surface-ram", "256"]
+        trace_frames = compositor and os.getenv("IDROID_STORE_QUIET") != "1"
+        options = [] if compositor else ["--surface-ram", "256"]
+        if trace_frames:
+            options.append("--trace-frames")
         proc = subprocess.Popen([str(host), *options, str(address)],
                                 cwd=work, env=env, start_new_session=True, stdin=subprocess.DEVNULL,
                                 stdout=subprocess.DEVNULL, stderr=events)
@@ -3108,7 +3149,7 @@ def gpu_session(work, enabled, compositor=False):
             except subprocess.TimeoutExpired:
                 proc.kill()
                 proc.wait()
-        if compositor:
+        if trace_frames:
             print("Display events  swaps, presents, pipeline refusals, failed downloads", *display_events(log))
 
 
@@ -3141,7 +3182,9 @@ def boot(home, job, developer, offscreen, phase="standard"):
                 str(address), "--audio-socket", str(address.with_name("audio")),
                 "--phone-display", display, *gpu_args, *rendering_args(offscreen, full_gpu), "/sbin/launchd"]
         trace_camera = offscreen and not compositor and os.getenv("IDROID_CAMERA_PROBE") == "1"
-        if compositor or trace_camera:
+        if compositor and os.getenv("IDROID_STORE_QUIET") == "1":
+            print("Store check  no syscall, developer activity or GPU frame trace")
+        elif compositor or trace_camera:
             # The guest has no account. This log stays inside the temporary
             # directory and is never attached to CI or copied to Android.
             clients = "cameracaptured,CamRunner" if trace_camera else "AppStore,appstored,amsaccountsd,itunesstored"
@@ -3235,9 +3278,11 @@ def main():
     stock = comparison != "0"
     warm = os.getenv("IDROID_STORE_REBOOT") == "1"
     first = os.getenv("IDROID_STORE_AFTER_STOREKIT") == "1"
-    if sum((stock, warm, first)) > 1:
+    quiet = os.getenv("IDROID_STORE_QUIET") == "1"
+    if sum((stock, warm, first, quiet)) > 1:
         sys.exit("Choose only one store comparison.")
-    if (stock or warm or first or os.getenv("IDROID_STORE_SHEET") == "1") and os.getenv("IDROID_STORE_COMPOSITOR") != "1":
+    if ((stock or warm or first or quiet or os.getenv("IDROID_STORE_SHEET") == "1") and
+            os.getenv("IDROID_STORE_COMPOSITOR") != "1"):
         sys.exit("The App Store comparisons require the store compositor test.")
     if os.getenv("IDROID_STORE_COMPOSITOR") == "1":
         if (not offscreen or os.getenv("IDROID_VERIFY_STORE") != "1" or

@@ -198,6 +198,11 @@ class SessionTest(unittest.TestCase):
             self.assertNotIn("private", output.getvalue())
             self.assertNotIn("123456", output.getvalue())
             launch.return_value.terminate.assert_called_once()
+            with tempfile.TemporaryDirectory() as quiet, mock.patch.dict(os.environ, IDROID_STORE_QUIET="1"):
+                with session(quiet, True, True) as options:
+                    self.assertEqual(options, ["--gpu", str(Path(quiet) / "gpu")])
+                    self.assertEqual(launch.call_args.args[0], ["/fixture/gpu-host", str(Path(quiet) / "gpu")])
+            self.assertEqual(output.getvalue().count("Display events"), 1)
 
     def test_store_compositor_uses_the_same_logical_layout_at_both_s23_scales(self):
         for flag, expected in (("1", "1080x2316@3"), ("0", "720x1544@2"), ("other", "720x1544@2")):
@@ -286,6 +291,14 @@ class SessionTest(unittest.TestCase):
                         mock.call(home, None, None, True, phase="store-prep"),
                         mock.call(home, None, None, True, phase="store-gpu")])
                     env["prepare_reboot"].assert_called_once_with(home, None)
+                with mock.patch.dict(os.environ, IDROID_STORE_QUIET="1"):
+                    for key, value in (("IDROID_STORE_COMPOSITOR", "0"), ("IDROID_STOCK_STORE_JOB", "commcenter"),
+                                       ("IDROID_STORE_AFTER_STOREKIT", "1"), ("IDROID_STORE_REBOOT", "1")):
+                        with mock.patch.dict(os.environ, {key: value}), self.assertRaises(SystemExit):
+                            main()
+                    boot.reset_mock()
+                    main()
+                    boot.assert_called_once_with(Path(work).resolve(), None, None, True, phase="store-gpu")
                 boot.return_value = (["category browsing"], False)
                 with self.assertRaisesRegex(RuntimeError, "category browsing"):
                     main()
@@ -1348,6 +1361,25 @@ class SessionTest(unittest.TestCase):
         self.assertEqual(list(check["welcome_markers"]((360, 800, 0, frame), labels)),
                          ["intro-heading", "one-blue-button", "learn-more-text", "could-not-text",
                           "could-not-be-completed-text", "request-text", "ok-text", "what-s-new-in-text"])
+
+    def test_error_layout_checks_row_and_column_and_only_emits_fixed_markers(self):
+        layout = check["store_error_layout"]
+        frame = (360, 800, 0, b"\0" * (360 * 800 * 4))
+        one = ("could", 82, 433, 33, 13, 92)
+        two = ("not", 120, 433, 20, 13, 86)
+        ocr = mock.Mock(return_value=((), [(w,) for w in "could not connect to private.example".split()]))
+        with mock.patch.dict(layout.__globals__, recognize=ocr):
+            self.assertEqual(layout(frame, [one, two, one, two]), ("ambiguous-phrase",))
+            self.assertEqual(layout(frame, [one, ("not", 120, 455, 20, 13, 86)]),
+                             ("high-confidence", "separate-rows"))
+            self.assertEqual(layout(frame, [one, ("not", 280, 433, 20, 13, 61)]),
+                             ("low-confidence", "separate-columns"))
+            ocr.assert_not_called()
+            self.assertEqual(layout(frame, [one, two]), ("high-confidence", "same-line", "body", "small",
+                                                        "could-not", "connect"))
+            self.assertEqual(ocr.call_args.args[:3], (b"I", 360, 21))
+            self.assertEqual(ocr.call_args.args[-1], "7")
+            self.assertEqual(check["iphone_store"].barrier((), [one, two]), "error")
 
     def test_store_footer_needs_two_clear_consistent_labels_without_consent_or_adjacent_text(self):
         read = check["footer_continue"]

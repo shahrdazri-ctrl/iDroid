@@ -448,6 +448,14 @@ then shuts down without launching the App Store or installing test apps.
 The second boot uses the same Data volume, display and service policy.
 Only that boot can perform the single free TestFlight check.
 
+Use **store_quiet** with **store_compositor** to compare an ordinary
+first launch without syscall logging, developer activity output or
+GPU frame tracing. The guest still checks the network, observes the UI
+and applies the same input restrictions. If the introduction appears
+to contain “could not”, the observer reports whether the two words
+share a line and rechecks it independently. A partial read never clears
+an error or authorizes an action.
+
 Use **store_after_storekit** with **store_compositor** to run DevProbe
 before opening the App Store on a fresh guest. This compares the payment
 queue and StoreKit 2 in one process, returns to Home and then runs the
