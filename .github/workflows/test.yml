@@ -539,6 +539,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       key: ${{ steps.key.outputs.key }}
+      base: ${{ steps.key.outputs.base }}
       hit: ${{ steps.kept.outputs.cache-hit }}
     steps:
       - uses: actions/checkout@v7
@@ -550,8 +551,10 @@ jobs:
         run: |
           INPUTS=$(git ls-files -s -- tests/guest tests/abi 'guest/installer/*.h' guest/location/host-fix.h guest/panel \
             scripts/build-guest.sh scripts/test-abi.sh scripts/abi-compare.py)
+          echo "base=iphone-base-intel-${XCODE_VERSION}-$(printf '%s\n' "$INPUTS" | sha256sum | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
           if [ "${{ inputs.iphone_session }}" = true ]; then
-            EXTRA=$(git ls-files -s -- guest kernel/host_resolution.h scripts/build-dns.sh scripts/ipa-smoke.py scripts/ipa-preflight.py tests/sideload)
+            EXTRA=$(git ls-files -s -- guest kernel/host_resolution.h scripts/build-dns.sh scripts/build-audio.sh \
+              scripts/build-camera.sh scripts/ipa-smoke.py scripts/ipa-preflight.py tests/sideload)
             INPUTS=$(printf '%s\n%s' "$INPUTS" "$EXTRA")
             if [ "${{ inputs.iphone_gpu }}" = true ]; then
               METAL=$(git ls-files -s -- scripts/build-gpu.sh gpu/env.sh gpu/sources.lock gpu/patches/reims-vgpu gpu/bundle)
@@ -590,10 +593,24 @@ jobs:
             xcodebuild -downloadComponent MetalToolchain
           fi
           echo "Intel cross-build. Guest ABI tests use the checked-in arm64 XNU reference. The native arm64 Mac comparison runs on the regular workflow." >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/cache/restore@v6
+        id: base
+        if: inputs.alternate_mac && inputs.iphone_session
+        with:
+          path: build/guest
+          key: ${{ needs.guest-kept.outputs.base }}
       - name: Guest tests (arm64e, iOS SDK)
+        if: steps.base.outputs.cache-hit != 'true'
         run: |
           scripts/build-guest.sh
           rm -rf build/guest/*.dSYM
+      # Save before adding the session-only apps. No native Mac ABI test
+      # binaries are required or shared by the Intel cross-build.
+      - uses: actions/cache/save@v6
+        if: inputs.alternate_mac && inputs.iphone_session && steps.base.outputs.cache-hit != 'true'
+        with:
+          path: build/guest
+          key: ${{ needs.guest-kept.outputs.base }}
       - name: Build the guest services for the manual iPhone session
         if: inputs.iphone_session
         run: |
@@ -615,12 +632,25 @@ jobs:
           smoke["build_ipa"](out, 1, session=True)
           smoke["build_developer"](out, session=True)
           PY
-      - name: Build the iPhone Metal bundle for the offscreen test
+      # Restore the exact bundle set built in apk.yml, keyed to the same
+      # Xcode version, upstream sources, shader data and fork patch series.
+      - uses: actions/cache/restore@v6
         if: inputs.iphone_session && inputs.iphone_gpu
+        id: bundle
+        with:
+          path: |
+            build/gpu/bundle/reims-graphics.bundle
+            build/gpu/bundle-watch/reims-graphics.bundle
+            build/gpu/bundle-mac/reims-graphics.bundle
+          key: bundle-xcode-${{ env.XCODE_VERSION }}-${{ hashFiles('gpu/sources.lock', 'gpu/patches/reims-vgpu/**', 'gpu/bundle/**', 'gpu/env.sh', 'scripts/build-gpu.sh') }}
+      - name: Build the iPhone Metal bundle for the offscreen test
+        if: inputs.iphone_session && inputs.iphone_gpu && steps.bundle.outputs.cache-hit != 'true'
         run: |
           scripts/gpu-sources.sh reims-vgpu
           JOBS=$(sysctl -n hw.ncpu) scripts/build-gpu.sh bundle
-          cp -R build/gpu/bundle/reims-graphics.bundle build/guest/
+      - name: Include the iPhone Metal bundle in the guest
+        if: inputs.iphone_session && inputs.iphone_gpu
+        run: cp -R build/gpu/bundle/reims-graphics.bundle build/guest/
       # The same ABI tests on this Mac's own XNU: the kept records have to be what it answers.
       - name: ABI tests on XNU
         if: ${{ !inputs.alternate_mac }}
