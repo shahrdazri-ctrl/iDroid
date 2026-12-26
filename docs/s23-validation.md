@@ -257,6 +257,25 @@ change. Both recorded 11 pending connections and 11 unsupported network
 policy calls. Neither reached Get. The two counts alone cannot establish
 that the calls belong to the same requests.
 
+The [FHD+ run](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/52000213098/job/160784632769)
+and [ad privacy repeat](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/52002084309/job/160789906131)
+stalled on the welcome page. The first recorded 12 unsupported
+`COPY_ROUTE_STATISTICS` requests and 30 rejected `SO_CONNECTION_IDLE`
+options. The second recorded 11 and 28 respectively. The kernel changes
+in `c07ad38b` passed the [network and NECP guest tests](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/52003846741/job/160794735049).
+In the [next store run](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/52003846152/job/160795502534)
+neither error appeared. All four Apple Account and all four store
+content TLS checks passed, but the guest still showed What's New after
+Continue. The test detected error text and sent no further input.
+These socket fixes alone did not restore browsing.
+
+For the [reboot comparison](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/52005589685/job/160799551076)
+the first boot checked network access and shut down before any store
+launch. On the second boot, both recognition modes detected the words
+“could not” on the first What's New screen before any input. The test
+left Continue untouched. This run cannot establish which UI element
+contained the words or whether a real error appeared.
+
 The [offline audio test](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/51980017682/job/160714989759)
 used AVAudioEngine to mix 16 stereo tracks at 48 kHz. DevProbe exported
 the audio, reopened it and checked the stereo samples on both boots.
@@ -273,6 +292,16 @@ Settings and Safari showed the identifier and sign-up forms again.
 On the second boot the
 registration question appeared above the two sign-in options. The test
 expected it below them and did not follow the link.
+
+In the [preview comparison](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/52002330250/job/160791965162)
+the same authorized VGA session failed with and without the preview
+layer. In both cases the provider saw the device clock and stream
+formats queried. It never received an output configuration or a request
+to begin streaming. No frames crossed the camera socket. The separate
+[macOS provider test](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/52007132424/job/160800672189)
+confirmed that 1,024 repeated queries reused one default configuration.
+An override took effect and clearing it restored the original configuration.
+The caller's copy remained valid after the stream closed.
 
 In [apps mode](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/51985971415/job/160738953956),
 LaunchProbe reached the foreground and created its local record. The
@@ -303,6 +332,11 @@ and product-command tests. These counts change as Apple updates the site.
 This test covers public links only. The native App Store checks run
 separately inside iOS.
 
+In the [iPhone web comparison](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/51998810408/job/160785553206)
+both HTTPS searches for TestFlight and GarageBand opened the native
+App Store through universal links. The session did not confirm either
+result in Safari or select an app.
+
 All eight tested product pages, including GarageBand and TestFlight,
 returned titles starting with a left-to-right mark. A title followed by
 the URL on a second line failed the previous text-share parser in all
@@ -312,6 +346,20 @@ the same page-title format. All passed. These checks supply text directly
 to the share parser and do not exercise a Samsung browser.
 
 ## Android menu and installer
+
+- The [Android resolver check](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/52005218173/job/160794562430)
+  resolved six Apple hosts. TLS failed for `gsa.apple.com`.
+  The [eight-host comparison](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/52006217723/job/160797786621)
+  and [repeat](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/52007132424/job/160801874266)
+  reproduced a certificate error for that host with both iDroid's reader
+  and Android's own resolver. The other seven passed. The iPhone guest
+  uses its own TLS stack and completed this handshake in a separate Linux
+  job. These comparisons do not test authentication on a Samsung phone.
+- In a local Linux socket test, the buffered Android DNS reader in
+  `8e0cb8d7` took one receive call instead of 34 to parse eight queued
+  IPv4 and IPv6 answers. With 32 answers it took two calls instead of
+  130. Each size ran 5,000 times with the same answers. The test measures
+  a complete local reply and excludes network latency.
 
 - The [Android 16 test of aae24436](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/51998581636/job/160773245182)
   passed at all three display sizes and confirmed that reconnecting
