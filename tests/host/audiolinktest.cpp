@@ -16,6 +16,7 @@
 #include <string>
 
 #include "../../kernel/hostlink.h"
+#include "../../kernel/speaker_output.h"
 
 namespace idroid {
 namespace identity { bool mac() { return false; } }
@@ -38,6 +39,61 @@ static void check(bool ok, const char* what) {
 }
 
 static constexpr uint32_t format[] = {0x55414449, 48000, 2, 16};
+
+static void check_output() {
+  idroid::hostlink::SpeakerOutput output;
+  // The direct path must use the caller's bytes. A short stream write
+  // can split a sample, so queue the exact suffix and only that suffix.
+  uint8_t first[] = {1, 2, 3, 4, 5, 6, 7, 8};
+  uint8_t second[] = {9, 10, 11, 12};
+  int calls = 0;
+  auto send = [&](const uint8_t* bytes, size_t size) -> ssize_t {
+    if (++calls == 1) {
+      check(bytes == first && size == 8, "direct audio without a staging copy");
+      errno = EINTR;
+      return -1;
+    }
+    if (calls == 2) {
+      check(bytes == first && size == 8, "retry interrupted write");
+      return 3;
+    }
+    check(bytes == first + 3 && size == 5, "short write advances exactly once");
+    errno = EAGAIN;
+    return -1;
+  };
+  check(output.push(first, sizeof first, send) && output.size() == 5, "retain unsent suffix");
+  memset(first, 0, sizeof first);
+  check(output.push(second, sizeof second, send) && calls == 3 && output.size() == 9,
+        "preserve order during backpressure");
+  memset(second, 0, sizeof second);
+  auto slow = [&](const uint8_t* bytes, size_t size) -> ssize_t {
+    if (++calls == 4) {
+      check(size == 9 && bytes[0] == 4 && bytes[8] == 12, "queued PCM independent of reused receive buffer");
+      return 7;
+    }
+    errno = EWOULDBLOCK;
+    return -1;
+  };
+  check(output.flush(slow) && output.size() == 2, "keep partial queue head");
+  uint8_t next[] = {13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28};
+  check(output.push(next, sizeof next, send) && calls == 5, "new cycle follows partial head");
+  check(output.flush([](const uint8_t* bytes, size_t size) -> ssize_t {
+    check(size == 18, "queued PCM has the correct size");
+    for (size_t i = 0; i < size; ++i) check(bytes[i] == 11 + i, "PCM order after partial progress");
+    return static_cast<ssize_t>(size);
+  }) && output.empty(), "complete drain");
+  check(!output.push(next, sizeof next, [](const uint8_t*, size_t) -> ssize_t { errno = EPIPE; return -1; }),
+        "drop broken client");
+  check(output.push(next, sizeof next, [](const uint8_t*, size_t) -> ssize_t { errno = EAGAIN; return -1; }),
+        "delayed client");
+  check(!output.flush([](const uint8_t*, size_t) -> ssize_t { return 0; }), "zero send ends client");
+  output.clear();
+  check(output.empty() && output.push(next, sizeof next, [&](const uint8_t* bytes, size_t size) -> ssize_t {
+    check(bytes == next && size == sizeof next, "fresh client gets no stale samples");
+    return static_cast<ssize_t>(size);
+  }) && output.empty(), "direct path after handoff");
+  puts("speaker direct write, partial queue and errors: ok");
+}
 
 static int open_speaker() {
   int speaker = idroid::hostlink::audio_open(true);
@@ -113,6 +169,7 @@ static void check_private_connection() {
 
 int main() {
   using namespace idroid::hostlink;
+  check_output();
   alarm(8);
   unsetenv("IDROID_PANEL_BIND");
   sockaddr_in sa{};
