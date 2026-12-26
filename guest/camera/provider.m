@@ -21,6 +21,11 @@
 #include "encoder.h"
 #include "nv12.h"
 
+// The synthetic camera session supplies a test observer at compile time.
+#ifndef CAMERA_STAGE
+#define CAMERA_STAGE(name) ((void)0)
+#endif
+
 extern bool cameraEncoderStarting(void);
 
 #define TORCH_DEVICE "/dev/idroid-torch"
@@ -660,8 +665,10 @@ static int set(CFTypeRef o, CFStringRef k, CFTypeRef v) {
     state->properties = [[NSMutableDictionary alloc] init];
   if (CFEqual(k, CFSTR("VideoOutputsEnabled")) ||
       CFEqual(k, CFSTR("VideoOutputHandlers")) ||
-      CFEqual(k, CFSTR("VideoOutputConfigurations")))
+      CFEqual(k, CFSTR("VideoOutputConfigurations"))) {
     state->outputsChanged = true;
+    CAMERA_STAGE(configured);
+  }
   send_metering(state, k, (id)v);
   old = [state->properties[(NSString *)k] retain];
   if (v)
@@ -1048,10 +1055,12 @@ static void pump(CFTypeRef stream, int fd, uint64_t session, CFStringRef port) {
                                 (CFTypeRef)metadata,
                                 kCVAttachmentMode_ShouldPropagate);
           emit(pixel, pts);
-          if ((still ? ++stillCount : ++count) == 1)
+          if ((still ? ++stillCount : ++count) == 1) {
+            CAMERA_STAGE(firstFrame);
             fprintf(stderr, "camera-provider first %s 0x%x %zux%zu shared=%d\n",
                     still ? "still" : "video", (unsigned)CVPixelBufferGetPixelFormatType(pixel),
                     CVPixelBufferGetWidth(pixel), CVPixelBufferGetHeight(pixel), shared);
+          }
           CVPixelBufferRelease(pixel);
           // A handler can stop its own stream without waiting for the pump.
           if (output != outputs.lastObject) {
@@ -1086,6 +1095,7 @@ static void pump(CFTypeRef stream, int fd, uint64_t session, CFStringRef port) {
   CFRelease(stream);
 }
 static int start_stream(CFTypeRef stream) {
+  CAMERA_STAGE(requested);
   struct StreamState *state = CMBaseObjectGetDerivedStorage(stream);
   pthread_mutex_lock(&state->lock);
   if (state->control) {
@@ -1106,6 +1116,7 @@ static int start_stream(CFTypeRef stream) {
   bool hasStillOutput;
   if (!stream_outputs(state->properties, &hasStillOutput, true).count) {
     pthread_mutex_unlock(&state->lock);
+    CAMERA_STAGE(missingOutputs);
     return -12780;
   }
   CFStringRef port = state->port;
@@ -1113,11 +1124,13 @@ static int start_stream(CFTypeRef stream) {
   uint64_t expectedSession = state->session;
   pthread_mutex_unlock(&state->lock);
 
+  CAMERA_STAGE(opening);
   int fd = open(device, O_RDWR | O_CLOEXEC);
   if (fd < 0) {
     perror("camera-provider open");
     return -12780;
   }
+  CAMERA_STAGE(opened);
   int control = fcntl(fd, F_DUPFD_CLOEXEC, 0);
   if (control < 0) {
     close(fd);
@@ -1224,6 +1237,7 @@ static const struct Base dev_base = {.version = 1,
 static const struct Table dev_table = {NULL, &dev_base, device_methods};
 int ISPCaptureDeviceCreate(CFAllocatorRef alloc, CFTypeRef deviceID,
                            CFTypeRef *out) {
+  CAMERA_STAGE(factory);
   (void)deviceID;
   NSDictionary *profile = [NSDictionary dictionaryWithContentsOfFile:
       @"/System/Library/PrivateFrameworks/CMCapture.framework/D27/AVCaptureSession.plist"];
@@ -1273,10 +1287,12 @@ int ISPCaptureDeviceCreate(CFAllocatorRef alloc, CFTypeRef deviceID,
   int err = CMDerivedObjectCreate(alloc, &dev_table, FigCaptureDeviceGetClassID(), out);
   if (!err)
     *(CFArrayRef *)CMBaseObjectGetDerivedStorage(*out) = CFArrayCreateCopy(alloc, (CFArrayRef)streams);
+  if (!err) CAMERA_STAGE(madeDevice);
   fprintf(stderr, "camera-provider create %d\n", err);
   return err;
 }
 
 __attribute__((constructor)) static void registerCameraEncoder(void) {
+  CAMERA_STAGE(loaded);
   registerVideoEncoder(kCMVideoCodecType_H264, nil);
 }

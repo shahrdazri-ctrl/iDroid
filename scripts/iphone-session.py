@@ -1592,6 +1592,17 @@ def camera_events(events):
     return sorted(totals.items())
 
 
+CAPTURE_STAGES = ("loaded", "factory", "made-device", "configured", "requested",
+                  "missing-outputs", "opening", "opened", "first-frame")
+
+
+def camera_stages(result):
+    values = developer_states(result, len(CAPTURE_STAGES))
+    if "?" in values:
+        return ["unavailable"]
+    return [name for name, flag in zip(CAPTURE_STAGES, values) if flag == "+"] or ["no-marker"]
+
+
 def service_exits(events):
     """Report counts by known service and reason, never guest messages or paths."""
     names = (b"com.apple.DocumentManager.Service", b"PhotosFileProvider", b"fileproviderd",
@@ -1694,6 +1705,11 @@ def gpu_session(work, enabled):
 def boot(home, job, developer, offscreen):
     kernel = home / "ikernel"
     root = home / "root"
+    capture = root / "private/var/idroid/session-capture"
+    if offscreen:
+        capture.parent.mkdir(mode=0o755, exist_ok=True)
+        with capture.open("xb") as result:
+            result.write(b"-" * len(CAPTURE_STAGES))
     # Android starts CameraLink before the guest. Let the provider
     # negotiate its socket during boot and AVFoundation discovery too.
     bridge = iphone_camera.Camera(home / "camera.sock") if offscreen else contextlib.nullcontext()
@@ -1715,6 +1731,8 @@ def boot(home, job, developer, offscreen):
             print("Settings exit evidence", *(settings_events(events) or ("none",)))
             if camera is not None:
                 print("Camera  provider event counts", camera_events(events) or "unavailable")
+                print("Camera  provider stages", *camera_stages(capture))
+                capture.unlink(missing_ok=True)
             for (service, reason), count in service_exits(events):
                 print("Guest service exits", service, reason, count)
             subprocess.run(["java", "-cp", "build/session-tools", "dev.idroid.panel.StageLaunchProbe",

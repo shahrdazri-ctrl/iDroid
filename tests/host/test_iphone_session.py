@@ -257,6 +257,17 @@ class SessionTest(unittest.TestCase):
                              b"x" * 1800 + b"camera-provider open: hidden\n" +
                              b"camera-provider private value\ncamera-provider pending video handler=0 pool=1\n")
             self.assertEqual(check["camera_events"](path), [("create", 2), ("open", 1), ("pending video", 1)])
+            report = check["camera_stages"]
+            self.assertEqual(report(path), ["unavailable"])
+            path.write_bytes(b"---------")
+            self.assertEqual(report(path), ["no-marker"])
+            path.write_bytes(b"++++++---")
+            self.assertEqual(report(path),
+                             ["loaded", "factory", "made-device", "configured", "requested", "missing-outputs"])
+            path.write_bytes(b"++++--+-+")
+            self.assertEqual(report(path)[-1], "first-frame")
+            path.write_bytes(b"---unknown")
+            self.assertEqual(report(path), ["unavailable"])
 
     def test_service_exits_ignore_unknown_services_and_union_termination_counts(self):
         with tempfile.TemporaryDirectory() as temp:

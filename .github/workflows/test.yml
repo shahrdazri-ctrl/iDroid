@@ -612,8 +612,8 @@ jobs:
         run: |
           scripts/build-audio.sh
           cp -R build/guest-audio/iDroidAudio.driver build/guest/
-          scripts/build-camera.sh
-          cp build/camera/ISP.mediacapture build/camera/idroid-camera-zoom.dylib build/guest/
+          scripts/build-camera.sh --session-probe
+          cp build/session-camera/ISP.mediacapture build/session-camera/idroid-camera-zoom.dylib build/guest/
           scripts/build-dns.sh
           cp build/guest-dns/idroid-dns build/guest/
           xcrun -sdk iphoneos clang -arch arm64e -miphoneos-version-min=27.0 -O1 -Wall -fobjc-arc \
