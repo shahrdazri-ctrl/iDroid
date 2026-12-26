@@ -327,6 +327,16 @@ were observed again. Neither product link reached a verified Get
 button. LaunchProbe's StoreKit callbacks succeeded, but the presented
 sheet still showed a welcome screen.
 
+In the [direct Apps category check](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/52020685741/job/160850877476),
+the guest passed the introduction and declined personalized ads.
+Apps still showed Cannot Connect after Retry. Games showed the same
+message. Neither the TestFlight search nor its links confirmed a product
+page. The service trace showed seven cancelled requests across the run.
+The [StoreKit recommendation check](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/52022327085/job/160856720440)
+received a storefront, then a StoreKit error while requesting a TestFlight
+card. It did not confirm a return to Home, so no native store launch was
+tested in that run.
+
 The [offline audio test](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/51980017682/job/160714989759)
 used AVAudioEngine to mix 16 stereo tracks at 48 kHz. DevProbe exported
 the audio, reopened it and checked the stereo samples on both boots.
@@ -376,6 +386,18 @@ The [repeat Full HD session](https://github.com/shahrdazri-ctrl/iDroid/actions/r
 received matching buffers and sent eight complete frames with the same
 synthetic calibration. Settings also reached the registration age screen.
 It did not select an age or create an account.
+
+With the simulated Galaxy S23 Ultra lens data, the [rear wide test](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/52019060957/job/160846081498)
+sent seven Full HD frames. CameraProbe requested one still, processed
+it, and decoded the encoded image in memory. A later LaunchProbe touch
+failed in that job. The [front camera](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/52021242942/job/160852228320)
+received nine frames. In the [ultra-wide test](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/52023188944/job/160857631902),
+CameraProbe reported an active Full HD format and a connected input,
+but startup failed with AVFoundation error −11800 and OSStatus −12780
+before the provider received output settings. In the same run, the stock
+Camera app opened the rear stream and the test source sent 359 frames.
+Its Photographic Styles screen was still visible. The test did not
+verify a changing viewfinder or a physical camera.
 
 In [apps mode](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/51985971415/job/160738953956),
 LaunchProbe reached the foreground and created its local record. The
@@ -433,6 +455,14 @@ for Kosovo (`XK`). The extended Android 16 and 17 replays checked all
 to US. Entering an invalid or overlong code in the catalog keeps the
 dialog open. The tests also close the menu while a chart is loading
 and check that no result appears after dismissal.
+
+In the [metadata check](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/52023431900/job/160856528291),
+the emulator received both charts and both searches, including the price,
+minimum OS, size, version and category for GarageBand and TestFlight.
+The [repeat](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/52025203132/job/160858554011)
+received only the GarageBand results. It did not report why the other
+three requests failed. A subsequent change reports fixed failure categories
+and lets users retry a failed page without retyping their search.
 
 ## Android menu and installer
 
