@@ -10,6 +10,8 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.net.URL;
 import java.net.URLEncoder;
+import java.net.SocketTimeoutException;
+import java.net.UnknownHostException;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -18,6 +20,7 @@ import java.util.Set;
 import java.util.regex.Pattern;
 
 import javax.net.ssl.HttpsURLConnection;
+import javax.net.ssl.SSLException;
 
 /**
  * User-requested, public iPhone software metadata. No account or purchase API.
@@ -169,6 +172,32 @@ final class AppleCatalog {
 
     static final class TooFrequent extends IOException {}
 
+    // Never display an exception message. It can contain a search query,
+    // a resolved address or information about an intermediate network.
+    enum Issue { LIMIT, DNS, TIMEOUT, TLS, CONNECTION, SERVER, RESPONSE, OTHER }
+
+    private static final class ResponseFailure extends IOException {
+        final Issue issue;
+        ResponseFailure(Issue issue) { this.issue = issue; }
+    }
+
+    static Issue issue(Exception failure) {
+        if (failure instanceof TooFrequent) return Issue.LIMIT;
+        if (failure instanceof ResponseFailure) return ((ResponseFailure) failure).issue;
+        if (failure instanceof UnknownHostException) return Issue.DNS;
+        if (failure instanceof SocketTimeoutException) return Issue.TIMEOUT;
+        if (failure instanceof SSLException) return Issue.TLS;
+        if (failure instanceof java.net.SocketException) return Issue.CONNECTION;
+        return Issue.OTHER;
+    }
+
+    static void checkResponse(int status, long bytes) throws IOException {
+        if (status == 429) throw new TooFrequent();
+        if (status == 408 || status == 504) throw new SocketTimeoutException();
+        if (status >= 500 && status < 600) throw new ResponseFailure(Issue.SERVER);
+        if (status != 200 || bytes > MAX_BYTES) throw new ResponseFailure(Issue.RESPONSE);
+    }
+
     // Apple documents approximately 20 Search API calls per minute. No
     // per-keystroke requests, background refreshes or automatic retries.
     private static long lastSearch;
@@ -181,8 +210,9 @@ final class AppleCatalog {
         byte[] buffer = new byte[8192];
         ByteArrayOutputStream data = new ByteArrayOutputStream(16384);
         for (int n; (n = stream.read(buffer)) != -1;) {
-            if (Thread.currentThread().isInterrupted() || System.nanoTime() - start > 15_000_000_000L
-                    || n > MAX_BYTES - data.size()) throw new IOException();
+            if (Thread.currentThread().isInterrupted()) throw new IOException();
+            if (System.nanoTime() - start > 15_000_000_000L) throw new SocketTimeoutException();
+            if (n > MAX_BYTES - data.size()) throw new ResponseFailure(Issue.RESPONSE);
             data.write(buffer, 0, n);
         }
         return data.toString("UTF-8");
@@ -203,12 +233,15 @@ final class AppleCatalog {
             connection.setRequestProperty("User-Agent", "S23Lab");
             int status = connection.getResponseCode();
             if (Thread.currentThread().isInterrupted()) throw new IOException();
-            if (status == 429) throw new TooFrequent();
-            if (status != 200 || connection.getContentLengthLong() > MAX_BYTES) throw new IOException();
+            checkResponse(status, connection.getContentLengthLong());
             try (InputStream stream = connection.getInputStream()) {
                 String body = read(stream, start);
                 if (Thread.currentThread().isInterrupted()) throw new IOException();
-                return parse(body);
+                try {
+                    return parse(body);
+                } catch (IOException invalid) {
+                    throw new ResponseFailure(Issue.RESPONSE);
+                }
             }
         } finally {
             connection.disconnect();

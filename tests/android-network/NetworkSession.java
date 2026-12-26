@@ -116,6 +116,7 @@ public final class NetworkSession extends Instrumentation {
 
     private boolean catalogPage(StringBuilder lines, AppleCatalog.Page page, String term, String id) {
         String label = page == AppleCatalog.Page.SEARCH ? term : page.name();
+        long start = SystemClock.elapsedRealtime();
         try {
             List<AppleCatalog.Item> items = new AppleCatalog(page, "us", term).fetch();
             lines.append("Android public catalog  ").append(label).append("  ").append(items.size()).append(" rows\n");
@@ -135,7 +136,9 @@ public final class NetworkSession extends Instrumentation {
             if (found) lines.append("Verified Apple listing and iPhone command for ").append(label).append('\n');
             return found;
         } catch (IOException | RuntimeException failure) {
-            lines.append("Android public catalog unavailable  ").append(label).append('\n');
+            lines.append("Android public catalog unavailable  ").append(label).append("  ")
+                    .append(AppleCatalog.issue(failure)).append(" after ")
+                    .append(SystemClock.elapsedRealtime() - start).append(" ms\n");
             return false;
         }
     }

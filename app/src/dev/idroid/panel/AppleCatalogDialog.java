@@ -133,16 +133,27 @@ final class AppleCatalogDialog {
             try {
                 List<AppleCatalog.Item> items = source.load(request);
                 main.post(() -> finish(busy, page, items, R.string.catalog_empty));
-            } catch (AppleCatalog.TooFrequent delay) {
-                main.post(() -> finish(busy, page, null, R.string.catalog_limit));
             } catch (IOException | RuntimeException failure) {
-                main.post(() -> finish(busy, page, null, R.string.catalog_unavailable));
+                int text = message(AppleCatalog.issue(failure));
+                main.post(() -> finish(busy, page, null, text));
             }
         }, "apple-catalog");
         busy.onClose(worker::interrupt);
         track.accept(busy);
         busy.show();
         if (busy.isShowing()) worker.start();
+    }
+
+    private static int message(AppleCatalog.Issue issue) {
+        switch (issue) {
+            case LIMIT: return R.string.catalog_limit;
+            case DNS:
+            case CONNECTION: return R.string.catalog_network;
+            case TIMEOUT: return R.string.catalog_timeout;
+            case TLS: return R.string.catalog_security;
+            case SERVER: return R.string.catalog_server;
+            default: return R.string.catalog_unavailable;
+        }
     }
 
     private void finish(Dialogs.Modal busy, AppleCatalog.Page page, List<AppleCatalog.Item> items, int error) {
@@ -154,9 +165,16 @@ final class AppleCatalogDialog {
             results(page, items);
             return;
         }
-        track.accept(Dialogs.builder(activity).setTitle(R.string.catalog_title).setMessage(error)
-                .setPositiveButton(R.string.back, (d, i) -> show())
-                .setNegativeButton(android.R.string.cancel, null).show());
+        Dialogs.Builder alert = Dialogs.builder(activity).setTitle(R.string.catalog_title).setMessage(error)
+                .setNegativeButton(android.R.string.cancel, null);
+        if (items == null && error != R.string.catalog_limit &&
+                error != R.string.catalog_security) {
+            alert.setNeutralButton(R.string.back, (d, i) -> show())
+                 .setPositiveButton(R.string.retry, (d, i) -> load(page));
+        } else {
+            alert.setPositiveButton(R.string.back, (d, i) -> show());
+        }
+        track.accept(alert.show());
     }
 
     private void results(AppleCatalog.Page page, List<AppleCatalog.Item> items) {

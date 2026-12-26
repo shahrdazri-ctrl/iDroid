@@ -64,6 +64,10 @@
     <string name="catalog_loading">Loading listings from Apple…</string>
     <string name="catalog_empty">No iPhone apps found. Try another name or region.</string>
     <string name="catalog_limit">Please wait a moment before searching again.</string>
+    <string name="catalog_timeout">The catalog took too long to respond. Check your connection and try again.</string>
+    <string name="catalog_network">Android couldn’t reach Apple’s catalog. Check your internet connection and DNS settings.</string>
+    <string name="catalog_security">Android couldn’t verify a secure connection to Apple. Check the date, time and network on your phone.</string>
+    <string name="catalog_server">Apple’s catalog is temporarily unavailable. Try again later.</string>
     <string name="catalog_unavailable">Couldn’t open the catalog. Check your connection and region, or browse apps.apple.com in Android.</string>
     <string name="catalog_review">Check price and availability in the App Store. Apple handles sign-in and downloads in iOS. Protected apps cannot run here.</string>
     <string name="catalog_web">Web page</string>

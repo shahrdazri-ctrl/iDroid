@@ -446,6 +446,56 @@ public class AppleAppsTest {
         assertNull(opened.get());
     }
 
+    @Test public void catalogNetworkFailuresHaveFixedCategories() throws IOException {
+        AppleCatalog.checkResponse(200, -1);
+        AppleCatalog.checkResponse(200, AppleCatalog.MAX_BYTES);
+        assertEquals(AppleCatalog.Issue.RESPONSE, AppleCatalog.issue(assertThrows(IOException.class,
+                () -> AppleCatalog.checkResponse(200, AppleCatalog.MAX_BYTES + 1))));
+        assertEquals(AppleCatalog.Issue.RESPONSE, AppleCatalog.issue(assertThrows(IOException.class,
+                () -> AppleCatalog.checkResponse(302, 0))));
+        assertEquals(AppleCatalog.Issue.LIMIT, AppleCatalog.issue(assertThrows(IOException.class,
+                () -> AppleCatalog.checkResponse(429, 0))));
+        assertEquals(AppleCatalog.Issue.SERVER, AppleCatalog.issue(assertThrows(IOException.class,
+                () -> AppleCatalog.checkResponse(503, 0))));
+        assertEquals(AppleCatalog.Issue.TIMEOUT, AppleCatalog.issue(assertThrows(IOException.class,
+                () -> AppleCatalog.checkResponse(504, 0))));
+        assertEquals(AppleCatalog.Issue.DNS, AppleCatalog.issue(new java.net.UnknownHostException("private")));
+        assertEquals(AppleCatalog.Issue.TLS, AppleCatalog.issue(new javax.net.ssl.SSLHandshakeException("private")));
+        assertEquals(AppleCatalog.Issue.CONNECTION, AppleCatalog.issue(new java.net.ConnectException("private")));
+        assertEquals(AppleCatalog.Issue.OTHER, AppleCatalog.issue(new IOException("private")));
+    }
+
+    @Test public void retrySendsOnlyTheSamePublicQueryAfterUserConfirmation() throws Exception {
+        prepare();
+        MainActivity activity = Robolectric.buildActivity(MainActivity.class).get();
+        AtomicReference<AppleCatalog> first = new AtomicReference<>(), second = new AtomicReference<>();
+        AtomicReference<Thread> worker = new AtomicReference<>();
+        CountDownLatch start = new CountDownLatch(1), again = new CountDownLatch(1);
+        AppleCatalogDialog dialog = new AppleCatalogDialog(activity, modal -> {}, url -> fail(), query -> {
+            worker.set(Thread.currentThread());
+            if (first.compareAndSet(null, query)) {
+                start.countDown();
+                throw new java.net.SocketTimeoutException("private");
+            }
+            second.set(query);
+            again.countDown();
+            return query.parse(SEARCH);
+        });
+        dialog.show();
+        ((EditText) row("")).setText("TestFlight");
+        tap(R.string.catalog_search);
+        assertTrue(start.await(5, TimeUnit.SECONDS));
+        worker.get().join(5000);
+        row(R.string.catalog_timeout);
+        assertNull(second.get());
+        tap(R.string.retry);
+        assertTrue(again.await(5, TimeUnit.SECONDS));
+        worker.get().join(5000);
+        assertEquals(first.get().url().toString(), second.get().url().toString());
+        row("TestFlight\nApple");
+        assertNull(shadowOf(activity).getNextStartedActivity());
+    }
+
     @Test public void closingCatalogWhileLoadingInterruptsTheCurrentRequest() throws Exception {
         prepare();
         MainActivity activity = Robolectric.buildActivity(MainActivity.class).get();

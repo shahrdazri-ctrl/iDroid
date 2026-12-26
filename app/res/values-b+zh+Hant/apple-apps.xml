@@ -64,6 +64,10 @@
     <string name="catalog_loading">正在從 Apple 載入 App 列表…</string>
     <string name="catalog_empty">找不到 iPhone App。請嘗試其他名稱或地區。</string>
     <string name="catalog_limit">請稍後再搜尋。</string>
+    <string name="catalog_timeout">目錄回應逾時。請檢查網路連線後再試一次。</string>
+    <string name="catalog_network">Android 無法連線到 Apple 目錄。請檢查網路連線和 DNS 設定。</string>
+    <string name="catalog_security">Android 無法驗證與 Apple 的安全連線。請檢查手機的日期、時間和網路設定。</string>
+    <string name="catalog_server">Apple 目錄暫時無法使用，請稍後再試。</string>
     <string name="catalog_unavailable">無法開啟目錄。請檢查網路連線和地區，或在 Android 中瀏覽 apps.apple.com。</string>
     <string name="catalog_review">請在 App Store 中查看價格和供應情況。登入和下載由 Apple 在 iOS 中處理。受保護的 App 無法在此執行。</string>
     <string name="catalog_web">開啟網頁</string>
