@@ -16,6 +16,14 @@ used a disposable iPhone 14 guest. Follow the
 to repeat the checks. No account, payment, invitation or private app data
 was supplied.
 
+One [later GPU session](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/51952577707)
+lost Safari in the foreground during registration. Reopening the account
+site and iCloud worked. The same run recognized the App Store introduction
+again after a downward drag. It confirmed 2× and 3× images in the compiled
+catalog, a separate 3× PNG, both Metal readbacks and an available back
+camera format of VGA or higher at 30 fps. The Camera screen showed
+Photographic Styles and Set Up Later. The test source sent no video.
+
 | Check | Observed result | Still to verify |
 | --- | --- | --- |
 | Settings | Manual sign-in opened the Apple Account identifier form. | Authentication, two-factor approval, persistence, sign-out and iCloud services |
@@ -81,6 +89,18 @@ did not confirm a visible document browser.
 
 ## Android menu and installer
 
+- The [Android 16 emulator job](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/51955323371)
+  ran the production DEX files in a separate, offline test package. It
+  passed 59 checks of private pipes, Apple commands, native IPA validation
+  and inbox publication. A file named with the TIPA extension, an APK
+  asset slice and a one-shot pipe staged successfully. A short pipe and a
+  full transfer ending with a provider error left no published app.
+  The emulator ran x86-64 with a 1080 × 2316 display at 480 dpi.
+- Android's runtime closed a reused inflater after the first compressed
+  entry on `46155aa1`. The desktop JDK had kept it open. With
+  [the fix](https://github.com/shahrdazri-ctrl/iDroid/commit/958e59b3),
+  an independent Android 16 virtual device staged both LaunchProbe and
+  DevProbe and passed the [decoder test](sideload-testing.md#checking-compressed-ipas-on-android).
 - [The Android UI tests](sideload-testing.md#checking-the-android-apps-menu-without-a-phone)
   used Robolectric 4.18.1 to load S23 Lab's compiled resources
   on Android 16 and 17. It used 360 × 772 dp at 320, 480 and 640 dpi,
@@ -89,6 +109,8 @@ did not confirm a visible document browser.
   Screen, checked the web choices and service consent text and rejected
   an invalid URL. It also sent a public GarageBand link to SendActivity,
   checked its normalized destination and confirmed the token worked once.
+  Eight checks across both versions include a TestFlight invitation with
+  a separate page title and a text MIME type with a character set.
   The menu could lose a request when focus arrived before resume. Retesting
   with both events and a return from picture-in-picture opened it once.
   The guest-ready flag and installed files were simulated. These runs
@@ -114,9 +136,9 @@ did not confirm a visible document browser.
 
   | Files × uncompressed size | Separate decoders | Reused decoder |
   | --- | ---: | ---: |
-  | 750 × 512 B | 1,778,988 B | 1,487,536 B |
-  | 500 × 8 KiB | 4,344,328 B | 1,078,844 B |
-  | 380 × 64 KiB | 20,769,672 B | 873,528 B |
+  | 750 × 512 B | 1,797,176 B | 1,479,612 B |
+  | 500 × 8 KiB | 4,344,332 B | 1,081,584 B |
+  | 380 × 64 KiB | 20,775,752 B | 881,952 B |
 
 ## Display and startup checks
 
