@@ -1020,6 +1020,8 @@ void test_carplay() {
   wifi::report(idle);
   check(!wifi::carplay_link(), "peer without a session is not a binding");
   trap::route = {htonl(0x0a000002), htonl(0xffffffff), 0, 0x25, true};
+  check(trap::route.published && !trap::route.path_generation,
+        "a legacy route initializer publishes a path without an Android generation");
   wifi::report(r);
   check(!wifi::carplay_link(), "published VPN path denies a physical network override");
   trap::route.flags = 0x2d;  // known cellular path
