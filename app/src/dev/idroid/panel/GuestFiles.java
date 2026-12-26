@@ -184,6 +184,15 @@ final class GuestFiles {
                 ? AppCryptex.Repair.READY : AppCryptex.Repair.FAILED;
     }
 
+    // Remember only a known, repairable absence in this boot. The account
+    // menu can then offer repair while offline without probing the user's
+    // network, opening the image on the UI thread or waiting on a daemon.
+    private static volatile int missingSignInBoot = -1;
+
+    static boolean signInHelperMissing(int boot) {
+        return boot == missingSignInBoot && boot == Kernel.generation();
+    }
+
     /**
      * Roots installed before the App cryptex (141-08824-252.dmg) was unpacked lack
      * private/preboot/Cryptexes/App, leaving System/Cryptexes/App dangling. Without it,
@@ -199,6 +208,8 @@ final class GuestFiles {
      * a short boot wait so slow connections complete once instead of restarting on every boot.
      */
     private static void appCryptex(Context c, File root, Device device) {
+        int boot = Kernel.generation();
+        if (device == Device.PHONE) missingSignInBoot = -1;
         String member = device.appCryptex();
         if (member == null) return;
         File appRoot = new File(root, "private/preboot/Cryptexes/App");
@@ -226,6 +237,7 @@ final class GuestFiles {
                 Log.w(TAG, "App cryptex skipped for an unknown or different iOS build");
                 return;
             }
+            missingSignInBoot = boot;
         }
         // Recover interrupted extraction leftovers before any early returns.
         FirmwareInstall.deleteTree(old);
@@ -292,6 +304,7 @@ final class GuestFiles {
                 Log.w(TAG, "cannot move App cryptex into " + appRoot);
                 return;
             }
+            if (device == Device.PHONE) missingSignInBoot = -1;
             FirmwareInstall.deleteTree(old);
             FirmwareInstall.deleteTree(backfillDir);
             Log.i(TAG, "installed App cryptex into " + appRoot);

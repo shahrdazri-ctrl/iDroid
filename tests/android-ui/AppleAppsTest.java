@@ -6,6 +6,7 @@ import static org.robolectric.Shadows.shadowOf;
 
 import android.app.Application;
 import android.app.Dialog;
+import android.content.Context;
 import android.content.Intent;
 import android.os.Looper;
 import android.util.DisplayMetrics;
@@ -14,6 +15,7 @@ import android.view.ViewGroup;
 import android.widget.EditText;
 import android.widget.TextView;
 
+import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -27,6 +29,7 @@ import org.robolectric.annotation.Config;
 import org.robolectric.annotation.LooperMode;
 import org.robolectric.shadows.ShadowDialog;
 import org.robolectric.util.ReflectionHelpers;
+import org.robolectric.util.ReflectionHelpers.ClassParameter;
 
 // No guest, credentials or remote requests. Use the actual Android dialogs
 // and a disposable app directory. Do not start the kernel or open its FIFOs.
@@ -139,6 +142,52 @@ public class AppleAppsTest {
             idle();
             actions.setActive(false);
         }
+    }
+
+    private static void inspectHelper(Application app, Path root) {
+        // This test APK has no libfwprep.so. Stop before download or extraction.
+        assertFalse(new File(app.getApplicationInfo().nativeLibraryDir, "libfwprep.so").exists());
+        ReflectionHelpers.callStaticMethod(GuestFiles.class, "appCryptex",
+                ClassParameter.from(Context.class, app), ClassParameter.from(File.class, root.toFile()),
+                ClassParameter.from(Device.class, Device.PHONE));
+    }
+
+    @Test public void offerLocalRepairOnlyForThisBoot() throws IOException {
+        prepare();
+        Application app = RuntimeEnvironment.getApplication();
+        Path root = app.getFilesDir().toPath().resolve("root");
+        Path version = root.resolve("System/Library/CoreServices/SystemVersion.plist");
+        Files.createDirectories(version.getParent());
+        inspectHelper(app, root);
+        int boot = Kernel.generation();
+        assertFalse(GuestFiles.signInHelperMissing(boot));
+        Files.writeString(version, "<plist><dict><key>ProductBuildVersion</key><string>"
+                + Device.PHONE.build + "</string></dict></plist>");
+        inspectHelper(app, root);
+        assertTrue(GuestFiles.signInHelperMissing(boot));
+        MainActivity activity = Robolectric.buildActivity(MainActivity.class).get();
+        PanelView panel = new PanelView(activity);
+        GuestQuickActions actions = new GuestQuickActions(activity, panel);
+        actions.setActive(true);
+        actions.showApps(null);
+        String repair = app.getString(R.string.apple_repair);
+        assertNull(find(latest().getWindow().getDecorView(), repair));
+        latest().cancel();
+        idle();
+        ReflectionHelpers.setField(panel, "ready", true);
+        actions.showApps(null);
+        row(R.string.apple_settings);
+        tap(R.string.apple_repair);
+        row(R.string.apple_repair_prepare);
+        latest().cancel();
+        idle();
+        actions.showApps(null);
+        ReflectionHelpers.setStaticField(Kernel.class, "generation", boot + 1);
+        tap(R.string.apple_repair);
+        assertFalse(ShadowDialog.getLatestDialog().isShowing());
+        actions.showApps(null);
+        assertNull(find(latest().getWindow().getDecorView(), repair));
+        actions.setActive(false);
     }
 
     @Test public void reviewSharedProductOnce() throws IOException {

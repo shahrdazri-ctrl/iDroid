@@ -134,12 +134,23 @@ final class GuestQuickActions {
         };
         String[] choices = new String[rows.length];
         for (int i = 0; i < rows.length; i++) choices[i] = activity.getString(rows[i].title);
-        track(Dialogs.builder(activity).setTitle(R.string.apple_apps)
-                .setMessage(R.string.apple_apps_help)
-                .setItems(choices, (d, which) -> {
-                    close();
-                    rows[which].action.run();
-                }).setNegativeButton(android.R.string.cancel, null).show());
+        Dialogs.Builder menu = Dialogs.builder(activity).setTitle(R.string.apple_apps);
+        int boot = Kernel.generation();
+        if (panel.isHomeReady() && Device.current(activity) == Device.PHONE && GuestFiles.signInHelperMissing(boot)) {
+            menu.setMessage(activity.getString(R.string.apple_agent_help) + "\n\n"
+                    + activity.getString(R.string.apple_apps_help));
+            menu.setNeutralButton(R.string.apple_repair, (d, w) -> {
+                close();
+                if (active && !restarting && panel.isHomeReady() && Device.current(activity) == Device.PHONE
+                        && GuestFiles.signInHelperMissing(boot)) SignInRepair.confirm(activity, boot);
+            });
+        } else {
+            menu.setMessage(R.string.apple_apps_help);
+        }
+        track(menu.setItems(choices, (d, which) -> {
+            close();
+            rows[which].action.run();
+        }).setNegativeButton(android.R.string.cancel, null).show());
     }
 
     private void webAccounts() {

@@ -38,12 +38,20 @@ has its own data. See the [validation record](docs/s23-validation.md)
 for the results of the Linux and ARM64 guest tests.
 
 In **S23 Lab → Settings → Apps → Apple Account and apps**, choose
-**Apple Account in Settings** to open the native sign-in flow. Apple also
-offers [account creation](https://account.apple.com/account) in Safari.
+**Apple Account in Settings**. Tap **Apple Account** if the Settings
+list appears, then **[Sign In Manually](https://support.apple.com/en-us/111001)**.
+The nearby-device option relies on a Bluetooth exchange with another
+Apple device. New users can choose **Don’t Have an Apple Account?**
+or open [account creation](https://account.apple.com/account) in Safari.
 Web sign-in and system sign-in are separate. **Check Apple services**
 tests helper files, registrations and connectivity from inside the guest,
 including TLS to the four [Apple Account hosts](https://support.apple.com/en-gb/101555).
 It cannot establish whether Apple will authorize a sign-in.
+
+On an older iPhone installation the menu may offer **Repair sign-in helper**.
+This prepares the missing component from the matching firmware. Restart
+iOS to install it. The repair does not change your Apple Account or
+authorize the guest.
 
 **App Store account** asks iOS to open the store's account page. If you
 see the welcome screen first, review it in iOS and then try the shortcut
