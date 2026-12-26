@@ -249,6 +249,36 @@ static void checkAppleServices(int fd, BOOL signInTLS, void (^finish)(char)) {
   });
 }
 
+// getaddrinfo can wait on mDNSResponder indefinitely. Bound the caller's
+// wait independently of the libc call. Only one outstanding lookup may
+// outlive a check. Its block never holds a report fd or the shared slot
+// that the Apple service checks need.
+static char diagnosticLookup(dispatch_time_t deadline, BOOL (^lookup)(void)) {
+  static dispatch_once_t once;
+  static dispatch_semaphore_t available;
+  dispatch_once(&once, ^{ available = dispatch_semaphore_create(1); });
+  if (dispatch_semaphore_wait(available, DISPATCH_TIME_NOW)) return 'T';
+  dispatch_semaphore_t done = dispatch_semaphore_create(0);
+  __block char code = 'T';
+  dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+    @autoreleasepool {
+      code = lookup() ? '+' : 'D';
+      dispatch_semaphore_signal(available);
+      dispatch_semaphore_signal(done);
+    }
+  });
+  // The semaphore synchronizes the result. Never read it on timeout.
+  return dispatch_semaphore_wait(done, deadline) ? 'T' : code;
+}
+
+static BOOL resolvesName(const char *name) {
+  struct addrinfo hints = {.ai_family = AF_UNSPEC, .ai_socktype = SOCK_STREAM}, *answer = NULL;
+  int err = getaddrinfo(name, NULL, &hints, &answer);
+  BOOL found = !err && diagnosticAnswer(answer);
+  if (answer) freeaddrinfo(answer);
+  return found;
+}
+
 // 每次检查只打开一次结果文件。即使 Android 超时后重试，迟到的写入也只会落到旧文件。
 static void checkNetwork(char command) {
   int fd = open("/dev/idroid-network-report", O_WRONLY | O_CLOEXEC);
@@ -267,19 +297,16 @@ static void checkNetwork(char command) {
     dispatch_semaphore_signal(idle);
   };
   // Do not block the control FIFO or the IPA installer on the guest resolver.
-  NSTimeInterval start = NSProcessInfo.processInfo.systemUptime;
+  dispatch_time_t deadline = dispatch_time(DISPATCH_TIME_NOW, 10 * NSEC_PER_SEC);
   dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
     @autoreleasepool {
       if (command != 'D') { checkAppleServices(fd, command == 'Y', finish); return; }
       write(fd, guestInterfaceUp() ? "+" : "-", 1);
-      struct addrinfo hints = {.ai_family = AF_UNSPEC, .ai_socktype = SOCK_STREAM}, *answer = NULL;
-      int err = getaddrinfo("example.com.", NULL, &hints, &answer);
-      BOOL found = !err && diagnosticAnswer(answer);
-      if (answer) freeaddrinfo(answer);
-      if (NSProcessInfo.processInfo.systemUptime - start >= 10) { finish('T'); return; }
+      char dns = diagnosticLookup(deadline, ^BOOL{ return resolvesName("example.com."); });
+      if (dns == 'T') { finish(dns); return; }
       // URLSession can resolve through Network.framework even when libc fails.
       // 'D' keeps HTTPS pending. Older helpers ended the report with '-' instead.
-      write(fd, found ? "+" : "D", 1);
+      write(fd, &dns, 1);
       NSURLSession *session = diagnosticSession();
       NSURLRequest *req = diagnosticRequest(@"https://example.com/");
       [[session dataTaskWithRequest:req completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {

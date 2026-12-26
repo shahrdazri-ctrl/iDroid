@@ -5,6 +5,7 @@
 #include <assert.h>
 #include <dlfcn.h>
 #include <fcntl.h>
+#include <stdlib.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -115,6 +116,31 @@ static void links(void) {
   assert(!link.active && pages == 2 && commands == 3);
 }
 
+static void lookupDeadline(void) {
+  dispatch_time_t deadline = dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC);
+  assert(diagnosticLookup(deadline, ^BOOL{ return YES; }) == '+');
+  assert(diagnosticLookup(deadline, ^BOOL{ return NO; }) == 'D');
+  dispatch_semaphore_t resume = dispatch_semaphore_create(0);
+  dispatch_semaphore_t late = dispatch_semaphore_create(0);
+  assert(diagnosticLookup(DISPATCH_TIME_NOW, ^BOOL{
+    assert(!dispatch_semaphore_wait(resume, deadline));
+    dispatch_semaphore_signal(late);
+    return YES;
+  }) == 'T');
+  // Retry while the timed-out call is blocked. Avoid accumulating a
+  // thread for each retry and never apply the late reply to a new test.
+  assert(diagnosticLookup(deadline, ^BOOL{ abort(); }) == 'T');
+  dispatch_semaphore_signal(resume);
+  assert(!dispatch_semaphore_wait(late, deadline));
+  for (int attempt = 0; attempt < 100; ++attempt) {
+    char code = diagnosticLookup(deadline, ^BOOL{ return NO; });
+    if (code == 'D') return;
+    assert(code == 'T');
+    usleep(10000);
+  }
+  abort();
+}
+
 static void checks(void) {
   NSArray *expected = @[@"account.apple.com", @"appleid.cdn-apple.com", @"idmsa.apple.com", @"gsa.apple.com"];
   assert([accountHosts() isEqualToArray:expected]);
@@ -186,6 +212,7 @@ int main(void) {
     networkAddresses();
     destinations();
     links();
+    lookupDeadline();
     checks();
     puts("Guest Apple app destinations and service checks passed");
   }
