@@ -2592,6 +2592,15 @@ def completed_storefront_query(var):
 
 
 def observe_store_sheet(frames, active):
+    def inspect(action, frame, mode):
+        flags, boxes = read_panel(action, frame, mode)
+        if "welcome-text" in flags and active() and frames.last == frame:
+            _, second = read_panel(action, frame, "red")
+            shared = set(iphone_store.sheet_markers(boxes)).intersection(iphone_store.sheet_markers(second))
+            if not frames.closed and active() and frames.last == frame:
+                print("StoreKit comparison  welcome page", *(sorted(shared) or ["unconfirmed"]))
+        return flags, boxes
+
     def product(*readings):
         return all({"testflight-title", "product-details"} <= set(flags) and
                    not {"garageband-title", "catalog-text"} & set(flags) and
@@ -2599,7 +2608,7 @@ def observe_store_sheet(frames, active):
                    for flags, boxes, _, _ in readings)
 
     # No input on this sheet, even if both reads see a Get button.
-    result = iphone_store.read_twice(frames, active, read_panel, b"T", product, 10)
+    result = iphone_store.read_twice(frames, active, inspect, b"T", product, 10)
     if not result:
         print("StoreKit comparison  TestFlight details unconfirmed")
         return

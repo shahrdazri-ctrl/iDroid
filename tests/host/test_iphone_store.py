@@ -912,6 +912,20 @@ class StoreTest(unittest.TestCase):
             stage.assert_called_with(Path(tmp), "DevProbe.ipa")
             home.assert_called_with(*args[:3])
 
+    def test_product_welcome_only_reports_known_terms_in_both_reads(self):
+        observe = session["observe_store_sheet"]
+        intro = [box(t, 50, 86) for t in "welcome to the appstore private-text purchases continue".split()]
+        other = [box(t, 50, 86) for t in "welcome app store private-text continue".split()]
+        self.read.side_effect = [page(intro), page(other)]
+        with mock.patch.dict(observe.__globals__, read_panel=self.read), \
+                mock.patch.object(session["panel"], "touch") as touch:
+            observe(self.frames, self.active)
+            self.assertIn("welcome page app-store continue welcome", self.output.getvalue())
+            self.assertNotIn("private-text", self.output.getvalue())
+            self.assertNotIn("purchases", self.output.getvalue())
+            self.assertNotIn("details visible", self.output.getvalue())
+            touch.assert_not_called()
+
     def test_recommendation_needs_both_labels_on_the_same_card(self):
         visible = store.testflight_recommendation
         title, get = box("testflight", 200, 1350, 150), box("get", 637, 1371)

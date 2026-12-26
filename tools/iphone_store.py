@@ -284,6 +284,21 @@ def native_testflight_result(flags, boxes, width, height):
     return False
 
 
+def sheet_markers(boxes):
+    """Identify the visible onboarding subject without returning any of its copy."""
+    words = " " + " ".join(re.findall(r"[a-z]+", " ".join(b[0] for b in boxes if b[5] >= 60))) + " "
+    for label, variants in (
+            ("app-store", ("app store", "appstore")), ("game-center", ("game center",)),
+            ("services", ("media services", "apple services")), ("store-account", ("apple account", "apple id")),
+            ("terms", ("terms", "agree")), ("privacy", ("privacy", "your data")),
+            ("discovery", ("personalized", "recommendations")), ("welcome", ("welcome",)),
+            ("sign-in", ("sign in", "password")), ("notifications", ("notifications",)),
+            ("purchases", ("purchases", "purchase")), ("continue", ("continue",)),
+            ("testflight", ("testflight", "test flight")), ("beta", ("beta testing",))):
+        if any(" " + v + " " in words for v in variants):
+            yield label
+
+
 def testflight_recommendation(flags, boxes, width, height):
     """Observe the bottom StoreKit card. Never return a tap target."""
     if (barrier(flags, boxes) or has_price(boxes)
