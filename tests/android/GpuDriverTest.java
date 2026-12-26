@@ -138,6 +138,18 @@ public class GpuDriverTest {
             if (!Gpu.prefersTurnipSoc(soc)) throw new AssertionError(soc);
         if (Gpu.prefersTurnipSoc("SM8650") || Gpu.prefersTurnipSoc(null))
             throw new AssertionError("unexpected Turnip preference");
+        for (String soc : Arrays.asList(null, "", "unknown", "kalama", " Snapdragon 8 Gen 2 for Galaxy ")) {
+            for (String model : Arrays.asList("SM-S918B/DS", "SM-S918U1", "SM-S918W", "sm-s918n", "SM-S9180"))
+                if (!Gpu.prefersTurnipSoc(soc, "Samsung", model, null))
+                    throw new AssertionError("S23 Ultra first probe " + model);
+            if (!Gpu.prefersTurnipSoc(soc, "samsung", "regional", "dm3q") ||
+                    Gpu.prefersTurnipSoc(soc, "other", "SM-S918U", "dm3q") ||
+                    Gpu.prefersTurnipSoc(soc, "samsung", "SM-S916B", "dm2q") ||
+                    Gpu.prefersTurnipSoc(soc, null, null, null))
+                throw new AssertionError("unexpected model fallback " + soc);
+        }
+        if (Gpu.prefersTurnipSoc("SM8650", "samsung", "SM-S918B", "dm3q"))
+            throw new AssertionError("ignored conflicting SoC");
         File host = new File("libs", Gpu.HOST);
         for (Gpu.TurnipMode mode : Gpu.TurnipMode.values()) {
             Gpu.DriverPolicy policy = new Gpu.DriverPolicy(Device.WATCH, Gpu.DriverMode.AUTO, mode, false);

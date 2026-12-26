@@ -98,7 +98,20 @@ final class Gpu {
 
     private static boolean prefersTurnipSoc() {
         if (android.os.Build.VERSION.SDK_INT < 31) return false;
-        return prefersTurnipSoc(Build.SOC_MODEL);
+        return prefersTurnipSoc(Build.SOC_MODEL, Build.MANUFACTURER, Build.MODEL, Build.DEVICE);
+    }
+
+    // A build may publish the platform or an unknown SoC instead of SM8550.
+    // Limit the fallback to the Ultra. The driver choice and the last good
+    // probe still take precedence, and system Vulkan is still tried on failure.
+    static boolean prefersTurnipSoc(String soc, String maker, String model, String device) {
+        if (soc != null) soc = soc.trim();
+        if (prefersTurnipSoc(soc)) return true;
+        if (!PhonePerformance.isS23Ultra(maker, model, device)) return false;
+        return soc == null || soc.isEmpty() || "unknown".equalsIgnoreCase(soc)
+                || "kalama".equalsIgnoreCase(soc)
+                || "Snapdragon 8 Gen 2".equalsIgnoreCase(soc)
+                || "Snapdragon 8 Gen 2 for Galaxy".equalsIgnoreCase(soc);
     }
 
     static boolean prefersTurnipSoc(String soc) {

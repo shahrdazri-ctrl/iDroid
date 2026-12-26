@@ -12,8 +12,7 @@ final class CameraSelection<T> {
     static boolean compactPhotoAllowed(String manufacturer, String model, String device,
                                        long total, long available, long threshold, boolean low) {
         final long mib = 1L << 20;
-        if (!"samsung".equalsIgnoreCase(manufacturer) ||
-                !((model != null && model.startsWith("SM-S918")) || "dm3q".equals(device))) return false;
+        if (!PhonePerformance.isS23Ultra(manufacturer, model, device)) return false;
         return !low && total >= 6656 * mib && total <= 9216 * mib && available <= total
                 && available >= 2048 * mib && threshold > 0 && available - threshold >= 1024 * mib;
     }

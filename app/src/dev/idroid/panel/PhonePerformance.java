@@ -5,6 +5,11 @@ import java.util.List;
 
 /** Policy for hardware-rendered phones. Android owns the physical mode and CPU masks. */
 final class PhonePerformance {
+    static boolean isS23Ultra(String maker, String model, String device) {
+        return "samsung".equalsIgnoreCase(maker) && ("dm3q".equalsIgnoreCase(device)
+                || (model != null && model.regionMatches(true, 0, "SM-S918", 0, 7)));
+    }
+
     static final long COOL_MS = 15_000;
     static final long MEMORY_SAMPLE_MS = 5000;
     private static final long MIB = 1L << 20;
