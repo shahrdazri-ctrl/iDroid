@@ -288,6 +288,10 @@ With **iphone_gpu**, the second boot uses the hardware graphics default
 for Reduce Transparency. The observer distinguishes tab names inside a
 feature description from an aligned navigation bar and requires two
 matching readings before pressing an informational Continue button.
+If both readings still show the introductory feature list after checking
+the listing, the test can reboot at the widest supported S23 Ultra layout
+(520 × 1116 points at 2×). This extra check runs only if browsing failed
+and no Get request was sent. It preserves the standard layout's result.
 The test stops at sign-in, approval or payment. For a successful installation
 it requires iOS registration followed by a TestFlight foreground launch.
 An unverified step fails this optional check. No App Store account or

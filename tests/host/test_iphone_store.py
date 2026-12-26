@@ -124,6 +124,26 @@ class StoreTest(unittest.TestCase):
             self.assertFalse(store.browse(self.frames, self.active, self.read, self.tap))
             self.tap.assert_not_called()
 
+    def test_wider_layout_only_for_unresolved_introduction_before_get(self):
+        check = session["wide_intro_check"]
+        intro = page([box(label, 65, 55 + i * 97) for i, label in enumerate(
+            "what's new on the app store changes for games apps and search notifications purchases".split())])
+        self.frames.last = (800, 1600, 0, b"\xff" * (800 * 1600 * 4))
+        read = mock.Mock(return_value=intro)
+        fg = mock.Mock(return_value=True)
+        missing = ["category browsing", "TestFlight Get", "TestFlight registration", "TestFlight launch"]
+        with mock.patch.dict(check.__globals__, read_panel=read, foreground=fg):
+            self.assertTrue(check(missing, None, self.frames))
+            self.assertEqual([call.args[2] for call in read.call_args_list], ["11", "6"])
+            for result in (missing[1:], missing[:1] + missing[2:], [], ["TestFlight launch"]):
+                self.assertFalse(check(result, None, self.frames))
+            for label in ("sign in", "continue", "agree", "error", "payment", "turn on", "privacy"):
+                changed = page(intro[1] + [box(word, 33, 1400) for word in label.split()])
+                read.side_effect = [intro, changed]
+                self.assertFalse(check(missing, None, self.frames), label)
+            self.frames.closed = True
+            self.assertFalse(check(missing, None, self.frames))
+
     def test_no_implicit_install_and_no_action_on_sign_in(self):
         verify = session["verify_store"]
         with tempfile.TemporaryDirectory() as work:

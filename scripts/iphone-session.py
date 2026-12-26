@@ -660,7 +660,8 @@ def interactive_copy(words):
     return any((" " + phrase + " ") in words for phrase in (
         "terms", "agree", "accept", "by continuing", "consent", "privacy", "subscribe", "authorize", "sign in",
         "allow", "tracking", "cancel", "decline", "turn on", "payment", "pay", "install", "buy", "get",
-        "personalized ads", "personalised ads", "share my", "enable", "opt in", "opt out"))
+        "personalized ads", "personalised ads", "share my", "enable", "opt in", "opt out",
+        "error", "failed", "try again", "password", "confirm", "authentication"))
 
 
 def informational_copy(words):
@@ -1735,7 +1736,21 @@ def verify_store(proc, kernel, sock, frames, outcome):
     return [label for label, ok in results.items() if not ok]
 
 
-def inspect(proc, kernel, sock, address, job, developer, camera=None):
+def wide_intro_check(missing, kernel, frames):
+    """Try a different supported display only while still behind a feature list."""
+    if ("category browsing" not in missing or "TestFlight Get" not in missing or
+            frames.closed or not frames.last or not foreground(kernel, b"I")):
+        return False
+    frame = frames.last
+    for mode in ("11", "6"):
+        flags, boxes = read_panel(b"I", frame, mode)
+        # No payment, account, privacy decision, error, or ambiguous button.
+        if not store_intro_scroll(tuple(f for f in flags if f != "store-tabs"), boxes, frame):
+            return False
+    return not frames.closed and frames.last == frame and foreground(kernel, b"I")
+
+
+def inspect(proc, kernel, sock, address, job, developer, camera=None, wide=False):
     home = kernel.parent
     ready = home / "root/private/var/idroid/home-ready"
     if not wait_for(proc, 30, address.is_socket):
@@ -1754,19 +1769,23 @@ def inspect(proc, kernel, sock, address, job, developer, camera=None):
         if not wait_for(proc, 10, lambda: frames.on):
             raise RuntimeError("display asleep")
     if job is None:
-        reopen_developer(proc, kernel, frames)
-        document_session(proc, kernel, frames, reboot=True)
-        print("Looking for the signed-out registration link in Settings after reboot")
-        launch(proc, kernel, sock, frames, "Preferences", b"P", registration=True)
-        print("Requesting the App Store again at the stock iPhone 14 size")
+        if wide:
+            print("Requesting the App Store at 520 x 1116 points with 2x backing")
+        else:
+            reopen_developer(proc, kernel, frames)
+            document_session(proc, kernel, frames, reboot=True)
+            print("Looking for the signed-out registration link in Settings after reboot")
+            launch(proc, kernel, sock, frames, "Preferences", b"P", registration=True)
+            print("Requesting the App Store again at the stock iPhone 14 size")
         launch(proc, kernel, sock, frames, "AppStore", b"I")
         service_registration(home)
         outcome = report(request_service_report(proc, home))
         network_evidence(outcome)
         system_resolver(home)
         if os.environ.get("IDROID_VERIFY_STORE") == "1":
-            return verify_store(proc, kernel, sock, frames, outcome)
-        return []
+            missing = verify_store(proc, kernel, sock, frames, outcome)
+            return missing, not wide and wide_intro_check(missing, kernel, frames)
+        return [], False
     data = request_service_report(proc, home)
     account = launch(proc, kernel, sock, frames, "Preferences", b"P")
     store = launch(proc, kernel, sock, frames, "AppStore", b"I")
@@ -1816,7 +1835,7 @@ def inspect(proc, kernel, sock, address, job, developer, camera=None):
     # original failure visible, even if a fresh launch later works.
     if problems:
         print("First boot checks failed", *problems)
-    return problems
+    return problems, False
 
 
 def event_lines(events):
@@ -1966,7 +1985,7 @@ def gpu_session(work, enabled):
                 proc.wait()
 
 
-def boot(home, job, developer, offscreen):
+def boot(home, job, developer, offscreen, wide=False):
     kernel = home / "ikernel"
     root = home / "root"
     capture = root / "private/var/idroid/session-capture"
@@ -1980,16 +1999,19 @@ def boot(home, job, developer, offscreen):
     with tempfile.TemporaryDirectory() as work, socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock, \
             gpu_session(work, offscreen) as gpu_args, bridge as camera:
         address = Path(work) / "panel"
+        # The optional third boot is the Android 520 pt width at the
+        # S23 Ultra screen ratio and 2x quality. Keep iPhone identity.
+        display = "1040x2232@2" if wide else "1080x2316@3" if job else "1170x2532@3"
         args = [str(kernel), "--root", str(root), "--panel-port", "0", "--panel-socket",
                 str(address), "--audio-socket", str(address.with_name("audio")),
-                "--phone-display", "1080x2316@3" if job else "1170x2532@3", *gpu_args, "/sbin/launchd"]
+                "--phone-display", display, *gpu_args, "/sbin/launchd"]
         events = Path(work) / "events"
         with events.open("xb") as log:
             proc = subprocess.Popen(args, cwd=home, start_new_session=True, stdin=subprocess.DEVNULL,
                                     env={"PATH": os.defpath, "HOME": work, "TMPDIR": work, "LC_ALL": "C"},
                                     stdout=subprocess.DEVNULL, stderr=log)
         try:
-            return inspect(proc, kernel, sock, address, job, developer, camera)
+            return inspect(proc, kernel, sock, address, job, developer, camera, wide)
         finally:
             print("Guest processes observed at exit", *sorted(processes(kernel)))
             print("Settings exit evidence", *(settings_events(events) or ("none",)))
@@ -2010,6 +2032,18 @@ def boot(home, job, developer, offscreen):
                     proc.wait()
 
 
+def prepare_reboot(home, expected):
+    # Keep the same data partition, preferences, app and Keychain databases.
+    subprocess.run(["bash", "-ec", ". scripts/device.sh; dkill"], check=True)
+    var = home / "root/private/var"
+    if processes(home / "ikernel") or previous_session(var) != expected:
+        raise RuntimeError("guest did not stop with the expected app markers")
+    state = var / "idroid"
+    (state / "home-ready").unlink()
+    for name in ("session-front", "session-service", "session-resolver"):
+        (state / name).unlink(missing_ok=True)
+
+
 def main():
     if (os.getenv("GITHUB_EVENT_NAME") != "workflow_dispatch" or os.getenv("IDROID_TARGET") != "local"
             or os.getenv("RUNNER_OS") != "Linux" or os.getenv("RUNNER_ARCH") != "ARM64"):
@@ -2022,16 +2056,8 @@ def main():
     job = stage_probe(home)
     developer = stage_probe(home, "DevProbe.ipa")
     offscreen = os.getenv("IDROID_SESSION_GPU") == "1"
-    problems = boot(home, job, developer, offscreen)
-    # Match the workflow's cleanup of this disposable directory's ikernel.
-    # Keep the same data partition, preferences, app and Keychain databases.
-    subprocess.run(["bash", "-ec", ". scripts/device.sh; dkill"], check=True)
-    if processes(home / "ikernel") or previous_session(var) != "--":
-        raise RuntimeError("the first guest did not stop with a newly created test marker")
-    ready.unlink()
-    (var / "idroid/session-front").unlink(missing_ok=True)
-    (var / "idroid/session-service").unlink(missing_ok=True)
-    (var / "idroid/session-resolver").unlink(missing_ok=True)
+    problems, _ = boot(home, job, developer, offscreen)
+    prepare_reboot(home, "--")
     if offscreen and os.getenv("IDROID_VERIFY_STORE") == "1":
         # Repeat the UI checks with the APK's hardware graphics appearance.
         # The first boot uses the CPU compositor accessibility defaults.
@@ -2039,7 +2065,14 @@ def main():
         subprocess.run(["build/host/fwprep", "locale", "-root", str(home / "root"),
                         "-reducetransparency", "no"], check=True)
     print("Rebooting the same iPhone root to verify application state")
-    missing = boot(home, None, None, offscreen)
+    missing, try_wide = boot(home, None, None, offscreen)
+    if try_wide:
+        # The standard-size result remains a failure even if a larger
+        # layout exposes the footer. Never retry after any Get tap.
+        print("Store check  introduction persisted. Checking the widest phone layout")
+        prepare_reboot(home, "++")
+        wide_missing, _ = boot(home, None, None, offscreen, wide=True)
+        print("Store check  wide layout", *(wide_missing or ["verified"]))
     if missing:
         raise RuntimeError("unverified store checks " + ", ".join(missing))
     if problems:
