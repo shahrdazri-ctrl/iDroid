@@ -215,6 +215,10 @@ class SessionTest(unittest.TestCase):
                   ("manually", 355, 600, 200, 30, 95)]
         self.assertEqual(row(options, words, 800, 1600), (.45, .135))
         self.assertEqual(row(choices, manual, 800, 1600), (387.5 / 800, 615 / 1600))
+        copy = [(s, 40, 180, 100, 24, 90) for s in
+                "use another apple device enter email or phone number and password".split()]
+        self.assertEqual(row(choices, manual + copy, 800, 1600), (387.5 / 800, 615 / 1600))
+        self.assertIsNone(row(choices, manual + copy[-1:], 800, 1600))
         for unknown in (("account", "sign-in"), choices + ("settings-list",), options + ("privacy-prompt",),
                         options + ("continue-text",), options + ("sign-in-error",), options + ("identifier-form",)):
             self.assertIsNone(row(unknown, words + manual, 800, 1600))
@@ -230,6 +234,14 @@ class SessionTest(unittest.TestCase):
         items = [(w, 340, 150, 120, 35, 90) for w in labels.split()[:-1]]
         button = ("continue", 340, 1300, 120, 35, 90)
         self.assertEqual(row(flags, items + [button], 800, 1600), (.5, 1317.5 / 1600))
+        news = "what’s new in the app store"
+        new_items = [(w, 340, 150, 120, 35, 90) for w in news.split()]
+        new_flags = check["screen_flags"](b"I", news)
+        self.assertTrue(check["intro_flags"](new_flags, False))
+        self.assertNotIn("welcome-text", new_flags)
+        self.assertEqual(row(new_flags + ("continue-text",), new_items + [button], 800, 1600), (.5, 1317.5 / 1600))
+        self.assertIsNone(row(new_flags + ("continue-text", "privacy-prompt"), new_items + [button], 800, 1600))
+        self.assertIsNone(row(new_flags + ("continue-text",), new_items[1:] + [button], 800, 1600))
         for prompt in ("terms", "agree", "get", "install", "tracking", "subscribe", "allow", "pay"):
             self.assertIsNone(row(flags, items + [button, (prompt, 200, 510, 40, 30, 90)], 800, 1600))
         for other in (items[1:] + [button], items + [button, button], items + [("continue", 340, 100, 120, 35, 99)],

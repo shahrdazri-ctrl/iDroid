@@ -134,8 +134,10 @@ def screen_flags(action, text):
         flags.append("terms-text")
     if " continue " in words:
         flags.append("continue-text")
-    if " welcome " in words or " what s new " in words:
+    if " welcome " in words:
         flags.append("welcome-text")
+    elif " what s new " in words:
+        flags.append("whats-new-text")
     if action in (b"P", b"U", b"H", b"O"):
         if " apple account " in words or " apple id " in words:
             flags.append("account")
@@ -167,7 +169,7 @@ def screen_flags(action, text):
                 " sign in ", " redeem ", " subscriptions ", " purchase history ", " media purchases ",
                 " email or phone ", " forgot password ")):
             flags.append("store-account")
-        if " app store " in words and (" continue " in words or " welcome " in words):
+        if "store-text" in flags and {"welcome-text", "whats-new-text"}.intersection(flags):
             flags.append("store-intro")
         if sum(s in words for s in (" today ", " games ", " apps ", " arcade ", " search ")) >= 3:
             flags.append("store-tabs")
@@ -204,7 +206,7 @@ def read_panel(action, frame, mode="11"):
     # PGM over stdin avoids creating a screenshot or an OCR output file.
     result = recognize(action, width, height, rgba[1::4], mode)
     flags, boxes = result
-    if action == b"I" and set(flags) == {"welcome-text", "store-text", "store-intro"}:
+    if action == b"I" and intro_flags(flags, False):
         # A white-on-blue button often disappears in a full-page OCR pass.
         # Only try reading its label on the informational store screen.
         button = welcome_button(action, width, height, rgba)
@@ -283,13 +285,22 @@ def settings_row(flags, boxes, width, height):
     if "account" not in flags or "sign-in" not in flags or set(flags) - {
             "account", "sign-in", "settings-list", "sign-in-choices"}:
         return None
-    if any(b[0].strip(".,:?!") in ("ok", "agree", "allow", "password", "verify", "error", "code") for b in boxes):
+    if any(b[0].strip(".,:?!") in ("ok", "agree", "allow", "verify", "error", "code", "submit") for b in boxes):
+        return None
+    words = " " + " ".join(b[0].strip(".,:?!") for b in boxes) + " "
+    # A manual sign-in row may have explanatory text about entering
+    # a password underneath. Never act on a password field or keyboard.
+    if " password " in words and ("sign-in-choices" not in flags or " another apple device " not in words
+                                 or " sign in manually " not in words):
         return None
     if "settings-list" in flags and "sign-in-choices" not in flags:
         labels = [("apple", "account")]
         top, bottom = 0.1, 0.43
     elif "sign-in-choices" in flags and "settings-list" not in flags:
-        labels = [("sign", "in", "manually"), ("email", "or", "phone", "number")]
+        # Prefer the explicit manual row if the description underneath
+        # mentions the identifier as well. Do not tap the description.
+        labels = ([("sign", "in", "manually")] if " sign in manually " in words
+                  else [("email", "or", "phone", "number")])
         top, bottom = 0.25, 0.93
     else:
         return None
@@ -313,13 +324,21 @@ def row_positions(boxes, width, height, label, top, bottom):
             yield x, y
 
 
+def intro_flags(flags, button):
+    expected = {"store-text", "store-intro"}
+    if button:
+        expected.add("continue-text")
+    return set(flags) in (expected | {"welcome-text"}, expected | {"whats-new-text"})
+
+
 def store_intro_row(flags, boxes, width, height):
     # Match only the informational first launch. Never continue through a
     # prompt for consent, privacy choices, terms, login or installation.
-    if set(flags) != {"continue-text", "welcome-text", "store-text", "store-intro"}:
+    if not intro_flags(flags, True):
         return None
     words = " " + " ".join(re.findall(r"[a-z0-9]+", " ".join(b[0] for b in boxes))) + " "
-    if " welcome to the app store " not in words or words.count(" continue ") != 1:
+    titles = (" welcome to the app store ", " what s new in the app store ", " what s new in app store ")
+    if not any(t in words for t in titles) or words.count(" continue ") != 1:
         return None
     if any((" " + phrase + " ") in words for phrase in (
             "terms", "agree", "accept", "by continuing", "consent", "subscribe", "authorize", "sign in",
@@ -352,8 +371,17 @@ def observe_screen(proc, kernel, sock, frames, name, action, target):
             row = picker(flags, boxes, *frame[:2])
             page = "store-welcome" if action == b"I" else (
                 "settings-list" if "settings-list" in flags else "sign-in-choices")
+            if "whats-new-text" in flags and action == b"I":
+                page = "store-whats-new"
+            if attempt == 0 and action == b"P" and "sign-in-choices" in flags:
+                # Only fixed UI variants. Do not output the underlying text.
+                labels = " " + " ".join(b[0].strip(".,:?!") for b in boxes) + " "
+                print("Settings navigation labels",
+                      *(key for key, text in (("manual", " sign in manually "), ("device", " another apple device "),
+                                              ("email", " email or phone "), ("password-copy", " password "),
+                                              ("continue", " continue ")) if text in labels))
             if not row and page not in tapped and attempt < 3 and (
-                    ("store-intro" in flags and set(flags) <= {"store-intro", "welcome-text", "store-text", "continue-text"})
+                    intro_flags(flags, False) or intro_flags(flags, True)
                     or "sign-in-choices" in flags and set(flags) <= {"sign-in-choices", "sign-in", "account"}):
                 # A sparse page and a modal may segment differently. Re-read
                 # the next frame before giving up on a safe navigation row.
