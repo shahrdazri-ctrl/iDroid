@@ -399,6 +399,17 @@ class SessionTest(unittest.TestCase):
                     path.write_bytes(invalid)
                 self.assertEqual(list(report(doc)), [])
 
+    def test_camera_service_signals_are_fixed_labels(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "events"
+            path.write_bytes(b"ikernel: write fd 1: AVFoundationErrorDomain\n"
+                             b"ikernel: write fd 2: FigCaptureSession Cannot Start: private value\n"
+                             b"NSOSStatusErrorDomain Code=-12787 secret\n" +
+                             b"x" * 1800 + b"FigCaptureDevice forbidden\n")
+            self.assertEqual(check["camera_error_signals"](path),
+                             [("FigCaptureSession", 1), ("NSOSStatusErrorDomain", 1),
+                              ("cannot start", 1), ("startup OSStatus -12787", 1)])
+
     def test_camera_state_reports_never_include_event_data(self):
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp) / "events"

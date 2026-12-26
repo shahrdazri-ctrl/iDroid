@@ -2456,6 +2456,31 @@ def camera_events(events):
     return sorted(totals.items())
 
 
+def camera_error_signals(events):
+    """Only classify fixed messages from the synthetic guest. Never print the trace."""
+    signals = (b"AVFoundationErrorDomain", b"NSOSStatusErrorDomain", b"NSXPCConnection",
+               b"NSCocoaErrorDomain", b"NSUnderlyingError", b"not authorized", b"invalid format",
+               b"session interrupted", b"cannot start", b"cannot connect", b"unsupported format",
+               b"not supported", b"not running", b"no such process", b"connection invalidated",
+               b"insufficient resources", b"out of memory", b"failed to create", b"cannot create",
+               b"permission denied", b"startRunning", b"FigCaptureSession", b"FigCaptureSource",
+               b"FigCaptureDevice", b"FigCaptureStream", b"FigCapturePipeline", b"FigCaptureSink",
+               b"FigCaptureGraph", b"FigCaptureServer", b"FigCaptureClient", b"FigCaptureConnection")
+    names = {signal.lower(): signal.decode("ascii") for signal in signals}
+    totals = Counter()
+    for line in event_lines(events):
+        if b"write fd 1:" in line or b"writev fd 1:" in line or b" fd 1]" in line:
+            continue
+        if b"-12787" in line:
+            totals["startup OSStatus -12787"] += 1
+        if b" fd 2" in line or b"FigCapture" in line or b"Error" in line or b"-12787" in line:
+            lower = line.lower()
+            for keyword, name in names.items():
+                if keyword in lower:
+                    totals[name] += 1
+    return sorted(totals.items())
+
+
 CAPTURE_STAGES = ("loaded", "factory", "made-device", "configured", "requested",
                   "missing-outputs", "opening", "opened", "first-frame")
 
@@ -2703,10 +2728,12 @@ def boot(home, job, developer, offscreen, phase="standard"):
         args = [str(kernel), "--root", str(root), "--panel-port", "0", "--panel-socket",
                 str(address), "--audio-socket", str(address.with_name("audio")),
                 "--phone-display", display, *gpu_args, *rendering_args(offscreen, compositor), "/sbin/launchd"]
-        if compositor:
+        trace_camera = offscreen and not compositor and os.getenv("IDROID_CAMERA_PROBE") == "1"
+        if compositor or trace_camera:
             # The guest has no account. This log stays inside the temporary
             # directory and is never attached to CI or copied to Android.
-            args[-1:-1] = ["--only", "AppStore,appstored,amsaccountsd,itunesstored",
+            clients = "cameracaptured,CamRunner" if trace_camera else "AppStore,appstored,amsaccountsd,itunesstored"
+            args[-1:-1] = ["--only", clients,
                            "--log", "trap", "--guest-env", "OS_ACTIVITY_DT_MODE=1"]
         events = Path(work) / "events"
         with events.open("xb") as log:
@@ -2722,6 +2749,8 @@ def boot(home, job, developer, offscreen, phase="standard"):
                 print("Store service diagnostics", store_error_signals(events) or "no recognized errors")
                 print("Store service lookup counts", store_service_lookups(root))
             if camera is not None:
+                if trace_camera:
+                    print("Camera  service diagnostics", camera_error_signals(events) or "no recognized errors")
                 print("Camera  provider event counts", camera_events(events) or "unavailable")
                 print("Camera  provider stages", *camera_stages(capture))
                 capture.unlink(missing_ok=True)

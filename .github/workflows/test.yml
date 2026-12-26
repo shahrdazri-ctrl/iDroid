@@ -889,6 +889,17 @@ jobs:
             -dark no -keyboards en_US -reducetransparency yes
           # Synthetic Camera2 inventory only. No Android camera or microphone
           # is present on the CI host. Test AVFoundation discovery in iOS.
+          if [ "${IDROID_CAMERA_PROBE:-0}" = 1 ]; then
+          # CameraLink's default on the S23 Ultra is one preview stream
+          # per lens. A larger still stream requires an explicit opt-in.
+          cat > "$D/cameras.json" <<'JSON'
+          {
+            "Back Camera": {"Width": 1920, "Height": 1080, "MaxFrameRate": 30},
+            "Back Ultra Wide Camera": {"Width": 1920, "Height": 1080, "MaxFrameRate": 30},
+            "Front Camera": {"Width": 1920, "Height": 1080, "MaxFrameRate": 30}
+          }
+          JSON
+          else
           cat > "$D/cameras.json" <<'JSON'
           {
             "Back Camera": {"Width": 4032, "Height": 3024, "MaxFrameRate": 60},
@@ -896,6 +907,7 @@ jobs:
             "Front Camera": {"Width": 4000, "Height": 3000, "MaxFrameRate": 30}
           }
           JSON
+          fi
           build/host/fwprep camera "$D/root" build/guest/ISP.mediacapture "$D/cameras.json"
           if [ "${IDROID_SESSION_GPU:-0}" = 1 ]; then
             install -m 755 build/guest/idroid-camera-zoom.dylib "$D/root/usr/libexec/"

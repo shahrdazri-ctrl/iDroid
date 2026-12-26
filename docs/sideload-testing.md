@@ -439,7 +439,11 @@ AVFoundation must find all three simulated cameras without capturing media.
 
 To test video delivery, also select **camera_probe**. This matches Android's
 apps mode, giving the media services and applications access to Vulkan
-while backboardd continues to use CPU composition. This option installs
+while backboardd continues to use CPU composition. The test advertises
+one 1920 × 1080 stream at 30 fps per lens, matching the S23 Ultra's
+default single-stream path when the camera supports this size. The
+other sessions retain the larger still sizes for discovery tests.
+This option installs
 a separate CameraProbe IPA through the normal inbox and opens its VGA
 video mode. Only on that fresh ARM64 Linux guest with the software pattern
 socket connected, the test can allow CameraProbe's camera request. Two
@@ -449,7 +453,8 @@ reports the permission result, session state, a five-frame check of pixel
 dimensions and timestamps, and the number of synthetic frames sent.
 In this disposable build the fixture also observes capture errors,
 interruptions and start notifications. It records only status flags
-and numeric error codes. It starts before Apple's Camera app.
+and numeric error codes. It starts before Apple's Camera app. A temporary
+capture service trace is reduced to counts of fixed diagnostic labels.
 The synthetic NV12 source listens on CameraLink's socket from boot. The
 session opens Camera and counts lens connections, complete frame writes
 and the two phases of a changing four-tile pattern in the viewfinder
