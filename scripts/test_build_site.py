@@ -128,12 +128,13 @@ class Check(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             out = Path(d)
             page = out / "index.html"
-            page.write_text(
-                '<!doctype html><html lang="en" data-lang="en"><head><title>T</title></head>'
+            (out / "ads.txt").write_text(f"google.com, {site.ADSENSE}, DIRECT, test\n", encoding="utf-8")
+            head = ('<!doctype html><html lang="en" data-lang="en"><head><title>T</title>'
+                    f'<script src="adsbygoogle.js?client=ca-{site.ADSENSE}"></script></head>')
+            page.write_text(head +
                 '<body><div data-class="zh">keep</div></body></html>', encoding="utf-8")
             site.check(out)
-            page.write_text(
-                '<!doctype html><html lang="en" data-lang="en"><head><title>T</title></head>'
+            page.write_text(head +
                 '<body><span class=\'zh\'>中文</span></body></html>', encoding="utf-8")
             with self.assertRaises(SystemExit):
                 site.check(out)
