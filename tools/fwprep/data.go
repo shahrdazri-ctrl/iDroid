@@ -150,7 +150,7 @@ func prepareData(root, ikernel string, lockscreen bool, islandFill string) error
 	if err := ensureOwnJobs(root); err != nil {
 		return err
 	}
-	return disableDaemons(filepath.Join(v, "db/com.apple.xpc.launchd"), isWatch(root))
+	return disableDaemonsBut(filepath.Join(v, "db/com.apple.xpc.launchd"), isWatch(root), isTV(root), nil)
 }
 
 const (
@@ -627,11 +627,11 @@ func checkDiskHeader(image string) error {
 // enabled makes launchd hold their MachServices while respawning them every 10 s, stalling
 // clients such as appstored (45 s SystemAppMigrator timeout) and generating crash loops
 // during boot. Labels the system has disabled itself are kept.
-func disableDaemons(dir string, watch bool) error { return disableDaemonsBut(dir, watch, nil) }
+func disableDaemons(dir string, watch bool) error { return disableDaemonsBut(dir, watch, false, nil) }
 
 // disableDaemonsBut leaves enabled the jobs a package's IOKit service brings back
 // (iokitsvc.go, restoredJobs).
-func disableDaemonsBut(dir string, watch bool, restored map[string]bool) error {
+func disableDaemonsBut(dir string, watch, tv bool, restored map[string]bool) error {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
@@ -655,7 +655,12 @@ func disableDaemonsBut(dir string, watch bool, restored map[string]bool) error {
 		// 125/3 Mach timebase. ikernel now scales host ticks to 24 MHz.
 		delete(disabled, "com.apple.healthlited")
 	}
-	for _, label := range disabledLabels(watch) {
+	if !watch && !tv {
+		for _, label := range iosAccountClients {
+			delete(disabled, label)
+		}
+	}
+	for _, label := range disabledLabels(watch, tv) {
 		if restored[label] {
 			delete(disabled, label)
 			continue

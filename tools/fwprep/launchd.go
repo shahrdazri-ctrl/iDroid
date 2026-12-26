@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"syscall"
 
@@ -19,7 +20,7 @@ import (
 
 // Bump whenever the pruning rules change so existing roots automatically re-prune from
 // launchd.plist.orig on the next `fwprep data`.
-const launchdPruneVersion = "p1-2-v42\n"
+const launchdPruneVersion = "p1-2-v42-s23-1\n"
 
 // Daemons backed by the App cryptex (141-08824-252.dmg). When a root lacks
 // private/preboot/Cryptexes/App (e.g. an older root booting offline before backfill, or a
@@ -189,15 +190,11 @@ var launchdDisabledLabels = []string{
 	"com.apple.ind",
 	"com.apple.ndoagent",
 	"com.apple.devicecheckd",
-	"com.apple.amsengagementd",
 	"com.apple.watchlistd",
 	"com.apple.sportsd",
-	"com.apple.itunescloudd",
-	"com.apple.icloudmailagent",
 	"com.apple.atc",
 	"com.apple.biomesyncd",
 	"com.apple.videosubscriptionsd",
-	"com.apple.gamed",
 	"com.apple.seserviced",
 	"com.apple.frauddefensed",
 
@@ -216,7 +213,6 @@ var launchdDisabledLabels = []string{
 	"com.apple.UsageTrackingAgent",
 	"com.apple.FamilyControlsAgent",
 	"com.apple.ManagedSettingsAgent",
-	"com.apple.familycircled",
 	"com.apple.askpermissiond",
 	"com.apple.appmanagedfeaturesd",
 
@@ -273,6 +269,18 @@ var accountServiceLabels = []string{
 	"com.apple.findmy.findmylocated",
 	"com.apple.icloud.findmydeviced",
 	"com.apple.icloud.searchpartyd",
+}
+
+// The media library, Media Services prompts, iCloud Mail, Game Center and
+// Family Sharing have interactive clients in Settings and installed apps.
+// Restore their original Mach services on iOS and iPadOS, without scheduling
+// periodic work or starting them at boot. Keep the TV and watch policies.
+var iosAccountClients = []string{
+	"com.apple.amsengagementd",
+	"com.apple.itunescloudd",
+	"com.apple.icloudmailagent",
+	"com.apple.gamed",
+	"com.apple.familycircled",
 }
 
 // Daemons an earlier prune disabled that apps turned out to need: disableDaemons takes them
@@ -776,7 +784,10 @@ func isTV(root string) bool { return productName(root) == "Apple TVOS" }
 func isMac(root string) bool { return productName(root) == "macOS" }
 
 // disabledLabels are the labels disabled on the root's kind of device.
-func disabledLabels(watch bool) []string {
+func disabledLabels(watch, tv bool) []string {
+	if tv {
+		return append(append([]string{}, launchdDisabledLabels...), iosAccountClients...)
+	}
 	if !watch {
 		return launchdDisabledLabels
 	}
@@ -787,7 +798,7 @@ func disabledLabels(watch bool) []string {
 		}
 	}
 	out = append(out, watchDisabledLabels...)
-	return append(out, accountServiceLabels...)
+	return append(append(out, accountServiceLabels...), iosAccountClients...)
 }
 
 func pruneLaunchdDoc(doc map[string]any) { pruneLaunchdDocWith(doc, false, true, false) }
@@ -797,7 +808,7 @@ func pruneLaunchdDocFor(doc map[string]any, watch bool) { pruneLaunchdDocWith(do
 func pruneLaunchdDocWith(doc map[string]any, watch, appCryptex, tv bool) {
 	if lds, ok := doc["LaunchDaemons"].(map[string]any); ok {
 		disabled := map[string]bool{}
-		for _, l := range disabledLabels(watch) {
+		for _, l := range disabledLabels(watch, tv) {
 			disabled[l] = true
 		}
 		for key, rawJob := range lds {
@@ -818,6 +829,11 @@ func pruneLaunchdDocWith(doc map[string]any, watch, appCryptex, tv bool) {
 				delete(job, "RunAtLoad")
 			}
 			delete(job, "KeepAlive")
+			if slices.Contains(iosAccountClients, label) {
+				for _, trigger := range []string{"StartInterval", "StartCalendarInterval", "StartOnMount", "WatchPaths", "QueueDirectories"} {
+					delete(job, trigger)
+				}
+			}
 			// On iOS, weatherd relies on the firmware's XPC activity and background
 			// URL session events to wake before Weather opens.
 			if watch || label != "com.apple.weatherd" {
@@ -1058,7 +1074,7 @@ func jobCmd(args []string) (result error) {
 	// but registers idroid-installd when GuestFiles has staged it.
 	if isTV(*root) {
 		clearSetAside(*root)
-		if err := disableDaemons(filepath.Join(*root, "private/var/db/com.apple.xpc.launchd"), false); err != nil {
+		if err := disableDaemonsBut(filepath.Join(*root, "private/var/db/com.apple.xpc.launchd"), false, true, nil); err != nil {
 			return err
 		}
 		if err := pruneLaunchdCache(*root); err != nil {
@@ -1190,7 +1206,7 @@ func jobCmd(args []string) (result error) {
 		}
 	}
 	stageErr := stageSystemApps(*root)
-	jobErr := disableDaemonsBut(filepath.Join(*root, "private/var/db/com.apple.xpc.launchd"), isWatch(*root), restored)
+	jobErr := disableDaemonsBut(filepath.Join(*root, "private/var/db/com.apple.xpc.launchd"), isWatch(*root), false, restored)
 	if jobErr == nil {
 		jobErr = pruneLaunchdCache(*root)
 	}

@@ -221,7 +221,7 @@ func syncPackageServices(root string, enable bool) (map[string]bool, error) {
 	if enable {
 		services := packageServices(root)
 		disabled := map[string]bool{}
-		for _, l := range disabledLabels(isWatch(root)) {
+		for _, l := range disabledLabels(isWatch(root), isTV(root)) {
 			disabled[l] = true
 		}
 		list := vArray{}
@@ -294,7 +294,7 @@ func syncRestoredJobs(root string, restored map[string]bool) error {
 	}
 	disabled := map[string]bool{}
 	there := false
-	for _, l := range disabledLabels(isWatch(root)) {
+	for _, l := range disabledLabels(isWatch(root), isTV(root)) {
 		disabled[l] = true
 		// (A label is ASCII, and stored as it is written: most caches have none of them.)
 		there = there || bytes.Contains(raw, []byte(l))
