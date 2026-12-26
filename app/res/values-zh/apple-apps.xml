@@ -1,5 +1,6 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <resources>
+    <string name="apple_tweaks_help">插件可能读取登录信息，或影响 Apple 服务。如果启用了插件注入，请在 S23 Lab → 设置 → 设备中关闭，然后重新启动 iOS 再登录。</string>
     <string name="apple_apps">Apple 账户与应用</string>
     <string name="apple_apps_detail">在 iOS 中打开“设置”、App Store 或 TestFlight</string>
     <string name="apple_apps_help">在 iOS 的“设置”中轻点“Apple 账户”，然后选择“手动登录”或“没有 Apple 账户？”。要管理商店账户，请选择“媒体与购买项目”。\n\n登录和下载需要经过 Apple 验证。部分服务和受保护的应用需要此环境不具备的硬件。</string>

@@ -122,6 +122,17 @@ public class BootStatsTest {
             if (!filtered.equals(java.util.Arrays.asList(flag, "--gpu", "@host")))
                 throw new AssertionError("package flags after " + flag + " must be removed");
         }
+        for (String argsLine : new String[]{"--tweaks", "--sileo", "--tweaks -- --sileo",
+                "--sileo --serial --tweaks", "--sileo /bin/example --tweaks",
+                "--keyboard a b c --sileo d e --tweaks", "--guest-env VALUE=--sileo --tweaks"}) {
+            if (BootStats.requestsTweaks(java.util.Arrays.asList(("ikernel " + argsLine).split(" "))))
+                throw new AssertionError("unexpected tweak opt-in for " + argsLine);
+        }
+        for (String argsLine : new String[]{"--sileo --tweaks", "--tweaks --root dir --sileo /sbin/launchd",
+                "--keyboard a b c d e f --avc-decoder --sileo --tweaks"}) {
+            if (!BootStats.requestsTweaks(java.util.Arrays.asList(("ikernel " + argsLine).split(" "))))
+                throw new AssertionError("missing tweak opt-in for " + argsLine);
+        }
         if (!BootStats.requestsGpu(java.util.Arrays.asList("ikernel", "--root", "dir", "--gpu", "@host")))
             throw new AssertionError("GPU host");
         if (!BootStats.requestsGpu(java.util.Arrays.asList("ikernel", "--sileo", "--gpu", "@host")))

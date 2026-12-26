@@ -47,6 +47,7 @@ final class Kernel {
     private static volatile int generation;  // one more for each boot, to tell a watcher its boot is gone
     private static volatile int floatWatchBoot = -1;
     private static volatile int carPlayBluetoothBoot = -1;
+    private static volatile int accountCautionBoot = -1;
     private static final Object bootLock = new Object();  // a boot beginning and a watcher reporting do not cross
     private static final Object exitLock = new Object();  // guards unexpected-exit analysis per boot
     private static int analyzedBoot;
@@ -391,6 +392,7 @@ final class Kernel {
         int beforeExtra = cmd.size();
         cmd.addAll(extra);
         boolean requestsGpu = BootStats.requestsGpu(cmd);
+        boolean requestsTweaks = device == Device.PHONE && BootStats.requestsTweaks(cmd);
         if (device.ios()) Locales.reduceTransparency(c, root, cpuDisplay);
         if (program.isEmpty()) cmd.add("/sbin/launchd"); else cmd.addAll(program);
         File ended = new File(home, "ikernel.reboot");
@@ -416,6 +418,7 @@ final class Kernel {
                     && panelPrefs.getBoolean(WatchActivity.AUTO_FLOAT, false) && Device.WATCH.installed(c))
                 floatWatchBoot = thisBoot;
             if (enableIap) carPlayBluetoothBoot = thisBoot;
+            if (requestsTweaks) accountCautionBoot = thisBoot;
             synchronized (boot) {
                 boot.launched = android.os.SystemClock.elapsedRealtime();
                 boot.child = process;
@@ -489,6 +492,11 @@ final class Kernel {
     /** The boot this is: a watcher reports only while its own is still the latest. */
     static int generation() {
         return generation;
+    }
+
+    /** Settings may already describe the next boot. Keep the warning for the running one. */
+    static boolean accountCaution(int boot) {
+        return boot >= 0 && accountCautionBoot == boot && generation == boot;
     }
 
     // Consumed on the phone UI thread. Dismissing the watch must not reopen
@@ -1020,6 +1028,9 @@ final class Kernel {
             boot = ++generation;
         }
         reattached = new Reattached(boot, findInitialIkernelIdentity(app));
+        // Its original command is unknown. Give the same conditional
+        // advice without inferring past injection from today's switches.
+        if (Device.current(app) == Device.PHONE) accountCautionBoot = boot;
         watchReattached(app, marker, reattached);
     }
 

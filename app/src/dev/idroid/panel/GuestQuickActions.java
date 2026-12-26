@@ -116,6 +116,11 @@ final class GuestQuickActions {
         }
     }
 
+    private String accountHelp(int boot, int text) {
+        String help = activity.getString(text);
+        return Kernel.accountCaution(boot) ? activity.getString(R.string.apple_tweaks_help) + "\n\n" + help : help;
+    }
+
     // A tap in Android can open the guest UI, never enter credentials,
     // accept an invitation, buy an app or change the account.
     void showApps(String key) {
@@ -141,14 +146,14 @@ final class GuestQuickActions {
         int boot = Kernel.generation();
         if (panel.isHomeReady() && Device.current(activity) == Device.PHONE && GuestFiles.signInHelperMissing(boot)) {
             menu.setMessage(activity.getString(R.string.apple_agent_help) + "\n\n"
-                    + activity.getString(R.string.apple_apps_help));
+                    + accountHelp(boot, R.string.apple_apps_help));
             menu.setNeutralButton(R.string.apple_repair, (d, w) -> {
                 close();
                 if (active && !restarting && panel.isHomeReady() && Device.current(activity) == Device.PHONE
                         && GuestFiles.signInHelperMissing(boot)) SignInRepair.confirm(activity, boot);
             });
         } else {
-            menu.setMessage(R.string.apple_apps_help);
+            menu.setMessage(accountHelp(boot, R.string.apple_apps_help));
         }
         track(menu.setItems(choices, (d, which) -> {
             close();
@@ -172,7 +177,7 @@ final class GuestQuickActions {
     private void webAccounts() {
         String[] choices = {"account.apple.com", "iCloud.com"};
         track(Dialogs.builder(activity).setTitle(R.string.apple_web)
-                .setMessage(R.string.apple_web_help)
+                .setMessage(accountHelp(Kernel.generation(), R.string.apple_web_help))
                 .setItems(choices, (d, which) -> {
                     close();
                     openWhenReady(which == 0 ? 'H' : 'O');
@@ -222,7 +227,7 @@ final class GuestQuickActions {
         input.setSaveEnabled(false);
         if (initial != null) input.setText(initial);
         Dialogs.Modal modal = Dialogs.builder(activity).setTitle(R.string.apple_link)
-                .setMessage(R.string.apple_link_help).setView(input)
+                .setMessage(accountHelp(Kernel.generation(), R.string.apple_link_help)).setView(input)
                 .setPositiveButton(R.string.apple_link_open, null)
                 .setNegativeButton(android.R.string.cancel, null).create();
         modal.setOnShowListener(d -> modal.getButton(android.content.DialogInterface.BUTTON_POSITIVE)

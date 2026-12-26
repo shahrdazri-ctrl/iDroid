@@ -43,6 +43,9 @@ list appears, then **[Sign In Manually](https://support.apple.com/en-us/111001)*
 The nearby-device option relies on a Bluetooth exchange with another
 Apple device. New users can choose **Don’t Have an Apple Account?**
 or open [account creation](https://account.apple.com/account) in Safari.
+If you enabled tweak injection, turn it off in **S23 Lab → Settings →
+Device** and restart iOS before signing in. Tweaks can read sign-in
+details and interfere with Apple services.
 Web sign-in and system sign-in are separate. **Check Apple services**
 tests helper files, registrations and connectivity from inside the guest,
 including TLS to the four [Apple Account hosts](https://support.apple.com/en-gb/101555).

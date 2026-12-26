@@ -146,6 +146,34 @@ public class AppleAppsTest {
         }
     }
 
+    @Test public void showConditionalTweakAdviceForTheRunningBootOnly() throws IOException {
+        prepare();
+        MainActivity activity = Robolectric.buildActivity(MainActivity.class).get();
+        PanelView panel = new PanelView(activity);
+        ReflectionHelpers.setField(panel, "ready", true);
+        GuestQuickActions actions = new GuestQuickActions(activity, panel);
+        int boot = Kernel.generation();
+        ReflectionHelpers.setStaticField(Kernel.class, "accountCautionBoot", boot);
+        String prefix = activity.getString(R.string.apple_tweaks_help) + "\n\n";
+        actions.setActive(true);
+        actions.showApps(null);
+        row(prefix + activity.getString(R.string.apple_apps_help));
+        tap(R.string.apple_web);
+        row(prefix + activity.getString(R.string.apple_web_help));
+        latest().cancel();
+        idle();
+        actions.showApps(null);
+        tap(R.string.apple_link);
+        row(prefix + activity.getString(R.string.apple_link_help));
+        latest().cancel();
+        idle();
+        ReflectionHelpers.setStaticField(Kernel.class, "generation", boot + 1);
+        assertFalse(Kernel.accountCaution(boot));
+        actions.showApps(null);
+        row(R.string.apple_apps_help);
+        actions.setActive(false);
+    }
+
     @Test public void publicCatalogOpensInAndroidBeforeHomeWithNoUserData() throws IOException {
         prepare();
         MainActivity activity = Robolectric.buildActivity(MainActivity.class).get();

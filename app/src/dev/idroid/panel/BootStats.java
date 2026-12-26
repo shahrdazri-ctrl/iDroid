@@ -230,6 +230,20 @@ final class BootStats {
 
     // ikernel takes options up to the guest executable (kernel/main.cpp), each taking the
     // width optionWidth gives.
+    static boolean requestsTweaks(java.util.List<String> command) {
+        // Match ikernel's two opt-ins, including custom boots. A value
+        // or an argument of the guest executable cannot enable either.
+        boolean sileo = false, tweaks = false;
+        for (int i = 1; i < command.size(); ) {
+            String option = command.get(i);
+            if (!option.startsWith("-") || "--".equals(option)) break;
+            if ("--sileo".equals(option)) sileo = true;
+            if ("--tweaks".equals(option)) tweaks = true;
+            i += optionWidth(option);
+        }
+        return sileo && tweaks;
+    }
+
     static boolean requestsGpu(java.util.List<String> command) {
         boolean gpu = false;
         for (int i = 1; i < command.size(); ) {
