@@ -714,6 +714,14 @@ def audio_stage(mobile, mixer=False):
     name = "AudioMix.txt" if mixer else "AudioProbe.txt"
     allowed = ((b"preserved", b"changed", b"unavailable") if mixer else
                (b"file", b"session", b"engine", b"playing", b"finished"))
+    return audio_status(mobile, name, allowed)
+
+
+def audio_route(mobile):
+    return audio_status(mobile, "AudioRoute.txt", (b"speaker", b"headphones", b"usb", b"line", b"other"))
+
+
+def audio_status(mobile, name, allowed):
     for path in (mobile / "Containers/Data/Application").glob("*/Documents/" + name):
         if not path.with_name("LaunchTrials.json").is_file() or path.is_symlink() or not path.is_file():
             continue
@@ -877,6 +885,7 @@ def sideload(proc, kernel, sock, frames, job, audio):
         else:
             print("LaunchProbe  audio file and engine stage", audio_stage(mobile))
             print("LaunchProbe  app mixer stereo", audio_stage(mobile, mixer=True))
+            print("LaunchProbe  selected output", audio_route(mobile))
     if probe_record(mobile).get("lateTap") is not True:
         raise RuntimeError("LaunchProbe did not confirm its late tap")
     print("LaunchProbe  displayed, recorded two taps, persisted data and stayed responsive after 30 seconds")

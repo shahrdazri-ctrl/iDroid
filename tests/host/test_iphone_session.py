@@ -219,6 +219,12 @@ class SessionTest(unittest.TestCase):
             self.assertEqual(stage(mobile, mixer=True), "preserved")
             (doc / "AudioMix.txt").write_bytes(b"changed\nprivate")
             self.assertEqual(stage(mobile, mixer=True), "unavailable")
+            route = check["audio_route"]
+            for value in ("speaker", "headphones", "line", "usb"):
+                (doc / "AudioRoute.txt").write_text(value)
+                self.assertEqual(route(mobile), value)
+            (doc / "AudioRoute.txt").write_bytes(b"headphones\nprivate")
+            self.assertEqual(route(mobile), "unavailable")
             for sample in (b"file\nsecret", b"playing ", b"unknown", b"finished" + bytes(100)):
                 status.write_bytes(sample)
                 self.assertEqual(stage(mobile), "unavailable")

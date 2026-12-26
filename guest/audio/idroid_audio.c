@@ -58,6 +58,7 @@ enum { kSpeaker, kActuator, kInput, kDeviceCount };  // the devices, as the arra
 #define kDeviceUID CFSTR("Speaker")
 #if !IDROID_AUDIO_MAC
 #define kHDMIUID CFSTR("HDMI")
+#define kHeadphoneUID CFSTR("Headphone")
 #define kActuatorUID CFSTR("Actuator")
 #define kMicUID CFSTR("DigitalMic")
 #endif
@@ -128,6 +129,7 @@ static const AudioStreamBasicDescription kStereoFormat = {
 
 static AudioStreamBasicDescription gSpeakerFormat;
 static bool gIsAppleTV;
+static bool gHeadphones;
 static pthread_once_t gSpeakerFormatOnce = PTHREAD_ONCE_INIT;
 
 static void init_speaker_format(void) {
@@ -143,6 +145,11 @@ static void init_speaker_format(void) {
       gSpeakerFormat.mBytesPerPacket = 4 * 2;
     } else if (strncmp(machine, "AppleTV", 7) == 0) {
       gIsAppleTV = true;
+    } else if (strncmp(machine, "iPhone", 6) == 0) {
+      // The iPhone's speaker DSP deliberately mixes the two channels.
+      // A host testing a stereo monitoring route can opt into a connected
+      // headphone jack at boot. There is still only one 2-channel sink.
+      gHeadphones = access("/private/var/idroid/audio-headphones", F_OK) == 0;
     }
   }
 }
@@ -155,6 +162,11 @@ static const AudioStreamBasicDescription* speaker_format(void) {
 static bool is_apple_tv(void) {
   pthread_once(&gSpeakerFormatOnce, init_speaker_format);
   return gIsAppleTV;
+}
+
+static CFStringRef output_device_uid(void) {
+  if (is_apple_tv()) return kHDMIUID;
+  return gHeadphones ? kHeadphoneUID : kDeviceUID;
 }
 
 // Publish the input only if the host prepared both endpoints for this boot.
@@ -270,7 +282,7 @@ static void* volume_reader(void* arg) {
 }
 #else
 #define kVolumeDomain CFSTR("com.apple.mediaexperience")
-#define kVolumeDeviceKey CFSTR("Speaker~Speaker")
+#define kVolumeDeviceKey (gHeadphones ? CFSTR("Headphone~Headphone") : CFSTR("Speaker~Speaker"))
 #define kVolumeValueKey CFSTR("Audio/Video")
 
 static float system_volume(void) {
@@ -415,7 +427,8 @@ static OSStatus property(AudioObjectID object, const AudioObjectPropertyAddress*
   const AudioObjectID stream[1] = {kObjStream};
 #else
   const bool tv = is_apple_tv();
-  const CFStringRef output_uid = tv ? kHDMIUID : kDeviceUID;
+  const bool jack_output = tv || gHeadphones;
+  const CFStringRef output_uid = output_device_uid();
   static const AudioObjectID kAllDevices[kDeviceCount] = {kObjDevice, kObjActuator, kObjInput};
   AudioObjectID devices[kDeviceCount];
   UInt32 count = 0;
@@ -468,7 +481,7 @@ static OSStatus property(AudioObjectID object, const AudioObjectPropertyAddress*
       break;
 #if !IDROID_AUDIO_MAC
     case kObjJack:
-      if (!tv) return kAudioHardwareBadObjectError;
+      if (!jack_output) return kAudioHardwareBadObjectError;
       switch (a->mSelector) {
         case kAudioObjectPropertyBaseClass: PUT(AudioClassID, kAudioBooleanControlClassID);
         case kAudioObjectPropertyClass: PUT(AudioClassID, kAudioJackControlClassID);
@@ -553,14 +566,14 @@ static OSStatus property(AudioObjectID object, const AudioObjectPropertyAddress*
             static const AudioObjectID children[] = {kObjMic, kObjSource};
             return put_array(children, present ? 2 : 0, sizeof(AudioObjectID), inSize, outSize, out);
           }
-          if (tv && index == kSpeaker) {
+          if (jack_output && index == kSpeaker) {
             static const AudioObjectID children[] = {kObjStream, kObjJack};
             return put_array(children, present ? 2 : 0, sizeof(AudioObjectID), inSize, outSize, out);
           }
           // fall through
         case kAudioDevicePropertyStreams: return put_array(stream, present, sizeof(AudioObjectID), inSize, outSize, out);
         case kAudioObjectPropertyControlList: {
-          if (tv && index == kSpeaker) {
+          if (jack_output && index == kSpeaker) {
             static const AudioObjectID jack = kObjJack;
             return put_array(&jack, present, sizeof(AudioObjectID), inSize, outSize, out);
           }
@@ -628,7 +641,8 @@ static OSStatus property(AudioObjectID object, const AudioObjectPropertyAddress*
 #else
           PUT(UInt32, input ? kAudioStreamTerminalTypeMicrophone :
                       index == kActuator ? kAudioStreamTerminalTypeUnknown :
-                      tv ? kAudioStreamTerminalTypeHDMI : kAudioStreamTerminalTypeSpeaker);
+                      tv ? kAudioStreamTerminalTypeHDMI :
+                      gHeadphones ? kAudioStreamTerminalTypeHeadphones : kAudioStreamTerminalTypeSpeaker);
 #endif
         case kAudioStreamPropertyStartingChannel: PUT(UInt32, 1);
         case kAudioStreamPropertyLatency: PUT(UInt32, 0);
@@ -911,7 +925,7 @@ static OSStatus Initialize(AudioServerPlugInDriverRef driver, AudioServerPlugInH
          gSpeaker >= 0 ? "ready" : "no /dev/idroid-audio, the sound goes nowhere");
 #else
   os_log(gLog, "device '%{public}@', %.0f Hz, %u channels (-> %d ch out), %u-bit: %{public}s",
-         is_apple_tv() ? kHDMIUID : kDeviceUID, kSampleRate,
+         output_device_uid(), kSampleRate,
          gSpeakerChannels, kChannels, bits, gSpeaker >= 0 ? "ready" : "no /dev/idroid-audio, the sound goes nowhere");
 #endif
   return kAudioHardwareNoError;

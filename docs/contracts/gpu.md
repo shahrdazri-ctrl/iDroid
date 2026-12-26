@@ -68,7 +68,9 @@ These are what a host on another system replaces.
   (`kernel/display_link.h`).
 - The display link is a socket in Linux's abstract namespace.
 - Frame pacing uses Android's performance hints (`gpu/host/frame_hint.hpp`,
-  `kFrameThread`).
+  `kFrameThread`). A cold foreground launch can request a hint before the
+  first swap. The Linux test host has no display and leaves frame presentation
+  on the CPU panel link.
 - The translator's driver floor and workarounds are for Android's Vulkan drivers
   (`gpu/host/vulkan_adapt.c`, `vulkan_shim.c`, [docs/gpu/](../gpu/README.md)).
 - The GPU host is a process of the same kernel as `ikernel`, so G4 is met by passing

@@ -27,6 +27,14 @@ headers are the normative text; this table is the index. All integers are little
 | GPU | `--gpu SOCKET` | the GPU host | the Metal driver's calls, memory grants, swaps | `kernel/gpu_link.h`, [gpu.md](gpu.md) |
 | Display | none (abstract socket `idroid-display`) | the host backend | GPU frames as buffer handles, with fences and timing | `kernel/display_link.h`, [gpu.md](gpu.md) |
 
+### S23 Lab audio route
+
+The optional empty file `/private/var/idroid/audio-headphones` in an iPhone
+test root requests a connected headphone output at audio driver startup.
+The default remains the built-in speaker. Both routes have the same stereo
+`IDAU` record, sample rate and interleaved Float32 samples. The file has no
+effect on microphone access, haptics, the iPad speaker map or TV audio.
+
 ### S23 Lab network snapshots
 
 The optional `network-v6` file beside the root contains one 44-byte `IXN6` record per
@@ -100,6 +108,10 @@ These are facts about the present, and the reason for the planned work below.
   on `main` and the VideoToolbox messages there. Panel sensors 6, 7 and 8 are ambient light,
   compass motion and location on `main`, and heading, north-referenced motion and a hinge
   angle there. A host of one cannot be used with an `ikernel` of the other.
+- For `kFrameThread`, input 0 is the calling process's host thread ID. The
+  optional second scalar identifies an app thread (0), compositor (1) or
+  cold foreground app launch (2). Earlier hosts that only test for 1 handle
+  a cold start as an ordinary app thread. The request size stays the same.
 - **One argument per link**, each with its own name.
 - **Some links pass file descriptors** (`SCM_RIGHTS`): the GPU link's memory region and
   surface RAM, the display link's buffer handles and fences. These cannot cross a virtual
