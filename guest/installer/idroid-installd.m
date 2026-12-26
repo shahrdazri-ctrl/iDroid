@@ -63,7 +63,6 @@ extern int proc_listpids(uint32_t type, uint32_t typeinfo, void* buffer, int buf
 #import "install_transaction.h"
 #import "install_registration.h"
 #import "jb_sync.h"
-#import "network_check.h"
 #include "pkg_spawn.h"
 
 @interface LSApplicationWorkspace : NSObject
@@ -73,6 +72,9 @@ extern int proc_listpids(uint32_t type, uint32_t typeinfo, void* buffer, int buf
 - (BOOL)openSensitiveURL:(NSURL*)url withOptions:(NSDictionary*)options;
 - (BOOL)applicationIsInstalled:(NSString*)bundleID;
 @end
+
+#import "apple_apps.h"
+#import "network_check.h"
 
 @interface IDroidAXServer : NSObject
 + (instancetype)server;
@@ -925,7 +927,14 @@ static void turnOffGuestBluetooth(void) {
 // Only fixed actions and Settings pages are accepted.
 static void runAction(char command) {
   if (command == 'B') { turnOffGuestBluetooth(); return; }
-  if (command == 'D') { checkNetwork(); return; }
+  if (command == 'D' || command == 'K') { checkNetwork(command == 'K'); return; }
+  if (command == 'P' || command == 'I' || command == 'T' || command == 'U') {
+    dlopen("/System/Library/Frameworks/CoreServices.framework/CoreServices", RTLD_LAZY);
+    LSApplicationWorkspace *ws = [NSClassFromString(@"LSApplicationWorkspace") defaultWorkspace];
+    if (!openAppleApp(ws, command))
+      alert(@"Apple services", @"iOS could not open this destination. Try opening it from the Home Screen.");
+    return;
+  }
   if (command == 'R' || command == 'r') {
     const char *what = command == 'R' ? "lock" : "unlock";
     dispatch_async(orientationLockQueue(), ^{

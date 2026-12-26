@@ -620,6 +620,7 @@ public class MainActivity extends Activity {
                     bluetooth.reconcile();
                     if (device == Device.PHONE) {
                         watchReadyBoot = boot;
+                        if (quickActions != null && boot == Kernel.generation()) quickActions.homeReady();
                         floatWatchIfReady();
                     }
                 });
@@ -663,7 +664,10 @@ public class MainActivity extends Activity {
             bootHelp = new BootHelp(this);
         }
         if (savedInstanceState == null) handleQuickActions(getIntent());
-        else pendingQuickActions = savedInstanceState.getBoolean("pending_quick_actions", false);
+        else {
+            pendingQuickActions = savedInstanceState.getBoolean("pending_quick_actions", false);
+            showAppsMenu = savedInstanceState.getBoolean("show_apps_menu", false);
+        }
         UpdateCheck.onLaunch(this);  // a newer release on GitHub: offered in a dialog
         if (savedInstanceState == null) maybeWarnBatteryOptimization();
     }
@@ -696,11 +700,25 @@ public class MainActivity extends Activity {
     }
 
     private void handleQuickActions(android.content.Intent intent) {
-        if (quickActions == null || !GuestQuickActions.ACTION.equals(intent.getAction())) return;
-        if (hasWindowFocus()) quickActions.show();
+        if (quickActions == null) return;
+        boolean apps = GuestQuickActions.APPS.equals(intent.getAction());
+        if (!apps && !GuestQuickActions.ACTION.equals(intent.getAction())) return;
+        // The launcher is exported. An intent can only display a chooser.
+        // Commands and URLs are never accepted from outside the app.
+        showAppsMenu = apps;
+        if (resumed && hasWindowFocus()) showQuickActions();
         else pendingQuickActions = true;
     }
 
+    private void showQuickActions() {
+        pendingQuickActions = false;
+        if (quickActions == null) return;
+        if (showAppsMenu) quickActions.showApps();
+        else quickActions.show();
+        showAppsMenu = false;
+    }
+
+    private boolean showAppsMenu;
     private boolean pendingQuickActions;
     private boolean recreatePendingQuickActions;
 
@@ -1558,6 +1576,7 @@ public class MainActivity extends Activity {
         super.onSaveInstanceState(out);
         out.putBoolean("pin_attempted", pinAttemptedThisVisit);
         out.putBoolean("pending_quick_actions", pendingQuickActions || recreatePendingQuickActions);
+        out.putBoolean("show_apps_menu", showAppsMenu);
     }
 
     @Override
@@ -1598,10 +1617,8 @@ public class MainActivity extends Activity {
         if (hasFocus) {
             if (decor != null) decor.removeCallbacks(releaseKeysIfUnfocused);
             applyPanelBrightness();
-            if (pendingQuickActions) {
-                pendingQuickActions = false;
-                quickActions.show();
-            } else floatWatchIfReady();
+            if (pendingQuickActions) showQuickActions();
+            else floatWatchIfReady();
             applyImmersiveMode();
             if (panel != null) panel.refreshGestureExclusion();
             maybePinScreen();

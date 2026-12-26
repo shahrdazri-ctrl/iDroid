@@ -30,7 +30,12 @@ final class NetworkCheck {
     private final ArrayList<WeakReference<Dialogs.Modal>> dialogs = new ArrayList<>();
     private String unseen;
 
-    private NetworkCheck(Device device) { this.device = device; }
+    private final boolean apple;
+
+    private NetworkCheck(Device device, boolean apple) {
+        this.device = device;
+        this.apple = apple;
+    }
 
     private static String androidNetwork(Context c) {
         try {
@@ -63,14 +68,23 @@ final class NetworkCheck {
         return c.getString(R.string.net_host, androidNetwork(c)) + "\n\n";
     }
 
-    static void show(Activity a, Device device) {
-        if (current != null && current.unseen == null) {
-            current.observe(a);
-            return;
-        }
-        Dialogs.Builder dialog = Dialogs.builder(a).setTitle(R.string.net_check)
+    static void show(Activity a, Device device) { show(a, device, false); }
+
+    static void showApple(Activity a) { show(a, Device.PHONE, true); }
+
+    private static boolean running(Activity a, Device device, boolean apple) {
+        if (current == null || current.unseen != null) return false;
+        if (current.device == device && current.apple == apple) current.observe(a);
+        else Dialogs.builder(a).setMessage(a.getString(R.string.net_busy, current.device.system))
+                .setPositiveButton(android.R.string.ok, null).show();
+        return true;
+    }
+
+    private static void show(Activity a, Device device, boolean apple) {
+        if (running(a, device, apple)) return;
+        Dialogs.Builder dialog = Dialogs.builder(a).setTitle(apple ? R.string.apple_check : R.string.net_check)
                 .setNegativeButton(android.R.string.cancel, null);
-        if (current != null && current.device == device) {
+        if (current != null && current.device == device && current.apple == apple) {
             selectable(dialog.setMessage(a.getString(R.string.net_previous, current.unseen)).show());
             current = null;
             return;
@@ -79,24 +93,22 @@ final class NetworkCheck {
             dialog.setMessage(host(a) + a.getString(R.string.net_not_running)).show();
             return;
         }
-        dialog.setMessage(host(a) + a.getString(R.string.net_consent, device.system))
-                .setPositiveButton(R.string.net_run, (d, w) -> run(a, device)).show();
+        String consent = apple ? a.getString(R.string.apple_consent) : a.getString(R.string.net_consent, device.system);
+        dialog.setMessage(host(a) + consent)
+                .setPositiveButton(R.string.net_run, (d, w) -> run(a, device, apple)).show();
     }
 
     private void observe(Activity a) {
-        Dialogs.Modal dialog = Dialogs.builder(a).setTitle(R.string.net_check)
+        Dialogs.Modal dialog = Dialogs.builder(a).setTitle(apple ? R.string.apple_check : R.string.net_check)
                 .setMessage(host(a) + a.getString(R.string.net_in_progress, device.system))
                 .setPositiveButton(android.R.string.ok, null).show();
         dialog.setOwnerActivity(a);
         dialogs.add(new WeakReference<>(dialog));
     }
 
-    private static void run(Activity a, Device device) {
-        if (current != null && current.unseen == null) {
-            current.observe(a);
-            return;
-        }
-        current = new NetworkCheck(device);
+    private static void run(Activity a, Device device, boolean apple) {
+        if (running(a, device, apple)) return;
+        current = new NetworkCheck(device, apple);
         current.observe(a);
         current.start(a.getApplicationContext());
     }
@@ -105,7 +117,7 @@ final class NetworkCheck {
         new Thread(() -> {
             String result;
             try {
-                result = check(app, device);
+                result = check(app);
             } catch (IOException | ErrnoException | RuntimeException e) {
                 result = app.getString(R.string.net_unavailable);
             }
@@ -135,7 +147,7 @@ final class NetworkCheck {
         else unseen = message;
     }
 
-    private static String check(Context c, Device device) throws IOException, ErrnoException {
+    private String check(Context c) throws IOException, ErrnoException {
         if (Device.current(c) != device || !device.ios() || !device.installed(c))
             return c.getString(R.string.net_not_running);
         // 只读取本次独占创建的文件描述符，旧进程的迟到结果无法写入下一次检查。
@@ -144,18 +156,20 @@ final class NetworkCheck {
         FileDescriptor fd = Os.open(file.getPath(), OsConstants.O_CREAT | OsConstants.O_EXCL | OsConstants.O_NOFOLLOW
                 | OsConstants.O_RDONLY | OsConstants.O_CLOEXEC, 0600);
         try {
-            if (!Installer.checkNetwork(c, device)) return c.getString(R.string.net_not_running);
+            if (!Installer.checkNetwork(c, device, apple)) return c.getString(R.string.net_not_running);
             long deadline = SystemClock.elapsedRealtime() + 22000;
-            byte[] codes = new byte[3];
+            byte[] codes = new byte[apple ? NetworkReport.APPLE_SIZE : 3];
             int n = 0;
             while (SystemClock.elapsedRealtime() < deadline) {
                 if (Device.current(c) != device) return c.getString(R.string.net_unavailable);
                 int bytes = Os.read(fd, codes, n, codes.length - n);
                 if (bytes > 0) n += bytes;
-                if (NetworkReport.complete(codes, n)) break;
+                if (apple ? NetworkReport.appleComplete(codes, n) : NetworkReport.complete(codes, n)) break;
                 SystemClock.sleep(150);
             }
-            return report(c, device.system, new String(codes, 0, n, StandardCharsets.US_ASCII));
+            String payload = new String(codes, 0, n, StandardCharsets.US_ASCII);
+            if (apple && !"B".equals(payload)) return appleReport(c, payload);
+            return report(c, device.system, payload);
         } finally {
             try { Os.close(fd); } finally { Files.deleteIfExists(file.toPath()); }
         }
@@ -169,10 +183,32 @@ final class NetworkCheck {
                 status(c, stages.charAt(1)), status(c, stages.charAt(2)));
     }
 
+    private static String appleReport(Context c, String payload) {
+        String codes = NetworkReport.appleStages(payload);
+        if (codes == null) return c.getString(R.string.net_unavailable);
+        String details = c.getString(R.string.apple_report,
+                c.getString(codes.charAt(0) == '+' ? R.string.apple_agent_ok : R.string.apple_agent_missing),
+                registration(c, codes.charAt(1)), registration(c, codes.charAt(2)),
+                status(c, codes.charAt(3)), status(c, codes.charAt(4)),
+                status(c, codes.charAt(5)), status(c, codes.charAt(6)));
+        if (codes.charAt(0) == '-') details += "\n\n" + c.getString(R.string.apple_agent_help);
+        if (codes.charAt(1) == '-') details += "\n\n" + c.getString(R.string.apple_store_help);
+        if (codes.charAt(2) == '-') details += "\n\n" + c.getString(R.string.apple_testflight_help);
+        return details;
+    }
+
+    private static String registration(Context c, char code) {
+        return c.getString(code == '+' ? R.string.apple_registered :
+                code == '-' ? R.string.apple_unregistered : R.string.net_unknown);
+    }
+
     private static String status(Context c, char code) {
         switch (code) {
             case '+': return c.getString(R.string.net_ok);
             case '-': return c.getString(R.string.net_failed);
+            case 'D': return c.getString(R.string.apple_dns);
+            case 'N': return c.getString(R.string.apple_offline);
+            case 'R': return c.getString(R.string.apple_redirect);
             case 'H': return c.getString(R.string.net_http);
             case 'S': return c.getString(R.string.net_tls);
             case 'T': return c.getString(R.string.net_timeout);

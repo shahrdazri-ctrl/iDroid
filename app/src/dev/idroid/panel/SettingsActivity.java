@@ -1282,6 +1282,9 @@ public final class SettingsActivity extends Activity {
                         "helper share extension 助手 分享 安装", Page.APPS,
                         R.drawable.ic_ui_home_apps, green);
                 if (phone) {
+                    indexSetting(R.string.apple_apps,
+                            "apple id icloud account create login sign in purchases app store testflight 苹果 账户 商店 登录", Page.APPS,
+                            R.drawable.ic_ui_home_apps, green);
                     indexSetting(R.string.clip_title,
                             "clipboard copy paste sync 剪贴板 复制 粘贴 同步", Page.APPS,
                             R.drawable.ic_ui_home_apps, green);
@@ -1922,6 +1925,13 @@ public final class SettingsActivity extends Activity {
                     v -> MacApps.downloads(this));
             return;
         }
+        if (current == Device.PHONE)
+            row(g, getString(R.string.apple_apps), getString(R.string.apple_apps_detail), v ->
+                    startActivity(new android.content.Intent(this, MainActivity.class)
+                            .setAction(GuestQuickActions.APPS)
+                            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK
+                                    | android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP
+                                    | android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP)));
         row(g, getString(R.string.ipa_pick), getString(R.string.ipa_pick_detail, current.system),
                 v -> InstallActivity.pick(this));
         row(g, getString(R.string.ipa_history), getString(R.string.ipa_history_detail),

@@ -2107,6 +2107,10 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
         refreshControls();
     }
 
+    boolean isHomeReady() {
+        synchronized (lock) { return ready; }
+    }
+
     /** Whether iOS's Home Screen is up, its boot screen gone (HomeReady). Any thread. */
     void onReady(boolean isReady, long markerStamp) {
         boolean respringResync = false;

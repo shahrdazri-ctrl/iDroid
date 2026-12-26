@@ -11,6 +11,12 @@ public final class NetworkReportTest {
                 !Objects.equals(NetworkReport.stages(raw), expected)) throw new AssertionError(raw);
     }
 
+    private static void apple(String raw, boolean done, String expected) {
+        byte[] bytes = raw.getBytes(StandardCharsets.US_ASCII);
+        if (NetworkReport.appleComplete(bytes, bytes.length) != done
+                || !Objects.equals(NetworkReport.appleStages(raw), expected)) throw new AssertionError(raw);
+    }
+
     public static void main(String[] args) {
         check("", false, null);
         check("B", true, null);
@@ -29,6 +35,21 @@ public final class NetworkReportTest {
             check(result, true, result);
         for (String invalid : new String[]{"+-+", "+T+", "++X", "123"})
             check(invalid, true, null);
+        apple("", false, null);
+        apple("B", true, null);
+        apple("+++", true, null);
+        apple("A", false, null);
+        apple("A++", false, null);
+        apple("A+?-", false, "+?-TTTT");
+        apple("A---R", false, "---RTTT");
+        apple("A++?HDS", false, "++?HDST");
+        apple("A+++HDSR", true, "+++HDSR");
+        apple("A+--N-T+", true, "+--N-T+");
+        apple("A+++++++", true, "+++++++");
+        apple("A?++++++", true, null);
+        apple("A++-++!+", true, null);
+        apple("A+++R+S+", true, "+++R+S+");
+        if (NetworkReport.appleStages("A++++++++") != null) throw new AssertionError("extra bytes");
         System.out.println("Guest network reports passed");
     }
 }

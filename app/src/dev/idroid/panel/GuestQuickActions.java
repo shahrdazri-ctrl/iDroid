@@ -29,6 +29,7 @@ import android.widget.Toast;
 /** Guest actions shared by the settings entry and the optional panel button. */
 final class GuestQuickActions {
     static final String ACTION = "dev.idroid.panel.GUEST_QUICK_ACTIONS";
+    static final String APPS = "dev.idroid.panel.APPLE_APPS";
     private final MainActivity activity;
     private final PanelView panel;
     private final Ui ui;
@@ -40,6 +41,7 @@ final class GuestQuickActions {
     private boolean active;
     private Dialog dialog;
     private boolean restarting;
+    private char waitingForHome;
 
     GuestQuickActions(MainActivity activity, PanelView panel) {
         this.panel = panel;
@@ -70,8 +72,74 @@ final class GuestQuickActions {
     }
 
     private void close() {
+        waitingForHome = 0;
         if (dialog != null) dialog.dismiss();
         dialog = null;
+    }
+
+    private void track(Dialogs.Modal modal) {
+        dialog = modal;
+        modal.setOnDismissListener(d -> {
+            if (dialog == d) {
+                waitingForHome = 0;
+                dialog = null;
+                updateButton();
+            }
+        });
+        updateButton();
+    }
+
+    // A tap in Android can open the guest UI, never enter credentials,
+    // accept an invitation, buy an app or change the account.
+    void showApps() {
+        if (!active || restarting || (dialog != null && dialog.isShowing())) return;
+        String[] choices = {
+            activity.getString(R.string.apple_settings),
+            activity.getString(R.string.apple_store),
+            activity.getString(R.string.apple_testflight),
+            activity.getString(R.string.apple_create),
+            activity.getString(R.string.apple_check)
+        };
+        track(Dialogs.builder(activity).setTitle(R.string.apple_apps)
+                .setMessage(R.string.apple_apps_help)
+                .setItems(choices, (d, which) -> {
+                    close();
+                    switch (which) {
+                        case 0: openWhenReady('P'); break;
+                        case 1: openWhenReady('I'); break;
+                        case 2: openWhenReady('T'); break;
+                        case 3: openWhenReady('U'); break;
+                        case 4: openWhenReady('K'); break;
+                    }
+                }).setNegativeButton(android.R.string.cancel, null).show());
+    }
+
+    private void openWhenReady(char command) {
+        if (!active || restarting) return;
+        if (panel.isHomeReady()) {
+            launch(command);
+            return;
+        }
+        // The user can open this menu from Settings before starting iOS.
+        // The existing SpringBoard observer delivers readiness. No polling.
+        waitingForHome = command;
+        track(Dialogs.builder(activity).setTitle(R.string.apple_apps)
+                .setMessage(R.string.apple_wait)
+                .setNegativeButton(android.R.string.cancel, null).show());
+    }
+
+    void homeReady() {
+        if (!active || waitingForHome == 0 || dialog == null || !dialog.isShowing()
+                || !panel.isHomeReady()) return;
+        char command = waitingForHome;
+        close();
+        updateButton();
+        launch(command);
+    }
+
+    private void launch(char command) {
+        if (command == 'K') NetworkCheck.showApple(activity);
+        else guest(command);
     }
 
     private int dp(int size) {
@@ -212,6 +280,21 @@ final class GuestQuickActions {
             button(companion, R.drawable.nav_remote, R.string.companion_remote,
                     () -> CompanionRemote.show(activity, Device.WATCH));
         }
+        TextView apps = new TextView(activity);
+        apps.setText(R.string.apple_apps);
+        apps.setTextSize(14);
+        apps.setTextColor(ui.textPrimary);
+        apps.setGravity(Gravity.CENTER);
+        apps.setPadding(dp(8), dp(12), dp(8), dp(12));
+        apps.setMinHeight(dp(48));
+        apps.setBackground(new RippleDrawable(ColorStateList.valueOf(activity.getColor(R.color.quick_ripple)),
+                background(18, activity.getColor(R.color.quick_tile_top), activity.getColor(R.color.quick_tile_bottom),
+                        activity.getColor(R.color.quick_tile_stroke)), null));
+        apps.setOnClickListener(v -> { close(); showApps(); });
+        LinearLayout.LayoutParams appsLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        appsLp.setMargins(dp(5), dp(5), dp(5), dp(5));
+        box.addView(apps, appsLp);
         LinearLayout bottom = row(box);
         button(bottom, R.drawable.nav_switch, R.string.nav_switch, () -> {
             activity.unpinIfPinned();

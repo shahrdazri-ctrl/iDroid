@@ -41,8 +41,81 @@ static char httpsResult(NSURLResponse *response, NSError *error) {
   return status >= 200 && status < 300 ? '+' : 'H';
 }
 
+static NSURLSession *diagnosticSession(void) {
+  NSURLSessionConfiguration *config = NSURLSessionConfiguration.ephemeralSessionConfiguration;
+  config.HTTPCookieStorage = nil;
+  config.HTTPShouldSetCookies = NO;
+  config.URLCredentialStorage = nil;
+  config.URLCache = nil;
+  config.timeoutIntervalForRequest = 8;
+  config.timeoutIntervalForResource = 10;
+  return [NSURLSession sessionWithConfiguration:config delegate:[IDroidNetworkCheck new] delegateQueue:nil];
+}
+
+static NSURLRequest *diagnosticRequest(NSString *address) {
+  NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:address]];
+  req.HTTPMethod = @"HEAD";
+  [req setValue:@"iDroid" forHTTPHeaderField:@"User-Agent"];
+  [req setValue:@"*" forHTTPHeaderField:@"Accept-Language"];
+  return req;
+}
+
+static char appleResult(NSURLResponse *response, NSError *error) {
+  if ([error.domain isEqual:NSURLErrorDomain]) {
+    if (error.code == NSURLErrorCannotFindHost || error.code == NSURLErrorDNSLookupFailed) return 'D';
+    if (error.code == NSURLErrorNotConnectedToInternet) return 'N';
+  }
+  char code = httpsResult(response, error);
+  if (code == 'H') {
+    NSInteger status = ((NSHTTPURLResponse *)response).statusCode;
+    if (status >= 300 && status < 400) return 'R';
+  }
+  return code;
+}
+
+// One explicitly requested connectivity check. No account APIs, downloads,
+// user-supplied URLs, cookies, credentials, persistent cache or redirects.
+// The eight-byte report contains only the local prerequisites and outcomes.
+static void checkAppleServices(int fd, void (^finish)(char)) {
+  dlopen("/System/Library/Frameworks/CoreServices.framework/CoreServices", RTLD_LAZY);
+  LSApplicationWorkspace *ws = [NSClassFromString(@"LSApplicationWorkspace") defaultWorkspace];
+  struct stat agent;
+  BOOL present = !stat("/System/Cryptexes/App/usr/libexec/AuthenticationServicesAgent", &agent) &&
+                 S_ISREG(agent.st_mode) && agent.st_size > 0;
+  char local[] = {'A', present ? '+' : '-', registeredApp(ws, kAppleStoreApp), registeredApp(ws, kTestFlightApp)};
+  if (write(fd, local, sizeof local) != sizeof local) { finish('-'); return; }
+
+  NSArray<NSString *> *sites = @[@"https://account.apple.com/", @"https://apps.apple.com/",
+                                @"https://testflight.apple.com/", @"https://www.icloud.com/"];
+  NSURLSession *session = diagnosticSession();
+  dispatch_queue_t queue = dispatch_queue_create("dev.idroid.service-check", DISPATCH_QUEUE_SERIAL);
+  __block struct { char codes[4]; } result = {{'T', 'T', 'T', 'T'}};
+  __block NSUInteger remaining = sites.count;
+  void (^publish)(void) = ^{
+    remaining = 0;
+    write(fd, result.codes, 3);
+    finish(result.codes[3]);
+  };
+  for (NSUInteger i = 0; i < sites.count; i++) {
+    [[session dataTaskWithRequest:diagnosticRequest(sites[i])
+               completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
+      char code = appleResult(response, error);
+      dispatch_async(queue, ^{
+        if (!remaining) return;
+        result.codes[i] = code;
+        if (--remaining == 0) publish();
+      });
+    }] resume];
+  }
+  [session finishTasksAndInvalidate];
+  // Even a stalled resolver must eventually release the single-check slot.
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 12 * NSEC_PER_SEC), queue, ^{
+    if (remaining) publish();
+  });
+}
+
 // 每次检查只打开一次结果文件。即使 Android 超时后重试，迟到的写入也只会落到旧文件。
-static void checkNetwork(void) {
+static void checkNetwork(BOOL apple) {
   int fd = open("/dev/idroid-network-report", O_WRONLY | O_CLOEXEC);
   if (fd < 0) return;
   static dispatch_semaphore_t idle;
@@ -62,6 +135,7 @@ static void checkNetwork(void) {
   NSTimeInterval start = NSProcessInfo.processInfo.systemUptime;
   dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
     @autoreleasepool {
+      if (apple) { checkAppleServices(fd, finish); return; }
       write(fd, guestInterfaceUp() ? "+" : "-", 1);
       struct addrinfo hints = {.ai_family = AF_INET, .ai_socktype = SOCK_STREAM}, *answer = NULL;
       int err = getaddrinfo("example.com.", NULL, &hints, &answer);
@@ -72,19 +146,8 @@ static void checkNetwork(void) {
       // URLSession can resolve through Network.framework even when libc fails.
       // 'D' keeps HTTPS pending. Older helpers ended the report with '-' instead.
       write(fd, found ? "+" : "D", 1);
-      NSURLSessionConfiguration *config = NSURLSessionConfiguration.ephemeralSessionConfiguration;
-      config.HTTPCookieStorage = nil;
-      config.HTTPShouldSetCookies = NO;
-      config.URLCredentialStorage = nil;
-      config.URLCache = nil;
-      config.timeoutIntervalForRequest = 8;
-      config.timeoutIntervalForResource = 10;
-      NSURLSession *session = [NSURLSession sessionWithConfiguration:config delegate:[IDroidNetworkCheck new]
-                                                       delegateQueue:nil];
-      NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:@"https://example.com/"]];
-      req.HTTPMethod = @"HEAD";
-      [req setValue:@"iDroid" forHTTPHeaderField:@"User-Agent"];
-      [req setValue:@"*" forHTTPHeaderField:@"Accept-Language"];
+      NSURLSession *session = diagnosticSession();
+      NSURLRequest *req = diagnosticRequest(@"https://example.com/");
       [[session dataTaskWithRequest:req completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
         finish(httpsResult(response, error));
       }] resume];

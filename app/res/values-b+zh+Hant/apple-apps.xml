@@ -1,0 +1,24 @@
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<resources>
+    <string name="apple_apps">Apple 帳號與 App</string>
+    <string name="apple_apps_detail">在 iOS 中打開「設定」、App Store 或 TestFlight</string>
+    <string name="apple_apps_help">在 iOS 的「設定」中點一下「Apple 帳號」即可登入或建立帳號。如果只想切換商店帳號，請選擇「媒體與購買項目」。\n\n登入和下載須經 Apple 驗證。部分服務和受保護的 App 需要此環境不具備的硬體。</string>
+    <string name="apple_settings">「設定」中的 Apple 帳號</string>
+    <string name="apple_store">打開 App Store</string>
+    <string name="apple_testflight">打開 TestFlight 或其 App Store 頁面</string>
+    <string name="apple_create">在 account.apple.com 建立帳號</string>
+    <string name="apple_wait">正在等待 iOS 主畫面。取消可讓目前的 App 保持開啟。</string>
+    <string name="apple_check">檢查 Apple 服務</string>
+    <string name="apple_consent">檢查 iOS 登入輔助程式和 App 註冊狀態，然後傳送 HTTPS HEAD 要求到 account.apple.com、apps.apple.com、testflight.apple.com 和 www.icloud.com。Apple 可以看到你的公開 IP 位址。不會傳送 Cookie、帳號資料或檔案，也不會跟隨重新導向。</string>
+    <string name="apple_report">iOS 狀態\n登入輔助程式 · %1$s\nApp Store · %2$s\nTestFlight · %3$s\n\niOS 的 HTTPS 連線\naccount.apple.com · %4$s\napps.apple.com · %5$s\ntestflight.apple.com · %6$s\nwww.icloud.com · %7$s\n\n這些檢查無法確認是否已登入、裝置是否已獲核准，或是否有權安裝 App。</string>
+    <string name="apple_agent_ok">存在</string>
+    <string name="apple_agent_missing">遺失</string>
+    <string name="apple_registered">已註冊</string>
+    <string name="apple_unregistered">未註冊</string>
+    <string name="apple_dns">網域名稱查詢失敗</string>
+    <string name="apple_offline">iOS 回報沒有網路連線</string>
+    <string name="apple_redirect">收到重新導向</string>
+    <string name="apple_agent_help">連接到不計量的 Wi-Fi 並重新啟動 iOS，讓 S23 Lab 復原登入輔助程式。如果下載速度較慢，可能還需要重新啟動一次。</string>
+    <string name="apple_store_help">請檢查 iOS「設定」中「螢幕使用時間」對安裝 App 的限制。如果仍找不到商店，請重新啟動 iOS 來更新 App 註冊資訊。</string>
+    <string name="apple_testflight_help">在此選單中選擇 TestFlight 來打開其 App Store 頁面。安裝後，請在 iOS 中打開邀請。</string>
+</resources>

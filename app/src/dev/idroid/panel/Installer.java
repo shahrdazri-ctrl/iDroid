@@ -451,9 +451,10 @@ final class Installer {
         return signal(new File(Device.PHONE.home(c), "quick-actions.fifo"), command);
     }
 
-    static boolean checkNetwork(Context c, Device device) {
+    static boolean checkNetwork(Context c, Device device, boolean apple) {
         return device.ios() && Device.current(c) == device && device.installed(c)
-                && signal(new File(device.home(c), "quick-actions.fifo"), (byte)'D');
+                && (!apple || device == Device.PHONE)
+                && signal(new File(device.home(c), "quick-actions.fifo"), (byte)(apple ? 'K' : 'D'));
     }
 
     static boolean setOrientationLocked(Context c, Device device, boolean locked) {
