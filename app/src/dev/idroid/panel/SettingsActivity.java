@@ -904,6 +904,7 @@ public final class SettingsActivity extends Activity {
                     ? R.string.share_detail_pad : R.string.share_detail;
         else if (titleRes == R.string.ipa_history) summaryRes = R.string.ipa_history_detail;
         else if (titleRes == R.string.apple_apps) summaryRes = R.string.apple_apps_detail;
+        else if (titleRes == R.string.finder_title) summaryRes = R.string.finder_detail;
         else if (titleRes == R.string.nav_title) summaryRes = R.string.nav_detail;
         else if (titleRes == R.string.nav_button) summaryRes = R.string.nav_button_detail;
         else if (titleRes == R.string.clip_title) summaryRes = R.string.clip_detail;
@@ -1295,6 +1296,9 @@ public final class SettingsActivity extends Activity {
                                     + searchTranslations(R.string.catalog_title, R.string.catalog_free,
                                             R.string.catalog_paid, R.string.catalog_search), Page.APPS,
                             R.drawable.ic_ui_home_apps, green);
+                    if (Installer.hasAppFinder(this))
+                        indexSetting(R.string.finder_title, "app finder iphone public catalog charts search 应用 目录 排行榜 搜索",
+                                Page.APPS, R.drawable.ic_ui_home_apps, green);
                     indexSetting(R.string.clip_title,
                             "clipboard copy paste sync 剪贴板 复制 粘贴 同步", Page.APPS,
                             R.drawable.ic_ui_home_apps, green);
@@ -1944,6 +1948,9 @@ public final class SettingsActivity extends Activity {
                             .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK
                                     | android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP
                                     | android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP)));
+        if (current == Device.PHONE && Installer.hasAppFinder(this))
+            row(g, getString(R.string.finder_title), getString(R.string.finder_detail),
+                    v -> Installer.confirmAppFinder(this));
         row(g, getString(R.string.ipa_pick), getString(R.string.ipa_pick_detail, current.system),
                 v -> InstallActivity.pick(this));
         row(g, getString(R.string.ipa_history), getString(R.string.ipa_history_detail),

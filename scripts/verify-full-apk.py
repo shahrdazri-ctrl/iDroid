@@ -3,6 +3,7 @@
 """Check the final, signed full APK. Developer builds may omit components."""
 
 import argparse
+import io
 from pathlib import PurePosixPath
 import plistlib
 import struct
@@ -75,6 +76,31 @@ def check_bundles(apk, names):
         raise ValueError('guest graphics wire versions disagree')
 
 
+def check_finder(apk):
+    # Android's AssetManager.openFd can read a slice of the APK only if
+    # the outer ZIP kept this already-compressed asset uncompressed.
+    path = 'assets/AppFinder.ipa'
+    entry = apk.getinfo(path)
+    if entry.compress_type != zipfile.ZIP_STORED or not 0 < entry.file_size <= 8 << 20:
+        raise ValueError('App Finder must be stored intact in the APK')
+    with zipfile.ZipFile(io.BytesIO(apk.read(entry))) as ipa:
+        root = 'Payload/AppFinder.app/'
+        names = ipa.namelist()
+        if len(names) != len(set(names)) or any(
+                name != 'Payload/' and (not name.startswith(root) or '..' in PurePosixPath(name).parts)
+                for name in names):
+            raise ValueError('unexpected App Finder archive layout')
+        metadata = root + 'Info.plist'
+        executable = root + 'AppFinder'
+        if (metadata not in names or ipa.getinfo(metadata).file_size > 64 << 10 or
+                executable not in names or not ipa.getinfo(executable).file_size):
+            raise ValueError('incomplete App Finder bundle')
+        info = plistlib.loads(ipa.read(metadata))
+        if (not isinstance(info, dict) or info.get('CFBundleExecutable') != 'AppFinder' or
+                info.get('CFBundleIdentifier') != 'dev.shahrdazri.s23lab.appfinder'):
+            raise ValueError('wrong App Finder bundle')
+
+
 def verify(path):
     required = {'AndroidManifest.xml', 'classes.dex', 'resources.arsc'}
     required.update('assets/' + part for part in ASSETS.split())
@@ -90,6 +116,8 @@ def verify(path):
         if bad:
             raise ValueError('corrupt entry: ' + bad)
         check_bundles(apk, names)
+        if 'assets/AppFinder.ipa' in names:
+            check_finder(apk)
         libs = [name for name in names if name.startswith('lib/') and name.endswith('.so')]
         for name in libs:
             check_library(name, apk.read(name))

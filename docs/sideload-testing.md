@@ -475,6 +475,15 @@ in interrupted or invalidated XPC connections, Apple Media Services errors
 and missing-device errors separately. A mention can refer to a client or
 a server. It does not establish why the operation failed.
 
+The full S23 Lab APK includes the same optional App Finder IPA as the
+**app-finder** artifact. The APK workflow compares them byte for byte.
+**Settings → Apps → App Finder for iOS** requires an installed phone and
+confirmation. It submits the package to the existing IPA worker, which
+reads the archive at its offset in the APK, checks the app and records
+the result in the regular install history. The worker does not download
+anything. To test the standalone IPA, share it from Android Files instead.
+Only App Finder's chart, search, artwork and product actions need a network.
+
 For the optional **app_finder** comparison choose **iphone_session** and
 **iphone_gpu** only. The guest installs the uninstrumented App Finder
 IPA through the normal Android staging code and the iOS inbox. Each of

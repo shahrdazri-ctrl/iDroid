@@ -282,6 +282,14 @@ if [ -d build/guest-installer/share ]; then
   cp -R build/guest-installer/share/Payload "$O/assets/share/"
   (cd "$O" && zip -q -r base.apk assets/share)
 fi
+
+# App Finder is built separately with Xcode. Keep its IPA intact so the
+# normal installer can read the ZIP directly at its offset in the APK.
+if [ -f build/appfinder/AppFinder.ipa ]; then
+  mkdir -p "$O/assets"
+  cp build/appfinder/AppFinder.ipa "$O/assets/AppFinder.ipa"
+  (cd "$O" && zip -q0 base.apk assets/AppFinder.ipa)
+fi
 # The app's own license, for the settings' license page.
 mkdir -p "$O/assets" && cp LICENSE "$O/assets/LICENSE"
 (cd "$O" && zip -q base.apk assets/LICENSE)

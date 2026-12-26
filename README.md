@@ -80,11 +80,17 @@ in Android. Selecting a region here has no effect on an Apple Account.
 Apple determines availability, price and installation in iOS.
 
 **App Finder** is an optional, separate iPhone app for browsing the same
-public listings inside iOS. Extract `AppFinder.ipa` from the **app-finder**
-artifact of the S23 Lab APK build and open it with S23 Lab. On the iPhone
-Home Screen choose **App Finder**. Select a chart or search for a name,
-then open a result for the Apple web page or the App Store. This app
-does not collect credentials, install apps or run protected executables.
+public listings inside iOS. After installing the iPhone system, select
+**S23 Lab → Settings → Apps → App Finder for iOS → Install**. Start iOS
+to finish registration and check **IPA installation history** for the result.
+If the optional app is missing from your build, open `AppFinder.ipa` from
+the **app-finder** build artifact with S23 Lab.
+
+Open **App Finder** on the iPhone Home Screen. Choose a chart or search
+by name, then open a result for Apple's web page or the App Store.
+The StoreKit card is optional and can fail even when the public page
+loads. App Finder does not collect credentials, install other apps or
+run protected executables.
 
 **Browse apps.apple.com in Android** opens Apple's public catalog in
 your Android browser, even while the iPhone is starting. Apple chooses

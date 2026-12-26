@@ -162,6 +162,15 @@ final class Installer {
     }
 
     private static void install(Context c, InstallJobs store, InstallJobs.Job job, Uri uri) throws IOException {
+        installArchive(c, store, job, () -> c.getContentResolver().openAssetFileDescriptor(uri, "r"));
+    }
+
+    private interface Archive {
+        AssetFileDescriptor open() throws IOException;
+    }
+
+    private static void installArchive(Context c, InstallJobs store, InstallJobs.Job job, Archive source)
+            throws IOException {
         File inbox = store.inbox, part = new File(inbox, job.id + ".part");
         File staging = null;
         String failure = null;
@@ -170,7 +179,7 @@ final class Installer {
             store.save(job, "unpacking", "");
             if (!part.mkdir()) throw new IOException("Cannot create staging directory");
             staging = part;
-            int found = unpack(c, uri, part, store, job);
+            int found = unpack(c, source, part, store, job);
             String incomplete = found == 0 ? IpaPayload.check(part, job) : null;
             if (found != 0) {
                 failure = c.getString(found < 0 ? R.string.ipa_not_zip : R.string.ipa_no_payload, job.name);
@@ -195,6 +204,52 @@ final class Installer {
         }
         if (failure != null) store.fail(job, staging, failure);
         else wake(new File(inbox, ".wake"));
+    }
+
+    private static final String FINDER = "AppFinder.ipa";
+
+    static boolean hasAppFinder(Context context) {
+        try (AssetFileDescriptor asset = context.getAssets().openFd(FINDER)) {
+            return asset.getDeclaredLength() > 0;
+        } catch (IOException missing) {
+            return false;  // Development build without the iPhone SDK.
+        }
+    }
+
+    // Keep the asset name fixed. External intents and the guest can never
+    // select other APK assets. This follows the regular IPA queue and
+    // preflight checks, and never runs during boot or firmware setup.
+    static void confirmAppFinder(Activity activity) {
+        if (Device.current(activity) != Device.PHONE || !hasAppFinder(activity)) return;
+        if (!Device.PHONE.installed(activity)) {
+            toast(activity, activity.getString(R.string.ipa_no_ios));
+            return;
+        }
+        Dialogs.builder(activity).setTitle(R.string.finder_title).setMessage(R.string.finder_confirm)
+                .setNegativeButton(android.R.string.cancel, null)
+                .setPositiveButton(R.string.helper_install, (d, i) -> {
+                    if (activity.isFinishing() || activity.isDestroyed() || Device.current(activity) != Device.PHONE
+                            || !Device.PHONE.installed(activity)) return;
+                    Context app = activity.getApplicationContext();
+                    File home = Device.PHONE.home(app);
+                    run(home, () -> {
+                        try {
+                            InstallJobs store = new InstallJobs(home);
+                            store.recover();
+                            stageAppFinder(app, store);
+                        } catch (IOException | RuntimeException unavailable) {
+                            toast(app, app.getString(R.string.ipa_status_error));
+                        }
+                    });
+                    InstallHistory.show(activity);
+                }).show();
+    }
+
+    static InstallJobs.Job stageAppFinder(Context app, InstallJobs store) throws IOException {
+        InstallJobs.Job job = new InstallJobs.Job(InstallJobs.newId(), FINDER);
+        store.save(job, "queued", "");
+        installArchive(app, store, job, () -> app.getAssets().openFd(FINDER));
+        return job;
     }
 
     static void manageHelper(Activity activity, Device device) {
@@ -292,9 +347,9 @@ final class Installer {
     }
 
     /** Payload/ of the IPA into `to`. 0: done; -1: not a ZIP archive; 1: no Payload/ in it. */
-    private static int unpack(Context c, Uri uri, File to, InstallJobs store, InstallJobs.Job job) throws IOException {
+    private static int unpack(Context c, Archive source, File to, InstallJobs store, InstallJobs.Job job) throws IOException {
         IpaSpace space = new IpaSpace(to::getUsableSpace);
-        try (AssetFileDescriptor asset = c.getContentResolver().openAssetFileDescriptor(uri, "r")) {
+        try (AssetFileDescriptor asset = source.open()) {
             if (asset == null) throw new IOException("no stream");
             long length = asset.getParcelFileDescriptor().getStatSize();
             long declared = asset.getDeclaredLength();

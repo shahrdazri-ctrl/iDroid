@@ -120,6 +120,16 @@ public final class AppleWireTest extends Instrumentation {
         stage(ctx, Uri.parse(base + "pipe"), true);
         stage(ctx, Uri.parse(base + "truncated"), false);
         stage(ctx, Uri.parse(base + "broken"), false);
+        if (java.util.Arrays.asList(ctx.getAssets().list("")).contains("AppFinder.ipa")) {
+            check(Installer.hasAppFinder(ctx), "bundled App Finder readable");
+            InstallJobs store = new InstallJobs(ctx.getFilesDir());
+            InstallJobs.Job finder = Installer.stageAppFinder(ctx, store);
+            File bundle = new File(store.inbox, finder.id + "/Payload/AppFinder.app");
+            check("waiting".equals(finder.stage) && "AppFinder.ipa".equals(finder.name), "App Finder receipt");
+            check(new File(bundle, "AppFinder").isFile() && new File(bundle, "Info.plist").isFile(),
+                    "bundled App Finder staged");
+            check(!new File(store.inbox, finder.id + ".part").exists(), "no App Finder staging left over");
+        }
     }
 
     @Override public void onCreate(Bundle params) {

@@ -54,6 +54,26 @@ class FullApk(unittest.TestCase):
     def test_complete(self):
         self.verify()
 
+    def test_optional_bundled_app_is_the_expected_ipa_slice(self):
+        path = 'assets/AppFinder.ipa'
+        for identifier, valid in [('dev.shahrdazri.s23lab.appfinder', True), ('example.unrelated', False)]:
+            data = io.BytesIO()
+            with zipfile.ZipFile(data, 'w') as ipa:
+                ipa.writestr('Payload/AppFinder.app/AppFinder', b'fixture')
+                ipa.writestr('Payload/AppFinder.app/Info.plist', plistlib.dumps({
+                    'CFBundleExecutable': 'AppFinder', 'CFBundleIdentifier': identifier}))
+            self.files[path] = data.getvalue()
+            if valid:
+                self.verify()
+            else:
+                with self.assertRaisesRegex(ValueError, 'wrong App Finder'):
+                    self.verify()
+        outer = io.BytesIO()
+        with zipfile.ZipFile(outer, 'w', compression=zipfile.ZIP_DEFLATED) as apk:
+            apk.writestr(path, data.getvalue())
+        with zipfile.ZipFile(outer) as apk, self.assertRaisesRegex(ValueError, 'stored intact'):
+            CHECK['check_finder'](apk)
+
     def test_fork_authorities(self):
         # aapt2 --rename-manifest-package leaves literal provider authorities
         # alone. A shared authority prevents installation alongside upstream.

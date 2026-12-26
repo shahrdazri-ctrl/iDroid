@@ -58,6 +58,10 @@ mkdir -p "$out"/{classes,dex,assets}
 java=("$sources"/*.java)
 if [ "$network" != 1 ]; then
   cp "${PROBE_DIR:-build/sideload}"/{LaunchProbe-1,CameraProbe,DevProbe}.ipa "$out/assets"
+  if [ -f build/apk/assets/AppFinder.ipa ]; then
+    unzip -p build/apk/idroid.apk assets/AppFinder.ipa > "$out/assets/AppFinder.ipa"
+    cmp "$out/assets/AppFinder.ipa" build/apk/assets/AppFinder.ipa
+  fi
   java+=(tests/android/{AudioEofTest,AudioVolumeReconnectTest}.java)
 fi
 "$bt/aapt2" link -I "$jar" --manifest "$manifest" \

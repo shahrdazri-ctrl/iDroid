@@ -1,5 +1,8 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <resources>
+    <string name="finder_title">iOS 版 App Finder</string>
+    <string name="finder_detail">安裝或更新選用的 iPhone App，瀏覽 Apple 公開排行榜和 App 資訊</string>
+    <string name="finder_confirm">從此 APK 安裝 App Finder？從 iOS 主畫面開啟即可查看排行榜或依名稱搜尋。搜尋內容將傳送至 Apple。\n\nApp Finder 是獨立的 App，可以開啟 App Store 或 Apple 網站。它無法為你登入或安裝受保護的 App。</string>
     <string name="apple_link_expired">分享的連結在 iOS 啟動期間已過期。請重新分享 App Store 或 TestFlight 連結，或貼到下方。</string>
     <string name="apple_store_graphics">目前畫面由 CPU 合成。如果 App Store 中沒有「繼續」按鈕，請嘗試選擇 Turnip 圖形驅動程式，儲存工作後再重新啟動 iOS。</string>
     <string name="apple_tweaks_help">外掛模組可能讀取登入資訊或干擾 Apple 服務。如果已啟用外掛注入，請在 S23 Lab → 設定 → 裝置中關閉，然後重新啟動 iOS 再登入。</string>

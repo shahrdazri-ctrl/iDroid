@@ -420,6 +420,7 @@ jobs:
           if grep '^build-apk.sh: no' build/apk.log; then exit 1; fi
           "$BT/zipalign" -c -P 16 4 build/apk/idroid.apk
           python3 scripts/verify-full-apk.py build/apk/idroid.apk
+          unzip -p build/apk/idroid.apk assets/AppFinder.ipa | cmp - build/appfinder/AppFinder.ipa
           unzip -p build/apk/idroid.apk assets/airplay/H264H7.videoencoder |
             cmp - build/guest-airplay/H264H7.videoencoder
           for side in phone watch; do

@@ -92,6 +92,30 @@ public class AppleAppsTest {
         Files.createFile(files.resolve("setup-by-script"));
     }
 
+    @Test public void bundledFinderRequiresConfirmationAndTheSameInstalledPhone() throws IOException {
+        prepare();
+        MainActivity activity = Robolectric.buildActivity(MainActivity.class).get();
+        File home = Device.PHONE.home(activity);
+        File inbox = new InstallJobs(home).inbox;
+        boolean included = java.util.Arrays.asList(activity.getAssets().list("")).contains("AppFinder.ipa");
+        assertEquals(included, Installer.hasAppFinder(activity));
+        Dialog before = ShadowDialog.getLatestDialog();
+        Installer.confirmAppFinder(activity);
+        if (included) {
+            row(R.string.finder_title);
+            row(R.string.finder_confirm);
+            tap(android.R.string.cancel);
+            assertFalse(inbox.exists());
+            Installer.confirmAppFinder(activity);
+            Files.delete(new File(home, "root/sbin/launchd").toPath());
+            tap(R.string.helper_install);
+        } else {
+            assertSame(before, ShadowDialog.getLatestDialog());
+        }
+        assertFalse(inbox.exists());
+        assertNull(shadowOf(activity).getNextStartedActivity());
+    }
+
     @Test public void menuAndConsent() throws IOException {
         prepare();
         for (String density : new String[]{"xhdpi", "xxhdpi", "xxxhdpi"}) {

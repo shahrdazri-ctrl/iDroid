@@ -43,6 +43,7 @@ EOF
 # older test output directory must not shadow a fresh build.
 classpath="$PWD/build/apk/classes:$out/classes:$out/lib/*:$PWD/app/libs/runtime/*:$jar"
 javac -encoding UTF-8 -cp "$classpath" -d "$out/classes" tests/android-ui/*Test.java
-java -Xmx2g -Djava.awt.headless=true -Drobolectric.offline=true "-Drobolectric.dependency.dir=$out/sdk" \
+# Robolectric closes AssetFileDescriptor through its FileDescriptor interceptor.
+java --add-opens=java.base/java.io=ALL-UNNAMED -Xmx2g -Djava.awt.headless=true -Drobolectric.offline=true "-Drobolectric.dependency.dir=$out/sdk" \
   -cp "$classpath" org.junit.runner.JUnitCore dev.idroid.panel.AppleAppsTest dev.idroid.panel.CameraOptionsTest \
   dev.idroid.panel.IpaPickerTest dev.idroid.panel.PanelPacingTest
