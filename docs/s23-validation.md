@@ -114,6 +114,26 @@ also tried reopening TestFlight from Home and launching the store at
 The US TestFlight listing matched Apple's identity and zero price. No
 Get request was sent.
 
+The [four-boot test](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/51970752330/job/160691517026)
+verified an install, relaunch and in-place update of two unencrypted
+apps. LaunchProbe handled two taps on each launch and its data survived
+the update. GroupProbe retained its private preferences and group data.
+IsolationProbe did not receive the other app's group container. DevProbe
+read back its preferences and local Keychain item. The test did not open
+the share extension. This run failed the optional camera and store checks.
+The camera dialog stayed open, and neither store layout got past the
+introductory screen.
+
+The [first Vulkan composition test](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/51973302430/job/160693246183)
+showed the blue Continue button on the native App Store introduction at
+720 × 1544. Both readings came at the end of the observation period.
+The test did not press the button. The Vulkan driver ran on a Linux CPU.
+
+With [more time to render](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/51975386383/job/160699853096),
+the test identified Continue twice on the same screen and tapped it.
+The App Store advanced to a privacy choice. The run left that choice
+untouched and did not reach the catalog or TestFlight's Get button.
+
 A separate memory test in an ARM64 Linux VM reproduced a shutdown while
 a priority assertion was active and again during the App Store's wait
 after release. Both pressure checks now use the assertion and its release
@@ -146,6 +166,17 @@ to the share parser and do not exercise a Samsung browser.
 
 ## Android menu and installer
 
+- The [signed Android 16 run](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/51974392806/job/160696400450)
+  passed 62 checks for IPA handling and interprocess communication, 32
+  camera orientation checks, synthetic camera resume and music-mode
+  reconnect. At all three display sizes the iPhone 14 option appeared
+  and Start was enabled. No firmware was installed on the emulator.
+- A deliberately slow Android document provider held the app name lookup
+  while the picker remained responsive. Cancelling left the guest closed.
+  A mixed selection of a repeated IPA, a TIPA and an APK queried each URI
+  once and forwarded just the two iOS packages. A missing file name was
+  passed on to the content check. These cases passed in the 34-test
+  Android 16 and 17 Robolectric run.
 - The [Android 16 emulator job](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/51955323371)
   ran the production DEX files in a separate, offline test package. It
   passed 59 checks of private pipes, Apple commands, native IPA validation
