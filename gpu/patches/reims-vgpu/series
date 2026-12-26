@@ -56,3 +56,4 @@ guest-reclaim-idle-queue-buffers-on-region-exhaustio.patch
 precompile-yield-to-pressure-during-foreground-compi.patch
 compile-cap-parallel-pipeline-builds-to-the-host-mem.patch
 precompile-stop-cache-scans-early-and-retire-replay-.patch
+display-sample-one-texel-in-unscaled-colour-passes.patch
