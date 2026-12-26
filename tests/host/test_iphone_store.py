@@ -62,6 +62,60 @@ class StoreTest(unittest.TestCase):
                     [(*b[:5], 10) if b[0] == "testing" else b for b in flight[1]]):
             self.assertFalse(store.web_product("testflight", *page(bad)))
 
+    def test_native_result_needs_the_query_subtitle_and_search_navigation(self):
+        tabs = [box(name, 45 + 145 * i, 1450) for i, name in enumerate(store.TABS)]
+        title = box("testflight", 200, 475, 191, 35)
+        query = box("testflight", 55, 89, 140)
+        subtitle = [box(word, 208 + i * 76, 518) for i, word in enumerate("beta testing made simple".split())]
+        check = lambda labels: store.native_testflight_result(*page(labels), *self.frame[:2])
+        listing = tabs + [query, title] + subtitle
+        self.assertTrue(check(listing))
+        for rejected in (tabs + [query], [query, title] + subtitle, tabs + [title] + subtitle,
+                         tabs[:-1] + [query, title] + subtitle, listing[:-1], self.product + tabs,
+                         listing + [box("password", 25, 150)], listing + [box("ratings", 32, 178)],
+                         tabs + [query, box("testflight", 87, 92)] + subtitle):
+            self.assertFalse(check(rejected))
+
+    @mock.patch("time.sleep")
+    def test_search_first_confirms_app_store_and_a_fresh_frame_before_navigation(self, _):
+        launch = session["launch"]
+        env = dict(GITHUB_EVENT_NAME="workflow_dispatch", IDROID_TARGET="local", RUNNER_OS="Linux",
+                   RUNNER_ARCH="ARM64", IDROID_VERIFY_STORE="1", IDROID_STORE_SEARCH="1",
+                   IDROID_STORE_COMPOSITOR="1")
+        with tempfile.TemporaryDirectory() as work, mock.patch.dict(os.environ, env, clear=True):
+            kernel = Path(work) / "ikernel"
+            marker = kernel.parent / "root/private/var/idroid/session-web-testflight"
+            marker.parent.mkdir(parents=True)
+            def consume(proc, timeout, opened):
+                nonlocal front
+                self.assertEqual(marker.read_bytes(), b"")
+                front = destination
+                self.assertFalse(opened())
+                marker.unlink()
+                self.assertFalse(opened())
+                self.frames.count += 1
+                return opened()
+            observe = mock.Mock()
+            command = mock.Mock()
+            with mock.patch.dict(launch.__globals__, foreground=lambda kernel, target: front == target,
+                                 processes=lambda kernel: {"AppStore"} if front == b"I" else set(),
+                                 wait_for=consume, observe_screen=observe, command=command):
+                args = (None, kernel, None, self.frames, "AppStore", b"I")
+                for destination in (b"U", b"I"):
+                    front = b"-"
+                    self.assertEqual(launch(*args, search=True), destination == b"I")
+                    self.assertFalse(marker.exists())
+                observe.assert_called_once()
+                for front in (b"I", b"U", b"P"):
+                    with self.assertRaises(RuntimeError):
+                        launch(*args, search=True)
+                front = b"-"
+                for key in env:
+                    with mock.patch.dict(os.environ, {key: "0"}), self.assertRaises(RuntimeError):
+                        launch(*args, search=True)
+                self.assertFalse(marker.exists())
+                command.assert_not_called()
+
     @mock.patch("time.sleep")
     def test_web_catalog_needs_safari_and_two_matching_readings_without_tapping(self, _):
         observe = session["web_catalog"]

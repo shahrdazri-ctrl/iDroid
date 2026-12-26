@@ -462,6 +462,14 @@ then shuts down without launching the App Store or installing test apps.
 The second boot uses the same Data volume, display and service policy.
 Only that boot can perform the single free TestFlight check.
 
+Use **store_search** with **store_compositor** to launch the App Store
+from [Apple's TestFlight search link](https://apps.apple.com/us/iphone/search?term=TestFlight)
+on a fresh guest. The comparison requires the native app in front
+and a new frame. It checks for the query, a separate result with the
+TestFlight subtitle and the Search tab in two readings. It never taps
+a result. A match counts separately from category browsing and the
+free app check, which still requires a verified product page.
+
 Use **store_quiet** with **store_compositor** to compare an ordinary
 first launch without syscall logging, developer activity output or
 GPU frame tracing. The guest still checks the network, observes the UI

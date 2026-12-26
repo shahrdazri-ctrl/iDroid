@@ -224,6 +224,29 @@ def web_product(name, flags, boxes):
             and (" results for " in words or " view " in words))
 
 
+def native_testflight_result(flags, boxes, width, height):
+    """Distinguish a native result row from the typed query or a product page. No tap."""
+    if ("testflight-title" not in flags or "search" not in tabs(flags, boxes, width, height)
+            or "product-details" in flags or "garageband-title" in flags):
+        return False
+    titles = [b for b in boxes if b[0] == "testflight" and b[5] >= 85]
+    if len(titles) < 2:
+        return False
+    # One occurrence can be the search field, the other must be in a
+    # separate result with the app's subtitle. The search field may be
+    # at the bottom on iOS versions with a floating tab bar.
+    for box in titles:
+        x, y = center(box, width, height)
+        if not (.08 < x < .75 and .1 < y < .81 and
+                any(abs(center(b, width, height)[1] - y) > .055 for b in titles)):
+            continue
+        line = [b for b in boxes if b[5] >= 70 and .009 < center(b, width, height)[1] - y < .067]
+        words = " " + " ".join(re.findall(r"[a-z]+", " ".join(b[0] for b in line))) + " "
+        if " beta testing made simple " in words:
+            return True
+    return False
+
+
 def read_twice(frames, active, read, action, ready, tries):
     """Wait for a complete page, never repeat a tap or retry a blocked screen."""
     for attempt in range(tries):

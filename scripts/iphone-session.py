@@ -1242,12 +1242,34 @@ def observe_screen(proc, kernel, sock, frames, name, action, target, registratio
         return
 
 
-def launch(proc, kernel, sock, frames, name, action, registration=False):
+def first_search(kernel, frames):
+    """Use only the CI installer's fixed public TestFlight search URL."""
+    if any(os.getenv(k) != value for k, value in (
+            ("IDROID_STORE_SEARCH", "1"), ("IDROID_STORE_COMPOSITOR", "1"), ("IDROID_VERIFY_STORE", "1"),
+            ("GITHUB_EVENT_NAME", "workflow_dispatch"), ("IDROID_TARGET", "local"),
+            ("RUNNER_OS", "Linux"), ("RUNNER_ARCH", "ARM64"))):
+        raise RuntimeError("First search requires a disposable store compositor session")
+    marker = kernel.parent / "root/private/var/idroid/session-web-testflight"
+    if frames.closed or not foreground(kernel, b"-") or "AppStore" in processes(kernel) or marker.exists():
+        raise RuntimeError("Expected Home before opening TestFlight search")
+    print("Store check  first launch through the public TestFlight search link")
+    marker.touch(exist_ok=False)
+    return marker
+
+
+def launch(proc, kernel, sock, frames, name, action, registration=False, *, search=False):
     before = frames.count
     already = name in processes(kernel)
-    command(kernel.parent, action)
+    marker = None
+    if search:
+        if name != "AppStore" or action != b"I" or already:
+            raise RuntimeError("Expected a fresh App Store for TestFlight search")
+        marker = first_search(kernel, frames)
+    else:
+        command(kernel.parent, action)
     target = {b"T": b"I", b"M": b"I", b"G": b"I", b"H": b"U", b"O": b"U"}.get(action, action)
-    active = wait_for(proc, 45, lambda: foreground(kernel, target) and name in processes(kernel)
+    active = wait_for(proc, 45, lambda: (marker is None or not marker.exists())
+                      and foreground(kernel, target) and name in processes(kernel)
                       and frames.count > before)
     if active:
         time.sleep(5)
@@ -2580,6 +2602,12 @@ def verify_store(proc, kernel, sock, frames, outcome, audio=None, checkpoint=lam
     compositor = os.getenv("IDROID_STORE_COMPOSITOR") == "1"
     tries = 9 if compositor else 1
     ready = not compositor or store_first_run(frames, active, read_panel, tap, checkpoint)
+    if compositor and os.getenv("IDROID_STORE_SEARCH") == "1":
+        def search_result(a, b):
+            return iphone_store.native_testflight_result(*a) and iphone_store.native_testflight_result(*b)
+
+        results = ready and iphone_store.read_twice(frames, active, read_panel, b"I", search_result, 5)
+        print("Store search  native TestFlight result", "verified" if results else "unverified")
     browsed = ready and iphone_store.browse(frames, active, read_panel, tap, tries=tries)
     sent = registered = launched = False
     if outcome[1:3] != "+-" or outcome[7] != "+":
@@ -2778,7 +2806,11 @@ def inspect(proc, kernel, sock, address, job, developer, camera=None, phase="sta
             launch(proc, kernel, sock, frames, "Preferences", b"P", registration=True)
             print("Requesting the App Store again at the stock iPhone 14 size")
         checkpoint("store launch")
-        launch(proc, kernel, sock, frames, "AppStore", b"I")
+        if compositor and os.getenv("IDROID_STORE_SEARCH") == "1":
+            if not launch(proc, kernel, sock, frames, "AppStore", b"I", search=True):
+                raise RuntimeError("Search did not open a new native App Store view")
+        else:
+            launch(proc, kernel, sock, frames, "AppStore", b"I")
         service_registration(home)
         outcome = report(request_service_report(proc, home))
         network_evidence(outcome)
@@ -3306,9 +3338,10 @@ def main():
     warm = os.getenv("IDROID_STORE_REBOOT") == "1"
     first = os.getenv("IDROID_STORE_AFTER_STOREKIT") == "1"
     quiet = os.getenv("IDROID_STORE_QUIET") == "1"
-    if sum((stock, warm, first, quiet)) > 1:
+    search = os.getenv("IDROID_STORE_SEARCH") == "1"
+    if sum((stock, warm, first, quiet, search)) > 1:
         sys.exit("Choose only one store comparison.")
-    if ((stock or warm or first or quiet or os.getenv("IDROID_STORE_SHEET") == "1") and
+    if ((stock or warm or first or quiet or search or os.getenv("IDROID_STORE_SHEET") == "1") and
             os.getenv("IDROID_STORE_COMPOSITOR") != "1"):
         sys.exit("The App Store comparisons require the store compositor test.")
     if os.getenv("IDROID_STORE_COMPOSITOR") == "1":

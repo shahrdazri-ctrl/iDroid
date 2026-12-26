@@ -293,7 +293,8 @@ class SessionTest(unittest.TestCase):
                     env["prepare_reboot"].assert_called_once_with(home, None)
                 with mock.patch.dict(os.environ, IDROID_STORE_QUIET="1"):
                     for key, value in (("IDROID_STORE_COMPOSITOR", "0"), ("IDROID_STOCK_STORE_JOB", "commcenter"),
-                                       ("IDROID_STORE_AFTER_STOREKIT", "1"), ("IDROID_STORE_REBOOT", "1")):
+                                       ("IDROID_STORE_AFTER_STOREKIT", "1"), ("IDROID_STORE_REBOOT", "1"),
+                                       ("IDROID_STORE_SEARCH", "1")):
                         with mock.patch.dict(os.environ, {key: value}), self.assertRaises(SystemExit):
                             main()
                     boot.reset_mock()
