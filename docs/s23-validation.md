@@ -83,9 +83,34 @@ The introductory page still covered the App Store. No account was created.
 In a [two-boot session](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/51946835521),
 the system resolver also found account.apple.com, apps.apple.com,
 gsa.apple.com and testflight.apple.com on both boots. The App Store
-tabs appeared along with the introductory text after scrolling. No account
+tab names appeared along with the introductory text after scrolling. No account
 page was confirmed. DevProbe read all 16 stereo tracks after reboot but
 did not confirm a visible document browser.
+
+The [manual sign-in and Safari run](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/51956333144/job/160644413881)
+showed both the Settings identifier form and Apple's account creation
+form in Safari. In the [platform run](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/51957652962/job/160652037639)
+Safari exited on the first account creation launch. The account home
+page and iCloud opened later. The run failed the initial Safari check.
+DevProbe identified iPhone14,7, iOS, phone idiom and 3× scale at 360 × 772
+points and 390 × 844 after reboot. Both Mac Catalyst and iOS-on-Mac flags
+were false. A local WebKit page reported an iPhone user agent and
+platform, touch and JavaScript. AuthenticationServices created an Apple
+ID request with no scopes. No authorization was requested. The camera
+test deferred Photographic Styles and saw Photo, with zero preview frames.
+
+### Public browsing from Android
+
+The **Browse apps.apple.com in Android** menu item opens the public site.
+With an Android mobile user agent, a Linux HTTP client followed Apple's
+[Today](https://apps.apple.com/us/iphone/today) page to
+[Games](https://apps.apple.com/us/iphone/games), then
+[Apps](https://apps.apple.com/us/iphone/apps) and a product page.
+The three categories contained 59, 201 and 214 distinct product IDs in
+that sample. All 451 distinct product URLs passed the Java share, VIEW
+and product-command tests. These counts change as Apple updates the site.
+This test covers public links only. The native App Store checks run
+separately inside iOS.
 
 ## Android menu and installer
 
@@ -101,6 +126,15 @@ did not confirm a visible document browser.
   [the fix](https://github.com/shahrdazri-ctrl/iDroid/commit/958e59b3),
   an independent Android 16 virtual device staged both LaunchProbe and
   DevProbe and passed the [decoder test](sideload-testing.md#checking-compressed-ipas-on-android).
+  A standalone Android 16 ARM64 run also passed both staging tests and
+  the decoder and CRC checks. This used the ARM64 ART interpreter under
+  software CPU emulation with the production JNI library. The full Android
+  system did not finish booting in that configuration.
+- The [signed APK run](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/51959541197/job/160649476754)
+  ran the ARM64 panel library through Android's native bridge. The 59
+  transfer and command checks and 32 JPEG comparisons passed. The
+  first-run guide opened at 720 × 1544. The test failed when the larger
+  display override put Start outside its expected area.
 - [The Android UI tests](sideload-testing.md#checking-the-android-apps-menu-without-a-phone)
   used Robolectric 4.18.1 to load S23 Lab's compiled resources
   on Android 16 and 17. It used 360 × 772 dp at 320, 480 and 640 dpi,
@@ -109,8 +143,10 @@ did not confirm a visible document browser.
   Screen, checked the web choices and service consent text and rejected
   an invalid URL. It also sent a public GarageBand link to SendActivity,
   checked its normalized destination and confirmed the token worked once.
-  Eight checks across both versions include a TestFlight invitation with
-  a separate page title and a text MIME type with a character set.
+  Eighteen checks across both versions include a TestFlight invitation with
+  a separate page title and a text MIME type with a character set, browser
+  intents, conflicting attachments, the sign-in helper repair option and
+  opening the public catalog without extras before the guest is ready.
   The menu could lose a request when focus arrived before resume. Retesting
   with both events and a return from picture-in-picture opened it once.
   The guest-ready flag and installed files were simulated. These runs
@@ -152,11 +188,18 @@ did not confirm a visible document browser.
   tests, with 81 ignored. This measures rendering correctness on Linux.
   Adreno performance and thermal headroom require device measurements.
 - On the synthetic 1,600-job launchd cache, `BenchmarkWarmLaunchd` went
-  from 3,726,502 bytes and 28,929 allocations to 407,528 bytes and 50
-  allocations per operation. It measures the warm configuration check
-  alone. It excludes firmware extraction, boot and application launch.
+  from 3,726,502 bytes and 28,929 allocations to 405,966 bytes and 42
+  allocations per operation in a 100-iteration repeat. It measures the
+  warm configuration check alone. It excludes firmware extraction,
+  boot and application launch.
 
 ## Camera recovery
+
+The [JPEG path](https://github.com/shahrdazri-ctrl/iDroid/commit/39ae565b)
+rotates and scales 32 rows at a time. At 4096 × 3072 its additional ARGB
+bitmap needs 512 KiB instead of 48 MiB. The source bitmap and NV12 output
+still require separate storage. All eight EXIF orientations were compared
+against a full-frame reference on Android, including partial final strips.
 
 The test used the production Java CameraLink with simulated Camera2 services
 and a local socket. A test reader checked announced dimensions, frame tags,

@@ -2,6 +2,7 @@
 package dev.idroid.panel;
 
 import android.app.Dialog;
+import android.content.ActivityNotFoundException;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -12,6 +13,7 @@ import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
 import android.net.ConnectivityManager;
 import android.net.NetworkCapabilities;
+import android.net.Uri;
 import android.os.Build;
 import android.os.SystemClock;
 import android.view.Gravity;
@@ -128,6 +130,7 @@ final class GuestQuickActions {
             new AppRow(R.string.apple_store_account, () -> openWhenReady('M')),
             new AppRow(R.string.apple_testflight, () -> openWhenReady('T')),
             new AppRow(R.string.apple_create, () -> openWhenReady('U')),
+            new AppRow(R.string.apple_catalog, this::webCatalog),
             new AppRow(R.string.apple_link, () -> whenReady(() -> showAppleLink(null))),
             new AppRow(R.string.apple_web, this::webAccounts),
             new AppRow(R.string.apple_check, () -> whenReady(() -> NetworkCheck.showApple(activity)))
@@ -151,6 +154,19 @@ final class GuestQuickActions {
             close();
             rows[which].action.run();
         }).setNegativeButton(android.R.string.cancel, null).show());
+    }
+
+    // A public catalog, including when the iPhone is booting or signed out.
+    // Let Apple choose the storefront. Never send a product, pending share,
+    // invitation or account state along with the request to the browser.
+    private void webCatalog() {
+        if (!active || restarting) return;
+        try {
+            activity.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("https://apps.apple.com/"))
+                    .addCategory(Intent.CATEGORY_BROWSABLE));
+        } catch (ActivityNotFoundException | SecurityException blocked) {
+            unavailable();
+        }
     }
 
     private void webAccounts() {

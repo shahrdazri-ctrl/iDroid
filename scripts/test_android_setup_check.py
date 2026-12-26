@@ -58,7 +58,7 @@ class GuideTest(unittest.TestCase):
     def test_links_are_package_scoped_without_launching_the_handler(self):
         check = guide["check_link_filters"]
         handler = guide["PACKAGE"] + "/dev.idroid.panel.SendActivity"
-        query = mock.Mock(side_effect=[handler] * 3 + ["No activities found"] * 5)
+        query = mock.Mock(side_effect=[handler] * 3 + ["No activities found"] * 6)
         with mock.patch.dict(check.__globals__, adb=query):
             check()
         for call in query.call_args_list:

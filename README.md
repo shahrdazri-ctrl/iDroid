@@ -57,6 +57,11 @@ authorize the guest.
 see the welcome screen first, review it in iOS and then try the shortcut
 again. You can also tap your profile in the App Store.
 
+**Browse apps.apple.com in Android** opens Apple's public catalog in
+your Android browser, even while the iPhone is starting. Apple chooses
+the storefront. From a product page, use **Share → Send to iOS** to
+open it on the iPhone. You still need iOS for store installations.
+
 For an App Store listing or a public TestFlight invitation, choose S23 Lab
 in **Open with** if offered. If Android keeps the link in the browser,
 use **Share → Send to iOS**. Review the link and choose **Open in iOS**.

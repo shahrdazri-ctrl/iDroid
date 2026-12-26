@@ -119,6 +119,7 @@ def check_link_filters():
             ("https://apps.apple.com/app/id899247664", True),
             ("https://apps.apple.com/us/app/garageband/id408709785", True),
             ("https://testflight.apple.com/join/ABcd0123", True),
+            ("https://apps.apple.com/", False),
             ("https://apps.apple.com/account", False),
             ("https://testflight.apple.com/app/id899247664", False),
             ("https://apps.apple.com/join/ABcd0123", False),

@@ -198,8 +198,9 @@ Robolectric runs the compiled app code and resources on Android 16 and 17.
 The tests open the Apps dialogs, cancel requests during boot, check
 the service consent text and simulate sharing and opening GarageBand and
 TestFlight links from Android. They reject mixed links and attachments,
-check one-time review and verify that a request arriving before focus, resume or expansion
-from picture-in-picture opens once. The simulated guest never receives
+check one-time review and verify that opening the public catalog sends
+only the root URL to Android. A request arriving before focus, resume
+or expansion from picture-in-picture must open once. The simulated guest never receives
 a command. No Apple Account or guest files are needed.
 
 ### Checking compressed IPAs on Android
@@ -260,7 +261,10 @@ and continue past a recognized informational welcome page. If the store tabs
 load underneath the What's New sheet, two readings must agree on its
 informational title before the test tries dragging it down. It never enters
 text, accepts terms or makes a payment. The screen check reports only
-known markers. By default the TestFlight and GarageBand checks request
+known markers. If Safari exits during its first public account creation
+launch, the test records the failure and retries once with no text entry.
+It retains the failure even if the second launch recovers.
+By default the TestFlight and GarageBand checks request
 public product pages only.
 
 Select **verify_store** together with **iphone_session** to test storefront

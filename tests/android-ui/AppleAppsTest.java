@@ -146,6 +146,33 @@ public class AppleAppsTest {
         }
     }
 
+    @Test public void publicCatalogOpensInAndroidBeforeHomeWithNoUserData() throws IOException {
+        prepare();
+        MainActivity activity = Robolectric.buildActivity(MainActivity.class).get();
+        PanelView panel = new PanelView(activity);
+        GuestQuickActions actions = new GuestQuickActions(activity, panel);
+        actions.setActive(true);
+        actions.showApps(null);
+        Dialog choices = latest();
+        assertNull(shadowOf(activity).getNextStartedActivity());
+        tap(R.string.apple_catalog);
+        assertFalse(choices.isShowing());
+        Intent catalog = shadowOf(activity).getNextStartedActivity();
+        assertNotNull(catalog);
+        assertEquals(Intent.ACTION_VIEW, catalog.getAction());
+        assertTrue(catalog.hasCategory(Intent.CATEGORY_BROWSABLE));
+        assertEquals("https://apps.apple.com/", catalog.getDataString());
+        assertNull(catalog.getClipData());
+        assertNull(catalog.getExtras());
+        assertNull(catalog.getComponent());
+        assertNull(AppleLink.fromView(catalog.getDataString()));
+        ReflectionHelpers.setField(panel, "ready", true);
+        actions.homeReady();
+        idle();
+        assertNull(shadowOf(activity).getNextStartedActivity());
+        actions.setActive(false);
+    }
+
     private static void inspectHelper(Application app, Path root) {
         // This test APK has no libfwprep.so. Stop before download or extraction.
         assertFalse(new File(app.getApplicationInfo().nativeLibraryDir, "libfwprep.so").exists());
