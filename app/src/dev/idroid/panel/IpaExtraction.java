@@ -24,6 +24,14 @@ final class IpaExtraction {
 
     static int extract(File to, InstallJobs store, InstallJobs.Job job,
                        IpaPayload.CdEntries entries0, IpaSpace space, LongSupplier clock, Symlink link) throws IOException {
+        try (IpaPayload.CdEntries.Decoder decoder = new IpaPayload.CdEntries.Decoder()) {
+            return extract(to, store, job, entries0, space, clock, link, decoder);
+        }
+    }
+
+    private static int extract(File to, InstallJobs store, InstallJobs.Job job, IpaPayload.CdEntries entries0,
+                               IpaSpace space, LongSupplier clock, Symlink link,
+                               IpaPayload.CdEntries.Decoder decoder) throws IOException {
         boolean any = false, payload = false;
         space.check(entries0.payloadBytes);
         InstallJobs.Payload entries = new InstallJobs.Payload(to);
@@ -49,7 +57,7 @@ final class IpaExtraction {
             }
             if (e.symlink) {
                 String target;
-                try (InputStream in = entries0.open(e)) {
+                try (InputStream in = entries0.open(e, decoder)) {
                     target = readSymlinkTarget(in);
                 }
                 if (target != null && IpaPayload.symlinkTargetSafe(payloadRoot, f, target)) {
@@ -67,7 +75,7 @@ final class IpaExtraction {
                     throw new IOException("Cannot create IPA payload directory");
                 previousParent = parent;
             }
-            try (InputStream in = entries0.open(e);
+            try (InputStream in = entries0.open(e, decoder);
                  OutputStream out = new FileOutputStream(f)) {
                 for (int n; (n = in.read(buf)) > 0; ) {
                     // Deflated entries can return a few hundred bytes per read. Group short

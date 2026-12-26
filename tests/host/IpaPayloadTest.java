@@ -293,6 +293,7 @@ public final class IpaPayloadTest {
             check(symlinks.get(4).symlink);
 
             checkDirectoryOrder(home);
+            checkDecoderReuse(home);
             checkDirectoryWindows(home);
             checkProviderSlices(home);
             checkExtraction(home);
@@ -634,6 +635,59 @@ public final class IpaPayloadTest {
         }
     }
 
+    private static void checkDecoderReuse(File home) throws IOException {
+        File file = new File(home, "compressed.ipa");
+        byte[] large = new byte[200001];
+        new java.util.Random(19).nextBytes(large);
+        byte[][] data = {large, new byte[0], {42}, new byte[250000], large};
+        try (java.util.zip.ZipOutputStream out = new java.util.zip.ZipOutputStream(Files.newOutputStream(file.toPath()))) {
+            for (int n = 0; n < data.length; ++n) {
+                out.putNextEntry(new java.util.zip.ZipEntry("Payload/Studio.app/track" + n));
+                out.write(data[n]);
+                out.closeEntry();
+            }
+        }
+        try (RandomAccessFile input = new RandomAccessFile(file, "r");
+             IpaPayload.CdEntries.Decoder decoder = new IpaPayload.CdEntries.Decoder()) {
+            IpaPayload.CdEntries cd = new IpaPayload.CdEntries(input.getChannel());
+            IpaPayload.CdEntries.CdEntry e = cd.next();
+            // A short read, an overlapping open or a stale close must not
+            // leak into the next file. Non-pooled streams can run alongside.
+            InputStream first = cd.open(e, decoder);
+            check(first.read() == (large[0] & 255));
+            try {
+                cd.open(e, decoder).close();
+                throw new AssertionError("overlapping use of decoder");
+            } catch (IOException expected) { }
+            first.close();
+            try (InputStream next = cd.open(e, decoder); InputStream independent = cd.open(e)) {
+                first.close();
+                for (int i = 0; i < 37; ++i) {
+                    check(next.read() == (large[i] & 255));
+                    check(independent.read() == (large[i] & 255));
+                }
+            }
+            IpaPayload.CdEntries.CdEntry bad = new IpaPayload.CdEntries.CdEntry(e.getName(), e.method,
+                    e.crc ^ 1, e.size, e.compressedSize, e.localOffset, false);
+            byte[] buffer = new byte[8192];
+            try (InputStream in = cd.open(bad, decoder)) {
+                while (in.read(buffer) >= 0) { }
+                throw new AssertionError("corrupt entry passed CRC check");
+            } catch (IOException expected) {
+                check(expected.getMessage().contains("CRC mismatch"));
+            }
+            for (byte[] expected : data) {
+                try (InputStream in = cd.open(e, decoder)) {
+                    ByteArrayOutputStream decoded = new ByteArrayOutputStream();
+                    for (int n; (n = in.read(buffer)) != -1;) decoded.write(buffer, 0, n);
+                    check(java.util.Arrays.equals(decoded.toByteArray(), expected));
+                }
+                e = cd.next();
+            }
+            check(e == null);
+        }
+    }
+
     private static void checkDirectoryWindows(File home) throws IOException {
         File file = new File(home, "windows.ipa");
         try (java.util.zip.ZipOutputStream zip = new java.util.zip.ZipOutputStream(
@@ -644,13 +698,14 @@ public final class IpaPayloadTest {
                 zip.closeEntry();
             }
         }
-        try (RandomAccessFile input = new RandomAccessFile(file, "r")) {
+        try (RandomAccessFile input = new RandomAccessFile(file, "r");
+             IpaPayload.CdEntries.Decoder decoder = new IpaPayload.CdEntries.Decoder()) {
             IpaPayload.CdEntries cd = new IpaPayload.CdEntries(input.getChannel());
             check(cd.payloadBytes == 4096);
             for (int i = 0; i < 4096; i++) {
                 IpaPayload.CdEntries.CdEntry e = cd.next();
                 check(e.getName().equals("Payload/Reader.app/data/" + i));
-                try (InputStream in = cd.open(e)) {
+                try (InputStream in = cd.open(e, decoder)) {
                     check(in.read() == (i & 255) && in.read() == -1);
                 }
             }

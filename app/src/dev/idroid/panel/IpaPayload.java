@@ -560,7 +560,49 @@ final class IpaPayload {
             System.arraycopy(local, (int)(pos - localStart), dst, off, size);
         }
 
+        // Extraction consumes one entry at a time. Keep a native zlib
+        // context and a single input buffer for the lifetime of that
+        // extraction. Independent archive readers still own their streams.
+        static final class Decoder implements AutoCloseable {
+            private java.util.zip.Inflater inflater;
+            private byte[] compressed;
+            private boolean inUse;
+
+            private InputStream open(InputStream source) throws IOException {
+                if (inUse) throw new IOException("Previous IPA entry still open");
+                if (inflater == null) {
+                    inflater = new java.util.zip.Inflater(true);
+                    compressed = new byte[65536];
+                } else {
+                    inflater.reset();
+                }
+                inUse = true;
+                return new java.util.zip.InflaterInputStream(source, inflater, 1) {
+                    // Use the protected input buffer. Construct a fresh
+                    // stream so EOF and close flags never span entries.
+                    { buf = compressed; }
+                    private boolean released;
+                    @Override public void close() throws IOException {
+                        if (released) return;
+                        released = true;
+                        try { super.close(); }
+                        finally { inUse = false; }
+                    }
+                };
+            }
+
+            @Override public void close() {
+                if (inflater != null) inflater.end();
+                inflater = null;
+                compressed = null;
+            }
+        }
+
         InputStream open(CdEntry e) throws IOException {
+            return open(e, null);
+        }
+
+        InputStream open(CdEntry e, Decoder decoder) throws IOException {
             boolean small = e.compressedSize <= 8192;
             byte[] hdr = new byte[30];
             if (small) localRead(e.localOffset, hdr, 0, hdr.length);
@@ -598,8 +640,9 @@ final class IpaPayload {
             };
             InputStream raw;
             final java.util.zip.Inflater inflater =
-                    e.method == ZipEntry.DEFLATED ? new java.util.zip.Inflater(true) : null;
+                    e.method == ZipEntry.DEFLATED && decoder == null ? new java.util.zip.Inflater(true) : null;
             if (e.method == ZipEntry.STORED) raw = bounded;
+            else if (e.method == ZipEntry.DEFLATED && decoder != null) raw = decoder.open(bounded);
             else if (inflater != null)
                 raw = new java.util.zip.InflaterInputStream(bounded, inflater,
                         (int)Math.min(65536, Math.max(512, e.compressedSize)));

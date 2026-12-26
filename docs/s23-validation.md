@@ -96,6 +96,20 @@ did not confirm a visible document browser.
   Both versions extracted a synthetic 1,862,270,976-byte package of stored
   files with a 64 MiB Java heap. Large-file timings were inconclusive.
   The sample packages contained no third-party app resources.
+- Reusing a DEFLATE decoder per extraction reduced Java allocation on the
+  extracting thread. On a Linux JDK with a 64 MiB heap, each row shows
+  medians from 12 alternating pairs after six warm-ups. Every fifth file
+  was stored, the others were deflated. The measurement covers extraction
+  through CRC and size checks into a temporary directory on tmpfs. It
+  excludes indexing, native allocations, app registration and launch.
+  These are cumulative bytes allocated, not peak memory. Elapsed times
+  varied in both directions.
+
+  | Files × uncompressed size | Separate decoders | Reused decoder |
+  | --- | ---: | ---: |
+  | 750 × 512 B | 1,778,988 B | 1,487,536 B |
+  | 500 × 8 KiB | 4,344,328 B | 1,078,844 B |
+  | 380 × 64 KiB | 20,769,672 B | 873,528 B |
 
 ## Display and startup checks
 
