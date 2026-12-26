@@ -59,6 +59,13 @@ public final class SettingsActivity extends Activity {
     private static final String EXTRA_FOCUS = "focus";
     private static final String EXTRA_TEXT_ASSET = "text";
 
+    static Intent graphicsDriver(Activity source) {
+        return new Intent(source, SettingsActivity.class)
+                .putExtra(EXTRA_PAGE, Page.DISPLAY.name())
+                .putExtra(EXTRA_FOCUS, source.getString(R.string.settings_gpu_driver))
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+    }
+
     private Page page = Page.MAIN;
     private String homeQuery = "";
     private String focusSetting;

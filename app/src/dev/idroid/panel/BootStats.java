@@ -39,7 +39,11 @@ final class BootStats {
                     + ", peak=" + peakForecast + "% of severe, forecast limited=" + forecastCaps)
                 + ", last layer request=" + (lastLayerHz > 0 ? lastLayerHz + " Hz" : "unknown");
     }
-    boolean failed, gpu, serviceGpu;
+    boolean failed, gpu, serviceGpu, cpuCompositor;
+
+    synchronized boolean usesCpuCompositor() {
+        return launched >= 0 && cpuCompositor && !ended();
+    }
     Process child;
 
     // A long boot is a reason to offer help, never to decide the guest has hung.
@@ -245,17 +249,28 @@ final class BootStats {
     }
 
     static boolean requestsGpu(java.util.List<String> command) {
-        boolean gpu = false;
+        return requestsGpu(command, null);
+    }
+
+    // The apps can have a GPU while backboardd combines their layers on
+    // the CPU. Match gpu::kept_from, including the two 16-entry lists.
+    static boolean requestsGpu(java.util.List<String> command, String program) {
+        boolean gpu = false, allowed = false;
+        int only = 0, excluded = 0;
         for (int i = 1; i < command.size(); ) {
             String option = command.get(i++);
-            if (!option.startsWith("-")) break;
+            if (!option.startsWith("-") || "--".equals(option)) break;
             int width = optionWidth(option);
             if (width == 1) continue;
             if (i + width - 1 > command.size()) break;
             if (width == 2 && "--gpu".equals(option)) gpu = !command.get(i).isEmpty();
+            if (program != null && "--gpu-only".equals(option) && only++ < 16)
+                allowed |= program.equals(command.get(i));
+            if (program != null && "--gpu-not".equals(option) && excluded++ < 16 && program.equals(command.get(i)))
+                return false;
             i += width - 1;
         }
-        return gpu;
+        return gpu && (only == 0 || allowed);
     }
 
     /** Last --dynamic-island mode in extra ikernel arguments, or null when not overridden. */

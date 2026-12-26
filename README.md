@@ -60,6 +60,14 @@ authorize the guest.
 see the welcome screen first, review it in iOS and then try the shortcut
 again. You can also tap your profile in the App Store.
 
+If the App Store introduction has no **Continue** button, check the
+renderer. The S23 Ultra menu offers **GPU Driver** when the current
+iPhone uses CPU composition and the APK includes Turnip. This opens
+**Display and graphics** without changing anything. Try **Turnip**,
+save any open work and restart iOS. In the [Linux tests](docs/s23-validation.md)
+the button appeared with full Vulkan composition. Results on a physical
+S23 Ultra are still unverified.
+
 **Browse apps.apple.com in Android** opens Apple's public catalog in
 your Android browser, even while the iPhone is starting. Apple chooses
 the storefront. From a product page, use **Share → Send to iOS** to

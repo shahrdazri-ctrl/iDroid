@@ -30,6 +30,7 @@ import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.Config;
 import org.robolectric.annotation.LooperMode;
 import org.robolectric.shadows.ShadowDialog;
+import org.robolectric.shadows.ShadowBuild;
 import org.robolectric.util.ReflectionHelpers;
 import org.robolectric.util.ReflectionHelpers.ClassParameter;
 
@@ -172,6 +173,48 @@ public class AppleAppsTest {
         actions.showApps(null);
         row(R.string.apple_apps_help);
         actions.setActive(false);
+    }
+
+    @Test public void showGraphicsDriverOnlyOnAnAffectedUltraBoot() throws IOException {
+        prepare();
+        ShadowBuild.setManufacturer("samsung");
+        ShadowBuild.setDevice("dm3q");
+        ShadowBuild.setModel("SM-S918B");
+        MainActivity activity = Robolectric.buildActivity(MainActivity.class).get();
+        Path libs = Files.createDirectory(activity.getFilesDir().toPath().resolve("test-libs"));
+        activity.getApplicationInfo().nativeLibraryDir = libs.toString();
+        Files.createFile(libs.resolve("libidroid_vulkan.so"));
+        Files.createFile(libs.resolve(Gpu.TURNIP));
+        PanelView panel = new PanelView(activity);
+        ReflectionHelpers.setField(panel, "ready", true);
+        GuestQuickActions actions = new GuestQuickActions(activity, panel);
+        actions.setActive(true);
+        BootStats stats = Kernel.stats = new BootStats(0, 0);
+        stats.cpuCompositor = true;
+        for (int step = 0; step < 3; step++) {
+            if (step == 1) stats.launched = 1;
+            if (step == 2) stats.cpuCompositor = false;
+            actions.showApps(null);
+            if (step == 1) {
+                row(activity.getString(R.string.apple_apps_help) + "\n\n" + activity.getString(R.string.apple_store_graphics));
+                tap(R.string.settings_gpu_driver);
+                Intent open = shadowOf(activity).getNextStartedActivity();
+                assertNotNull(open);
+                assertEquals(SettingsActivity.class.getName(), open.getComponent().getClassName());
+                assertEquals("DISPLAY", open.getStringExtra("page"));
+                assertEquals(activity.getString(R.string.settings_gpu_driver), open.getStringExtra("focus"));
+                assertEquals(Gpu.DriverMode.AUTO, Gpu.DriverMode.current(activity));
+            } else {
+                row(R.string.apple_apps_help);
+                latest().cancel();
+                idle();
+            }
+        }
+        stats.cpuCompositor = true;
+        stats.failed = true;
+        assertFalse(stats.usesCpuCompositor());
+        actions.setActive(false);
+        Kernel.stats = null;
     }
 
     @Test public void publicCatalogOpensInAndroidBeforeHomeWithNoUserData() throws IOException {

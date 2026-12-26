@@ -135,6 +135,18 @@ public class BootStatsTest {
         }
         if (!BootStats.requestsGpu(java.util.Arrays.asList("ikernel", "--root", "dir", "--gpu", "@host")))
             throw new AssertionError("GPU host");
+        for (String argsLine : new String[]{"--gpu @host", "--gpu @host --gpu-not Camera",
+                "--gpu @host --gpu-only AppStore --gpu-only backboardd",
+                "--gpu @host /sbin/launchd --gpu-not backboardd",
+                "--gpu @host --only --gpu-only --refresh 60"}) {
+            if (!BootStats.requestsGpu(java.util.Arrays.asList(("ikernel " + argsLine).split(" ")), "backboardd"))
+                throw new AssertionError("missed GPU display " + argsLine);
+        }
+        for (String argsLine : new String[]{"--gpu @host --gpu-not backboardd", "--gpu @host --gpu-only AppStore",
+                "--gpu-only backboardd --gpu @host --gpu-not backboardd", "-- --gpu @host", "--root dir"}) {
+            if (BootStats.requestsGpu(java.util.Arrays.asList(("ikernel " + argsLine).split(" ")), "backboardd"))
+                throw new AssertionError("missed CPU display " + argsLine);
+        }
         if (!BootStats.requestsGpu(java.util.Arrays.asList("ikernel", "--sileo", "--gpu", "@host")))
             throw new AssertionError("GPU after package flag");
         if (!BootStats.requestsGpu(java.util.Arrays.asList("ikernel", "--sileo", "--tweaks", "--gpu", "@host")))

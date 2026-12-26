@@ -392,6 +392,7 @@ final class Kernel {
         int beforeExtra = cmd.size();
         cmd.addAll(extra);
         boolean requestsGpu = BootStats.requestsGpu(cmd);
+        boolean cpuCompositor = device == Device.PHONE && !BootStats.requestsGpu(cmd, "backboardd");
         boolean requestsTweaks = device == Device.PHONE && BootStats.requestsTweaks(cmd);
         if (device.ios()) Locales.reduceTransparency(c, root, cpuDisplay);
         if (program.isEmpty()) cmd.add("/sbin/launchd"); else cmd.addAll(program);
@@ -424,6 +425,7 @@ final class Kernel {
                 boot.child = process;
                 boot.gpu = requestsGpu;
                 boot.serviceGpu = gpu.contains("--gpu-only");
+                boot.cpuCompositor = cpuCompositor;
             }
             if (repair && !panelPrefs.edit().remove(repairKey).commit())
                 Log.w(TAG, "Cannot clear icon rebuild request");

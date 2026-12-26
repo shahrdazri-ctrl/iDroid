@@ -1,5 +1,6 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <resources>
+    <string name="apple_store_graphics">The CPU is drawing this screen. If Continue is missing in the App Store, try the Turnip GPU driver and restart iOS after saving your work.</string>
     <string name="apple_tweaks_help">Tweaks can read sign-in details and disrupt Apple services. If you enabled tweak injection, turn it off in S23 Lab → Settings → Device and restart iOS before signing in.</string>
     <string name="apple_apps">Apple Account and apps</string>
     <string name="apple_apps_detail">Open Settings, App Store or TestFlight in iOS</string>

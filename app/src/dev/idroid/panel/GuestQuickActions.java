@@ -121,6 +121,14 @@ final class GuestQuickActions {
         return Kernel.accountCaution(boot) ? activity.getString(R.string.apple_tweaks_help) + "\n\n" + help : help;
     }
 
+    private boolean storeGraphicsHelp(int boot) {
+        BootStats stats = Kernel.stats;
+        return panel.isHomeReady() && stats != null && stats.usesCpuCompositor()
+                && Kernel.generation() == boot && Device.current(activity) == Device.PHONE
+                && PhonePerformance.isS23Ultra(Build.MANUFACTURER, Build.MODEL, Build.DEVICE)
+                && Gpu.carriesTurnip(activity);
+    }
+
     // A tap in Android can open the guest UI, never enter credentials,
     // accept an invitation, buy an app or change the account.
     void showApps(String key) {
@@ -151,6 +159,14 @@ final class GuestQuickActions {
                 close();
                 if (active && !restarting && panel.isHomeReady() && Device.current(activity) == Device.PHONE
                         && GuestFiles.signInHelperMissing(boot)) SignInRepair.confirm(activity, boot);
+            });
+        } else if (storeGraphicsHelp(boot)) {
+            menu.setMessage(accountHelp(boot, R.string.apple_apps_help) + "\n\n"
+                    + activity.getString(R.string.apple_store_graphics));
+            menu.setNeutralButton(R.string.settings_gpu_driver, (d, w) -> {
+                close();
+                if (active && !restarting && storeGraphicsHelp(boot))
+                    activity.startActivity(SettingsActivity.graphicsDriver(activity));
             });
         } else {
             menu.setMessage(accountHelp(boot, R.string.apple_apps_help));
