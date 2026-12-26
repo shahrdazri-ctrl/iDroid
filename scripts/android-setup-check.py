@@ -18,14 +18,50 @@ def adb(*args, timeout=45):
 
 
 def fields(path):
+    # uiautomator can exit with success after an idle timeout. Never re-use
+    # coordinates from an earlier frame if it didn't write a new hierarchy.
+    adb("shell", "truncate", "-s", "0", path)
     adb("shell", "uiautomator", "dump", path, timeout=20)
     xml = adb("exec-out", "cat", path)
     root = ET.fromstring(xml)
-    return [node for node in root.iter("node") if node.get("package") == PACKAGE]
+    return list(root.iter("node"))
+
+
+def panel(nodes):
+    return [node for node in nodes if node.get("package") == PACKAGE]
+
+
+def summary(nodes):
+    # Only predefined markers and counts. No screenshot, XML or logcat
+    # leaves the disposable image as a build artifact.
+    app = panel(nodes)
+    state = [f"nodes={len(nodes)}", f"panel={len(app)}"]
+    for package in ("com.android.systemui", "android", "com.google.android.apps.nexuslauncher"):
+        if any(n.get("package") == package for n in nodes):
+            state.append(package)
+    for n in app:
+        label = n.get("text", "")
+        if label.lower() in ("start", "this device", "processor", "linux kernel") or label.startswith("iPhone 14 · "):
+            label = "phone" if label.startswith("iPhone") else label.lower()
+        elif ", iPhone 14 · " in n.get("content-desc", ""):
+            label = "phone-row"
+        else:
+            continue
+        bounds = n.get("bounds", "")
+        if re.fullmatch(r"(?:\[\d+,\d+\]){2}", bounds):
+            state.append(f"{label}={bounds}")
+    return " ".join(state)
 
 
 def start_point(nodes, width, height):
-    devices = [n for n in nodes if n.get("text", "").startswith("iPhone 14 · ")]
+    # The guide groups its version and model under a single accessible
+    # description. Some Android builds omit the child TextViews entirely.
+    rows = [n for n in nodes if n.get("content-desc", "").startswith("iOS ") and
+            ", iPhone 14 · " in n.get("content-desc", "")]
+    if rows:
+        devices = [n for n in rows if n.get("selected") == "true"]
+    else:
+        devices = [n for n in nodes if n.get("text", "").startswith("iPhone 14 · ")]
     buttons = [n for n in nodes if n.get("text", "").lower() == "start" and
                n.get("class") == "android.widget.Button" and n.get("clickable") == n.get("enabled") == "true"]
     if len(devices) != 1 or len(buttons) != 1:
@@ -45,15 +81,19 @@ def start_point(nodes, width, height):
 
 
 def wait(path, predicate, name):
+    state = "no frame"
     for _ in range(6):
         try:
-            found = predicate(fields(path))
-        except (ET.ParseError, subprocess.SubprocessError):
+            frame = fields(path)
+            state = summary(frame)
+            found = predicate(panel(frame))
+        except (ET.ParseError, subprocess.SubprocessError) as exc:
+            state = type(exc).__name__
             found = None
         if found:
             return found
         time.sleep(1)
-    raise RuntimeError("Missing " + name + " in the first-run guide")
+    raise RuntimeError(f"Missing {name} in the first-run guide ({state})")
 
 
 def main():
@@ -72,9 +112,15 @@ def main():
         raise SystemExit("No private temporary UI file")
     installed = False
     try:
+        # Keep the system's first full-screen tutorial off the guide on
+        # this fresh AVD. Leave all app permissions at their defaults.
+        adb("shell", "settings", "put", "secure", "immersive_mode_confirmations", "confirmed")
+        adb("shell", "svc", "power", "stayon", "true")
         adb("install", "-t", "build/apk/idroid.apk", timeout=120)
         installed = True
-        adb("shell", "am", "start", "-W", "-n", ACTIVITY)
+        launch = adb("shell", "am", "start", "-W", "-n", ACTIVITY)
+        if "Status: ok" not in launch.splitlines():
+            raise RuntimeError("Android did not start MainActivity")
         print("Production APK installed on x86-64 Android with ARM64 translation")
         for w, h, dpi in ((720, 1544, 320), (1440, 3088, 640), (1080, 2316, 480)):
             adb("shell", "wm", "size", f"{w}x{h}")
@@ -83,7 +129,7 @@ def main():
             print(f"Welcome screen  {w} x {h} at {dpi} dpi  iPhone 14 visible  Start enabled")
         # Proceed only to the local compatibility report. Do not choose a
         # download, accept a permission or change any device restrictions.
-        if point != start_point(fields(path), w, h):
+        if point != start_point(panel(fields(path)), w, h):
             raise RuntimeError("Welcome screen changed before Start")
         adb("shell", "input", "tap", *point)
         wait(path, lambda nodes: {"This device", "Processor", "Linux kernel"} <=
