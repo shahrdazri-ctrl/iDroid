@@ -46,6 +46,61 @@ class StoreTest(unittest.TestCase):
         manager.__enter__()
         self.addCleanup(manager.__exit__, None, None, None)
 
+    @staticmethod
+    def search_page(name):
+        label = {"testflight": "testflight beta testing made simple", "garageband": "garageband make great music anywhere"}
+        words = ("results for " + name + " " + label[name] + " view").split()
+        return page([box(word, 20, 10 + i * 50) for i, word in enumerate(words)])
+
+    def test_web_search_requires_listing_and_its_own_subtitle(self):
+        flight = self.search_page("testflight")
+        self.assertTrue(store.web_product("testflight", *flight))
+        self.assertTrue(store.web_product("garageband", *self.search_page("garageband")))
+        for name in ("garageband", "unknown"):
+            self.assertFalse(store.web_product(name, *flight))
+        for bad in (flight[1][:3], flight[1][3:-1], flight[1] + [box("password", 5, 5)],
+                    [(*b[:5], 10) if b[0] == "testing" else b for b in flight[1]]):
+            self.assertFalse(store.web_product("testflight", *page(bad)))
+
+    @mock.patch("time.sleep")
+    def test_web_catalog_needs_safari_and_two_matching_readings_without_tapping(self, _):
+        observe = session["web_catalog"]
+        flight, garage = self.search_page("testflight"), self.search_page("garageband")
+        front = b"U"
+        env = dict(IDROID_WEB_CATALOG="1", IDROID_VERIFY_STORE="0", IDROID_STORE_COMPOSITOR="0")
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, env, clear=True), \
+                mock.patch.object(session["panel"], "touch") as touch:
+            kernel = Path(tmp) / "ikernel"
+            markers = Path(tmp) / "root/private/var/idroid"
+            markers.mkdir(parents=True)
+            requests = []
+            def consume(proc, _, opened):
+                path, = markers.glob("session-web-*")
+                requests.append(path.name)
+                path.unlink()
+                self.frames.count += 1
+                return opened()
+            def trial():
+                with mock.patch.dict(observe.__globals__, home_button=mock.Mock(), wait_for=consume,
+                                     foreground=lambda kernel, app: app == front, read_panel=self.read):
+                    observe(None, kernel, None, self.frames)
+            for key, bad in (("IDROID_WEB_CATALOG", "0"), ("IDROID_VERIFY_STORE", "1"),
+                             ("IDROID_STORE_COMPOSITOR", "1")):
+                with mock.patch.dict(os.environ, {key: bad}), self.assertRaises(RuntimeError):
+                    trial()
+            self.read.side_effect = [flight, flight, garage, garage]
+            trial()
+            self.assertEqual(requests, ["session-web-testflight", "session-web-garageband"])
+            self.assertEqual(self.output.getvalue().count("Safari listing verified"), 2)
+            front = b"I"
+            trial()
+            self.assertEqual(self.output.getvalue().count("opened App Store"), 2)
+            front = b"U"
+            self.read.side_effect = [flight, garage] * 16
+            trial()
+            self.assertEqual(self.output.getvalue().count("Safari listing verified"), 2)
+            touch.assert_not_called()
+
     def test_official_free_listing_only(self):
         app = dict(trackId=899247664, bundleId="com.apple.TestFlight", trackName="TestFlight",
                    artistName="Apple", sellerName="Apple Inc.", currency="USD", price=0.0)

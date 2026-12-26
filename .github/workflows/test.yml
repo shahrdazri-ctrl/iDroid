@@ -77,10 +77,11 @@ on:
         default: false
       session_comparison:
         type: choice
-        description: Compare the Ethernet route or one original service on demand. Service comparisons require store_compositor and may stall the disposable guest.
+        description: Check the public web catalog, compare Ethernet or try one original service on demand. Service comparisons require store_compositor and may stall the guest.
         options:
           - standard
           - ethernet
+          - web_catalog
           - commcenter
           - adprivacyd
           - stock_store_job
@@ -131,6 +132,11 @@ jobs:
       gpu_perf: ${{ steps.filter.outputs.gpu_perf }}
       host_py: ${{ steps.filter.outputs.host_py }}
     steps:
+      - name: Validate the public web catalog check
+        if: inputs.session_comparison == 'web_catalog' && (!inputs.iphone_session || inputs.verify_store || inputs.store_compositor)
+        run: |
+          echo "::error::Choose iphone_session without verify_store or store_compositor for web_catalog."
+          exit 1
       - name: Validate the optional App Store comparisons
         if: (inputs.store_sheet || inputs.session_comparison == 'stock_store_job' || inputs.session_comparison == 'commcenter' || inputs.session_comparison == 'adprivacyd') && !inputs.store_compositor
         run: |
@@ -868,6 +874,7 @@ jobs:
           IDROID_STORE_SHEET: ${{ inputs.store_compositor && inputs.store_sheet && '1' || '0' }}
           IDROID_STOCK_STORE_JOB: ${{ inputs.store_compositor && inputs.session_comparison != 'ethernet' && inputs.session_comparison != 'standard' && inputs.session_comparison || '0' }}
           IDROID_PUBLISH_ROUTE: ${{ inputs.session_comparison == 'ethernet' && '1' || '0' }}
+          IDROID_WEB_CATALOG: ${{ inputs.session_comparison == 'web_catalog' && '1' || '0' }}
           IDROID_CAMERA_PROBE: ${{ inputs.camera_probe && inputs.iphone_gpu && '1' || '0' }}
           IDROID_IPA_LIFECYCLE: ${{ inputs.ipa_lifecycle && '1' || '0' }}
         run: |

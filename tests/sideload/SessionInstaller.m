@@ -121,6 +121,22 @@ static void observeSession(void) {
             unlink("/private/var/idroid/session-check-testflight");
           }
         }
+        // Compare the ordinary HTTPS launch path on a fresh iPhone with
+        // store links. Only public searches, with no arbitrary input.
+        static const struct {
+          const char *trigger;
+          __unsafe_unretained NSString *page;
+        } catalog[] = {
+            {"/private/var/idroid/session-web-testflight", @"https://apps.apple.com/us/iphone/search?term=TestFlight"},
+            {"/private/var/idroid/session-web-garageband", @"https://apps.apple.com/us/iphone/search?term=GarageBand"},
+        };
+        for (size_t i = 0; i < sizeof catalog / sizeof catalog[0]; ++i) {
+          if (unlink(catalog[i].trigger) != 0) continue;
+          dlopen("/System/Library/Frameworks/CoreServices.framework/CoreServices", RTLD_LAZY);
+          LSApplicationWorkspace *ws = [NSClassFromString(@"LSApplicationWorkspace") defaultWorkspace];
+          openGuestPage(ws, catalog[i].page);
+          break;
+        }
         // Each trigger names one fixed, known target. No path, URL or
         // application identifier is ever taken from the marker contents.
         static const struct {

@@ -2450,6 +2450,48 @@ def confirmed_feature_list(kernel, frames):
     return not frames.closed and frames.last == frame and foreground(kernel, b"I")
 
 
+def web_catalog(proc, kernel, sock, frames):
+    """Observe public links on an opted-in signed-out test root. No page input."""
+    if (os.getenv("IDROID_WEB_CATALOG") != "1" or os.getenv("IDROID_VERIFY_STORE") == "1"
+            or os.getenv("IDROID_STORE_COMPOSITOR") == "1"):
+        raise RuntimeError("Web catalog comparison requires its own iPhone session")
+    state = kernel.parent / "root/private/var/idroid"
+    for name in ("testflight", "garageband"):
+        home_button(proc, kernel, sock)
+        before = frames.count
+        trigger = state / ("session-web-" + name)
+        trigger.touch(exist_ok=False)
+
+        def opened():
+            return (not trigger.exists() and frames.count > before
+                    and (foreground(kernel, b"U") or foreground(kernel, b"I")))
+
+        if not wait_for(proc, 45, opened):
+            print("Web catalog ", name, "no transition")
+            continue
+        result = "unconfirmed"
+        for _ in range(8):
+            time.sleep(4)
+            if frames.closed or not frames.last:
+                break
+            if foreground(kernel, b"I"):
+                result = "opened App Store"
+                break
+            if not foreground(kernel, b"U"):
+                result = "left Safari"
+                break
+            frame = frames.last
+            readings = [read_panel(b"T", frame, mode) for mode in ("11", "6")]
+            if any(iphone_store.barrier(*page) for page in readings):
+                result = "prompt or error"
+                break
+            if (all(iphone_store.web_product(name, *page) for page in readings)
+                    and not frames.closed and frames.last == frame and foreground(kernel, b"U")):
+                result = "Safari listing verified"
+                break
+        print("Web catalog ", name, result)
+
+
 def store_display():
     # Same usable width and aspect ratio in points as PhoneDisplay.
     return "1080x2316@3" if os.getenv("IDROID_STORE_FHD") == "1" else "720x1544@2"
@@ -2506,6 +2548,8 @@ def inspect(proc, kernel, sock, address, job, developer, camera=None, phase="sta
         if os.environ.get("IDROID_VERIFY_STORE") == "1":
             missing = verify_store(proc, kernel, sock, frames, outcome, address.with_name("audio"))
             return failed + missing, not (wide or compositor) and wide_intro_check(missing, kernel, frames)
+        if os.getenv("IDROID_WEB_CATALOG") == "1":
+            web_catalog(proc, kernel, sock, frames)
         return failed, False
     data = request_service_report(proc, home)
     account = launch(proc, kernel, sock, frames, "Preferences", b"P")

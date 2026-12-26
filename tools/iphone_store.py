@@ -213,6 +213,17 @@ def matching_point(a, b):
     return a and b and all(abs(x - y) < .009 for x, y in zip(a, b))
 
 
+def web_product(name, flags, boxes):
+    """A search phrase or the Safari address bar alone never proves a listing."""
+    taglines = {"testflight": "beta testing made simple", "garageband": "make great music anywhere"}
+    if name not in taglines or barrier(flags, boxes):
+        return False
+    words = " " + " ".join(re.findall(r"[a-z0-9]+", " ".join(b[0].lower() for b in boxes if b[5] >= 60))) + " "
+    words = words.replace(" test flight ", " testflight ").replace(" garage band ", " garageband ")
+    return (" " + name + " " in words and " " + taglines[name] + " " in words
+            and (" results for " in words or " view " in words))
+
+
 def read_twice(frames, active, read, action, ready, tries):
     """Wait for a complete page, never repeat a tap or retry a blocked screen."""
     for attempt in range(tries):

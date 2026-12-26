@@ -378,6 +378,14 @@ can still fail at runtime. The report uses a fixed list of job categories,
 and reports unknown services as other. Names mentioned in XPC errors are
 counted separately because the message can refer to a client or a server.
 
+For a separate web check, select **web_catalog** under **session_comparison**
+with **iphone_session** and leave **verify_store** and **store_compositor**
+off. After reboot the test opens two fixed HTTPS searches on Apple's US
+iPhone catalog. It checks for TestFlight and GarageBand titles and subtitles
+in Safari and reports redirects to the App Store separately. It sends no
+input to either page. A visible web result does not verify the native
+catalog, Get button or installation.
+
 Select **store_sheet** with **store_compositor** to compare StoreKit
 after a persistent connection error. This takes the place of the account
 shortcut check. The comparison runs only if no Get was sent and two
