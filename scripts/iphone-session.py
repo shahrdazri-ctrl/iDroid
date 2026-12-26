@@ -2972,7 +2972,7 @@ def store_error_signals(events, start=0, stop=None):
             continue
         if b"write fd 2:" in line or b"writev fd 2:" in line or b" fd 2]" in line:
             totals["stderr records"] += 1
-        if result := iphone_services.socket_result(line):
+        if result := iphone_services.socket_result(line) or iphone_services.abi_failure(line):
             totals[result] += 1
             continue
         # Skip high-volume kernel syscall records without doing text searches.
@@ -2983,6 +2983,8 @@ def store_error_signals(events, start=0, stop=None):
                 totals[errors[code]] += 1
         for domain, code in service.findall(line):
             totals[f"{domain.decode('ascii')} {int(code)}"] += 1
+            if domain == b"AMSErrorDomain":
+                totals.update(iphone_services.media_subjects(line, code))
         for label in domains:
             if label in line:
                 totals[label.decode("ascii")] += 1

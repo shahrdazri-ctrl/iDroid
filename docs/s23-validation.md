@@ -276,6 +276,13 @@ launch. On the second boot, both recognition modes detected the words
 left Continue untouched. This run cannot establish which UI element
 contained the words or whether a real error appeared.
 
+In the [StoreKit first run](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/52007435063/job/160805907627)
+DevProbe started before the App Store. The payment queue initially had
+no storefront. StoreKit 2 returned one and the same queue then had one
+immediately and three seconds later. The App Store opened for the first
+time after this check and still showed What's New with an error marker.
+The test sent no Get request.
+
 The [offline audio test](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/51980017682/job/160714989759)
 used AVAudioEngine to mix 16 stereo tracks at 48 kHz. DevProbe exported
 the audio, reopened it and checked the stereo samples on both boots.
@@ -346,6 +353,15 @@ the same page-title format. All passed. These checks supply text directly
 to the share parser and do not exercise a Samsung browser.
 
 ## Android menu and installer
+
+The [Android upgrade test](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/52009340075/job/160807849820)
+installed two version codes built from the same revision in order on a
+disposable Android 16 emulator. The app retained its UID and private test
+file. At 1440 × 3088, 1080 × 2316 and 720 × 1544 the iPhone 14 option
+was visible and Start was enabled. The run also passed 62 pipe and
+archive checks and 32 orientation checks. It stopped before firmware
+installation. It cannot establish migration from an earlier firmware
+layout or measure performance on an S23 Ultra.
 
 - The [Android resolver check](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/52005218173/job/160794562430)
   resolved six Apple hosts. TLS failed for `gsa.apple.com`.

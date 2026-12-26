@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Classify service failures on the disposable iPhone without logging guest data."""
 from collections import Counter
+from pathlib import Path
 import plistlib
 import re
 
@@ -127,6 +128,52 @@ def socket_result(line):
             return result + " " + level + "_" + names.get(int(m[3], 16), "other")
         return result
     return None
+
+
+# The allowlist is the checked-in Darwin syscall table used by kernel/trap.cpp.
+# No process IDs, arguments, file names or guest-supplied names are reported.
+def bsd_names():
+    try:
+        source = Path(__file__).resolve().parents[1] / "kernel/gen/trap_names.inc"
+        table = source.read_bytes().partition(b" kBsd[")[2].partition(b"};")[0]
+    except OSError:
+        return frozenset()
+    return frozenset(re.findall(rb'\{"([a-z0-9_]{1,64})", [0-9]+\}', table))
+
+
+BSD_CALLS = bsd_names()
+BSD_FAILURE = re.compile(
+    rb"\[[0-9]{1,10}\] ([a-z0-9_]{1,64})\((?:(?:0|0x[0-9a-f]{1,16}), ){3}"
+    rb"(?:0|0x[0-9a-f]{1,16})\) = errno (0x[0-9a-f]{1,2})\n"
+)
+ABI_ERRORS = {19: "ENODEV", 22: "EINVAL", 45: "ENOTSUP", 78: "ENOSYS", 102: "EOPNOTSUPP"}
+
+
+def abi_failure(line):
+    if (line.startswith(b"[") and b") = errno " in line and (m := BSD_FAILURE.fullmatch(line))
+            and m[1] in BSD_CALLS and (error := ABI_ERRORS.get(int(m[2], 16)))):
+        return m[1].removesuffix(b"_nocancel").decode("ascii") + " " + error
+    return None
+
+
+MEDIA_TERMS = (b"bag", b"configuration", b"storefront", b"account", b"authentication",
+               b"authorization", b"purchase", b"request", b"response", b"network",
+               b"connection", b"catalog", b"subscription", b"cache", b"privacy",
+               b"timeout", b"timed out", b"certificate", b"download", b"service unavailable")
+HTTP_STATUS = re.compile(rb"\b(?:http (?:status(?: code)?|response)|statuscode)[ :=]+([45])[0-9]{2}\b")
+
+
+def media_subjects(line, code):
+    """Count fixed terms on the same line as an observed AMS error, regardless of cause."""
+    if code not in (b"1", b"11", b"12", b"314"):
+        return
+    prefix = f"AMS {int(code)} mentions "
+    lower = line.lower()
+    for term in MEDIA_TERMS:
+        if term in lower:
+            yield prefix + term.decode("ascii")
+    for category in set(HTTP_STATUS.findall(lower)):
+        yield prefix + "HTTP " + category.decode("ascii") + "xx"
 
 
 def category(name):

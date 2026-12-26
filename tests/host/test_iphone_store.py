@@ -416,6 +416,42 @@ class StoreTest(unittest.TestCase):
                          "getsockopt ENOPROTOOPT TCP_other")
         self.assertIsNone(result(b"[9] setsockopt(0x5, 0xffff, 0x1136, 0xfeef) = errno 0x2a private\n"))
 
+    def test_store_unsupported_calls_use_only_the_generated_abi_names(self):
+        with tempfile.TemporaryDirectory() as work:
+            path = Path(work) / "events"
+            path.write_bytes(
+                b"[8] kevent_id(0xf, 0x88, 0x1, 0) = errno 0x2d\n"
+                b"[9] fcntl_nocancel(0x4, 0, 0x1, 0xf) = errno 0x13\n"
+                b"[11] private(0x6, 0x41, 0x1, 0xf) = errno 0x4e\n"
+                b"[6] kevent_id(0, 0, 0, 0) = errno 0x2d secret\n"
+                b"[pid 49 fd 2] [6] ioctl(0x8, 0, 0, 0) = errno 0x4e\n"
+                b"[8] open(0x8, 0, 0, 0) = errno 0x2\n"
+                b"[9] getattrlistbulk(0x6, 0x234, 0x123, 0) = errno 0x4e\n"
+                b"[10] sysctl(0x8, 0, 0, 0) = errno 0x16\n"
+                b"[11] fsctl(0x8, 0, 0, 0) = errno 0x66\n")
+            self.assertEqual(session["store_error_signals"](path),
+                             [("fcntl ENODEV", 1), ("fsctl EOPNOTSUPP", 1),
+                              ("getattrlistbulk ENOSYS", 1), ("kevent_id ENOTSUP", 1),
+                              ("stderr records", 1), ("sysctl EINVAL", 1)])
+
+    def test_store_media_error_subjects_exclude_dynamic_values(self):
+        with tempfile.TemporaryDirectory() as work:
+            path = Path(work) / "events"
+            path.write_bytes(
+                b"Bag lookup failed AMSErrorDomain Code=1 private@example.invalid Storefront\n"
+                b"AMSErrorDomain Code=11, NSURLRequest failed HTTP status code: 503 private\n"
+                b"AMSErrorDomain Code=12 private@example.invalid\n"
+                b"AMSErrorDomain Code=314, bag Bag configuration name=secret\n"
+                b"AMSErrorDomain Code=11010 account\n"
+                b"AMSErrorDomain Code=17 storefront\n"
+                b"[pid 90 fd 1] AMSErrorDomain Code=11, Bag response\n")
+            self.assertEqual(session["store_error_signals"](path),
+                             [("AMS 1 mentions bag", 1), ("AMS 1 mentions storefront", 1),
+                              ("AMS 11 mentions HTTP 5xx", 1), ("AMS 11 mentions request", 1),
+                              ("AMS 314 mentions bag", 1), ("AMS 314 mentions configuration", 1),
+                              ("AMSErrorDomain", 6), ("AMSErrorDomain 1", 1), ("AMSErrorDomain 11", 1),
+                              ("AMSErrorDomain 12", 1), ("AMSErrorDomain 17", 1), ("AMSErrorDomain 314", 1)])
+
     def test_network_cancellations_are_separate_from_unavailable_hosts(self):
         with tempfile.TemporaryDirectory() as work:
             path = Path(work) / "events"

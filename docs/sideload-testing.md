@@ -418,8 +418,13 @@ short numeric error codes for known domains and counts go to the
 workflow output. The report also groups socket errors by Darwin system
 call and error name. Pending connections are ordinary nonblocking calls.
 Even a successful call could be local. Unsupported socket options and
-network policy requests are grouped by known operation names. The test
-discards thread numbers, identifiers, addresses and option values.
+network policy requests are grouped by known operation names. It also
+reports calls that returned an unsupported operation, invalid argument
+or unavailable device, using the kernel's checked-in syscall names.
+For the observed Apple Media Services errors, it counts references to
+topics such as storefront, configuration, account and network on the
+same line. The test discards thread numbers, identifiers, addresses and
+option values. A syscall error can be a routine feature check.
 The disposable DNS-SD service separately counts completed queries by
 client group, destination category and answer family. It writes only
 those three fixed indexes. Other processes may use a cached answer,
