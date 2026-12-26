@@ -215,6 +215,26 @@ class StoreTest(unittest.TestCase):
             self.tap.assert_not_called()
 
     @mock.patch("time.sleep")
+    def test_no_tap_on_a_new_frame_during_the_final_foreground_check(self, _):
+        for action, view in ((store.browse, category("today")), (store.request_get, page(self.product))):
+            for change_at in (1, 2):
+                checks = 0
+                def change():
+                    nonlocal checks
+                    if self.read.call_count == 2:
+                        checks += 1
+                        if checks == change_at:
+                            self.frames.last = (800, 1600, 2, b"unread prompt")
+                    return True
+                self.frames.last = self.frame
+                self.read.reset_mock()
+                self.read.return_value = view
+                with mock.patch.object(store, "free_listing", return_value=True):
+                    self.assertFalse(action(self.frames, change, self.read, self.tap))
+                self.assertEqual(checks, change_at)
+                self.tap.assert_not_called()
+
+    @mock.patch("time.sleep")
     def test_browsing_requires_two_different_loaded_categories(self, _):
         def tap(point):
             self.frames.count += 1

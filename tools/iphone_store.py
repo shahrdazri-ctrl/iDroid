@@ -248,17 +248,18 @@ def native_testflight_result(flags, boxes, width, height):
 
 
 def read_twice(frames, active, read, action, ready, tries):
-    """Wait for a complete page, never repeat a tap or retry a blocked screen."""
+    """Keep the exact frame alongside the two readings for the pre-tap check."""
     for attempt in range(tries):
         if attempt:
             time.sleep(4)
         if frames.closed or not active():
             break
-        screens = inspect_page(frames, active, read, action)
+        frame = frames.last
+        screens = inspect_page(frames, active, read, action, frame)
         if screens is None:
             break
         if screens and ready(*screens):
-            return screens
+            return frame, screens
         if screens:
             for flags, boxes, width, height in screens:
                 print("Store check  incomplete page", *(flags or ("no-markers",)),
@@ -267,8 +268,7 @@ def read_twice(frames, active, read, action, ready, tries):
     return None
 
 
-def inspect_page(frames, active, read, action):
-    frame = frames.last
+def inspect_page(frames, active, read, action, frame):
     if frames.closed or not frame or not active():
         return None
     records = []
@@ -287,7 +287,7 @@ def inspect_page(frames, active, read, action):
             print("Store check  page loading")
             return []
         records.append((flags, boxes, *frame[:2]))
-    if frames.closed or frames.last != frame or not active():
+    if not active() or frames.closed or frames.last != frame:
         print("Store check  page changed during inspection")
         return []
     return records
@@ -298,17 +298,17 @@ def browse(frames, active, read, tap, *, tries=1):
     def loaded(a, b):
         return catalog(*a) and catalog(*a) == catalog(*b)
 
-    screens = read_twice(frames, active, read, b"I", loaded, tries)
-    if not screens:
+    result = read_twice(frames, active, read, b"I", loaded, tries)
+    if not result:
         print("Store check  loaded category unconfirmed")
         return False
-    a, b = screens
+    frame, (a, b) = result
     source = catalog(*a)
     print("Store check  loaded category", source)
     left, right = tabs(*a), tabs(*b)
     for dest in ("apps", "games", "today"):
         if dest != source and matching_point(left.get(dest), right.get(dest)):
-            if not active() or frames.closed:
+            if not active() or frames.closed or frames.last != frame:
                 return False
             before = frames.count
             tap(left[dest])
@@ -330,14 +330,15 @@ def request_get(frames, active, read, tap, *, tries=1):
         print("Store check  TestFlight identity or zero price unverified")
         return False
     print("Store check  public US TestFlight price verified as zero")
-    screens = read_twice(frames, active, read, b"T",
-                         lambda a, b: matching_point(get_point(*a), get_point(*b)), tries)
-    if not screens:
+    result = read_twice(frames, active, read, b"T",
+                        lambda a, b: matching_point(get_point(*a), get_point(*b)), tries)
+    if not result:
         return False
+    frame, screens = result
     a, b = (get_point(*s) for s in screens)
-    if not matching_point(a, b) or not active() or frames.closed:
+    if not matching_point(a, b) or not active() or frames.closed or frames.last != frame:
         print("Store check  no unique free TestFlight Get button")
         return False
-    print("Store check  requesting TestFlight with Get")
     tap(a)
+    print("Store check  requested TestFlight with Get")
     return True

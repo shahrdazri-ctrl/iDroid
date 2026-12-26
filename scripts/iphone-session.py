@@ -2542,10 +2542,11 @@ def store_sheet(proc, kernel, sock, frames, audio):
 
     # Never send input to the sheet. The native store results above
     # stand even when Apple's product controller can display the listing.
-    screens = iphone_store.read_twice(frames, active, read_panel, b"T", product, 10)
-    if not screens:
+    result = iphone_store.read_twice(frames, active, read_panel, b"T", product, 10)
+    if not result:
         print("StoreKit comparison  TestFlight details unconfirmed")
         return
+    _, screens = result
     points = [iphone_store.get_point(*s) for s in screens]
     print("StoreKit comparison  TestFlight details visible, Get position",
           "confirmed" if iphone_store.matching_point(*points) else "unconfirmed")
