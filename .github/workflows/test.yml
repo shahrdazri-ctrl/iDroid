@@ -836,15 +836,51 @@ jobs:
             build/android/ikernel-base build/android/ikernel
       # Keep the Android presentation path out of this Linux test. The
       # store_compositor test also enables Vulkan for backboardd.
-      - name: Select Mesa software Vulkan for the iPhone Metal test
+      - name: Look up the Ubuntu software Vulkan package
         if: inputs.iphone_session && inputs.iphone_gpu
+        id: mesa
         run: |
           sudo apt-get update -q
-          sudo apt-get install -y --no-install-recommends libvulkan1 mesa-vulkan-drivers
+          # A stale mirror can take longer to transfer this package than
+          # it takes to run the iPhone test. Follow the signed index.
+          digest=$(apt-cache --no-all-versions show mesa-vulkan-drivers | awk '$1 == "SHA256:" && !seen++ {print $2}')
+          if [[ $digest =~ ^[0-9a-f]{64}$ ]]; then echo "sha=$digest" >> "$GITHUB_OUTPUT"; fi
+      - uses: actions/cache/restore@v6
+        if: steps.mesa.outputs.sha != ''
+        id: mesa-cache
+        with:
+          path: build/session-packages/mesa.deb
+          key: mesa-arm64-${{ steps.mesa.outputs.sha }}
+      - name: Select Mesa software Vulkan for the iPhone Metal test
+        if: inputs.iphone_session && inputs.iphone_gpu
+        id: software-vulkan
+        env:
+          MESA_SHA: ${{ steps.mesa.outputs.sha }}
+        run: |
+          driver=mesa-vulkan-drivers
+          package=./build/session-packages/mesa.deb
+          if [[ -n $MESA_SHA ]]; then
+            if [[ ! -e $package ]]; then
+              mkdir -p build/session-packages
+              (cd build/session-packages && apt-get download mesa-vulkan-drivers &&
+                mv mesa-vulkan-drivers_*_arm64.deb mesa.deb) || echo "Trying the standard APT installer"
+            fi
+            # Treat the cache as untrusted, including on an exact key match.
+            if [[ -f $package && ! -L $package ]] && echo "$MESA_SHA  $package" | sha256sum -c -; then
+              driver=$package
+              echo 'verified=true' >> "$GITHUB_OUTPUT"
+            fi
+          fi
+          sudo apt-get install -y --no-install-recommends libvulkan1 "$driver" tesseract-ocr tesseract-ocr-eng
           icd=$(find /usr/share/vulkan/icd.d -name 'lvp_icd*.json' -print -quit)
           test -s "$icd"
           echo "VK_DRIVER_FILES=$icd" >> "$GITHUB_ENV"
           echo 'IDROID_SESSION_GPU=1' >> "$GITHUB_ENV"
+      - uses: actions/cache/save@v6
+        if: steps.software-vulkan.outputs.verified == 'true' && steps.mesa-cache.outputs.cache-hit != 'true'
+        with:
+          path: build/session-packages/mesa.deb
+          key: ${{ steps.mesa-cache.outputs.cache-primary-key }}
       - uses: actions/cache/restore@v6
         if: inputs.iphone_session && inputs.iphone_gpu
         id: offscreen
