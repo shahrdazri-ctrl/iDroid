@@ -78,20 +78,24 @@ uint32_t dns_scope_id(const char* zone) {
   return ec == std::errc{} && index <= INT_MAX ? index : 0;
 }
 
-namespace { bool dns_publisher_alive(); }
+namespace {
+bool dns_publisher_alive();
 
 // Android publishes LinkProperties independently of the socket's route.
 // During a handover, never take another source's gateway or transport.
-NetworkRoute network_route() {
-  NetworkRoute route;
-  route.addr = net_ipv4_source(&route.mtu);
-  if (!route.addr || !dns_publisher_alive()) return route;
+// Return whether this same live observation can also use network-dns.
+// Do not keep that permission on NetworkRoute: NECP may retain the route
+// through a short outage, but must never retain its plaintext resolvers.
+bool read_published_route(NetworkRoute& route) {
   char file[path::kMax + 32];
   int flen = snprintf(file, sizeof file, "%s/../network-v4", path::root());
-  if (flen < 0 || static_cast<size_t>(flen) >= sizeof file) return route;
+  if (flen < 0 || static_cast<size_t>(flen) >= sizeof file) return false;
   if (FILE* f = fopen(file, "rb")) {
     uint32_t entry[4];
-    while (fread(entry, sizeof entry, 1, f) == 1) {
+    bool empty = true;
+    size_t n;
+    while ((n = fread(entry, 1, sizeof entry, f)) == sizeof entry) {
+      empty = false;
       if (entry[0] != route.addr) continue;
       route.mask = entry[1];
       route.gateway = entry[2];
@@ -99,10 +103,37 @@ NetworkRoute network_route() {
       route.published = true;
       break;
     }
+    // IPv6 cellular with stacked 464XLAT can publish a genuinely empty
+    // IPv4 snapshot. Only the RFC 7335 CLAT range qualifies. A truncated
+    // record or read error is not an empty publication.
+    bool clat = empty && n == 0 && feof(f) && !ferror(f) && (ntohl(route.addr) & 0xfffffff8u) == 0xc0000000u;
     fclose(f);
+    return route.published || clat;
   }
-  return route;
+  return false;
 }
+
+struct RouteSample {
+  NetworkRoute route;
+  bool current_dns = false;
+};
+
+RouteSample sample_route() {
+  RouteSample sample;
+  sample.route.addr = net_ipv4_source(&sample.route.mtu);
+  sample.current_dns = sample.route.addr && dns_publisher_alive() && read_published_route(sample.route);
+  return sample;
+}
+
+bool dns_source_current() {
+  if (!dns_publisher_alive()) return false;
+  NetworkRoute route;
+  route.addr = net_ipv4_source();
+  return route.addr && read_published_route(route);
+}
+}  // namespace
+
+NetworkRoute network_route() { return sample_route().route; }
 
 namespace {
 using namespace idroid::gen;
@@ -4592,40 +4623,8 @@ bool dns_publisher_alive() {
   return alive;
 }
 
-// Verify that the published network-v4 snapshot matches the active IPv4 source
-// so a network handover before NetworkLink runs cannot expose the previous
-// network's plaintext DNS resolvers. When network-v4 is empty (IPv6-only
-// cellular with a stacked 464XLAT CLAT link), accept only the RFC 7335 CLAT
-// source prefix 192.0.0.0/29.
-bool network_v4_matches_source() {
-  uint32_t src = net_ipv4_source();
-  if (src == 0) return false;
-  char v4_path[path::kMax + 32];
-  int vlen = snprintf(v4_path, sizeof v4_path, "%s/../network-v4", path::root());
-  if (vlen < 0 || static_cast<size_t>(vlen) >= sizeof v4_path) return false;
-  FILE* f = fopen(v4_path, "rb");
-  if (!f) return false;
-  uint32_t rec[4];
-  bool saw_any = false;
-  bool matched = false;
-  while (fread(rec, sizeof rec, 1, f) == 1) {
-    saw_any = true;
-    if (rec[0] == src) {
-      matched = true;
-      break;
-    }
-  }
-  fclose(f);
-  if (matched) return true;
-  return !saw_any && (ntohl(src) & 0xFFFFFFF8u) == 0xC0000000u;
-}
-
-// NetworkLink atomically renames network-v4 into place, including when
-// Android loses its default network. Watch the containing directory, not
-// the replaced inode. The kevent timer thread also samples the route in
-// case the panel is absent or has stopped publishing.
-size_t read_host_dns4_list(uint32_t out[4]) {
-  if (!dns_publisher_alive() || !network_v4_matches_source()) return 0;
+size_t read_host_dns4_list(uint32_t out[4], bool current_dns = dns_source_current()) {
+  if (!current_dns) return 0;
   size_t n = 0;
   char dns_path[path::kMax + 32];
   int dlen = snprintf(dns_path, sizeof dns_path, "%s/../network-dns", path::root());
@@ -4649,9 +4648,9 @@ size_t read_host_dns4_list(uint32_t out[4]) {
   return n;
 }
 
-uint32_t host_dns4_hash() {
+uint32_t host_dns4_hash(bool current_dns) {
   uint32_t addrs[4] = {};
-  size_t n = read_host_dns4_list(addrs);
+  size_t n = read_host_dns4_list(addrs, current_dns);
   uint32_t h = 2166136261u ^ static_cast<uint32_t>(n);
   for (size_t i = 0; i < n; ++i) {
     h ^= addrs[i];
@@ -4660,6 +4659,10 @@ uint32_t host_dns4_hash() {
   return h;
 }
 
+// NetworkLink atomically renames network-v4 into place, including when
+// Android loses its default network. Watch the containing directory, not
+// the replaced inode. The kevent timer thread also samples the route in
+// case the panel is absent or has stopped publishing.
 void start_route_watch() {
   if (g_route_source >= 0) return;
   std::string home = std::string(path::root()) + "/..";
@@ -4784,14 +4787,15 @@ void notify_routes(const NetworkRoute& route) {
 }
 
 void refresh_route() {
-  auto route = network_route();
+  auto sample = sample_route();
+  auto& route = sample.route;
   // A later open can consume the probe's last slot. Only the optional
   // retry watch yields; resample before applying the existing route grace.
   if (!route.addr && g_retry_route_watch && g_route_source >= 0 && (errno == EMFILE || errno == ENFILE)) {
     close(g_route_source);
     g_route_source = -1;
     g_retry_route_watch = false;
-    route = network_route();
+    sample = sample_route();
   }
   const uint64_t now = commpage::absolute_time();
   if (route.addr) {
@@ -4810,7 +4814,7 @@ void refresh_route() {
   notify_routes(route);
   if (g_necp.empty()) return;
   // Preserve main's DNS-only changes, and notify same-address transport/cost changes too.
-  const uint32_t dns_hash = route.routed() ? host_dns4_hash() : 0;
+  const uint32_t dns_hash = route.routed() ? host_dns4_hash(sample.current_dns) : 0;
   uint32_t generation = 0;
   bool changed = false;
   for (auto& desc : g_necp) {
@@ -5273,7 +5277,7 @@ void resolve4_linux_dns(const char* name, size_t name_len, uint8_t* out, size_t 
   int dlen = snprintf(dns_path, sizeof dns_path, "%s/../network-dns", path::root());
   if (dlen < 0 || static_cast<size_t>(dlen) >= sizeof dns_path) return;
   if (access(dns_path, F_OK) == 0) {
-    if (dns_publisher_alive()) {
+    if (dns_source_current()) {
       if (FILE* f = fopen(dns_path, "r")) {
         char line[128];
         while (nservers < 4 && fgets(line, sizeof line, f)) {

@@ -1523,6 +1523,21 @@ static void necp_monitor() {
           consume(first, true) && consume(second, true) && next_gen > dns_gen &&
           !memcmp(next_uuid, dns_uuid, 16) && !ok.err &&
           plist.find("<string>8.8.8.8</string><string>8.8.4.4</string>") != std::string::npos);
+    // Keep the grace route for a transient disconnect, never its resolver
+    // list. A return to the same source must restore the DNS generation.
+    const uint32_t resume_addr = route_addr;
+    route_addr = 0;
+    trap::necp_route_tick();
+    plist.clear();
+    ok = copy_agent(first, dns_uuid, 2048, nullptr, &plist);
+    check("NECP withdraws stale resolvers even in route grace",
+          readable(first) && consume(first, true) && consume(first, true) && consume(second, true) &&
+          !ok.err && plist.find("<string>127.0.0.1</string>") != std::string::npos &&
+          plist.find("8.8.8.8") == std::string::npos);
+    route_addr = resume_addr;
+    trap::necp_route_tick();
+    check("NECP wakes clients for restored resolvers at the same address",
+          consume(first, true) && consume(first, true) && consume(second, true));
     unlink(dns_file.c_str());
     trap::necp_route_tick();
     check("NECP clearing network-dns drains update",
@@ -1548,6 +1563,10 @@ static void necp_monitor() {
         change(mobile, true, 0, &after) && after && after != before && details(first, 5, 0x1401, after));
   check("NECP repeat mobile snapshot stays quiet", publish_route(true, ip, mobile) &&
         !readable(first) && !readable(second));
+  auto probes_before_tick = route_probes;
+  trap::necp_route_tick();
+  check("one route probe serves the path and its DNS across NECP clients",
+        route_probes == probes_before_tick + 1 && !readable(first) && !readable(second));
   for (uint32_t mtu : {1380u, 1500u}) {
     route_mtu = mtu;
     check("NECP MTU alone changes path and interface", change(mobile, true) && details(first, 5, 0x1401));
@@ -3202,6 +3221,14 @@ int main() {
     check("dns4 serves live-published resolvers on stacked 464XLAT CLAT (192.0.0.0/29)",
           dr.err == 0 && *P<uint64_t>(kLen) == 8 &&
           *P<uint32_t>(kData) == want1.s_addr && *P<uint32_t>(kData + 4) == want2.s_addr);
+
+    if (FILE* f = fopen(v4_file.c_str(), "wb")) {
+      fwrite(&active_src, sizeof active_src, 1, f);
+      fclose(f);
+    }
+    *P<uint64_t>(kLen) = 16;
+    dr = trap::dns4(args);
+    check("dns4 rejects truncated network-v4 even on stacked CLAT", !dr.err && *P<uint64_t>(kLen) == 0);
 
     if (FILE* f = fopen(v4_file.c_str(), "wb")) {
       uint32_t rec[4] = {active_src, htonl(0xffffff00u), htonl(0x0a0000feu), htonl(1u)};
