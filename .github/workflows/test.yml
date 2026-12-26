@@ -57,7 +57,7 @@ on:
         default: false
       iphone_gpu:
         type: boolean
-        description: In the iPhone session, also test the guest Metal bundle and camera discovery on Linux Vulkan
+        description: In the iPhone session, test Settings, App Store, Metal drawing and camera discovery with Linux Vulkan
         default: false
       iphone_headphones:
         type: boolean
@@ -743,8 +743,8 @@ jobs:
           [ -e build/android/ikernel-base ] || { echo "no ikernel of the base: nothing to compare"; exit 0; }
           scripts/bench-compare.py --summary "$GITHUB_STEP_SUMMARY" "$IDROID_LOCAL_DIR/root" \
             build/android/ikernel-base build/android/ikernel
-      # Keep the Android presentation path out of this Linux test. Only
-      # the guest camera service and one probe receive a Vulkan device.
+      # Keep the Android presentation path out of this Linux test. The
+      # session restricts Vulkan to the two native apps, camera and probe.
       - name: Select Mesa software Vulkan for the iPhone Metal test
         if: inputs.iphone_session && inputs.iphone_gpu
         run: |

@@ -210,10 +210,11 @@ Apple Account credentials or user data are involved.
 
 Selecting **iphone_gpu** as well builds the phone's Metal bundle and a native
 Linux GPU host using the pinned patch series. Mesa's software Vulkan driver
-serves `cameracaptured` and `DevRunner`. The rest of the session keeps the
-CPU compositor. The Metal check requires two complete 64 × 64 pixel readbacks,
+serves `cameracaptured`, `DevRunner`, `Preferences` and `AppStore`.
+The rest of the session keeps the CPU compositor. The Metal check requires
+two complete 64 × 64 pixel readbacks,
 one after a clear and one after compiling a shader and drawing a triangle.
-AVFoundation checks the synthetic lens inventory without capturing media.
+AVFoundation must find all three simulated cameras without capturing media.
 This isolates the guest graphics and camera services from Android's native
 window, physical Camera2 sensors and Adreno driver. Measure frame pacing,
 thermals and capture latency on the phone separately.

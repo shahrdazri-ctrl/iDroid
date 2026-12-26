@@ -76,7 +76,7 @@ class SessionTest(unittest.TestCase):
             self.assertNotIn("private", output.getvalue())
             self.assertNotIn("nope", output.getvalue())
 
-    def test_offscreen_session_is_explicit_and_confined_to_probe_and_camera(self):
+    def test_offscreen_session_is_explicit_and_confined_to_tested_programs(self):
         session = check["gpu_session"]
         with tempfile.TemporaryDirectory() as work, mock.patch("subprocess.Popen") as launch, \
                 mock.patch("pathlib.Path.resolve", return_value=Path("/fixture/gpu-host")), \
@@ -89,7 +89,8 @@ class SessionTest(unittest.TestCase):
             proc.poll.return_value = None
             with session(work, True) as args:
                 self.assertEqual(args, ["--gpu", str(Path(work) / "gpu"), "--gpu-only", "cameracaptured",
-                                        "--gpu-only", "DevRunner"])
+                                        "--gpu-only", "DevRunner", "--gpu-only", "Preferences",
+                                        "--gpu-only", "AppStore"])
                 self.assertNotIn("--display", launch.call_args.args[0])
                 self.assertLessEqual(set(launch.call_args.kwargs["env"]),
                                      {"PATH", "HOME", "LC_ALL", "TMPDIR", "VK_DRIVER_FILES"})
@@ -426,6 +427,28 @@ class SessionTest(unittest.TestCase):
         labels = [(s,) for s in "what's new in the app store learn more private-example@example.com".split()]
         self.assertEqual(list(check["welcome_markers"]((360, 800, 0, frame), labels)),
                          ["intro-heading", "one-blue-button", "learn-more-text", "what-s-new-in-text"])
+
+    def test_store_regions_only_report_known_markers_and_never_produce_taps(self):
+        regions = check["store_regions"]
+        frame = (360, 800, 0, b"\x28\x72\xf0\xff" * 360 * 800)
+        self.assertEqual(list(regions(None)), [])
+        self.assertEqual(list(regions((360, 800, 0, b"short"))), [])
+        def read(action, width, height, crop, mode):
+            self.assertEqual((action, width, mode), (b"I", 300, "6"))
+            self.assertEqual(crop, b"\x28" * width * height)
+            return next(results)
+        results = iter([
+            (("whats-new-text",), [(s,) for s in "what's new in the app store".split()]),
+            ((), [("never-print@example.com",), ("937251",)]),
+            (("continue-text",), [("continue",), ("privacy",)]),
+        ])
+        with mock.patch.dict(regions.__globals__, {"recognize": read}), mock.patch.object(check["panel"], "touch") as tap:
+            self.assertEqual(list(regions(frame)), [
+                ("header", "short", "whats-new-text", "intro-heading"),
+                ("body", "short"),
+                ("footer", "short", "continue-text", "continue", "privacy"),
+            ])
+            tap.assert_not_called()
 
     def test_no_touch_on_unrecognized_screens_or_a_changed_screen(self):
         observe = check["observe_screen"]

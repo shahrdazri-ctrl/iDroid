@@ -324,6 +324,35 @@ def panel_flags(action, frame):
     return read_panel(action, frame)[0]
 
 
+def store_regions(frame):
+    """Read the header, body and footer separately. Diagnostic only, never used for input."""
+    if not frame:
+        return
+    width, height, _, rgba = frame
+    if width < 320 or height < 600 or len(rgba) != width * height * 4 or len(rgba) > panel.MAX_FRAME_BYTES:
+        return
+    # A centred sheet can include a dimmed store page underneath it.
+    # Tesseract can combine the two layers into a misleading heading.
+    # Check a narrower region of the page and the red channel for white
+    # on glass text. Report known features only, never the recognized text.
+    for label, low, high in (("header", .06, .41), ("body", .35, .72), ("footer", .66, .97)):
+        top, bottom = int(height * low), int(height * high)
+        side = width // 12
+        crop = b"".join(rgba[4 * (width * y + side):4 * (width * (y + 1) - side):4]
+                        for y in range(top, bottom))
+        flags, boxes = recognize(b"I", width - 2 * side, bottom - top, crop, "6")
+        words = intro_words(boxes)
+        extra = [key for key in ("continue", "done", "next", "privacy", "advertising", "notifications",
+                                  "games", "updates", "today", "search", "apps", "redeem", "subscriptions",
+                                  "payment", "connect", "account", "dismiss", "loading", "terms", "purchase",
+                                  "version history", "purchases", "turn on", "get started", "learn more")
+                 if " " + key + " " in words]
+        if any(t in words for t in INTRO_TITLES):
+            extra.append("intro-heading")
+        coverage = "empty" if not boxes else "short" if len(boxes) < 7 else "text"
+        yield label, coverage, *flags, *(s.replace(" ", "-") for s in extra)
+
+
 def settings_row(flags, boxes, width, height):
     """Only the two navigation rows of a fresh signed-out Preferences screen."""
     # On first boot Settings sometimes shows only "Apple Account" while
@@ -450,6 +479,9 @@ def observe_screen(proc, kernel, sock, frames, name, action, target):
         frame = frames.last
         flags, boxes = read_panel(action, frame, "6" if attempt % 2 else "11")
         print(f"{name}  visible markers", *(flags or ("none-recognized",)))
+        if attempt == 0 and action in (b"I", b"M", b"T", b"G") and "store-intro" in flags:
+            for markers in store_regions(frame):
+                print("AppStore  section", *markers)
         if action in (b"P", b"I") and frame:
             if action == b"P":
                 row = settings_row(flags, boxes, *frame[:2])
@@ -469,6 +501,9 @@ def observe_screen(proc, kernel, sock, frames, name, action, target):
                       *(key for key, text in (("manual", " sign in manually "), ("device", " another apple device "),
                                               ("email", " email or phone "), ("password-copy", " password "),
                                               ("continue", " continue ")) if text in labels))
+            if action == b"P" and "sign-in-choices" in flags:
+                print("Settings manual row", "unconfirmed" if not row else
+                      "stable" if frames.last == frame else "changing")
             if not row and page not in tapped and attempt < 3 and (
                     intro_flags(flags, False) or intro_flags(flags, True)
                     or "sign-in-choices" in flags and set(flags) <= {"sign-in-choices", "sign-in", "account"}
@@ -584,8 +619,12 @@ def observe_product(proc, kernel, frames, mobile):
     print("LaunchProbe  StoreKit GarageBand product", garage)
     if presented and foreground(kernel, b"L"):
         time.sleep(4)
-        flags = panel_flags(b"T", frames.last)
+        frame = frames.last
+        flags = panel_flags(b"T", frame)
         print("LaunchProbe  StoreKit visible markers", *(flags or ("none-recognized",)))
+        if "welcome-text" in flags or "whats-new-text" in flags:
+            for markers in store_regions(frame):
+                print("LaunchProbe  StoreKit section", *markers)
 
 
 def audio_signal(pcm, bits):
@@ -834,7 +873,7 @@ def developer_session(proc, kernel, sock, frames, job):
                             "local Keychain", "wide camera", "ultrawide camera", "front camera",
                             "Metal device", "Metal clear and readback", "Metal compile and draw"), flags):
         print(f"DevProbe  {title}  {STATUS[code]}")
-    return active and flags[8:] == "+++"
+    return active and flags[5:] == "++++++"
 
 
 def sideload(proc, kernel, sock, frames, job, audio):
@@ -942,7 +981,7 @@ def inspect(proc, kernel, sock, address, job, developer, offscreen=False):
     launch(proc, kernel, sock, frames, "AppStore", b"G")
     reachable = network_evidence(outcome)
     sideload(proc, kernel, sock, frames, job, address.with_name("audio"))
-    metal = developer_session(proc, kernel, sock, frames, developer)
+    camera_and_metal = developer_session(proc, kernel, sock, frames, developer)
     # TestFlight is a separate download and should be absent from a clean root.
     # A response from a public page is not an authorization check.
     if not account or not store or not signup or not listing or outcome[:2] != "++":
@@ -951,8 +990,8 @@ def inspect(proc, kernel, sock, address, job, developer, offscreen=False):
         raise RuntimeError("account or store HTTPS unavailable from this guest")
     if not reachable:
         raise RuntimeError("guest reachability or public TestFlight lookup failed")
-    if offscreen and not metal:
-        raise RuntimeError("offscreen Metal did not render and read back the expected pixels")
+    if offscreen and not camera_and_metal:
+        raise RuntimeError("the guest could not enumerate all three cameras or render and read back both Metal frames")
 
 
 def settings_events(events):
@@ -986,7 +1025,7 @@ def settings_events(events):
 
 @contextlib.contextmanager
 def gpu_session(work, enabled):
-    """Use system Vulkan for camera services and the SwiftUI probe only."""
+    """Expose Vulkan to the two native apps under test, the camera service and DevProbe."""
     if not enabled:
         yield []
         return
@@ -1011,8 +1050,9 @@ def gpu_session(work, enabled):
 
         if not wait_for(proc, 90, ready, "offscreen GPU"):
             raise RuntimeError("no offscreen GPU device")
-        print("Offscreen Vulkan host ready for cameracaptured and DevRunner")
-        yield ["--gpu", str(address), "--gpu-only", "cameracaptured", "--gpu-only", "DevRunner"]
+        programs = ("cameracaptured", "DevRunner", "Preferences", "AppStore")
+        print("Offscreen Vulkan host ready for", *programs)
+        yield ["--gpu", str(address), *(arg for name in programs for arg in ("--gpu-only", name))]
         if proc.poll() is not None:
             raise RuntimeError("offscreen GPU stopped during the iPhone session")
     finally:
