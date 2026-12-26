@@ -368,7 +368,11 @@ The session counts known store error categories from a
 temporary trace of the App Store and three store services. The trace
 stays in the disposable runner's temporary directory. Only fixed names,
 short numeric error codes for known domains and counts go to the
-workflow output. After a successful initial load, the test
+workflow output. The report also groups socket errors by Darwin system
+call and error name. Pending connections are ordinary nonblocking calls.
+Even a successful call could be local. The test discards the thread
+number and all arguments, so these counts cannot identify a destination.
+After a successful initial load, the test
 selects at most one more category and taps Get at most once.
 
 For failed lookups, the test checks the service name against the firmware's

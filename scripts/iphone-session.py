@@ -2699,6 +2699,9 @@ def store_error_signals(events):
             continue
         if b"write fd 2:" in line or b"writev fd 2:" in line or b" fd 2]" in line:
             totals["stderr records"] += 1
+        if result := iphone_services.socket_result(line):
+            totals[result] += 1
+            continue
         if b"Error" not in line and b"error" not in line and b"fail" not in line and b"connect" not in line \
                 and b"invalid" not in line and b"no " not in line and b"unavailable" not in line:
             continue

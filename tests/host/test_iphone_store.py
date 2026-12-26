@@ -349,6 +349,26 @@ class StoreTest(unittest.TestCase):
                              [("AMSErrorDomain", 2), ("ASDErrorDomain", 1), ("ASDErrorDomain 509", 1),
                               ("NSCocoaErrorDomain", 1), ("NSCocoaErrorDomain 4099", 1)])
 
+    def test_store_socket_results_count_darwin_errors_but_discard_arguments(self):
+        with tempfile.TemporaryDirectory() as work:
+            path = Path(work) / "events"
+            path.write_bytes(
+                b"[5] connectx(0x6, 0xabcdf, 0, 0x4) = errno 0x24\n"
+                b"[6] connect_nocancel(0x1, 0x234, 0x1c, 0) = errno 0x33\n"
+                b"[7] connect(0, 0, 0, 0) = errno 0x33\n"
+                b"[7] connectx(0x1, 0x2, 0, 0) = 0\n"
+                b"[8] sendmsg_x(0xf, 0x88, 0x1, 0) = errno 0x2d\n"
+                b"[9] setsockopt(0x4, 0, 0x1, 0xf) = errno 0x13\n"
+                b"[8] socket(0x2, 0x1, 0, 0) = 0x3\n"
+                b"[6] recvmsg(0x5, 0x2, 0, 0) = errno 0x23\n"
+                b"[7] connect(0, 0, 0, 0) = errno 0x33 private\n"
+                b"[pid 40 fd 2] [7] connect(0, 0, 0, 0) = errno 0x33\n"
+                b"[8] connect(private, 0, 0, 0) = errno 0x33\n"
+                b"[8] other(0, 0, 0, 0) = errno 0x33\n")
+            self.assertEqual(session["store_error_signals"](path),
+                             [("connect ENETUNREACH", 2), ("connectx pending", 1), ("connectx returned", 1),
+                              ("sendmsg_x ENOTSUP", 1), ("setsockopt ENODEV", 1), ("stderr records", 1)])
+
     def test_store_lookup_counts_exclude_unrelated_apps_and_unknown_names(self):
         with tempfile.TemporaryDirectory() as work:
             folder = Path(work) / "private/var/log"
