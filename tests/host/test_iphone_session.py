@@ -897,6 +897,48 @@ class SessionTest(unittest.TestCase):
         self.assertEqual(set(flags), {"allow", "camera", "access", "location"})
         self.assertEqual(check["screen_flags"](b"C", "Video Photo"), ("photo", "video"))
 
+    def test_synthetic_pattern_prompt_requires_a_unique_fixture_and_button(self):
+        choose = check["pattern_permission"]
+        title = "cameraprobe would like to access the camera view a synthetic camera test pattern"
+        labels = [(s, 130, 565, 90, 33, 97) for s in title.split()]
+        no = [("don’t", 185, 840, 76, 37, 93), ("allow", 271, 840, 81, 35, 96)]
+        yes = ("allow", 501, 841, 76, 36, 99)
+        self.assertEqual(choose(labels + no + [yes], 800, 1600), (539/800, 859/1600))
+        stacked = [("don't", 320, 905, 75, 35, 96), ("allow", 405, 905, 75, 35, 96)]
+        ok = ("ok", 375, 811, 50, 35, 98)
+        self.assertEqual(choose(labels + stacked + [ok], 800, 1600), (.5, 828.5/1600))
+        for invalid in (labels[1:] + no + [yes], labels[:-1] + no + [yes], labels + [yes],
+                        labels + no, labels + no + [yes, yes], labels + no + [(*yes[:-1], 58)],
+                        labels + no + [ok], labels + no + [("allow", 175, 841, 75, 35, 96)]):
+            self.assertIsNone(choose(invalid, 800, 1600))
+        for word in ("microphone", "notifications", "payment", "terms", "account", "install",
+                     "network", "contacts", "verification", "location", "tracking", "library"):
+            self.assertIsNone(choose(labels + no + [yes, (word, *yes[1:])], 800, 1600))
+
+    def test_camera_probe_cannot_run_without_an_opt_in_and_the_live_software_socket(self):
+        verify = check["capture_probe"]
+        with tempfile.TemporaryDirectory() as temp:
+            home = Path(temp)
+            camera = check["iphone_camera"].Camera(home / "camera.sock")
+            criteria = dict(GITHUB_EVENT_NAME="workflow_dispatch", IDROID_TARGET="local",
+                            IDROID_CAMERA_PROBE="1", IDROID_SESSION_GPU="1",
+                            RUNNER_OS="Linux", RUNNER_ARCH="ARM64")
+            def blocked():
+                with self.assertRaisesRegex(RuntimeError, "requires the software camera"):
+                    verify(None, home / "ikernel", None, camera)
+            with mock.patch.dict(os.environ, criteria, clear=True):
+                blocked()
+            with camera:
+                for missing in criteria:
+                    with mock.patch.dict(os.environ, {**criteria, missing: ""}, clear=True):
+                        blocked()
+                docs = home / "root/private/var/mobile/Containers/Data/Application/app/Documents"
+                docs.mkdir(parents=True)
+                (docs / "CameraProbe-ready").touch()
+                with mock.patch.dict(os.environ, criteria, clear=True):
+                    with self.assertRaisesRegex(RuntimeError, "clean guest"):
+                        verify(None, home / "ikernel", None, camera)
+
     def test_only_defer_styles_on_a_fresh_unchanged_camera_sheet(self):
         defer = check["defer_camera_styles"]
         frame = (540, 1158, 0, b"\xff" * 540 * 1158 * 4)

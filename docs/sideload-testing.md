@@ -329,6 +329,15 @@ The rest of the session keeps the CPU compositor. The Metal check requires
 two complete 64 × 64 pixel readbacks,
 one after a clear and one after compiling a shader and drawing a triangle.
 AVFoundation must find all three simulated cameras without capturing media.
+
+To test video delivery, also select **camera_probe**. This option installs
+a separate CameraProbe IPA through the normal inbox and opens its VGA
+video mode. Only on that fresh ARM64 Linux guest with the software pattern
+socket connected, the test can allow CameraProbe's camera request. Two
+independent readings must identify the fixture, its exact usage text and
+the same button. No audio, photo or physical camera is involved. The test
+reports the permission result, session state, a five-frame check of pixel
+dimensions and timestamps, and the number of synthetic frames sent.
 The synthetic NV12 source listens on CameraLink's socket from boot. The
 session opens Camera and counts lens connections, complete frame writes
 and the two phases of a changing four-tile pattern in the viewfinder

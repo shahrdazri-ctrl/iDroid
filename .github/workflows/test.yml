@@ -63,6 +63,10 @@ on:
         type: boolean
         description: In the disposable iPhone session, verify category browsing and request only free TestFlight. Stop at any approval or login.
         default: false
+      camera_probe:
+        type: boolean
+        description: With iphone_session and iphone_gpu, let the test IPA access only the software pattern on the disposable Linux guest.
+        default: false
 
 # A newer push to a pull request or a ci/** branch ends its older run. A run on main goes to its
 # end: it is the one whose kept guest programs (guest-kept) every pull request reads, and ended
@@ -631,6 +635,7 @@ jobs:
           out = Path("build/guest")
           smoke["build_ipa"](out, 1, session=True)
           smoke["build_developer"](out, session=True)
+          smoke["build_camera"](out, session=True)
           PY
       # Restore the exact bundle set built in apk.yml, keyed to the same
       # Xcode version, upstream sources, shader data and fork patch series.
@@ -803,6 +808,7 @@ jobs:
         timeout-minutes: 25
         env:
           IDROID_VERIFY_STORE: ${{ inputs.verify_store && '1' || '0' }}
+          IDROID_CAMERA_PROBE: ${{ inputs.camera_probe && inputs.iphone_gpu && '1' || '0' }}
         run: |
           set -euo pipefail
           if ! command -v tesseract >/dev/null || ! tesseract --list-langs 2>/dev/null | grep -qx eng; then

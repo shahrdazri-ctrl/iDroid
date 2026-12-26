@@ -3,6 +3,20 @@
 #import <AVFoundation/AVFoundation.h>
 #import "CameraColor.h"
 
+#if IDROID_SESSION_TEST
+// Only the disposable guest build reports fixed boolean results. Never
+// publish media, device identifiers, framework errors or paths.
+static NSString *stagePath(NSString *name) {
+  NSString *file = [@"Documents/CameraProbe-" stringByAppendingString:name];
+  return [NSHomeDirectory() stringByAppendingPathComponent:file];
+}
+static void cameraResult(NSString *stage, BOOL value) {
+  [(value ? @"+" : @"-") writeToFile:stagePath(stage) atomically:YES encoding:NSUTF8StringEncoding error:nil];
+}
+#else
+#define cameraResult(stage, value) ((void)0)
+#endif
+
 // Compare an ordinary AVCaptureVideoPreviewLayer with a video-data consumer.
 // Only aggregate diagnostics leave the sample callback.
 // No pictures are stored or sent over the network.
@@ -76,6 +90,8 @@ static NSString *discover(void) {
           image.extent.size.height!=CVPixelBufferGetHeight(pixel)) self.failures++;
     }
   }
+  if (self.received == 5)
+    cameraResult(@"frames", pixel && self.accepted > 0 && !self.invalid && !self.failures);
   double now = NSProcessInfo.processInfo.systemUptime;
   if (self.received>1 && now-self.reported<0.5) return;
   self.reported = now;
@@ -105,6 +121,7 @@ static NSString *discover(void) {
 @property(nonatomic, strong) dispatch_queue_t queue;
 @property(nonatomic) NSUInteger generation, frames;
 @property(nonatomic) BOOL active;
+- (void)tap;
 
 @end
 
@@ -153,6 +170,26 @@ static NSString *discover(void) {
   [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(background:)
       name:UIApplicationDidEnterBackgroundNotification object:nil];
 }
+
+#if IDROID_SESSION_TEST
+- (void)waitForCaptureRequest:(NSUInteger)tries {
+  if (!tries || self.generation || !self.view.window) return;
+  if ([[NSFileManager defaultManager] removeItemAtPath:stagePath(@"start") error:nil]) {
+    // VGA video only. No microphone or photo request.
+    self.format.selectedSegmentIndex = 3;
+    [self tap];
+    return;
+  }
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 2), dispatch_get_main_queue(), ^{
+    [self waitForCaptureRequest:tries - 1];
+  });
+}
+- (void)viewDidAppear:(BOOL)animated {
+  [super viewDidAppear:animated];
+  cameraResult(@"ready", YES);
+  [self waitForCaptureRequest:80];
+}
+#endif
 
 - (void)viewDidLayoutSubviews {
   [super viewDidLayoutSubviews];
@@ -215,7 +252,9 @@ static NSString *discover(void) {
   BOOL scan = self.order.selectedSegmentIndex == 0;
   dispatch_async(self.queue, ^{
     NSString *before = scan ? discover() : @"permission first";
+    cameraResult(@"requested", YES);
     [AVCaptureDevice requestAccessForMediaType:AVMediaTypeVideo completionHandler:^(BOOL allowed) {
+      cameraResult(@"allowed", allowed);
       dispatch_async(dispatch_get_main_queue(), ^{
         if (attempt != self.generation) return;
         if (!allowed) { [self stop:@"Access denied. Retry after granting in iOS."]; return; }
@@ -282,6 +321,7 @@ static NSString *discover(void) {
                            (photoMode ? @"1080p" : @"VGA");
     dispatch_async(dispatch_get_main_queue(), ^{
       if (attempt != self.generation) return;
+      cameraResult(@"configuration", failure == nil);
       if (failure) { [self stop:[NSString stringWithFormat:@"%@\n%@", inventory, failure]]; return; }
       self.session = session;
       self.output = out;
@@ -305,6 +345,7 @@ static NSString *discover(void) {
       self.status.text = [inventory stringByAppendingString:@"\nWaiting for frames…"];
       dispatch_async(self.queue, ^{
         [session startRunning];
+        cameraResult(@"running", session.running);
         if (photo && session.running) {
           AVCapturePhotoSettings *settings = [AVCapturePhotoSettings photoSettings];
           if (largest.width) settings.maxPhotoDimensions = largest;

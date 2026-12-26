@@ -44,6 +44,12 @@ class Lifecycle(unittest.TestCase):
         self.assertIn("NSCameraUsageDescription", meta)
         self.assertNotIn("NSMicrophoneUsageDescription", meta)
         self.assertNotIn("UIFileSharingEnabled", meta)
+        capture = PROBE["camera_metadata"](session=True)
+        self.assertEqual(capture["CFBundleExecutable"], "CamRunner")
+        self.assertEqual(capture["CFBundleDisplayName"], "CameraProbe")
+        self.assertEqual(capture["NSCameraUsageDescription"], "View a synthetic camera test pattern.")
+        self.assertNotIn("NSMicrophoneUsageDescription", capture)
+        self.assertEqual(meta["CFBundleExecutable"], "Runner")
 
     def test_developer_probe(self):
         meta = PROBE["developer_metadata"]()

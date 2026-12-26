@@ -135,6 +135,11 @@ separately inside iOS.
   transfer and command checks and 32 JPEG comparisons passed. The
   first-run guide opened at 720 × 1544. The test failed when the larger
   display override put Start outside its expected area.
+- The [repeat with a physical 1440 × 3088 emulator panel](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/51962787873/job/160667114721)
+  passed all three resolutions, opened the processor and kernel report
+  and verified which App Store and TestFlight URLs the installed app
+  could receive. The APK used ARM64 translation. This step stopped before
+  guest setup, keeping the first-run screens separate from the iOS tests.
 - [The Android UI tests](sideload-testing.md#checking-the-android-apps-menu-without-a-phone)
   used Robolectric 4.18.1 to load S23 Lab's compiled resources
   on Android 16 and 17. It used 360 × 772 dp at 320, 480 and 640 dpi,

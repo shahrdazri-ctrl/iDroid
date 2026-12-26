@@ -25,10 +25,13 @@ def metadata(build):
                 UIApplicationSceneManifest={"UISceneConfigurations": {"UIWindowSceneSessionRoleApplication": [scene]}})
 
 
-def camera_metadata():
+def camera_metadata(*, session=False):
     result = metadata(1)
     result.update(CFBundleIdentifier="dev.idroid.tests.camera", CFBundleName="CameraProbe",
                   NSCameraUsageDescription="Show a local preview and count incoming frames. No media is saved.")
+    if session:
+        result.update(CFBundleExecutable="CamRunner", CFBundleDisplayName="CameraProbe",
+                      NSCameraUsageDescription="View a synthetic camera test pattern.")
     result.pop("UIFileSharingEnabled")
     result.pop("LSSupportsOpeningDocumentsInPlace")
     return result
@@ -161,17 +164,19 @@ def build_developer(out, *, session=False):
         (out / ipa.name).write_bytes(ipa.read_bytes())
 
 
-def build_camera(out):
+def build_camera(out, *, session=False):
     with tempfile.TemporaryDirectory() as tmp:
         app = Path(tmp) / "Payload/CameraProbe.app"
         app.mkdir(parents=True)
-        (app / "Info.plist").write_bytes(plistlib.dumps(camera_metadata()))
+        info = camera_metadata(session=session)
+        (app / "Info.plist").write_bytes(plistlib.dumps(info))
+        session_args = ["-DIDROID_SESSION_TEST"] if session else []
         subprocess.run(["xcrun", "--sdk", "iphoneos", "clang", "-arch", "arm64",
-                        "-miphoneos-version-min=16.0", "-Wall", "-fobjc-arc", SRC / "CameraProbe.m",
+                        "-miphoneos-version-min=16.0", "-Wall", "-fobjc-arc", *session_args, SRC / "CameraProbe.m",
                         "-framework", "UIKit", "-framework", "Foundation", "-framework", "AVFoundation",
                         "-framework", "CoreMedia", "-framework", "CoreVideo", "-framework", "QuartzCore",
                         "-framework", "CoreImage", "-framework", "CoreGraphics",
-                        "-o", app / "Runner"], check=True)
+                        "-o", app / info["CFBundleExecutable"]], check=True)
         ipa = Path(tmp) / "CameraProbe.ipa"
         subprocess.run(["zip", "-qry", ipa, "Payload"], cwd=tmp, check=True)
         subprocess.run([sys.executable, ROOT / "scripts/ipa-preflight.py", ipa], check=True)

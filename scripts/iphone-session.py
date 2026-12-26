@@ -7,8 +7,10 @@ panel's public HTTPS checks, Settings, App Store, account creation page and
 public TestFlight and GarageBand listings. Touch only known navigation rows in
 signed-out Settings, an informational store welcome page and the local LaunchProbe.
 The optional manual store check may select one other category and Apple's
-free TestFlight Get button. Never enter text or act on permissions, terms,
-confirmation prompts or purchases. Report fixed results, never screen contents.
+free TestFlight Get button. The independent camera test may allow only
+CameraProbe's synthetic video pattern on the disposable Linux guest.
+Never enter text, accept terms, approve downloads or make purchases.
+Report fixed results, never screen contents.
 """
 import contextlib
 from collections import Counter
@@ -990,7 +992,7 @@ def signup_launch(proc, kernel, sock, frames):
 
 
 def stage_probe(home, ipa="LaunchProbe-1.ipa"):
-    if ipa not in ("LaunchProbe-1.ipa", "DevProbe.ipa"):
+    if ipa not in ("LaunchProbe-1.ipa", "DevProbe.ipa", "CameraProbe.ipa"):
         raise ValueError("expected a test IPA")
     name = subprocess.check_output([
         "java", "-Xcheck:jni", "-Djava.library.path=build/session-tools", "-cp", "build/session-tools",
@@ -1398,6 +1400,107 @@ def defer_camera_styles(kernel, frames):
     return True
 
 
+def pattern_permission(boxes, width, height):
+    """Only our fixture's prompt on the opt-in, synthetic camera guest."""
+    words = intro_words(boxes)
+    if (" cameraprobe " not in words or " synthetic camera test pattern " not in words
+            or " access " not in words or " don t allow " not in words or
+            any(" " + word + " " in words for word in (
+                "microphone", "location", "account", "sign in", "buy", "install", "payment",
+                "agree", "accept", "network", "contacts", "tracking", "terms", "share", "notifications",
+                "verification", "password", "passcode", "library", "once", "while using"))):
+        return None
+    labels = [(question_text(b[0]).strip(".,:!"), *b[1:]) for b in boxes]
+    left = list(row_positions(labels, width, height, ("don't", "allow"), .30, .88, minimum=85))
+    if len(left) != 1:
+        return None
+    x, y = left[0]
+    options = []
+    for i, b in enumerate(labels):
+        if b[0] not in ("allow", "ok") or (i and labels[i-1][0] == "don't"):
+            continue
+        if b[5] < 90 or not .009 < b[4] / height < .048:
+            return None
+        bx, by = iphone_store.center(b, width, height)
+        right = .16 < x < .46 and .54 < bx < .84 and abs(y - by) < .01
+        stacked = .39 < x < .61 and abs(x - bx) < .04 and .035 < abs(y - by) < .11
+        if not .3 < by < .88 or not (right or stacked):
+            return None
+        options.append((bx, by))
+    return options[0] if len(options) == 1 else None
+
+
+def capture_probe(proc, kernel, frames, camera):
+    """Check the production sideload path and AVFoundation with a private synthetic source."""
+    home = kernel.parent
+    if (os.getenv("GITHUB_EVENT_NAME") != "workflow_dispatch" or os.getenv("IDROID_TARGET") != "local"
+            or os.getenv("IDROID_CAMERA_PROBE") != "1" or os.getenv("IDROID_SESSION_GPU") != "1"
+            or os.getenv("RUNNER_OS") != "Linux" or os.getenv("RUNNER_ARCH") != "ARM64"
+            or not isinstance(camera, iphone_camera.Camera) or camera.path != home / "camera.sock"
+            or not camera.path.is_socket()):
+        raise RuntimeError("CameraProbe requires the software camera on the disposable ARM64 guest")
+    var = home / "root/private/var"
+    state = var / "idroid"
+    apps = var / "mobile/Containers/Data/Application"
+    ready = "*/Documents/CameraProbe-ready"
+    if list(apps.glob(ready)):
+        raise RuntimeError("CameraProbe requires a clean guest")
+    job = stage_probe(home, "CameraProbe.ipa")
+    install_probe(proc, kernel, job, "CameraProbe", b"dev.idroid.tests.camera")
+    home_button(proc, kernel, frames.sock)
+    (state / "session-capture-app").touch(exist_ok=False)
+    if not wait_for(proc, 45, lambda: foreground(kernel, b"Q") and list(apps.glob(ready))):
+        print("CameraProbe  no ready signal after launch")
+        return False
+    markers = list(apps.glob(ready))
+    if (len(markers) != 1 or developer_states(markers[0], 1) != "+" or
+            developer_states(state / "session-capture-app-launch", 2) != "++"):
+        print("CameraProbe  fresh installation not confirmed")
+        return False
+    doc = markers[0].parent
+    def result(name):
+        return developer_states(doc / ("CameraProbe-" + name), 1)
+
+    def active():
+        return not frames.closed and foreground(kernel, b"Q")
+
+    before = sum(camera.frames.values())
+    (doc / "CameraProbe-start").touch(exist_ok=False)
+    wait_for(proc, 25, lambda: result("requested") == "+" or not active())
+    for _ in range(3):
+        if result("requested") != "+" or result("allowed") != "?" or not active():
+            break
+        time.sleep(2)
+        frame = frames.last
+        if not frame:
+            break
+        points = []
+        for mode in ("11", "6"):
+            flags, boxes = read_panel(b"C", frame, mode)
+            point = pattern_permission(boxes, *frame[:2])
+            points.append(point)
+            words = intro_words(boxes)
+            print("CameraProbe  synthetic prompt", *(token.replace(" ", "-") for token in (
+                "cameraprobe", "synthetic camera test pattern", "access", "don t allow", "allow", "ok",
+                "microphone") if " " + token + " " in words), "matched" if point else "unconfirmed")
+        if (iphone_store.matching_point(*points) and frame == frames.last and active() and
+                result("allowed") == "?"):
+            print("CameraProbe  allow the synthetic camera test pattern")
+            panel.touch(frames.sock, 0, *points[0])
+            time.sleep(.08)
+            panel.touch(frames.sock, 2, *points[0])
+            break
+    wait_for(proc, 8, lambda: result("allowed") != "?" or not active())
+    if result("allowed") == "+":
+        wait_for(proc, 40, lambda: result("frames") != "?" or result("configuration") == "-" or not active())
+    stages = ("ready", "requested", "allowed", "configuration", "running", "frames")
+    for stage in stages:
+        print("CameraProbe ", stage, STATUS[result(stage)])
+    delta = sum(camera.frames.values()) - before
+    print("CameraProbe  simulated frames sent", delta)
+    return active() and delta >= 5 and all(result(stage) == "+" for stage in stages)
+
+
 def camera_session(proc, kernel, frames, camera):
     # Only the offscreen test runs this. A foreground app and a working
     # stream do not imply the preview layer actually showed the pixels.
@@ -1685,8 +1788,16 @@ def inspect(proc, kernel, sock, address, job, developer, camera=None):
     sideload(proc, kernel, sock, frames, job, address.with_name("audio"))
     camera_and_metal = developer_session(proc, kernel, sock, frames, developer)
     document_session(proc, kernel, frames)
+    capture_ok = None
     if camera is not None:
         camera_session(proc, kernel, frames, camera)
+        if os.getenv("IDROID_CAMERA_PROBE") == "1":
+            try:
+                capture_ok = capture_probe(proc, kernel, frames, camera)
+            except (OSError, subprocess.SubprocessError, RuntimeError) as problem:
+                print("CameraProbe  setup failed", type(problem).__name__)
+                capture_ok = False
+            print("CameraProbe  end to end", "verified" if capture_ok else "unverified")
     # TestFlight is a separate download and should be absent from a clean root.
     # A response from a public page is not an authorization check.
     problems = [label for label, ready in (
@@ -1699,6 +1810,8 @@ def inspect(proc, kernel, sock, address, job, developer, camera=None):
         problems.append("guest reachability or public TestFlight lookup")
     if camera is not None and not camera_and_metal:
         problems.append("camera inventory or Metal readback")
+    if capture_ok is False:
+        problems.append("CameraProbe video delivery")
     # Once both probes have run, reboot tests are independent. Keep the
     # original failure visible, even if a fresh launch later works.
     if problems:
@@ -1837,6 +1950,8 @@ def gpu_session(work, enabled):
         if not wait_for(proc, 90, ready, "offscreen GPU"):
             raise RuntimeError("no offscreen GPU device")
         programs = ("cameracaptured", "DevRunner", "Preferences", "AppStore", "Camera")
+        if os.getenv("IDROID_CAMERA_PROBE") == "1":
+            programs += ("CamRunner",)
         print("Offscreen Vulkan host ready for", *programs)
         yield ["--gpu", str(address), *(arg for name in programs for arg in ("--gpu-only", name))]
         if proc.poll() is not None:

@@ -33,7 +33,8 @@ public final class StageLaunchProbe {
         System.loadLibrary("idroidpanel"); // require the same native preflight as the APK
         File home = new File(args[0]), ipa = new File(args[1]);
         boolean launch = "LaunchProbe-1.ipa".equals(ipa.getName());
-        if (!launch && !"DevProbe.ipa".equals(ipa.getName())) throw new IOException("Expected a sideload probe");
+        if (!launch && !"DevProbe.ipa".equals(ipa.getName()) && !"CameraProbe.ipa".equals(ipa.getName()))
+            throw new IOException("Expected a sideload probe");
         InstallJobs store = new InstallJobs(home);
         InstallJobs.Job job = new InstallJobs.Job(InstallJobs.newId(), ipa.getName());
         File part = new File(store.inbox, job.id + ".part");
