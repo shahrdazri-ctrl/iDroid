@@ -4,7 +4,7 @@
 
 No account, purchases, downloads from the store or screenshots. Exercise the
 panel's public HTTPS checks, Settings, App Store, account creation page and
-TestFlight listing. Only the locally built LaunchProbe gets touch input.
+public TestFlight listing. Only the locally built LaunchProbe gets touch input.
 Report named processes, frame counts and fixed results, never screen contents.
 """
 import json
@@ -73,6 +73,24 @@ def report(data):
     return result
 
 
+def network_evidence(directory):
+    def read(name, expected):
+        try:
+            with (directory / name).open("rb") as f:
+                codes = f.read(expected + 1).decode("ascii", errors="replace")
+        except FileNotFoundError:
+            return "?" * expected
+        return codes if len(codes) == expected else "?" * expected
+
+    paths = read("session-path", 7)
+    listing = read("session-catalog", 1)
+    for title, code in zip(("Network path", "IPv4", "IPv6", "Resolver", "Reachability default",
+                            "Reachability account", "Reachability store", "TestFlight public metadata"),
+                           paths + listing):
+        print(f"{title}  {STATUS.get(code, 'connection required' if code == 'C' else 'unknown')}")
+    return paths[0] == '+' and paths[3:] == '++++' and listing == '+'
+
+
 def wait_for(proc, seconds, condition):
     until = time.monotonic() + seconds
     while time.monotonic() < until:
@@ -93,6 +111,59 @@ def foreground(kernel, target):
         return False
 
 
+def screen_flags(action, text):
+    """Coarse English UI evidence for the disposable en-US root. Never return OCR text."""
+    words = " " + " ".join(re.findall(r"[a-z0-9]+", text.lower())) + " "
+    flags = []
+    if any(s in words for s in (" cannot connect ", " unable to connect ", " not connected ",
+                                " connection failed ", " cannot load ", " no internet ", " offline ",
+                                " cannot open the page ", " could not connect ", " could not load ")):
+        flags.append("connection-error")
+    if " retry " in words or " try again " in words:
+        flags.append("retry")
+    if " unable to sign in " in words or " verification failed " in words:
+        flags.append("sign-in-error")
+    if action in (b"P", b"U"):
+        if " apple account " in words or " apple id " in words:
+            flags.append("account")
+        if any(s in words for s in (" sign in ", " sign into ", " email or phone ", " another apple device ")):
+            flags.append("sign-in")
+        if " create " in words and any(s in words for s in (" last name ", " first name ", " birthday ", " date of birth ")):
+            flags.append("sign-up-form")
+    if action in (b"I", b"T"):
+        if " app store " in words and (" continue " in words or " welcome " in words):
+            flags.append("store-intro")
+        if sum(s in words for s in (" today ", " games ", " apps ", " arcade ", " search ")) >= 3:
+            flags.append("store-tabs")
+        if " testflight " in words or " test flight " in words:
+            flags.append("testflight-title")
+        if " get " in words:
+            flags.append("get-button-text")
+        if any(s in words for s in (" developer ", " age rating ", " reviews ", " ratings ", " preview ")):
+            flags.append("product-details")
+    return tuple(flags)
+
+
+def panel_flags(action, frame):
+    if not frame:
+        return ("no-frame",)
+    width, height, _, rgba = frame
+    if width * height * 4 != len(rgba) or not 0 < len(rgba) <= panel.MAX_FRAME_BYTES:
+        return ("invalid-frame",)
+    # The green channel preserves contrast for black, white and system blue.
+    # PGM over stdin avoids creating a screenshot or an OCR output file.
+    pixels = f"P5\n{width} {height}\n255\n".encode("ascii") + rgba[1::4]
+    try:
+        task = subprocess.run(["tesseract", "stdin", "stdout", "-l", "eng", "--psm", "11", "--dpi", "240"],
+                              input=pixels, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=10,
+                              env={"PATH": os.defpath, "OMP_THREAD_LIMIT": "1", "LC_ALL": "C"})
+    except (OSError, subprocess.TimeoutExpired):
+        return ("ocr-unavailable",)
+    if task.returncode:
+        return ("ocr-error",)
+    return screen_flags(action, task.stdout.decode("utf-8", errors="ignore"))
+
+
 def launch(proc, kernel, frames, name, action):
     before = frames.count
     already = name in processes(kernel)
@@ -105,6 +176,8 @@ def launch(proc, kernel, frames, name, action):
     running = name in processes(kernel)
     front = foreground(kernel, target)
     print(f"{name}  pre-existing={already}  running={running}  foreground={front}  new panel frames={frames.count - before}")
+    flags = panel_flags(action, frames.last)
+    print(f"{name}  visible markers", *(flags or ("none-recognized",)))
     return active and running and front and not frames.closed
 
 
@@ -205,6 +278,7 @@ def inspect(proc, kernel, sock, address, job):
     signup = launch(proc, kernel, frames, "MobileSafari", b"U")
     print("Requesting the TestFlight listing on a fresh iPhone")
     listing = launch(proc, kernel, frames, "AppStore", b"T")
+    reachable = network_evidence(ready.parent)
     sideload(proc, kernel, sock, frames, job)
     # TestFlight is a separate download and should be absent from a clean root.
     # A response from a public page is not an authorization check.
@@ -212,6 +286,8 @@ def inspect(proc, kernel, sock, address, job):
         raise RuntimeError("a guest prerequisite or application startup failed")
     if any(c not in "+R" for c in outcome[3:5]):
         raise RuntimeError("account or store HTTPS unavailable from this guest")
+    if not reachable:
+        raise RuntimeError("guest reachability or public TestFlight lookup failed")
 
 
 def main():

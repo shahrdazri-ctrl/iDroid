@@ -64,6 +64,32 @@ class SessionTest(unittest.TestCase):
             record.write_text('[{"build":1,"taps":1}]')
             self.assertEqual(check["probe_record"](mobile)["taps"], 1)
 
+    def test_labels_only(self):
+        flags = check["screen_flags"]
+        self.assertEqual(flags(b"P", "Apple Account\nSign In Manually\nuser@example.org"), ("account", "sign-in"))
+        self.assertEqual(flags(b"U", "Create your Apple Account\nFirst Name"), ("account", "sign-up-form"))
+        self.assertEqual(flags(b"I", "Cannot Connect. Retry"), ("connection-error", "retry"))
+        self.assertEqual(flags(b"T", "TestFlight\nGet\nRatings\nSecret info"),
+                         ("testflight-title", "get-button-text", "product-details"))
+        self.assertEqual(flags(b"T", "Today Games Apps Arcade Search"), ("store-tabs",))
+        self.assertEqual(flags(b"I", "GETTING a game"), ())
+        self.assertEqual(check["panel_flags"](b"I", (1, 1, 0, b"x")), ("invalid-frame",))
+
+    def test_no_network_pass_from_a_page_alone(self):
+        out = io.StringIO()
+        with tempfile.TemporaryDirectory() as temp, contextlib.redirect_stdout(out):
+            path = Path(temp)
+            (path / "session-catalog").write_text("+")
+            self.assertFalse(check["network_evidence"](path))
+            for flags in ("++-+-++", "++-++C+", "+++-+++", "private", "++++++++"):
+                (path / "session-path").write_text(flags)
+                self.assertFalse(check["network_evidence"](path))
+            (path / "session-path").write_text("++-++++")
+            self.assertTrue(check["network_evidence"](path))
+            (path / "session-catalog").write_text("H")
+            self.assertFalse(check["network_evidence"](path))
+        self.assertNotIn("private", out.getvalue())
+
     def test_not_run_on_device(self):
         with mock.patch.dict(os.environ, {"IDROID_TARGET": "app"}, clear=True):
             with self.assertRaises(SystemExit):

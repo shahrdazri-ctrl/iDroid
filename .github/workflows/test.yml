@@ -581,7 +581,8 @@ jobs:
           scripts/build-dns.sh
           cp build/guest-dns/idroid-dns build/guest/
           xcrun -sdk iphoneos clang -arch arm64e -miphoneos-version-min=27.0 -O1 -Wall -fobjc-arc \
-            -framework Foundation tests/sideload/SessionInstaller.m -o build/guest/idroid-installd
+            -framework Foundation -framework Network -framework SystemConfiguration \
+            tests/sideload/SessionInstaller.m -o build/guest/idroid-installd
           codesign -f -s - --entitlements guest/installer/entitlements.plist build/guest/idroid-installd
           python3 -c 'import runpy, pathlib; runpy.run_path("scripts/ipa-smoke.py")["build_ipa"](pathlib.Path("build/guest"), 1)'
       # The same ABI tests on this Mac's own XNU: the kept records have to be what it answers.
@@ -711,6 +712,10 @@ jobs:
         timeout-minutes: 14
         run: |
           set -euo pipefail
+          if ! command -v tesseract >/dev/null || ! tesseract --list-langs 2>/dev/null | grep -qx eng; then
+            sudo apt-get update -q
+            sudo apt-get install --no-install-recommends -y -q tesseract-ocr tesseract-ocr-eng
+          fi
           . scripts/device.sh
           trap dkill EXIT
           dkill
