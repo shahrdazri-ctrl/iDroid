@@ -11,7 +11,7 @@
 #include <android/api-level.h>
 #endif
 #include <arpa/inet.h>
-#include "../../kernel/host_resolution.h"
+#include "../../kernel/dns_proxy.h"
 #include "../../kernel/dns_packet.h"
 #include <fcntl.h>
 #include <ifaddrs.h>
@@ -310,8 +310,6 @@ Sys dns4(const uint64_t* a);
 Sys resolve4(const uint64_t* a);
 Sys resolve_addresses(const uint64_t* a);
 bool local_dgram(int fd);
-bool query_dnsproxyd_stream(int fd, const char* name, size_t name_len, uint8_t* stage,
-                            size_t stage_cap, size_t* out_len, IdroidDnsAddresses* both = nullptr);
 int net_lo_closing(int fd);
 void net_lo_closed(int port);
 uint32_t dns_scope_id(const char* zone);
@@ -3801,7 +3799,7 @@ int main() {
         close(dpair[0]);
         char qbuf[256];
         (void)recv(dpair[1], qbuf, sizeof qbuf, 0);
-        // Feed response in 5-byte fragments to exercise recv_exact / discard_exact partial reads.
+        // Feed response in 5-byte fragments to exercise partial reads.
         for (size_t pos = 0; pos < wlen; pos += 5) {
           size_t chunk = std::min<size_t>(5, wlen - pos);
           if (send(dpair[1], wire + pos, chunk, MSG_NOSIGNAL) <= 0) break;
@@ -3839,6 +3837,31 @@ int main() {
         close(dpair[0]);
         close(dpair[1]);
       } else check("dual DNS socketpair", false);
+
+      // Vary where the next wire record meets the read buffer. A
+      // maximal canonical name may straddle reads too. Never return the
+      // second IPv4 result once the output array is full.
+      bool intact = true;
+      for (size_t offset : {size_t(941), size_t(944), size_t(950), size_t(964), size_t(966), size_t(1024)}) {
+        constexpr size_t data = 4 + 4 + 5 * 4 + sizeof(sockaddr_in6) + 4;
+        std::vector<uint8_t> padded(wire, wire + data);
+        uint32_t big_len = htonl(offset);
+        memcpy(padded.data() + data - 4, &big_len, 4);
+        padded.resize(data + offset, 'x');
+        padded.back() = 0;
+        padded.insert(padded.end(), wire + data + sizeof cname1, wire + wlen);
+        if (socketpair(AF_UNIX, SOCK_STREAM, 0, dpair)) { intact = false; break; }
+        bool sent = send(dpair[1], padded.data(), padded.size(), MSG_NOSIGNAL) == ssize_t(padded.size());
+        shutdown(dpair[1], SHUT_WR);
+        IdroidDnsAddresses both{};
+        out_bytes = 0;
+        memset(out_ips, 0x5a, sizeof out_ips);
+        intact &= sent && trap::query_dnsproxyd_stream(dpair[0], "dual.test", 9, out_ips, 4, &out_bytes, &both) &&
+                  both.n6 == 1 && out_bytes == 4 && !memcmp(out_ips, &sa4_1.sin_addr, 4) && out_ips[4] == 0x5a;
+        close(dpair[0]);
+        close(dpair[1]);
+      }
+      check("Android DNS canonical name and answer across read buffers", intact);
     }
 
     // Verify global IPv6 reachability probe never masks EBADF, ENOTSOCK, or EAFNOSUPPORT.
