@@ -28,7 +28,7 @@ Photographic Styles and Set Up Later. The test source sent no video.
 | --- | --- | --- |
 | Settings | Manual sign-in opened the Apple Account identifier form. | Authentication, two-factor approval, persistence, sign-out and iCloud services |
 | Safari | Apple's account creation and sign-in pages rendered. | Completing either web flow and syncing data |
-| App Store | The app opened to its introductory screen. | Browsing, Media & Purchases, downloading and running an app |
+| App Store | Continue opened the choice about personalized ads with Vulkan composition. | Browsing, Media & Purchases, downloading and running an app |
 | StoreKit | Apple's product controller reported success loading GarageBand and TestFlight. The TestFlight controller was presented. | The contents of the product sheets, beta installation and each app's launch |
 | Local apps | The Android extractor and the guest installer staged and launched two developer fixtures. The apps exercised UIKit, SwiftUI, SQLite, local Keychain and audio. | Compatibility with any particular third-party build |
 
@@ -166,6 +166,18 @@ to the share parser and do not exercise a Samsung browser.
 
 ## Android menu and installer
 
+- [Build c9c8ab17 on Android 16](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/51979016543/job/160711036573)
+  passed the decoder, 62 pipe and IPA, 32 camera orientation, synthetic
+  camera resume and silent music reconnect checks. The installed ARM64
+  build ran through Android's native bridge. It handled the expected
+  App Store and TestFlight intent filters, showed the iPhone 14 option
+  and enabled Start at 720 × 1544, 1080 × 2316 and 1440 × 3088. This
+  job checked the Android front end without downloading iOS.
+  The separate 40-test Android 16 and 17 Robolectric suite covered the
+  optional GPU Driver shortcut, a second share arriving during startup,
+  cancellation and an expired link. The shortcut appeared on a simulated
+  S23 Ultra using CPU composition with Turnip available. Opening the
+  shortcut left the configured renderer unchanged.
 - The [signed Android 16 run](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/51974392806/job/160696400450)
   passed 62 checks for IPA handling and interprocess communication, 32
   camera orientation checks, synthetic camera resume and music-mode
