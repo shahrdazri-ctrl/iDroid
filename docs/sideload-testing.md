@@ -361,13 +361,20 @@ the offline catalog. It observes the TestFlight product controller
 without touching its controls. This preserves the native App Store
 browsing and installation results even when the sheet loads.
 
-Selecting **stock_store_job** with **store_compositor** runs a separate
+Selecting **stock_store_job** under **session_comparison** with **store_compositor** runs a separate
 comparison on a fresh, stopped iPhone. It restores the original Apple
 FairPlay service for on-demand requests, leaving its hardware requirements
 and permissions in place. The test verifies the change against the
 firmware before booting. Without the Apple Secure Enclave, synchronous
 requests may stall locationd and other apps. The comparison runs only
 in the manual guest test. No production firmware policy changes.
+
+The **ethernet** comparison publishes the runner's IPv4 source, subnet
+mask, default route and Ethernet interface type in the Android panel
+format for the duration of each boot. It leaves the system resolver in
+place. The check fails if there is no matching active Ethernet route.
+It never prints network addresses. The **standard** session publishes
+no Android route file.
 
 The log counts swap, present and error events in the first 16 MiB
 of the temporary graphics log. This run omits the regular sideload and

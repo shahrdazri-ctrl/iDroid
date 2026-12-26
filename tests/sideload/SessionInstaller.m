@@ -53,6 +53,28 @@ static void checkStoreContent(void) {
   });
 }
 
+// The Linux guest without a panel has a default route but no host
+// transport metadata. Compare what a path subscriber actually receives.
+static void checkNetworkType(void) {
+  nw_path_monitor_t monitor = nw_path_monitor_create();
+  if (!monitor) return;
+  dispatch_queue_t queue = dispatch_queue_create("dev.idroid.tests.route", DISPATCH_QUEUE_SERIAL);
+  nw_path_monitor_set_queue(monitor, queue);
+  nw_path_monitor_set_update_handler(monitor, ^(nw_path_t path) {
+    const char flags[] = {nw_path_get_status(path) == nw_path_status_satisfied ? '+' : '-',
+                          nw_path_uses_interface_type(path, nw_interface_type_wired) ? '+' : '-',
+                          nw_path_uses_interface_type(path, nw_interface_type_wifi) ? '+' : '-',
+                          nw_path_uses_interface_type(path, nw_interface_type_cellular) ? '+' : '-'};
+    [[NSData dataWithBytes:flags length:sizeof flags]
+        writeToFile:@"/private/var/idroid/session-transport" atomically:YES];
+    nw_path_monitor_cancel(monitor);
+  });
+  nw_path_monitor_start(monitor);
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 10 * NSEC_PER_SEC), queue, ^{
+    nw_path_monitor_cancel(monitor);
+  });
+}
+
 // libinfo and Network.framework use different paths. A successful
 // NSURLSession request alone cannot prove that the system resolver is
 // usable. Query the same four public names, without an HTTP request.
@@ -83,6 +105,7 @@ static void observeSession(void) {
                          dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
             @autoreleasepool {
               checkPublishedService();
+              checkNetworkType();
               checkStoreContent();
               checkSystemResolver();
             }

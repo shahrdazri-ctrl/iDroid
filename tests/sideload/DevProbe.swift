@@ -11,6 +11,7 @@ import Security
 #if IDROID_SESSION_TEST
 import AuthenticationServices
 import Darwin
+import Network
 import StoreKit
 import AVFoundation
 import CoreMedia
@@ -194,6 +195,20 @@ private func exerciseDeveloperSession(launches: Int) {
     checkAppPlatform()
     sessionResources()
     exerciseDocuments(firstLaunch: launches == 1)
+    // Compare the public path in a normal app with the installer service.
+    // Distinguish fresh launches and reboots without publishing addresses.
+    let monitor = NWPathMonitor()
+    let queue = DispatchQueue(label: "dev.idroid.tests.network")
+    monitor.pathUpdateHandler = { path in
+        sessionResult(launches == 1 ? "network" : "restarted-network",
+                      [path.status == .satisfied, path.usesInterfaceType(.wiredEthernet),
+                       path.usesInterfaceType(.wifi), path.usesInterfaceType(.cellular),
+                       path.supportsDNS, path.supportsIPv4, path.supportsIPv6,
+                       path.isExpensive, path.isConstrained])
+        monitor.cancel()
+    }
+    monitor.start(queue: queue)
+    queue.asyncAfter(deadline: .now() + 10) { monitor.cancel() }
     Task.detached {
         let storefront = await Storefront.current
         sessionResult("store", [storefront != nil])

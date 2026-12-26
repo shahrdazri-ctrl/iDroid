@@ -75,10 +75,14 @@ on:
         type: boolean
         description: With store_compositor, also observe the TestFlight StoreKit sheet from LaunchProbe if the native catalog stays offline. No input on the sheet.
         default: false
-      stock_store_job:
-        type: boolean
-        description: With store_compositor, compare the original FairPlay service on demand in a fresh guest. Missing Apple hardware may stall the guest.
-        default: false
+      session_comparison:
+        type: choice
+        description: Compare the runner’s Ethernet route in Android format, or the original FairPlay service on demand (requires store_compositor and may stall the guest).
+        options:
+          - standard
+          - ethernet
+          - stock_store_job
+        default: standard
       camera_probe:
         type: boolean
         description: With iphone_session and iphone_gpu, let the test IPA access only the software pattern on the disposable Linux guest.
@@ -126,7 +130,7 @@ jobs:
       host_py: ${{ steps.filter.outputs.host_py }}
     steps:
       - name: Validate the optional App Store comparisons
-        if: (inputs.store_sheet || inputs.stock_store_job) && !inputs.store_compositor
+        if: (inputs.store_sheet || inputs.session_comparison == 'stock_store_job') && !inputs.store_compositor
         run: |
           echo "::error::Select store_compositor for store_sheet and stock_store_job."
           exit 1
@@ -860,7 +864,8 @@ jobs:
           IDROID_STORE_COMPOSITOR: ${{ inputs.store_compositor && '1' || '0' }}
           IDROID_STORE_FHD: ${{ inputs.store_compositor && inputs.store_fhd && '1' || '0' }}
           IDROID_STORE_SHEET: ${{ inputs.store_compositor && inputs.store_sheet && '1' || '0' }}
-          IDROID_STOCK_STORE_JOB: ${{ inputs.store_compositor && inputs.stock_store_job && '1' || '0' }}
+          IDROID_STOCK_STORE_JOB: ${{ inputs.store_compositor && inputs.session_comparison == 'stock_store_job' && '1' || '0' }}
+          IDROID_PUBLISH_ROUTE: ${{ inputs.session_comparison == 'ethernet' && '1' || '0' }}
           IDROID_CAMERA_PROBE: ${{ inputs.camera_probe && inputs.iphone_gpu && '1' || '0' }}
           IDROID_IPA_LIFECYCLE: ${{ inputs.ipa_lifecycle && '1' || '0' }}
         run: |

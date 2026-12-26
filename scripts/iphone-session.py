@@ -31,6 +31,7 @@ import time
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 import panel
 import iphone_camera
+import iphone_route
 import iphone_store
 import iphone_trials
 from iphone_trials import trial_record as probe_record
@@ -125,10 +126,19 @@ def service_registration(home):
     for key, code in zip(("IPv4", "IPv6", "DNS", "global DNS"), result.decode("ascii")):
         print(f"configd  {key}  {STATUS[code]}")
     primary = session_flags(state / "session-primary", rb"[+-]{4}")
+    route = session_flags(state / "session-transport", rb"[+-]{4}")
+    print("Guest network  installer path", route_summary(route.decode("ascii")))
     for i, family in enumerate(("IPv4", "IPv6")):
         print(f"configd  {family} primary interface  {STATUS[chr(primary[2*i])]}  "
               f"service  {STATUS[chr(primary[2*i+1])]}")
     return b"+" in result[:2] and result[2:3] == b"+"
+
+
+def route_summary(flags):
+    labels = ("satisfied", "Ethernet", "Wi-Fi", "cellular", "DNS", "IPv4", "IPv6", "metered", "constrained")
+    if len(flags) not in (4, 9) or set(flags) - {"+", "-"}:
+        return "unknown"
+    return " ".join(label for label, value in zip(labels, flags) if value == "+") or "none"
 
 
 def system_resolver(home):
@@ -1759,6 +1769,7 @@ def app_platform(docs, reboot):
     print("DevProbe  platform expected points", STATUS[flags[8 if reboot else 7]])
     request = read("request", 2)
     print("DevProbe  Apple ID request created", STATUS[request[0]], "empty scopes", STATUS[request[1]])
+    print("DevProbe  network path", route_summary(read("restarted-network" if reboot else "network", 9)))
     if not reboot:
         # The WebKit result can arrive after the other first-launch checks.
         for title, flag in zip(("iPhone platform", "iPhone user agent", "touch", "JavaScript"), read("webkit", 4)):
@@ -2609,7 +2620,7 @@ def boot(home, job, developer, offscreen, phase="standard"):
     # negotiate its socket during boot and AVFoundation discovery too.
     bridge = iphone_camera.Camera(home / "camera.sock") if offscreen else contextlib.nullcontext()
     with tempfile.TemporaryDirectory() as work, socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock, \
-            gpu_session(work, offscreen, compositor) as gpu_args, bridge as camera:
+            gpu_session(work, offscreen, compositor) as gpu_args, bridge as camera, iphone_route.publish(home):
         address = Path(work) / "panel"
         # The optional wide boot is the Android 520 pt width at the
         # S23 Ultra screen ratio and 2x quality. Keep iPhone identity.
@@ -2665,7 +2676,7 @@ def prepare_reboot(home, expected):
         raise RuntimeError("guest did not stop with the expected app markers")
     state = var / "idroid"
     (state / "home-ready").unlink()
-    for name in ("session-front", "session-service", "session-primary", "session-content",
+    for name in ("session-front", "session-service", "session-primary", "session-content", "session-transport",
                  "session-resolver", "session-launch", "session-group-launch"):
         (state / name).unlink(missing_ok=True)
 
