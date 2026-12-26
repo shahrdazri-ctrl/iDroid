@@ -170,6 +170,12 @@ class SessionTest(unittest.TestCase):
                 proc.terminate.assert_not_called()
             proc.terminate.assert_called_once()
             proc.wait.assert_called_once()
+            with tempfile.TemporaryDirectory() as camera, mock.patch.dict(os.environ, IDROID_CAMERA_PROBE="1"):
+                with session(camera, False) as options:
+                    self.assertEqual(options, [])
+                with session(camera, True) as options:
+                    self.assertEqual(options, ["--gpu", str(Path(camera) / "gpu"), "--gpu-not", "backboardd"])
+                    self.assertNotIn("--display", launch.call_args.args[0])
 
     def test_store_only_composition_counts_events_without_printing_trace_data(self):
         render, session = check["rendering_args"], check["gpu_session"]

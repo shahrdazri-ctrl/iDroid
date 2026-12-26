@@ -428,7 +428,9 @@ two complete 64 × 64 pixel readbacks,
 one after a clear and one after compiling a shader and drawing a triangle.
 AVFoundation must find all three simulated cameras without capturing media.
 
-To test video delivery, also select **camera_probe**. This option installs
+To test video delivery, also select **camera_probe**. This matches Android's
+apps mode, giving the media services and applications access to Vulkan
+while backboardd continues to use CPU composition. This option installs
 a separate CameraProbe IPA through the normal inbox and opens its VGA
 video mode. Only on that fresh ARM64 Linux guest with the software pattern
 socket connected, the test can allow CameraProbe's camera request. Two

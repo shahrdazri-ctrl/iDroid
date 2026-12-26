@@ -2576,7 +2576,7 @@ def display_events(log):
 
 @contextlib.contextmanager
 def gpu_session(work, enabled, compositor=False):
-    """Expose Vulkan to selected apps, or to the compositor in a store-only trial."""
+    """Use a focused GPU set, Android's apps mode, or full store composition."""
     if not enabled:
         yield []
         return
@@ -2603,13 +2603,17 @@ def gpu_session(work, enabled, compositor=False):
         if not wait_for(proc, 90, ready, "offscreen GPU"):
             raise RuntimeError("no offscreen GPU device")
         programs = ("cameracaptured", "DevRunner", "Preferences", "AppStore", "Camera")
-        if os.getenv("IDROID_CAMERA_PROBE") == "1":
-            programs += ("CamRunner",)
         if compositor:
             # The Linux GPU host has no Android window. ikernel waits on
             # the render event and reads back the IOSurface on the panel link.
             print("Offscreen Vulkan host ready for system composition")
             yield ["--gpu", str(address)]
+        elif os.getenv("IDROID_CAMERA_PROBE") == "1":
+            # Gpu.Probe.APPS keeps only backboardd off the accelerator.
+            # A small allowlist can omit media services used by
+            # AVFoundation after discovering and configuring a camera.
+            print("Offscreen Vulkan host ready for apps and media services")
+            yield ["--gpu", str(address), "--gpu-not", "backboardd"]
         else:
             print("Offscreen Vulkan host ready for", *programs)
             yield ["--gpu", str(address), *(arg for name in programs for arg in ("--gpu-only", name))]
