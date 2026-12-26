@@ -26,9 +26,9 @@ Photographic Styles and Set Up Later. The test source sent no video.
 
 | Check | Observed result | Still to verify |
 | --- | --- | --- |
-| Settings | Manual sign-in opened the Apple Account identifier form. | Authentication, two-factor approval, persistence, sign-out and iCloud services |
+| Settings | Manual sign-in opened the identifier form. Registration reached the age range screen after reboot. | Completing registration, authentication, two-factor approval, persistence, sign-out and iCloud services |
 | Safari | Apple's account creation and sign-in pages rendered. | Completing either web flow and syncing data |
-| App Store | Today and Apps showed Cannot Connect. Retry, the TestFlight link and the account shortcut did not recover the catalog. | Browsing, Media & Purchases, downloading and running an app |
+| App Store | Today and Apps showed Cannot Connect. Search opened without results. The TestFlight link and account shortcut did not recover the catalog. | Browsing, search results, Media & Purchases, downloading and running an app |
 | StoreKit | Apple's product controller reported success loading GarageBand and TestFlight. The TestFlight controller was presented. | The contents of the product sheets, beta installation and each app's launch |
 | Local apps | The Android extractor and the guest installer staged and launched two developer fixtures. The apps exercised UIKit, SwiftUI, SQLite, local Keychain and audio. | Compatibility with any particular third-party build |
 
@@ -193,6 +193,43 @@ mentioned CommCenter. The firmware service table confirmed that the
 guest had omitted that job. Store clients also tried to contact the
 omitted ad privacy and FairPlay jobs. These observations identify missing
 connections without establishing which ones prevented browsing.
+
+In the [ad privacy comparison](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/51993942509/job/160761224902)
+the store reached Search after Retry and Apps failed. Two screen reads
+confirmed the heading and tab bar. Neither recognized a loaded category.
+The public TestFlight listing was free, but the product link still
+showed Cannot Connect. In DevProbe the payment queue initially had no
+storefront. StoreKit 2 returned one, and the same queue then had one
+immediately and three seconds later. In a separate process, LaunchProbe
+showed an App Store welcome sheet. There was no confirmed Get button.
+
+In the [three-boot account and update check](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/51991626659/job/160759662218),
+Settings opened the identifier form. On the last boot, following
+**Don’t Have an Apple Account?** produced two matching reads of the
+age range screen. No age was selected. Both local app updates opened.
+The second LaunchProbe build lacked the coloured button needed to
+verify touch. GroupProbe found inconsistent preferences or group data.
+The job failed both update checks.
+
+In that run, standard playback gave 2.1 dB left and 4.1 dB right
+separation. Measurement mode gave 60.5 and 65.6 dB respectively, but the
+first section was too quiet or short to pass the calibration check.
+The mixer in the test app preserved stereo on both launches. This
+comparison does not change any other app's playback mode.
+
+The [cellular service comparison](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/51994786871/job/160767809106)
+restored both original CommCenter job variants on demand. All four
+content TLS checks and the public TestFlight lookup passed. The earlier
+CommCenter lookup failures and Cocoa 4099 errors disappeared. The
+informational page persisted after Continue. The screen contained an
+error marker, so the test withheld further input. The runner has no
+modem. The Android build keeps the previous cellular policy.
+
+Eight checks in the ARM64 socket test failed when `connectx` rejected
+every initial data vector. The full suite passed after `4cca0151`.
+Local TCP and UDP receivers each received the seven expected bytes
+once, including a TCP test that waited for a pending connection before
+sending. This comparison cannot establish which calls the store uses.
 
 The [offline audio test](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/51980017682/job/160714989759)
 used AVAudioEngine to mix 16 stereo tracks at 48 kHz. DevProbe exported
@@ -376,6 +413,11 @@ to the share parser and do not exercise a Samsung browser.
 
 ## Display and startup checks
 
+- Home swipes and ordinary scrolling now use the same refresh limit.
+  Android 16 and 17 UI tests covered a 120 Hz guest, focus loss, a
+  refresh preference change during a swipe, 60 and 30 Hz thermal limits,
+  battery saver and recovery. These tests exercise the policy in Java.
+  They do not measure the frame rate on a phone.
 - The 8 GB and 12 GB profiles now use a single Android memory reading
   to select the GPU worker count and whether to defer shader replay.
   Under pressure both select two workers and defer replay. The worker
@@ -510,6 +552,15 @@ The [build with shader buffer reuse](https://github.com/shahrdazri-ctrl/iDroid/a
 passed the same Android checks at all three resolutions. The downloaded
 APK matched its checksum and signing certificate and passed ZIP and
 16 KiB load alignment checks for all 15 ARM64 libraries.
+
+In a [later run](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/51992238614/job/160755409826),
+Android System UI stopped responding before the guide check. Running
+the guide at the emulator's initial QHD+ size before changing display
+settings or testing cameras passed in the
+[signed 07bdbfd8 build](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/51994791919/job/160762793127).
+All three layouts and the return to FHD+ passed, along with the
+installer, link, orientation, camera and audio tests. The downloaded
+APK passed checksum, signer, payload and 16 KiB alignment checks.
 
 With the shader writer paused, a synthetic burst of 48 one-MiB libraries
 retained 48 MiB of payload before `b1d6d0a0` and 15 MiB afterward. The
