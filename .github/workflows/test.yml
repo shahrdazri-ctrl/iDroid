@@ -82,6 +82,7 @@ on:
           - standard
           - ethernet
           - web_catalog
+          - app_finder
           - system_gpu
           - camera_1080p
           - camera_lenses
@@ -153,6 +154,13 @@ jobs:
         if: inputs.session_comparison == 'system_gpu' && (!inputs.iphone_session || !inputs.iphone_gpu || inputs.store_compositor || inputs.verify_store)
         run: |
           echo "::error::Choose iphone_session and iphone_gpu without verify_store or store_compositor for system_gpu."
+          exit 1
+      - name: Validate the App Finder check
+        if: >-
+          inputs.session_comparison == 'app_finder' && (!inputs.iphone_session || !inputs.iphone_gpu ||
+          inputs.verify_store || inputs.store_compositor || inputs.ipa_lifecycle || inputs.camera_probe)
+        run: |
+          echo "::error::Choose iphone_session and iphone_gpu alone for app_finder."
           exit 1
       - name: Validate the public web catalog check
         if: inputs.session_comparison == 'web_catalog' && (!inputs.iphone_session || inputs.verify_store || inputs.store_compositor)
@@ -641,6 +649,9 @@ jobs:
           if [ "${{ inputs.iphone_session }}" = true ]; then
             EXTRA=$(git ls-files -s -- guest kernel/host_resolution.h scripts/build-dns.sh scripts/build-audio.sh \
               scripts/build-camera.sh scripts/ipa-smoke.py scripts/ipa-preflight.py tests/sideload)
+            if [ "${{ inputs.session_comparison }}" = app_finder ]; then
+              EXTRA=$(printf '%s\nfinder\n%s' "$EXTRA" "$(git ls-files -s -- tests/host/appfindertest.swift)")
+            fi
             INPUTS=$(printf '%s\n%s' "$INPUTS" "$EXTRA")
             if [ "${{ inputs.iphone_gpu }}" = true ]; then
               METAL=$(git ls-files -s -- scripts/build-gpu.sh gpu/env.sh gpu/sources.lock gpu/patches/reims-vgpu gpu/bundle)
@@ -717,6 +728,9 @@ jobs:
           from pathlib import Path
           runpy.run_path("scripts/ipa-smoke.py")["build_session"](Path("build/guest"))
           PY
+          if [ "${{ inputs.session_comparison }}" = app_finder ]; then
+            python3 guest/appfinder/build.py build/guest
+          fi
       # Restore the exact bundle set built in apk.yml, keyed to the same
       # Xcode version, upstream sources, shader data and fork patch series.
       - uses: actions/cache/restore@v6
@@ -942,6 +956,7 @@ jobs:
           IDROID_STORE_OVERLAY: ${{ inputs.session_comparison == 'store_overlay' && '1' || '0' }}
           IDROID_STORE_QUIET: ${{ inputs.session_comparison == 'store_quiet' && '1' || '0' }}
           IDROID_STORE_SEARCH: ${{ inputs.session_comparison == 'store_search' && '1' || '0' }}
+          IDROID_APP_FINDER: ${{ inputs.session_comparison == 'app_finder' && '1' || '0' }}
           IDROID_STORE_PRODUCT: ${{ inputs.session_comparison == 'store_product' && '1' || '0' }}
           IDROID_STORE_APPS: ${{ inputs.session_comparison == 'store_apps' && '1' || '0' }}
           IDROID_STORE_IPHONE14: ${{ inputs.session_comparison == 'store_iphone14' && '1' || '0' }}

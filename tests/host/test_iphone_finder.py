@@ -1,0 +1,98 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""App Finder's ordinary list and details. No live requests, credentials or Apple UI."""
+import contextlib
+import io
+import os
+from pathlib import Path
+import runpy
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+with mock.patch.object(sys, "path", list(sys.path)):
+    session = runpy.run_path(str(Path(__file__).resolve().parents[2] / "scripts/iphone-session.py"))
+finder = session["iphone_finder"]
+
+
+def label(text, x, y):
+    return text, x, y, 88, 28, 94
+
+
+def screen(boxes):
+    return session["screen_flags"](b"A", " ".join(b[0] for b in boxes)), boxes
+
+
+class FinderTest(unittest.TestCase):
+    def setUp(self):
+        self.frame = (800, 1600, 0, b"fixture")
+        self.frames = mock.Mock(last=self.frame, count=1, closed=False)
+        self.active = mock.Mock(return_value=True)
+        self.tap = mock.Mock()
+        self.header = [label("app", 38, 140), label("finder", 165, 140),
+                       label("free", 143, 303), label("paid", 380, 303), label("search", 577, 303)]
+        self.names = {"reader", "maps", "camera"}
+        self.rows = [label(s, 233, 520 + i * 153) for i, s in enumerate(sorted(self.names))]
+        self.chart = screen(self.header + self.rows)
+        self.output = io.StringIO()
+        ctx = contextlib.redirect_stdout(self.output)
+        ctx.__enter__()
+        self.addCleanup(ctx.__exit__, None, None, None)
+
+    @mock.patch("time.sleep")
+    def test_two_charts_and_quick_search_stop_before_any_product_action(self, _):
+        def line(words, y):
+            return [label(t, 77 + 90*i, y) for i, t in enumerate(words.split())]
+        suggestions = screen(self.header + line("quick searches", 523) +
+                             [label("testflight", 178, 648), label("garageband", 178, 757)])
+        results = screen(self.header + [label("testflight", 90, 390), label("testflight", 218, 541),
+                                       label("apple", 218, 578), label("free", 598, 557)])
+        detail = screen(line("app details", 95) + line("testflight apple free", 333) +
+                        line("open in app store", 460) + line("apple handles sign in", 637) +
+                        line("version requires", 760))
+        read = mock.Mock(side_effect=[r for s in (self.chart, self.chart, suggestions, results, detail)
+                                      for r in (s, s)])
+        self.tap.side_effect = lambda _: setattr(self.frames, "count", self.frames.count + 1)
+        with mock.patch.object(finder, "chart_names", return_value=self.names):
+            self.assertTrue(finder.browse(self.frames, self.active, read, self.tap))
+        self.assertEqual([c.args[0] for c in self.tap.call_args_list],
+                         [(424/800, 317/1600), (621/800, 317/1600),
+                          (222/800, 662/1600), (262/800, 555/1600)])
+        self.assertNotIn("reader", self.output.getvalue())
+
+    @mock.patch("time.sleep")
+    def test_no_input_on_a_mixed_page_or_after_losing_foreground(self, _):
+        for other in (self.header + self.rows[:2], self.rows, self.header + self.rows + [label("paid", 365, 308)],
+                      self.header + self.rows + [label("confirm", 345, 598)],
+                      self.header + self.rows + [label("password", 211, 603)]):
+            read = mock.Mock(side_effect=[self.chart, screen(other)] * 10)
+            self.assertFalse(finder.check_page(self.frames, self.active, read, self.tap, "free", self.names))
+        def change(*args):
+            self.frames.last = (*self.frame[:2], self.frames.count, b"other")
+            self.frames.count += 1
+            return self.chart
+        self.assertFalse(finder.check_page(self.frames, self.active, change, self.tap, "free", self.names))
+        self.active.return_value = False
+        self.assertFalse(finder.check_page(self.frames, self.active, change, self.tap, "free", self.names))
+        self.tap.assert_not_called()
+
+    def test_finder_and_store_checks_run_separately(self):
+        main = session["main"]
+        boot = mock.Mock(return_value=([], False))
+        stage = mock.Mock(return_value="app")
+        env = dict(GITHUB_EVENT_NAME="workflow_dispatch", IDROID_TARGET="local",
+                   RUNNER_OS="Linux", RUNNER_ARCH="ARM64", IDROID_APP_FINDER="1", IDROID_SESSION_GPU="1")
+        with tempfile.TemporaryDirectory() as tmp, mock.patch("subprocess.run"), \
+                mock.patch.dict(os.environ, dict(env, IDROID_LOCAL_DIR=tmp), clear=True), \
+                mock.patch.dict(main.__globals__, boot=boot, stage_probe=stage, processes=lambda *_: set()):
+            for key in ("IDROID_VERIFY_STORE", "IDROID_STORE_COMPOSITOR", "IDROID_SYSTEM_GPU",
+                        "IDROID_IPA_LIFECYCLE", "IDROID_CAMERA_PROBE", "IDROID_WEB_CATALOG"):
+                with mock.patch.dict(os.environ, {key: "1"}), self.assertRaises(SystemExit):
+                    main()
+            stage.assert_not_called()
+            main()
+            stage.assert_called_once_with(Path(tmp).resolve(), "AppFinder.ipa")
+            boot.assert_called_once_with(Path(tmp).resolve(), "app", None, True, phase="finder")
+            boot.return_value = (["App Finder browsing"], False)
+            with self.assertRaisesRegex(RuntimeError, "unverified App Finder"):
+                main()

@@ -31,6 +31,7 @@ import time
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 import panel
 import iphone_camera
+import iphone_finder
 import iphone_route
 import iphone_services
 import iphone_store
@@ -43,7 +44,7 @@ WATCH = frozenset(("launchd", "SpringBoard", "backboardd", "configd", "idroid-dn
                    "jetpackassetd", "amsengagementd", "apsd", "storekitd", "trustd", "nsurlsessiond",
                    "fairplayd", "fairplayd.H2", "locationd",
                    "MobileSafari", "Runner", "DevRunner", "cameracaptured", "Camera", "Files", "TestFlight",
-                   "DocumentsApp", "fileproviderd", "PhotosFileProvi", "com.apple.Docum"))
+                   "DocumentsApp", "fileproviderd", "PhotosFileProvi", "com.apple.Docum", "AppFinder"))
 STATUS = {"+": "ok", "-": "unavailable", "?": "unknown", "H": "HTTP error",
           "R": "redirect", "D": "DNS error", "N": "offline", "T": "timeout", "S": "TLS error"}
 
@@ -2951,6 +2952,37 @@ def store_display():
     return "1080x2316@3" if os.getenv("IDROID_STORE_FHD") == "1" else "720x1544@2"
 
 
+def finder_session(proc, kernel, sock, frames, job):
+    """Use the same uninstrumented App Finder IPA as the APK build."""
+    if (os.getenv("IDROID_APP_FINDER") != "1" or os.getenv("IDROID_SESSION_GPU") != "1" or
+            os.getenv("IDROID_VERIFY_STORE") == "1" or os.getenv("GITHUB_EVENT_NAME") != "workflow_dispatch" or
+            os.getenv("IDROID_TARGET") != "local" or os.getenv("RUNNER_ARCH") != "ARM64" or
+            os.getenv("RUNNER_OS") != "Linux" or not job):
+        raise RuntimeError("App Finder requires the separate disposable iPhone check")
+
+    def active():
+        return not frames.closed and foreground(kernel, b"A") and "AppFinder" in processes(kernel)
+
+    def tap(point):
+        panel.touch(sock, 0, *point)
+        time.sleep(.16)
+        panel.touch(sock, 2, *point)
+
+    state = kernel.parent / "root/private/var/idroid"
+    marker = state / "session-finder"
+    result = state / "session-finder-launch"
+    if any(p.exists() or p.is_symlink() for p in (marker, result)) or "AppFinder" in processes(kernel):
+        raise RuntimeError("App Finder requires a fresh launch")
+    install_probe(proc, kernel, job, "AppFinder", b"dev.shahrdazri.s23lab.appfinder")
+    before = frames.count
+    marker.touch(exist_ok=False)
+    if not wait_for(proc, 45, lambda: not marker.exists() and developer_states(result, 2) == "++"
+                    and active() and frames.count > before):
+        raise RuntimeError("App Finder did not reach the foreground")
+    print("App Finder  installed and launched in iOS")
+    return iphone_finder.browse(frames, active, read_panel, tap)
+
+
 def inspect(proc, kernel, sock, address, job, developer, camera=None, phase="standard", checkpoint=lambda _: None):
     home = kernel.parent
     ready = home / "root/private/var/idroid/home-ready"
@@ -2970,6 +3002,9 @@ def inspect(proc, kernel, sock, address, job, developer, camera=None, phase="sta
         if not wait_for(proc, 10, lambda: frames.on):
             raise RuntimeError("display asleep")
     lifecycle = os.getenv("IDROID_IPA_LIFECYCLE") == "1"
+    if phase == "finder":
+        wait_for(proc, 25, lambda: (ready.parent / "session-content").is_file())
+        return ([] if finder_session(proc, kernel, sock, frames, job) else ["App Finder browsing"]), False
     if phase == "store-prep":
         # Let the system finish the initial app migration and check
         # connectivity before any request to open the store or its links.
@@ -3418,7 +3453,7 @@ def boot(home, job, developer, offscreen, phase="standard"):
     kernel = home / "ikernel"
     root = home / "root"
     compositor = phase in ("store-prep", "store-gpu")
-    full_gpu = compositor or os.getenv("IDROID_SYSTEM_GPU") == "1"
+    full_gpu = compositor or phase == "finder" or os.getenv("IDROID_SYSTEM_GPU") == "1"
     capture = root / "private/var/idroid/session-capture"
     dns = root / "private/var/idroid/session-dns" if compositor and os.getenv("IDROID_STORE_QUIET") != "1" else None
     if offscreen:
@@ -3535,6 +3570,17 @@ def main():
     if ready.exists() or processes(home / "ikernel"):
         sys.exit("Expected a fresh, stopped CI root.")
     offscreen = os.getenv("IDROID_SESSION_GPU") == "1"
+    if os.getenv("IDROID_APP_FINDER") == "1":
+        if not offscreen or any(os.getenv(key) == "1" for key in (
+                "IDROID_VERIFY_STORE", "IDROID_STORE_COMPOSITOR", "IDROID_SYSTEM_GPU",
+                "IDROID_IPA_LIFECYCLE", "IDROID_CAMERA_PROBE", "IDROID_WEB_CATALOG")):
+            sys.exit("App Finder requires only the iPhone GPU session.")
+        subprocess.run(["build/host/fwprep", "locale", "-root", str(home / "root"),
+                        "-reducetransparency", "no"], check=True)
+        missing, _ = boot(home, stage_probe(home, "AppFinder.ipa"), None, True, phase="finder")
+        if missing:
+            raise RuntimeError("unverified App Finder screens")
+        return
     if os.getenv("IDROID_CAMERA_FULL_HD") == "1" and (not offscreen or os.getenv("IDROID_CAMERA_PROBE") != "1"):
         sys.exit("Full HD camera checks require iphone_gpu and camera_probe.")
     if os.getenv("IDROID_SYSTEM_GPU") == "1":

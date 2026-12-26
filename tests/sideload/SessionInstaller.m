@@ -149,6 +149,7 @@ static void observeSession(void) {
             {"/private/var/idroid/session-camera", @"com.apple.camera", @"/private/var/idroid/session-camera-launch"},
             {"/private/var/idroid/session-files", @"com.apple.DocumentsApp", @"/private/var/idroid/session-files-launch"},
             {"/private/var/idroid/session-dev", @"dev.idroid.tests.developer", @"/private/var/idroid/session-dev-launch"},
+            {"/private/var/idroid/session-finder", @"dev.shahrdazri.s23lab.appfinder", @"/private/var/idroid/session-finder-launch"},
             {"/private/var/idroid/session-capture-app", @"dev.idroid.tests.camera", @"/private/var/idroid/session-capture-app-launch"},
             {"/private/var/idroid/session-group", @"dev.idroid.tests.groupprobe", @"/private/var/idroid/session-group-launch"},
             {"/private/var/idroid/session-isolation", @"dev.idroid.tests.isolationprobe", @"/private/var/idroid/session-isolation-launch"},
@@ -177,6 +178,7 @@ static void observeSession(void) {
                          [app isEqual:@"dev.idroid.tests.groupprobe"] ? @"B" :
                          [app isEqual:@"dev.idroid.tests.isolationprobe"] ? @"N" :
                          [app isEqual:@"dev.idroid.tests.developer"] ? @"D" :
+                         [app isEqual:@"dev.shahrdazri.s23lab.appfinder"] ? @"A" :
                          [app isEqual:@"dev.idroid.tests.launch"] ? @"L" : @"-";
         if (![last isEqual:code] && [code writeToFile:status atomically:YES encoding:NSUTF8StringEncoding error:nil])
           last = code;

@@ -35,7 +35,8 @@ public final class StageLaunchProbe {
         boolean launch = "LaunchProbe-1.ipa".equals(ipa.getName()) || "LaunchProbe-2.ipa".equals(ipa.getName());
         boolean group = "GroupProbe-1.ipa".equals(ipa.getName()) || "GroupProbe-2.ipa".equals(ipa.getName());
         if (!launch && !group && !"IsolationProbe-1.ipa".equals(ipa.getName()) &&
-                !"DevProbe.ipa".equals(ipa.getName()) && !"CameraProbe.ipa".equals(ipa.getName()))
+                !"DevProbe.ipa".equals(ipa.getName()) && !"CameraProbe.ipa".equals(ipa.getName()) &&
+                !"AppFinder.ipa".equals(ipa.getName()))
             throw new IOException("Expected a sideload probe");
         InstallJobs store = new InstallJobs(home);
         InstallJobs.Job job = new InstallJobs.Job(InstallJobs.newId(), ipa.getName());

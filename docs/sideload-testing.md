@@ -475,6 +475,14 @@ in interrupted or invalidated XPC connections, Apple Media Services errors
 and missing-device errors separately. A mention can refer to a client or
 a server. It does not establish why the operation failed.
 
+For the optional **app_finder** comparison choose **iphone_session** and
+**iphone_gpu** only. The guest installs the uninstrumented App Finder
+IPA through the normal Android staging code and the iOS inbox. Each of
+the two charts must show at least three names from Apple's current US
+feed. The check uses Quick Searches to look up TestFlight and verify
+the details screen. It sends no input on that screen. This measures
+in-guest access to public listings independently of the App Store.
+
 For a separate web check, select **web_catalog** under **session_comparison**
 with **iphone_session** and leave **verify_store** and **store_compositor**
 off. After reboot the test opens two fixed HTTPS searches on Apple's US
