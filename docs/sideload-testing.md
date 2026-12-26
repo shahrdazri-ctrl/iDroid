@@ -523,6 +523,11 @@ In this disposable build the fixture also observes capture errors,
 interruptions and start notifications. It records only status flags
 and numeric error codes. It starts before Apple's Camera app. A temporary
 capture service trace is reduced to counts of fixed diagnostic labels.
+If the authorized foreground session fails with AVFoundation −11800 and
+OSStatus −12787 without sending any frames, the test removes its preview
+layer and tries the same data output once. It skips this comparison on
+interruption or after backgrounding. The first result still determines
+whether the capture test passed.
 The test provider reports when iOS first queries the device clock,
 stream list, formats and controls, and when it configures a stream.
 Each marker carries a single bit. No stream properties are recorded.

@@ -490,13 +490,30 @@ class SessionTest(unittest.TestCase):
             (doc / "CameraProbe-error").write_bytes(b"av -11815")
             (doc / "CameraProbe-underlying").write_bytes(b"os -12780")
             (doc / "CameraProbe-interrupted").write_bytes(b"3")
+            (doc / "CameraProbe-dataError").write_bytes(b"av -11800")
+            (doc / "CameraProbe-dataUnderlying").write_bytes(b"os -12787")
             self.assertEqual(list(report(doc)), [("error", "av -11815"), ("underlying", "os -12780"),
-                                                 ("interrupted", "3")])
+                                                 ("interrupted", "3"), ("dataError", "av -11800"),
+                                                 ("dataUnderlying", "os -12787")])
             for invalid in (b"private", b"av -2 trailing", b"posix -2147483649", b"unknown 3",
                             b"os 2147483648", b"av 0\n", b"av " + b"5" * 200):
                 for path in doc.iterdir():
                     path.write_bytes(invalid)
                 self.assertEqual(list(report(doc)), [])
+
+    def test_data_only_retry_requires_authorized_uninterrupted_synthetic_startup_failure(self):
+        compare = check["compare_capture"]
+        flags = dict(allowed="+", configuration="+", foreground="+", enabled="+", frames="?",
+                     background="?", interruption="-")
+        codes = dict(error="av -11800", underlying="os -12787")
+        self.assertTrue(compare(flags.get, codes))
+        for name in flags:
+            for value in "+-?":
+                if value != flags[name]:
+                    self.assertFalse(compare({**flags, name: value}.get, codes))
+        for invalid in ({}, {"error": "av -11800"}, dict(codes, underlying="av -12787"),
+                        dict(codes, interrupted="1"), dict(codes, dataError="av -11800")):
+            self.assertFalse(compare(flags.get, invalid))
 
     def test_camera_service_signals_are_fixed_labels(self):
         with tempfile.TemporaryDirectory() as temp:

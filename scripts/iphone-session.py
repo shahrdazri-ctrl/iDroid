@@ -1742,7 +1742,7 @@ def pattern_prompt(frame, mode):
 
 def capture_issues(doc):
     """Only allow the test fixture's numeric domain codes, never a localized description."""
-    for name in ("error", "underlying", "interrupted"):
+    for name in ("error", "underlying", "interrupted", "dataError", "dataUnderlying"):
         path = doc / ("CameraProbe-" + name)
         if not path.is_file() or path.is_symlink():
             continue
@@ -1759,6 +1759,13 @@ def capture_issues(doc):
         elif result := re.fullmatch(rb"(av|os|posix) (-?[0-9]{1,10})", value):
             if -(1 << 31) <= int(result[2]) < (1 << 31):
                 yield name, result[1].decode("ascii") + " " + str(int(result[2]))
+
+
+def compare_capture(result, issues):
+    """A single data-only control for the observed synthetic startup error."""
+    return (all(result(name) == "+" for name in ("allowed", "configuration", "foreground", "enabled"))
+            and result("frames") == "?" and result("background") == "?" and result("interruption") == "-"
+            and issues == {"error": "av -11800", "underlying": "os -12787"})
 
 
 def capture_probe(proc, kernel, frames, camera):
@@ -1815,7 +1822,8 @@ def capture_probe(proc, kernel, frames, camera):
             break
     wait_for(proc, 8, lambda: result("allowed") != "?" or not active())
     if result("allowed") == "+":
-        wait_for(proc, 40, lambda: result("frames") != "?" or result("configuration") == "-" or not active())
+        wait_for(proc, 40, lambda: result("frames") != "?" or result("configuration") == "-" or not active() or
+                 compare_capture(result, dict(capture_issues(doc))))
     stages = ("ready", "requested", "allowed", "configuration", "running", "frames")
     for stage in (*stages, "foreground", "enabled", "active", "started", "background", "interruption"):
         print("CameraProbe ", stage, STATUS[result(stage)])
@@ -1823,7 +1831,20 @@ def capture_probe(proc, kernel, frames, camera):
         print("CameraProbe  session", name, value)
     delta = sum(camera.frames.values()) - before
     print("CameraProbe  simulated frames sent", delta)
-    return active() and delta >= 5 and all(result(stage) == "+" for stage in stages)
+    verified = active() and delta >= 5 and all(result(stage) == "+" for stage in stages)
+    print("CameraProbe  provider before comparison", *camera_stages(state / "session-capture"))
+    if not delta and active() and compare_capture(result, dict(capture_issues(doc))):
+        (doc / "CameraProbe-compare").touch(exist_ok=False)
+        wait_for(proc, 30, lambda: result("dataFrames") != "?" or not active() or
+                 "dataUnderlying" in dict(capture_issues(doc)))
+        for stage in ("dataReady", "dataStarted", "dataRunning", "dataFrames"):
+            print("CameraProbe  without preview", stage, STATUS[result(stage)])
+        for name, value in capture_issues(doc):
+            if name.startswith("data"):
+                print("CameraProbe  without preview", name, value)
+        print("CameraProbe  without preview simulated frames sent", sum(camera.frames.values()) - before)
+        print("CameraProbe  provider without preview", *camera_stages(state / "session-capture"))
+    return verified
 
 
 def camera_session(proc, kernel, frames, camera):

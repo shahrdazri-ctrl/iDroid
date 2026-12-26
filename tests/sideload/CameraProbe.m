@@ -80,6 +80,9 @@ static NSString *discover(void) {
 @property(nonatomic) NSUInteger received, accepted, invalid, failures;
 @property(nonatomic) CMTime last, kept;
 @property(nonatomic) double reported;
+#if IDROID_SESSION_TEST
+@property(nonatomic) BOOL dataOnly;
+#endif
 @end
 
 @implementation ProbeSamples
@@ -101,7 +104,7 @@ static NSString *discover(void) {
     }
   }
   if (self.received == 5)
-    cameraResult(@"frames", pixel && self.accepted > 0 && !self.invalid && !self.failures);
+    cameraResult(self.dataOnly ? @"dataFrames" : @"frames", pixel && self.accepted > 0 && !self.invalid && !self.failures);
   double now = NSProcessInfo.processInfo.systemUptime;
   if (self.received>1 && now-self.reported<0.5) return;
   self.reported = now;
@@ -133,6 +136,7 @@ static NSString *discover(void) {
 @property(nonatomic) BOOL active;
 #if IDROID_SESSION_TEST
 @property(nonatomic, weak) UIStackView *probeControls;
+@property(atomic) BOOL dataOnly;
 #endif
 - (void)tap;
 
@@ -193,8 +197,10 @@ static NSString *discover(void) {
 #if IDROID_SESSION_TEST
 - (void)sessionFailed:(NSNotification *)note {
   NSError *error = note.userInfo[AVCaptureSessionErrorKey];
-  cameraIssue(@"error", error);
-  if ([error isKindOfClass:NSError.class]) cameraIssue(@"underlying", error.userInfo[NSUnderlyingErrorKey]);
+  BOOL data = self.dataOnly;
+  cameraIssue(data ? @"dataError" : @"error", error);
+  if ([error isKindOfClass:NSError.class])
+    cameraIssue(data ? @"dataUnderlying" : @"underlying", error.userInfo[NSUnderlyingErrorKey]);
 }
 - (void)sessionInterrupted:(NSNotification *)note {
   NSNumber *reason = note.userInfo[AVCaptureSessionInterruptionReasonKey];
@@ -203,7 +209,46 @@ static NSString *discover(void) {
   [value writeToFile:stagePath(@"interrupted") atomically:YES encoding:NSUTF8StringEncoding error:nil];
 }
 - (void)sessionStarted:(NSNotification *)note {
-  cameraResult(@"started", YES);
+  cameraResult(self.dataOnly ? @"dataStarted" : @"started", YES);
+}
+// On an explicit request from the pattern runner, compare the same input,
+// format and video data output without AVCaptureVideoPreviewLayer. Do not
+// request access again or start another capture while in the background.
+- (BOOL)canCompare:(AVCaptureSession *)session {
+  UIWindowScene *scene = self.view.window.windowScene;
+  return self.active && self.session == session && !self.photo && !self.frames && !session.interrupted &&
+      scene && scene.activationState == UISceneActivationStateForegroundActive &&
+      [AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeVideo] == AVAuthorizationStatusAuthorized;
+}
+- (void)waitForComparison:(AVCaptureSession *)session tries:(NSUInteger)tries {
+  if (!tries || self.session != session || self.frames || self.dataOnly) return;
+  if (![NSFileManager.defaultManager removeItemAtPath:stagePath(@"compare") error:nil]) {
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 2), dispatch_get_main_queue(), ^{
+      [self waitForComparison:session tries:tries-1];
+    });
+    return;
+  }
+  if (![self canCompare:session]) return;
+  dispatch_async(self.queue, ^{
+    [session stopRunning];
+    dispatch_async(dispatch_get_main_queue(), ^{
+      if (![self canCompare:session]) return;
+      self.dataOnly = YES;
+      self.preview.session = nil;
+      [self.preview removeFromSuperlayer];
+      self.preview = nil;
+      ProbeSamples *samples = [ProbeSamples new];
+      samples.dataOnly = YES;
+      samples.report = self.samples.report;
+      self.samples = samples;
+      [self.output setSampleBufferDelegate:samples queue:dispatch_queue_create("camera.data", DISPATCH_QUEUE_SERIAL)];
+      cameraResult(@"dataReady", YES);
+      dispatch_async(self.queue, ^{
+        [session startRunning];
+        cameraResult(@"dataRunning", session.running);
+      });
+    });
+  });
 }
 - (void)waitForCaptureRequest:(NSUInteger)tries {
   if (!tries || self.generation || !self.view.window) return;
@@ -390,6 +435,7 @@ static NSString *discover(void) {
                      name:AVCaptureSessionDidStartRunningNotification object:session];
       UIWindowScene *scene = self.view.window.windowScene;
       cameraResult(@"foreground", scene && scene.activationState == UISceneActivationStateForegroundActive);
+      if (!photo) [self waitForComparison:session tries:120];
 #endif
       dispatch_async(self.queue, ^{
 #if IDROID_SESSION_TEST
