@@ -156,6 +156,28 @@ verified Get button, download, registration or launch. The guest logged
 firmware policy omits that service because missing Apple hardware can
 stall locationd. These counts alone cannot establish why the feed failed.
 
+The [original service comparison](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/51984574749/job/160733589628)
+restored the firmware's unmodified service on demand in a disposable
+guest. The public TestFlight lookup succeeded and the failed service
+lookups disappeared. The App Store showed Loading through all 22
+observations. The test never reached a category or a Get button.
+The APK keeps the original upstream policy.
+
+In the [first Ethernet comparison](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/51985421111/job/160732989885)
+Network.framework reported a satisfied Ethernet path with DNS and IPv4
+on both boots, yet the public TestFlight lookup failed DNS. The
+[compositor check](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/51986266622/job/160737376061)
+had the same problem. The test acquired Android's publisher lock without
+supplying the runner's resolver list. On Linux this disabled the only
+available resolver. Commit `f6f749e1` supplies the host nameservers
+while holding the lock on the runner. Android's DNS policy is unchanged.
+
+The [corrected Ethernet run](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/51988069351/job/160742068952)
+passed the public lookup and all four store content TLS checks. The
+What's New page persisted after Continue. The trace included ten Cocoa
+4099 errors, meaning an XPC connection was invalidated. That code alone
+does not identify the failed service. No Get was sent.
+
 The [offline audio test](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/51980017682/job/160714989759)
 used AVAudioEngine to mix 16 stereo tracks at 48 kHz. DevProbe exported
 the audio, reopened it and checked the stereo samples on both boots.
@@ -172,6 +194,13 @@ Settings and Safari showed the identifier and sign-up forms again.
 On the second boot the
 registration question appeared above the two sign-in options. The test
 expected it below them and did not follow the link.
+
+In [apps mode](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/51985971415/job/160738953956),
+LaunchProbe reached the foreground and created its local record. The
+first tap did not register, stopping the run before the video check.
+The disposable fixture now shows a different full-screen button colour
+for each tap. The test requires the matching frame and tap count before
+input, and runs the camera check independently.
 
 A separate memory test in an ARM64 Linux VM reproduced a shutdown while
 a priority assertion was active and again during the App Store's wait
@@ -331,6 +360,13 @@ to the share parser and do not exercise a Samsung browser.
 
 ## Display and startup checks
 
+- The 8 GB and 12 GB profiles now use a single Android memory reading
+  to select the GPU worker count and whether to defer shader replay.
+  Under pressure both select two workers and defer replay. The worker
+  that finishes compiling a library now transfers its buffer to the
+  cache writer. A 1 MiB test verified the allocation was preserved
+  and only one write was queued, even with a duplicate request.
+  No launch time improvement has been measured on a physical phone.
 - The [S23 Ultra](https://news.samsung.com/global/take-your-passions-further-with-the-new-samsung-galaxy-s23-series-designed-for-a-premium-experience-today-and-beyond)
   profile uses the active Android display mode. The narrow preset reduced
   the automatic guest buffer from 1170 × 2508 to 1080 × 2316 in the test,
@@ -453,6 +489,11 @@ once each at HD+ and QHD+. Start showed the processor and kernel checks.
 The same run passed 62 pipe and IPA checks, 32 orientation checks,
 synthetic camera and audio reconnect tests, and App Store and TestFlight
 link routing. The emulator stopped before any firmware download.
+
+The [build with shader buffer reuse](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/51988394193/job/160743486313)
+passed the same Android checks at all three resolutions. The downloaded
+APK matched its checksum and signing certificate and passed ZIP and
+16 KiB load alignment checks for all 15 ARM64 libraries.
 
 In a downloaded Actions artifact, verify the APK checksum using the included
 `.sha256` file and compare the signer digest with the installed build before
