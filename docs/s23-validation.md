@@ -28,7 +28,7 @@ Photographic Styles and Set Up Later. The test source sent no video.
 | --- | --- | --- |
 | Settings | Manual sign-in opened the Apple Account identifier form. | Authentication, two-factor approval, persistence, sign-out and iCloud services |
 | Safari | Apple's account creation and sign-in pages rendered. | Completing either web flow and syncing data |
-| App Store | After both introductory screens the store showed tab names, a connection error and Retry. | Browsing, Media & Purchases, downloading and running an app |
+| App Store | Today and Apps showed Cannot Connect. Retry, the TestFlight link and the account shortcut did not recover the catalog. | Browsing, Media & Purchases, downloading and running an app |
 | StoreKit | Apple's product controller reported success loading GarageBand and TestFlight. The TestFlight controller was presented. | The contents of the product sheets, beta installation and each app's launch |
 | Local apps | The Android extractor and the guest installer staged and launched two developer fixtures. The apps exercised UIKit, SwiftUI, SQLite, local Keychain and audio. | Compatibility with any particular third-party build |
 
@@ -142,6 +142,26 @@ and no Get request was made. The IPv4 path, both resolver checks, the
 account and store reachability checks, the four Apple Account TLS
 connections and the public TestFlight lookup all succeeded in that run.
 The apps.apple.com header request returned a redirect.
+
+At [720 × 1544](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/51980453889/job/160715825169)
+the test saw all five tab labels. It retried the failed feed once and
+opened the TestFlight link from Home. The connection error persisted.
+At [1080 × 2316](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/51982164582/job/160722286015)
+the test confirmed en0 as the primary IPv4 interface and completed TLS
+connections to the listing, web catalog, artwork and trailer hosts. It
+tried Apps after Retry on Today. Apps still showed the error, as did
+the requests for TestFlight and the store account page. There was no
+verified Get button, download, registration or launch. The guest logged
+84 failed lookups of the FairPlay service by store clients. The upstream
+firmware policy omits that service because missing Apple hardware can
+stall locationd. These counts alone cannot establish why the feed failed.
+
+The [offline audio test](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/51980017682/job/160714989759)
+used AVAudioEngine to mix 16 stereo tracks at 48 kHz. DevProbe exported
+the audio, reopened it and checked the stereo samples on both boots.
+CameraProbe received permission to use the synthetic test pattern and
+configured a session, but the guest did not start delivering frames.
+Neither test involved a GarageBand executable or a physical camera.
 
 A separate memory test in an ARM64 Linux VM reproduced a shutdown while
 a priority assertion was active and again during the App Store's wait
