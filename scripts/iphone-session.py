@@ -1700,29 +1700,37 @@ def pattern_prompt(frame, mode):
     width, height, _, rgba = frame
     if width < 320 or height < 600 or len(rgba) != 4 * width * height or len(rgba) > panel.MAX_FRAME_BYTES:
         return None
+    if mode not in ("11", "6"):
+        return None
+
+    def conflicting(flags, boxes):
+        return other_permission(intro_words(boxes)) or set(flags).intersection(
+            ("ocr-unavailable", "ocr-error", "privacy-prompt", "terms-text", "sign-in-error"))
+
     # Mask neither conflicts nor permissions for other resources with a
     # tighter crop. Each reading must independently identify this fixture,
     # the full purpose string and both choices on the same system dialog.
     flags, boxes = read_panel(b"C", frame, mode)
-    if other_permission(intro_words(boxes)) or set(flags).intersection(
-            ("ocr-unavailable", "ocr-error", "privacy-prompt", "terms-text", "sign-in-error")):
+    if conflicting(flags, boxes):
         print("CameraProbe  conflicting permission or unreadable frame")
         return None
     point, status = pattern_controls(boxes, width, height)
-    if not point:
-        side, top, channel = ((width // 14, height // 6, 0) if mode == "11" else
-                              (width // 10, height // 5, 1))
+    # With translucent panels the sparse pass can omit the purpose line,
+    # while the green block pass can join the words on the negative button.
+    # Keep the fallback readings independent and never combine partial text.
+    readings = (((width // 14, height // 6, 0, "11"), (0, 0, 0, "6")) if mode == "11" else
+                ((width // 10, height // 5, 1, "6"), (width // 9, height // 4, 1, "6")))
+    for side, top, channel, segmentation in readings:
+        if point or status not in ("purpose-unconfirmed", "negative-button-unconfirmed"):
+            break
         gray = b"".join(rgba[4 * (width * y + side) + channel:4 * (width * (y + 1) - side):4]
                         for y in range(top, height - top))
-        _, parts = recognize(b"C", width - 2 * side, height - 2 * top, gray, mode)
+        flags, parts = recognize(b"C", width - 2 * side, height - 2 * top, gray, segmentation)
         boxes = [(s, x + side, y + top, w, h, confidence) for s, x, y, w, h, confidence in parts]
+        if conflicting(flags, boxes):
+            print("CameraProbe  conflicting permission or unreadable crop")
+            return None
         point, status = pattern_controls(boxes, width, height)
-        if status == "negative-button-unconfirmed" and mode == "11":
-            # Sparse segmentation can merge Don't with the next word.
-            # Read the whole screen in red as a block. The independent
-            # green pass must still identify the prompt and both buttons.
-            _, boxes = recognize(b"C", width, height, rgba[0::4], "6")
-            point, status = pattern_controls(boxes, width, height)
     words = intro_words(boxes)
     print("CameraProbe  synthetic prompt", *(token.replace(" ", "-") for token in (
         "cameraprobe", "camera probe", "synthetic", "camera", "pattern", "synthetic camera test pattern",
@@ -2591,8 +2599,19 @@ def inspect(proc, kernel, sock, address, job, developer, camera=None, phase="sta
     reachable = network_evidence(outcome)
     system_resolver(home)
     store_transport(home)
-    # The single-stream check can run independently of LaunchProbe's
-    # speaker and StoreKit tests. Start before any app opens the cameras.
+    failed = []
+    try:
+        sideload(proc, kernel, sock, frames, job, address.with_name("audio"))
+    except (OSError, RuntimeError, subprocess.SubprocessError) as error:
+        # Keep the failure but let DevProbe establish its reboot markers.
+        print("LaunchProbe  first launch failed", type(error).__name__)
+        failed.append("LaunchProbe run 1")
+    camera_and_metal = developer_session(proc, kernel, sock, frames, developer)
+    document_session(proc, kernel, frames)
+    if lifecycle:
+        failed.extend(lifecycle_checks(proc, kernel, sock, frames, 1))
+    # A permission sheet may stay up if the renderer never clearly shows
+    # both choices. Finish the unrelated probes before opening any camera.
     capture_ok = None
     if camera is not None and os.getenv("IDROID_CAMERA_PROBE") == "1":
         try:
@@ -2602,10 +2621,6 @@ def inspect(proc, kernel, sock, address, job, developer, camera=None, phase="sta
             print("CameraProbe  setup failed", type(problem).__name__)
             capture_ok = False
         print("CameraProbe  end to end", "verified" if capture_ok else "unverified")
-    sideload(proc, kernel, sock, frames, job, address.with_name("audio"))
-    camera_and_metal = developer_session(proc, kernel, sock, frames, developer)
-    document_session(proc, kernel, frames)
-    failed = lifecycle_checks(proc, kernel, sock, frames, 1) if lifecycle else []
     if camera is not None:
         camera_session(proc, kernel, frames, camera)
     # TestFlight is a separate download and should be absent from a clean root.

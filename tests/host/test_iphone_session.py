@@ -278,6 +278,29 @@ class SessionTest(unittest.TestCase):
                 self.fail("should not start the guest")
             launch.return_value.terminate.assert_called_once()
 
+    def test_unreadable_camera_sheet_and_failed_taps_do_not_prevent_reboot_checks(self):
+        inspect = check["inspect"]
+        steps = mock.Mock()
+        steps.report.return_value = "+++++"
+        steps.sideload.side_effect = RuntimeError("private diagnostic")
+        steps.capture_probe.return_value = False
+        names = ("wait_for", "panel", "request_service_report", "launch", "report", "service_registration",
+                 "signup_launch", "network_evidence", "system_resolver", "store_transport", "sideload",
+                 "developer_session", "document_session", "capture_probe", "home_button", "camera_session")
+        methods = {name: getattr(steps, name) for name in names}
+        output = io.StringIO()
+        with mock.patch.dict(inspect.__globals__, methods), \
+                mock.patch.dict(os.environ, IDROID_CAMERA_PROBE="1", IDROID_IPA_LIFECYCLE="0"), \
+                contextlib.redirect_stdout(output):
+            failed, wide = inspect(None, Path("/test/ikernel"), mock.Mock(), Path("/test/panel"),
+                                   object(), object(), camera=object())
+        self.assertFalse(wide)
+        self.assertEqual(failed, ["CameraProbe video delivery", "LaunchProbe run 1"])
+        self.assertNotIn("private diagnostic", output.getvalue())
+        self.assertEqual([c[0] for c in steps.mock_calls if c[0] in names][-6:],
+                         ["sideload", "developer_session", "document_session", "capture_probe",
+                          "home_button", "camera_session"])
+
     def test_developer_session_reports_flags_only(self):
         with tempfile.TemporaryDirectory() as temp:
             mobile = Path(temp)
@@ -1376,6 +1399,33 @@ class SessionTest(unittest.TestCase):
             self.assertEqual(prompt(frame, "11"), (539/800, 859/1600))
             for second in (uncertain, full[:-1], full[2:], full + [("microphone", *full[-1][1:])]):
                 self.assertIsNone(prompt(frame, "11"))
+
+    def test_camera_crop_must_resolve_the_whole_prompt_in_each_channel(self):
+        prompt = check["pattern_prompt"]
+        frame = (800, 1600, 0, b"\x90\xa1\xb0\xff" * (800 * 1600))
+        title = "allow cameraprobe to access your camera? view a synthetic camera test pattern"
+        full = [(s, 130, 565, 90, 33, 97) for s in title.split()]
+        full += [("don’t", 185, 840, 76, 37, 93), ("allow", 271, 840, 81, 35, 96),
+                 ("allow", 501, 841, 76, 36, 99)]
+        for mode, channel in (("11", 0x90), ("6", 0xa1)):
+            def recognize(action, width, height, gray, segmentation):
+                self.assertEqual(len(gray), width * height)
+                self.assertEqual(gray[0], channel)
+                flags, parts = next(readings)
+                return flags, [(s, x - (800-width)//2, y - (1600-height)//2, w, h, c)
+                               for s, x, y, w, h, c in parts]
+            incomplete = ((), full[-3:])
+            with mock.patch.dict(prompt.__globals__, read_panel=lambda *args: incomplete,
+                                 recognize=recognize), contextlib.redirect_stdout(io.StringIO()):
+                readings = iter((incomplete, ((), full)))
+                self.assertEqual(prompt(frame, mode), (539/800, 859/1600))
+                readings = iter((incomplete, ((), full[:-3])))
+                self.assertIsNone(prompt(frame, mode))
+                for conflict in (((), [("photos", *full[0][1:])]), (("terms-text",), full),
+                                 (("ocr-error",), [])):
+                    readings = iter((conflict, ((), full)))
+                    self.assertIsNone(prompt(frame, mode))
+                    self.assertEqual(next(readings), ((), full))
 
     def test_camera_probe_cannot_run_without_an_opt_in_and_the_live_software_socket(self):
         verify = check["capture_probe"]

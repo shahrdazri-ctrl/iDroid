@@ -499,8 +499,9 @@ while backboardd continues to use CPU composition. The test advertises
 one 1920 × 1080 stream at 30 fps per lens, matching the S23 Ultra's
 default single-stream path when the camera supports this size. The
 other sessions retain the larger still sizes for discovery tests.
-This option installs
-a separate CameraProbe IPA through the normal inbox and opens its VGA
+The session runs the app, storage and audio checks first so an unreadable
+camera prompt cannot cover those apps. It then installs a separate
+CameraProbe IPA through the normal inbox and opens its VGA
 video mode. Only on that fresh ARM64 Linux guest with the software pattern
 socket connected, the test can allow CameraProbe's camera request. Two
 independent readings must identify the fixture, its exact usage text and
