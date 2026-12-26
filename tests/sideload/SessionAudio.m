@@ -63,8 +63,15 @@ static void render(NSURL *directory, NSURL *file, NSUInteger number) {
   // Compare the same playback-only signal across the three lifecycle
   // launches. Measurement asks iOS to minimize speaker processing.
   AVAudioSessionMode mode = number == 1 ? AVAudioSessionModeDefault : AVAudioSessionModeMeasurement;
-  if (![session setCategory:AVAudioSessionCategoryPlayback mode:mode options:0 error:nil] ||
-      ![session setActive:YES error:nil]) return;
+  if (![session setCategory:AVAudioSessionCategoryPlayback mode:mode options:0 error:nil]) return;
+  // Apple's QA1631 recommends requesting a duration before activation.
+  // Keep trials 1 and 2 as controls. An accepted preference does not
+  // mean the audio server actually selected this buffer.
+  NSString *duration = @"automatic";
+  if (number == 3)
+    duration = [session setPreferredIOBufferDuration:256.0 / 48000.0 error:nil] ? @"accepted" : @"rejected";
+  reportValue(directory, number, @"AudioBuffer", duration);
+  if (![session setActive:YES error:nil]) return;
   AVAudioEngine *engine = [AVAudioEngine new];
   AVAudioPlayerNode *player = [AVAudioPlayerNode new];
   __block unsigned samples = 0, matches = 0, result = 0;

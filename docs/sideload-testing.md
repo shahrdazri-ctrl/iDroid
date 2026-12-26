@@ -336,8 +336,11 @@ LaunchTrials.json. The first launch alone presents StoreKit.
 These three launches play the same test signal over the private audio
 socket. The first uses default playback, the second asks for Apple's
 [measurement mode](https://developer.apple.com/documentation/avfaudio/avaudiosession/mode-swift.struct/measurement)
-to reduce processing and the third also requests two output channels
-if supported. Each trial records its own active mode, channel count,
+to reduce processing and the third also requests a 256-frame period
+at 48 kHz before activation and two output channels if supported.
+Apple [recommends](https://developer.apple.com/library/archive/qa/qa1631/_index.html)
+reading the actual buffer after activation. The result of the request
+alone cannot establish latency. Each trial records its own active mode, channel count,
 request outcome, volume, sample rate, buffer size and iOS output latency
 estimate. The latency estimate excludes the Android playback path.
 The calibration compares the right channel to an inverted copy of the

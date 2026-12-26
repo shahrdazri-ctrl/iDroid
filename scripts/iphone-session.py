@@ -1544,6 +1544,13 @@ def audio_timing(mobile, number):
     return "unavailable"
 
 
+def audio_buffer_request(mobile, number):
+    if number == 3:
+        result = audio_status(mobile, "AudioBuffer.txt", (b"accepted", b"rejected"), number)
+        return "256 frames at 48 kHz " + result
+    return audio_status(mobile, "AudioBuffer.txt", (b"automatic",), number)
+
+
 def install_probe(proc, kernel, job, name, bundle):
     var = kernel.parent / "root/private/var"
     inbox = var / "mobile/Media/iDroidInbox"
@@ -2152,6 +2159,7 @@ def sideload(proc, kernel, sock, frames, job, audio, number=1):
             print("LaunchProbe  audio file and engine stage", audio_stage(mobile, number=number))
             print("LaunchProbe  app mixer stereo", audio_stage(mobile, mixer=True, number=number))
             print("LaunchProbe  selected output", audio_route(mobile, number))
+            print("LaunchProbe  I/O preference", audio_buffer_request(mobile, number))
             print("LaunchProbe  audio session", audio_timing(mobile, number))
             print("LaunchProbe  audio mode and output",
                   audio_status(mobile, "AudioMode.txt", (b"default", b"measurement", b"other"), number),

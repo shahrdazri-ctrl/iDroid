@@ -756,6 +756,13 @@ class SessionTest(unittest.TestCase):
             (doc / "AudioRoute-3.txt").write_bytes(b"speaker")
             self.assertEqual(check["audio_route"](mobile, 3), "speaker")
             self.assertEqual(check["audio_route"](mobile, 2), "unavailable")
+            preference = check["audio_buffer_request"]
+            (doc / "AudioBuffer-2.txt").write_bytes(b"automatic")
+            self.assertEqual(preference(mobile, 2), "automatic")
+            for value, result in ((b"accepted", "accepted"), (b"rejected", "rejected"),
+                                  (b"automatic", "unavailable"), (b"accepted private", "unavailable")):
+                (doc / "AudioBuffer-3.txt").write_bytes(value)
+                self.assertEqual(preference(mobile, 3), "256 frames at 48 kHz " + result)
             timing = check["audio_timing"]
             metrics = doc / "AudioTiming-2.txt"
             metrics.write_bytes(b"73 48000 512 8")
