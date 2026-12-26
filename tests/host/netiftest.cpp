@@ -6,6 +6,7 @@
 #include <cstdio>
 #include <cstring>
 #include <sys/socket.h>
+#include <unistd.h>
 #include "../../kernel/network_route.h"
 #include "../../kernel/wifi.h"
 #include "../../kernel/proc.h"
@@ -26,9 +27,11 @@ NetworkRoute network_route() { return fixture; }
 uint32_t net_guest_ifindex_to_host(uint32_t) { return 0; }
 uint32_t net_host_ifindex_to_guest(uint32_t) { return 0; }
 bool net_loopback(const sockaddr_storage&) { return false; }
+bool net_multipath(int) { return false; }
 bool copy_in(void* dst, uint64_t src, size_t n) { memcpy(dst, reinterpret_cast<void*>(src), n); return true; }
 bool copy_out(uint64_t dst, const void* src, size_t n) { memcpy(reinterpret_cast<void*>(dst), src, n); return true; }
 Sys net_mib(const int*, unsigned, uint64_t, uint64_t);
+bool net_ioctl(int, uint32_t, uint64_t, Sys*);
 }
 int main() {
   using namespace idroid::trap;
@@ -54,6 +57,9 @@ int main() {
   if (dump() != 0) return 4;
   fixture.addr = htonl(0x0a000002);
   if (dump() != 144) return 5;
+  if (NetworkRoute::effective_mtu(-1) != 1500 || NetworkRoute::effective_mtu(0) != 1500 ||
+      NetworkRoute::effective_mtu(9000) != 1500 || NetworkRoute::effective_mtu(1380) != 1380) return 10;
+  fixture.mtu = 1380;
   uint32_t addr, mask;
   if (!net_en0_ipv4(&addr, &mask) || addr != fixture.addr || mask != fixture.mask) return 6;
   for (int op : {3, 6}) {
@@ -66,6 +72,7 @@ int main() {
     };
     if (addresses() != first + 2 * 68 || memcmp(bytes + first + 40, &active.local, 4) ||
         memcmp(bytes + first + 24, &active.mask, 4) || memcmp(bytes + first + 108, &fixture.addr, 4)) return 7;
+    if (memcmp(bytes + (op == 3 ? 24 : 40), &fixture.mtu, 4)) return 11;
     uint32_t old = fixture.addr;
     fixture.addr = active.local;
     if (addresses() != first + 68) return 8;
@@ -75,5 +82,21 @@ int main() {
     active.mdns_responder = false;
   }
   active = {};
+  int mib[] = {4, 18, 0, 2, 4, 1};
+  uint64_t size = sizeof bytes;
+  if (net_mib(mib, 6, reinterpret_cast<uint64_t>(bytes), reinterpret_cast<uint64_t>(&size)).err ||
+      size != 180 || memcmp(bytes + 60, &fixture.mtu, 4)) return 12;
+  int fd = socket(AF_INET, SOCK_DGRAM, 0);
+  auto mtu = [&](const char* name, uint32_t request) {
+    struct { char name[16]; uint32_t data[8]; } req{};
+    strcpy(req.name, name);
+    Sys r{};
+    return fd != -1 && net_ioctl(fd, request, reinterpret_cast<uint64_t>(&req), &r) && !r.err ? req.data[0] : 0u;
+  };
+  if (mtu("en0", 0xc0206933u) != fixture.mtu || mtu("en0", 0xc0206944u) != fixture.mtu ||
+      mtu("lo0", 0xc0206933u) != 16384) return 13;
+  fixture.mtu = 1200;
+  if (mtu("en0", 0xc030694cu) != 1280 || mtu("en0", 0xc0206933u) != fixture.mtu) return 14;
+  close(fd);
   puts("route interface replay: default and scoped addresses ok");
 }

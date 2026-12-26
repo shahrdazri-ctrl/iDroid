@@ -61,6 +61,9 @@ static int interfaces(void) {
   len = sizeof data;
   bad |= sysctl(all, 6, data, &len, NULL, 0) || len != sizeof data ||
          memcmp(data, "lo0", 4) || memcmp(data + 180, "en0", 4);
+  uint32_t mtu = 0;
+  memcpy(&mtu, data + 180 + 60, sizeof mtu);
+  bad |= mtu < 68 || mtu > 1500;
   int route[] = {CTL_NET, PF_ROUTE, 0, AF_INET, 2, 2};
   len = sizeof data;
   bad |= sysctl(route, 6, data, &len, NULL, 0) || (len && (len != 140 || data[4] != index));
@@ -92,7 +95,11 @@ static int interfaces(void) {
   if (mask) bad |= ioctl(fd, 0xc0206925ul, data) || memcmp(data + 20, &mask, 4);
   bad |= ioctl(fd, 0xc0206922ul, data) != -1 || errno != EADDRNOTAVAIL;
   bad |= ioctl(fd, 0xc0206950ul, data) || ioctl(fd, 0xc080696eul, data);
-  bad |= ioctl(fd, 0xc030694cul, data) || data[16] != (1500 & 255) || data[44] != 64;
+  bad |= ioctl(fd, 0xc0206933ul, data) || memcmp(data + 16, &mtu, sizeof mtu);
+  uint32_t dev_mtu[] = {mtu, 68, 1500};
+  bad |= ioctl(fd, 0xc0206944ul, data) || memcmp(data + 16, dev_mtu, sizeof dev_mtu);
+  uint32_t ipv6_mtu = mtu < 1280 ? 1280 : mtu;
+  bad |= ioctl(fd, 0xc030694cul, data) || memcmp(data + 16, &ipv6_mtu, sizeof ipv6_mtu) || data[44] != 64;
   close(fd);
   printf("interface queries: %s\n", bad ? "failed" : "ok");
   return bad;

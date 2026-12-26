@@ -33,6 +33,7 @@ namespace d = idroid::darwin;
 struct NetIfInfo {
   uint32_t addr = 0, mask = 0, gateway = 0;  // network byte order
   bool has_default = false;
+  uint32_t mtu = 1500;
 };
 
 int en0_flags(const NetIfInfo& info) {
@@ -85,7 +86,7 @@ uint32_t gateway_to(uint32_t dest, uint32_t src, bool& routed) {
 
 // The same effective route as Network.framework's NECP path, including CLAT
 // and VPNs. The UDP connect sends no packet.
-uint32_t ipv4_source(uint32_t destination) {
+uint32_t ipv4_source(uint32_t destination, uint32_t* mtu) {
   int fd = socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0);
   if (fd < 0) return 0;
   sockaddr_in dest{}, src{};
@@ -95,14 +96,24 @@ uint32_t ipv4_source(uint32_t destination) {
   socklen_t len = sizeof src;
   bool ok = !connect(fd, reinterpret_cast<sockaddr*>(&dest), sizeof dest) &&
             !getsockname(fd, reinterpret_cast<sockaddr*>(&src), &len);
+  if (ok && mtu) {
+    // Read the effective path on the same socket. An interface lookup can
+    // name the physical network behind a VPN or a CLAT translation instead.
+    int value = 0;
+    len = sizeof value;
+    if (!getsockopt(fd, IPPROTO_IP, IP_MTU, &value, &len) && len == sizeof value)
+      *mtu = NetworkRoute::effective_mtu(value);
+  }
   close(fd);
   return ok ? src.sin_addr.s_addr : 0;
 }
 
 NetIfInfo net_if_info() {
   const auto route = network_route();
-  if (!route.addr || route.published) return {route.addr, route.mask, route.gateway, (route.flags & 1) != 0};
+  if (!route.addr || route.published)
+    return {route.addr, route.mask, route.gateway, (route.flags & 1) != 0, route.mtu};
   NetIfInfo info{route.addr};
+  info.mtu = route.mtu;
   const uint32_t dest = htonl(0xc0000201);
 
   // A stacked CLAT link can supply IPv4 while LinkProperties lists only
@@ -120,7 +131,7 @@ NetIfInfo net_if_info() {
     }
     freeifaddrs(list);
   }
-  if (!found) return {};
+  if (!found) return {0, 0, 0, false, route.mtu};
   info.gateway = gateway_to(dest, info.addr, info.has_default);
   return info;
 }
@@ -256,7 +267,7 @@ Sys net_rt_iflist(int af, int op, int idx_filter, uint64_t oldp, uint64_t oldlen
 
   append_if(1, "lo0", 0x18 /* IFT_LOOP */, 0x8049, 16384, nullptr, 0, true,
             htonl(0x7f000001u), htonl(0xff000000u), false);
-  append_if(4, "en0", 0x06 /* IFT_ETHER */, en0_flags(info), 1500, en0_mac, 6,
+  append_if(4, "en0", 0x06 /* IFT_ETHER */, en0_flags(info), info.mtu, en0_mac, 6,
             info.addr != 0, info.addr, info.mask, info.mask != UINT32_MAX);
 
   return read_blob(out.data(), out.size(), oldp, oldlenp);
@@ -303,7 +314,7 @@ Sys net_if_mib(const int* name, unsigned n, uint64_t oldp, uint64_t oldlenp) {
     d[0] = (idx == 1) ? 0x18 : 0x06;  // ifi_type (IFT_LOOP / IFT_ETHER)
     d[3] = (idx == 1) ? 0 : 6;        // ifi_addrlen
     d[4] = (idx == 1) ? 0 : 14;       // ifi_hdrlen
-    uint32_t mtu = (idx == 1) ? 16384u : 1500u;
+    uint32_t mtu = (idx == 1) ? 16384u : info.mtu;
     memcpy(d + 8, &mtu, 4);
     if (idx == 1 || idx == 4) interface_stats(d, true, idx == 1);
   };
@@ -324,7 +335,10 @@ Sys net_if_mib(const int* name, unsigned n, uint64_t oldp, uint64_t oldlenp) {
 
 }  // namespace
 
-uint32_t net_ipv4_source() { return ipv4_source(htonl(0xc0000201)); }
+uint32_t net_ipv4_source(uint32_t* mtu) {
+  if (mtu) *mtu = 1500;
+  return ipv4_source(htonl(0xc0000201), mtu);
+}
 
 Sys net_mib(const int* name, unsigned n, uint64_t oldp, uint64_t oldlenp) {
   if (n == 6 && name[1] == 17 && name[2] == 0) {  // PF_ROUTE
@@ -479,7 +493,7 @@ bool net_ioctl(int fd, uint32_t cmd, uint64_t arg, Sys* out) {
     *out = copy_out(arg + 16, &v, sizeof v) ? Sys::ok() : Sys::fail(d::EFAULT_);
     return true;
   };
-  int32_t mtu = lo ? 16384 : 1500;
+  auto interface_mtu = [lo]() -> int32_t { return lo ? 16384 : static_cast<int32_t>(network_route().mtu); };
   switch (cmd) {
     case 0xc0206911u:  // SIOCGIFFLAGS
       return answer(static_cast<int16_t>(lo ? 0x8049 : en0_flags(net_if_info())));
@@ -496,7 +510,7 @@ bool net_ioctl(int fd, uint32_t cmd, uint64_t arg, Sys* out) {
         uint8_t hop_limit, received_ra, collisions, pad;
       };
       static_assert(sizeof(NdInfo) == 32);
-      uint32_t link = static_cast<uint32_t>(mtu);
+      uint32_t link = std::max(1280, interface_mtu());  // IPv6 minimum, RFC 8200 section 5
       return answer(NdInfo{link, link, 30000, 30000, 1000, 1, 0, 64, 0, 0, 0});
     }
     // SIOCGIFAFLAG_IN6 (in6_ifreq): the addresses listed for en0 are the host's usable
@@ -529,9 +543,9 @@ bool net_ioctl(int fd, uint32_t cmd, uint64_t arg, Sys* out) {
       put_sin(sa, cmd == 0xc0206925u ? info.mask : cmd == 0xc0206923u ? info.addr | ~info.mask : info.addr);
       return answer(sa);
     }
-    case 0xc0206933u: return answer(mtu);  // SIOCGIFMTU
+    case 0xc0206933u: return answer(interface_mtu());  // SIOCGIFMTU
     case 0xc0206944u: {  // SIOCGIFDEVMTU
-      int32_t devmtu[] = {mtu, 68, mtu};
+      int32_t devmtu[] = {interface_mtu(), 68, lo ? 16384 : 1500};
       return answer(devmtu);
     }
     case 0xc020695bu:  // SIOCGIFCAP

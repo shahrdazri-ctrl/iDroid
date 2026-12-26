@@ -163,6 +163,7 @@ extern "C" int __wrap_getifaddrs(struct ifaddrs** ifap) {
 
 static std::string test_root = "/";
 static uint32_t route_addr;  // the IPv4 source address, 0 when there is no route
+static uint32_t route_mtu = 1500;
 static int route_source = -1;
 static bool limited_probe, lazy_epoll;
 static int probe_epoll = -1;
@@ -309,7 +310,8 @@ bool query_dnsproxyd_stream(int fd, const char* name, size_t name_len, uint8_t* 
 int net_lo_closing(int fd);
 void net_lo_closed(int port);
 uint32_t dns_scope_id(const char* zone);
-uint32_t net_ipv4_source() {
+uint32_t net_ipv4_source(uint32_t* mtu) {
+  if (mtu) *mtu = route_addr ? route_mtu : 1500u;
   ++route_probes;
   if (limited_probe) {
     int fd = socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0);
@@ -1272,7 +1274,8 @@ static void route_monitor() {
     memcpy(&index, msg + (type < 0x0c ? 4 : 12), 2);
     if (n < 20 || len != n || msg[2] != 5 || msg[3] != type || index != 4) return false;
     if (type == 0x0e)
-      return n == 136 && msg[112] == 24 && msg[113] == 18 && !memcmp(msg + 120, "en0", 3);
+      return n == 136 && msg[112] == 24 && msg[113] == 18 && !memcmp(msg + 120, "en0", 3) &&
+             !memcmp(msg + 24, &route_mtu, 4);
     if (type == 0x0c || type == 0x0d) {
       address = htonl(address);
       return n == 68 && msg[37] == 2 && !memcmp(msg + 40, &address, 4);
@@ -1292,6 +1295,12 @@ static void route_monitor() {
   int second = sock();
   check("PF_ROUTE stable publication and second subscription stay quiet",
         second >= 0 && publish_route(true, ip, 1, gw) && !readable(first) && !readable(second));
+  for (uint32_t mtu : {1380u, 1500u}) {
+    route_mtu = mtu;
+    check("PF_ROUTE MTU-only change updates the interface once",
+          publish_route(true, ip, 1, gw) && read_record(first, 0x0e) && read_record(second, 0x0e) &&
+          !readable(first) && !readable(second));
+  }
   int alias = dup(first);
   if (alias >= 0) trap::necp_duplicated(first, alias);
   trap::net_fd_closed(first);
@@ -1418,11 +1427,13 @@ static void necp_monitor() {
       memcpy(generation, gmem + 2048 + result.v0 - 8, 4);
     }
     bool saw_agent = false;
+    uint32_t mtu = 0;
     uint32_t agent_gen = 0;
     for (size_t at = 0; at + 5 <= result.v0;) {
       uint32_t len = 0;
       memcpy(&len, gmem + 2048 + at + 1, 4);
       if (at + 5 + len > result.v0) return false;
+      if (gmem[2048 + at] == 10 && len == 4) memcpy(&mtu, gmem + 2048 + at + 5, 4);
       if (gmem[2048 + at] == 6 && len == 20) {
         saw_agent = true;
         memcpy(&agent_gen, gmem + 2048 + at + 5, 4);
@@ -1430,7 +1441,7 @@ static void necp_monitor() {
       }
       at += 5 + len;
     }
-    if (saw_agent != up) return false;
+    if (saw_agent != up || mtu != (up ? route_mtu : 0u)) return false;
     if (generation && saw_agent && agent_gen != *generation) return false;
     // SATISFIED with IS_GLOBAL_INTERNET: a default route, not a local-only path.
     return !result.err && result.v0 >= 9 && gmem[2048] == 7 &&
@@ -1455,6 +1466,7 @@ static void necp_monitor() {
     auto result = call(B_necp_client_action, {uint64_t(fd), 9, G(kPeer), 4, G(2048), 48});
     return !result.err && !memcmp(gmem + 2048, "en0", 4) && *P<uint32_t>(2048 + 24) == 4 &&
            *P<uint32_t>(2048 + 32) == type && *P<uint32_t>(2048 + 40) == flags &&
+           *P<uint32_t>(2048 + 44) == route_mtu &&
            (!generation || *P<uint32_t>(2048 + 28) == generation);
   };
   auto a = call(B_necp_open, {}), b = call(B_necp_open, {});
@@ -1536,6 +1548,10 @@ static void necp_monitor() {
         change(mobile, true, 0, &after) && after && after != before && details(first, 5, 0x1401, after));
   check("NECP repeat mobile snapshot stays quiet", publish_route(true, ip, mobile) &&
         !readable(first) && !readable(second));
+  for (uint32_t mtu : {1380u, 1500u}) {
+    route_mtu = mtu;
+    check("NECP MTU alone changes path and interface", change(mobile, true) && details(first, 5, 0x1401));
+  }
   check("NECP cost alone changes", change(0x072d, true) && details(first, 5, 0x1400));
   check("NECP host index alone changes", change(0x082d, true));
   check("NECP nondefault publication keeps effective route reachability",

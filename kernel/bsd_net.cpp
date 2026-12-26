@@ -83,7 +83,8 @@ namespace { bool dns_publisher_alive(); }
 // Android publishes LinkProperties independently of the socket's route.
 // During a handover, never take another source's gateway or transport.
 NetworkRoute network_route() {
-  NetworkRoute route{net_ipv4_source()};
+  NetworkRoute route;
+  route.addr = net_ipv4_source(&route.mtu);
   if (!route.addr || !dns_publisher_alive()) return route;
   char file[path::kMax + 32];
   int flen = snprintf(file, sizeof file, "%s/../network-v4", path::root());
@@ -4763,7 +4764,7 @@ void notify_routes(const NetworkRoute& route) {
     // Transport and cost can change with an unchanged address and gateway.
     const bool up = route.addr || (wifi::enabled() && wifi::powered());
     route_message::interface(message, false, en0, "en0", 6, up ? 0x8863 : 0x8822,
-                             1500, device_id::mac_wifi(), 6);
+                             route.mtu, device_id::mac_wifi(), 6);
     emit();
     if (address && route.addr) {
       route_message::ipv4(message, 0x0c /* RTM_NEWADDR */, en0, route.addr,
@@ -4916,7 +4917,8 @@ size_t format_dns_agent_plist(char* out, size_t cap) {
 // policy result, then, with a route, the interface it routes through, the effective MTU,
 // en0's DNS config netagent, and that interface again, as its generation and index.
 // TLVs have a one-byte type and a 32-bit length.
-size_t necp_result(const uint8_t* id, bool up, uint32_t generation, uint8_t* out) {
+size_t necp_result(const uint8_t* id, const NetworkRoute& route, uint32_t generation, uint8_t* out) {
+  const bool up = route.routed();
   size_t n = 0;
   auto put = [&](uint8_t type, const void* value, uint32_t length) {
     out[n] = type;
@@ -4930,7 +4932,7 @@ size_t necp_result(const uint8_t* id, bool up, uint32_t generation, uint8_t* out
   put32(2, 1);                // POLICY_RESULT: pass
   if (up) {
     put32(5, kInterfaceIndex);  // INTERFACE_INDEX
-    put32(10, 1500);            // EFFECTIVE_MTU
+    put32(10, route.mtu);       // EFFECTIVE_MTU
     struct {
       uint32_t generation;
       uint8_t uuid[16];
@@ -5080,7 +5082,7 @@ Sys necp_action(const uint64_t* a) {
       uint32_t flags = (cp || state.route.routed()) ? 0x1400u : 0u;
       if (!cp && state.route.expensive()) flags |= 1;
       uint32_t ftype = cp ? 3u : state.route.functional_type();
-      iface = {"en0", kInterfaceIndex, state.generation, ftype, 0, flags, 1500};
+      iface = {"en0", kInterfaceIndex, state.generation, ftype, 0, flags, state.route.mtu};
     }
     else if (req_index == 1) iface = {"lo0", 1, 1, 1, 0, 0, 16384};
     else return Sys::fail(d::ENOENT_);
@@ -5177,7 +5179,7 @@ Sys necp_action(const uint64_t* a) {
       if (!c) return Sys::fail(d::ENOENT_);
       if (action != 4 && c->read) return Sys::ok();  // nothing new
       uint8_t out[kNecpResultMax];
-      size_t n = necp_result(c->id, state.route.routed(), state.generation, out);
+      size_t n = necp_result(c->id, state.route, state.generation, out);
       if (size < n) {
         if (action == 26) c->read = true;
         state.sync(fd);

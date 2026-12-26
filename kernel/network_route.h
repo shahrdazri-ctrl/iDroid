@@ -10,6 +10,12 @@ struct NetworkRoute {
   uint32_t addr = 0, mask = 0, gateway = 0;  // network byte order
   uint32_t flags = 0;  // host byte order
   bool published = false;
+  // Virtual Ethernet caps the effective MTU at 1500. A cellular, CLAT or
+  // VPN path can be smaller even while the address and gateway are unchanged.
+  uint32_t mtu = 1500;
+  static constexpr uint32_t effective_mtu(int mtu) {
+    return mtu >= 68 && mtu < 1500 ? static_cast<uint32_t>(mtu) : 1500u;
+  }
   bool operator==(const NetworkRoute&) const = default;
 
   // NECP follows the effective UDP route, not full IPv4 prefix coverage.
