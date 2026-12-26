@@ -217,6 +217,23 @@ first section was too quiet or short to pass the calibration check.
 The mixer in the test app preserved stereo on both launches. This
 comparison does not change any other app's playback mode.
 
+The [three-boot repeat](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/51996846915/job/160774155724)
+passed after building both fixture versions with the touch checks and
+letting iOS background GroupProbe before reboot. LaunchProbe installed,
+relaunched and updated in one data container. GroupProbe retained its
+files and preferences. IsolationProbe could not access the other app's
+group. Both 16-track exports reopened with the expected stereo samples.
+Settings reached the identifier and age range forms again. iOS closed
+the background Settings process after Safari opened. The test did not
+enter account data or verify native store browsing.
+
+On the second and third launches the measurement-mode output separated
+the two tones by 103.4 and 105.0 dB. The 997 Hz calibration signal
+lasted two seconds without a measured gap, but its left peak was only
+−54.7 dBFS and it failed the phase check. Requesting two channels on the
+third launch made no measurable difference. This measures the guest
+speaker socket before Android playback.
+
 The [cellular service comparison](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/51994786871/job/160767809106)
 restored both original CommCenter job variants on demand. All four
 content TLS checks and the public TestFlight lookup passed. The earlier
@@ -230,6 +247,15 @@ every initial data vector. The full suite passed after `4cca0151`.
 Local TCP and UDP receivers each received the seven expected bytes
 once, including a TCP test that waited for a pending connection before
 sending. This comparison cannot establish which calls the store uses.
+The [iOS network suite](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/51997585249/job/160772362132)
+also passed with the new IPv4 and IPv6 datagram checks.
+
+The separate [network service proxy](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/51997089542/job/160772998198)
+and [network diagnostics service](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/51998237081/job/160780152658)
+comparisons both stayed on What's New. The latter included the socket
+change. Both recorded 11 pending connections and 11 unsupported network
+policy calls. Neither reached Get. The two counts alone cannot establish
+that the calls belong to the same requests.
 
 The [offline audio test](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/51980017682/job/160714989759)
 used AVAudioEngine to mix 16 stereo tracks at 48 kHz. DevProbe exported
@@ -287,6 +313,14 @@ to the share parser and do not exercise a Samsung browser.
 
 ## Android menu and installer
 
+- The [Android 16 test of aae24436](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/51998581636/job/160773245182)
+  passed at all three display sizes and confirmed that reconnecting
+  discards a stale volume sample. A [second test](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/52000616652/job/160779823868)
+  used the APK's ARM64 display library and generated 1080 × 2316 frames.
+  Each of four SurfaceView attachments presented a new frame and released
+  both buffers, including two detachments during a pending update. This
+  did not reproduce the freeze in [upstream issue 5284](https://github.com/tiann/iDroid/issues/5284).
+  The test used Android's software renderer and no third-party add-ons.
 - On Android 16 and 17, reopening Check Apple services after a guest
   restart could display a saved result from the previous boot. Both
   tests reproduced this on the earlier code. All 44 Robolectric checks
