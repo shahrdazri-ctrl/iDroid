@@ -53,8 +53,8 @@ static NSArray<NSString *> *accountHosts(void) {
   return @[@"account.apple.com", @"appleid.cdn-apple.com", @"idmsa.apple.com", @"gsa.apple.com"];
 }
 
-static void checkAccountTransport(dispatch_queue_t queue, void (^complete)(NSData *)) {
-  NSArray<NSString *> *hosts = accountHosts();
+static void checkSecureTransport(NSArray<NSString *> *hosts, dispatch_queue_t queue,
+                                 void (^complete)(NSData *)) {
   __block struct { char status[4]; } checks = {{0}};
   if (hosts.count != sizeof checks.status) {
     dispatch_async(queue, ^{ complete(nil); });

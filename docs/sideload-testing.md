@@ -285,6 +285,14 @@ It retains the failure even if the second launch recovers.
 By default the TestFlight and GarageBand checks request
 public product pages only.
 
+The disposable helper checks whether configd selected the guest's en0
+service as primary for IPv4 or IPv6. It tests TLS to itunes.apple.com,
+amp-api-edge.apps.apple.com, is1-ssl.mzstatic.com and
+apptrailers.itunes.apple.com, the listing and web catalog destinations.
+No application bytes are sent on those four connections. A successful
+handshake cannot establish that the native store loaded. Android keeps
+the separate, opt-in service check described below.
+
 Select **ipa_lifecycle** with **iphone_session** for a clean launch, a
 relaunch without reinstalling, and an update. The extra reboot keeps
 the same guest storage. LaunchProbe must display build 1 twice and build
@@ -323,7 +331,8 @@ For a separate test of first launch at 720 × 1544, enable
 **store_compositor** along with **iphone_session**, **iphone_gpu** and
 **verify_store**. Leave **camera_probe** and **ipa_lifecycle** off. Select
 **store_fhd** for 1080 × 2316 instead. Both run at 360 × 772 points and
-open the native App Store first on a fresh root. On this disposable guest
+open the native App Store first on a fresh root, allowing up to 25 seconds
+for the first network update and the public content checks. On this disposable guest
 alone, the test can choose **Turn Off Personalized Ads** or **Turn Off
 Personalized Recommendations** once. Two independent reads of the
 unchanged page must agree on the complete, separate opt-out label.

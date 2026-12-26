@@ -23,9 +23,34 @@ static void checkPublishedService(void) {
     id entries = [dict isKindOfClass:NSDictionary.class] ? dict[i < 2 ? @"Addresses" : @"ServerAddresses"] : nil;
     results[i] = [entries isKindOfClass:NSArray.class] && [entries count] ? '+' : '-';
   }
+  // A service may have addresses and DNS without being the primary
+  // service selected by configd. Record only the fixed comparisons.
+  char primary[4] = {0};
+  for (NSUInteger i = 0; i < 2; i++) {
+    NSString *key = i ? @"State:/Network/Global/IPv6" : @"State:/Network/Global/IPv4";
+    id state = CFBridgingRelease(sessionValue(store, (__bridge CFStringRef)key));
+    NSDictionary *values = [state isKindOfClass:NSDictionary.class] ? state : nil;
+    primary[2*i] = [values[@"PrimaryInterface"] isEqual:@"en0"] ? '+' : '-';
+    primary[2*i+1] = [values[@"PrimaryService"] isEqual:@"dev.idroid.en0"] ? '+' : '-';
+  }
   CFRelease(store);
+  [[NSData dataWithBytes:primary length:sizeof primary]
+      writeToFile:@"/private/var/idroid/session-primary" atomically:YES];
   [[NSData dataWithBytes:results length:sizeof results]
       writeToFile:@"/private/var/idroid/session-service" atomically:YES];
+}
+
+// The metadata lookup, catalog and artwork can take different routes.
+// Use the public web catalog's endpoints, never a credential or HTTP
+// request. This probe is compiled only for a disposable iPhone session.
+static void checkStoreContent(void) {
+  NSArray<NSString *> *hosts = @[@"itunes.apple.com", @"amp-api-edge.apps.apple.com",
+                                 @"is1-ssl.mzstatic.com", @"apptrailers.itunes.apple.com"];
+  dispatch_queue_t queue = dispatch_queue_create("dev.idroid.tests.content", DISPATCH_QUEUE_SERIAL);
+  checkSecureTransport(hosts, queue, ^(NSData *states) {
+    if (states.length == 4)
+      [states writeToFile:@"/private/var/idroid/session-content" atomically:YES];
+  });
 }
 
 // libinfo and Network.framework use different paths. A successful
@@ -58,6 +83,7 @@ static void observeSession(void) {
                          dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
             @autoreleasepool {
               checkPublishedService();
+              checkStoreContent();
               checkSystemResolver();
             }
           });

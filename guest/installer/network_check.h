@@ -203,7 +203,7 @@ static void checkAppleServices(int fd, BOOL signInTLS, void (^finish)(char)) {
     finish(result.codes[length - 1]);
   };
   if (signInTLS) {
-    checkAccountTransport(queue, ^(NSData *codes) {
+    checkSecureTransport(accountHosts(), queue, ^(NSData *codes) {
       if (!remaining) return;
       if (codes.length == 4) memcpy(result.codes + 12, codes.bytes, 4);
       if (--remaining == 0) publish();

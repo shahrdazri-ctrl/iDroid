@@ -28,7 +28,7 @@ Photographic Styles and Set Up Later. The test source sent no video.
 | --- | --- | --- |
 | Settings | Manual sign-in opened the Apple Account identifier form. | Authentication, two-factor approval, persistence, sign-out and iCloud services |
 | Safari | Apple's account creation and sign-in pages rendered. | Completing either web flow and syncing data |
-| App Store | Continue opened the choice about personalized ads with Vulkan composition. | Browsing, Media & Purchases, downloading and running an app |
+| App Store | After both introductory screens the store showed tab names, a connection error and Retry. | Browsing, Media & Purchases, downloading and running an app |
 | StoreKit | Apple's product controller reported success loading GarageBand and TestFlight. The TestFlight controller was presented. | The contents of the product sheets, beta installation and each app's launch |
 | Local apps | The Android extractor and the guest installer staged and launched two developer fixtures. The apps exercised UIKit, SwiftUI, SQLite, local Keychain and audio. | Compatibility with any particular third-party build |
 
@@ -133,6 +133,15 @@ With [more time to render](https://github.com/shahrdazri-ctrl/iDroid/actions/run
 the test identified Continue twice on the same screen and tapped it.
 The App Store advanced to a privacy choice. The run left that choice
 untouched and did not reach the catalog or TestFlight's Get button.
+
+The [next confirmed screen](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/51979013398/job/160711303199)
+showed Turn Off Personalized Ads. Two independent readings agreed, and
+the test selected it on a disposable guest. The App Store then showed
+tab names, a connection error and Retry. No category page was verified
+and no Get request was made. The IPv4 path, both resolver checks, the
+account and store reachability checks, the four Apple Account TLS
+connections and the public TestFlight lookup all succeeded in that run.
+The apps.apple.com header request returned a redirect.
 
 A separate memory test in an ARM64 Linux VM reproduced a shutdown while
 a priority assertion was active and again during the App Store's wait

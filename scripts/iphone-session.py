@@ -118,9 +118,14 @@ def session_flags(path, pattern):
 
 
 def service_registration(home):
-    result = session_flags(home / "root/private/var/idroid/session-service", rb"[+-]{4}")
+    state = home / "root/private/var/idroid"
+    result = session_flags(state / "session-service", rb"[+-]{4}")
     for key, code in zip(("IPv4", "IPv6", "DNS", "global DNS"), result.decode("ascii")):
         print(f"configd  {key}  {STATUS[code]}")
+    primary = session_flags(state / "session-primary", rb"[+-]{4}")
+    for i, family in enumerate(("IPv4", "IPv6")):
+        print(f"configd  {family} primary interface  {STATUS[chr(primary[2*i])]}  "
+              f"service  {STATUS[chr(primary[2*i+1])]}")
     return b"+" in result[:2] and result[2:3] == b"+"
 
 
@@ -129,6 +134,14 @@ def system_resolver(home):
     for host, status in zip(("account.apple.com", "apps.apple.com", "gsa.apple.com", "testflight.apple.com"),
                             states.decode("ascii")):
         print(f"getaddrinfo  {host}  {STATUS[status]}")
+    return states == b"++++"
+
+
+def store_transport(home):
+    """Report TLS availability separately from the App Store UI test."""
+    states = session_flags(home / "root/private/var/idroid/session-content", rb"[+DST-]{4}")
+    for name, code in zip(("public listing", "web catalog", "artwork", "trailers"), states.decode("ascii")):
+        print(f"Store content  TLS  {name}  {STATUS[code]}")
     return states == b"++++"
 
 
@@ -2140,6 +2153,12 @@ def inspect(proc, kernel, sock, address, job, developer, camera=None, phase="sta
         compositor = phase == "store-gpu"
         failed = []
         if compositor:
+            # Give the same fresh iPhone time to register its first network
+            # service before opening the App Store. Do not suppress a failed
+            # store test when a transport check times out.
+            print("Store check  waiting for the first network update")
+            wait_for(proc, 25, lambda: (ready.parent / "session-content").is_file())
+            store_transport(home)
             print("Requesting the App Store first at 360 x 772 points", store_display())
         elif wide:
             print("Requesting the App Store at 520 x 1116 points with 2x backing")
@@ -2178,6 +2197,7 @@ def inspect(proc, kernel, sock, address, job, developer, camera=None, phase="sta
     launch(proc, kernel, sock, frames, "AppStore", b"G")
     reachable = network_evidence(outcome)
     system_resolver(home)
+    store_transport(home)
     sideload(proc, kernel, sock, frames, job, address.with_name("audio"))
     camera_and_metal = developer_session(proc, kernel, sock, frames, developer)
     document_session(proc, kernel, frames)
@@ -2487,7 +2507,8 @@ def prepare_reboot(home, expected):
         raise RuntimeError("guest did not stop with the expected app markers")
     state = var / "idroid"
     (state / "home-ready").unlink()
-    for name in ("session-front", "session-service", "session-resolver", "session-launch", "session-group-launch"):
+    for name in ("session-front", "session-service", "session-primary", "session-content",
+                 "session-resolver", "session-launch", "session-group-launch"):
         (state / name).unlink(missing_ok=True)
 
 

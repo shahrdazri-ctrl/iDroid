@@ -88,6 +88,25 @@ class SessionTest(unittest.TestCase):
                 self.assertFalse(report(home))
             self.assertNotIn("192.0.2.1", log.getvalue())
 
+    def test_store_content_and_primary_route_diagnostics_are_fixed_and_independent(self):
+        with tempfile.TemporaryDirectory() as folder, contextlib.redirect_stdout(io.StringIO()) as log:
+            home = Path(folder)
+            state = home / "root/private/var/idroid"
+            state.mkdir(parents=True)
+            (state / "session-service").write_bytes(b"+-++")
+            (state / "session-primary").write_bytes(b"----")
+            self.assertTrue(check["service_registration"](home))
+            self.assertIn("IPv4 primary interface  unavailable  service  unavailable", log.getvalue())
+            (state / "session-primary").write_bytes(b"++--")
+            self.assertTrue(check["service_registration"](home))
+            self.assertIn("IPv4 primary interface  ok  service  ok", log.getvalue())
+            for data in (b"++++", b"+DST", b"----", b"+++", b"+++++", b"private"):
+                (state / "session-content").write_bytes(data)
+                self.assertEqual(check["store_transport"](home), data == b"++++")
+            self.assertIn("web catalog  DNS error", log.getvalue())
+            self.assertIn("artwork  TLS error", log.getvalue())
+            self.assertNotIn("private", log.getvalue())
+
     def test_system_resolver_keeps_names_and_addresses_out_of_its_input(self):
         with tempfile.TemporaryDirectory() as folder, contextlib.redirect_stdout(io.StringIO()) as log:
             home = Path(folder)
