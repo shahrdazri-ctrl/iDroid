@@ -1,0 +1,38 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+package dev.idroid.panel;
+
+import java.io.IOException;
+import java.net.SocketTimeoutException;
+import java.security.cert.CertPathValidatorException;
+import java.security.cert.CertificateException;
+import java.security.cert.PKIXReason;
+import javax.net.ssl.SSLHandshakeException;
+import javax.net.ssl.SSLPeerUnverifiedException;
+import javax.net.ssl.SSLProtocolException;
+
+/** Keep diagnostic output fixed and the control separate from the actual result. */
+public final class TlsReportTest {
+    private static void check(IOException failure, boolean connected, String expected) {
+        String label = TlsReport.failureLabel(failure, connected);
+        if (!expected.equals(label) || TlsReport.passed("dual " + label + ", Android control TLS ok"))
+            throw new AssertionError(expected);
+    }
+
+    public static void main(String[] args) {
+        String detail = "private.example.invalid";
+        check(new IOException(detail), false, "TCP failed");
+        check(new SocketTimeoutException(detail), false, "TCP timeout");
+        check(new SocketTimeoutException(detail), true, "TLS timeout");
+        check(new SSLHandshakeException(detail), true, "TLS handshake");
+        check(new SSLProtocolException(detail), true, "TLS protocol");
+        check(new SSLPeerUnverifiedException(detail), true, "unverified peer");
+        check(new IOException(new CertificateException(detail)), true, "certificate check");
+        SSLHandshakeException outer = new SSLHandshakeException(detail);
+        outer.initCause(new CertificateException(new CertPathValidatorException(
+                detail, null, null, -1, PKIXReason.NO_TRUST_ANCHOR)));
+        check(outer, true, "no trust anchor");
+        for (String result : new String[]{"dual TLS ok", "IPv4 TLS ok", "IPv6 TLS ok"})
+            if (!TlsReport.passed(result) || TlsReport.passed(result + " extra")) throw new AssertionError();
+        System.out.println("Android TLS result filtering passed");
+    }
+}

@@ -109,7 +109,7 @@ if [ "$network" = 1 ]; then
   "${adb[@]}" install -t --abi arm64-v8a "$out/test.apk"
   installed=true
   timeout 150 "${adb[@]}" shell am instrument -w "$package/dev.idroid.panel.NetworkSession" | tee "$out/report"
-  grep -q 'Passed Android resolver and six Apple TLS handshakes' "$out/report"
+  grep -q 'Passed Android resolver and eight Apple TLS handshakes' "$out/report"
   exit 0
 elif [[ ,$abis, == *,arm64-v8a,* ]]; then
   echo "Testing the signed build's ARM64 panel library"

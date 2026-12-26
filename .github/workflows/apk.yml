@@ -45,7 +45,7 @@ on:
         default: false
       apple_network:
         type: boolean
-        description: Test Android route publication, DNS and TLS to six public Apple hosts in a separate emulator package
+        description: Test Android route publication, DNS and TLS to eight public Apple hosts in a separate emulator package
         default: false
 
 # A pull request's newer push ends its older run. A run on main or a tag goes to its end: it is
