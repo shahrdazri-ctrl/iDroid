@@ -559,11 +559,13 @@ class SessionTest(unittest.TestCase):
             path = Path(temp) / "events"
             path.write_bytes(b"ikernel: write fd 1: AVFoundationErrorDomain\n"
                              b"ikernel: write fd 2: FigCaptureSession Cannot Start: private value\n"
+                             b"ikernel: write fd 2: FigCaptureSource SetProperty private value err=-12787\n"
                              b"NSOSStatusErrorDomain Code=-12787 secret\n" +
                              b"x" * 1800 + b"FigCaptureDevice forbidden\n")
             self.assertEqual(check["camera_error_signals"](path),
-                             [("FigCaptureSession", 1), ("NSOSStatusErrorDomain", 1),
-                              ("cannot start", 1), ("startup OSStatus -12787", 1)])
+                             [("-12787 mentions SetProperty", 1), ("-12787 mentions Source", 1),
+                              ("FigCaptureSession", 1), ("FigCaptureSource", 1), ("NSOSStatusErrorDomain", 1),
+                              ("cannot start", 1), ("startup OSStatus -12787", 2)])
 
     def test_camera_state_reports_never_include_event_data(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -1583,6 +1585,26 @@ class SessionTest(unittest.TestCase):
             for invalid in (None, (w, h, 0, frame[:50]), (w, h, 0, tile(0, 0) * (w*h)),
                             (w, h, 0, b"\x00" * (w*h*4))):
                 self.assertIsNone(camera.viewfinder_phase(invalid))
+
+    @unittest.skipUnless(hasattr(socket, "SO_PEERCRED"), "requires the Linux socket peer check")
+    def test_full_hd_camera_delivers_the_matching_nv12_pattern(self):
+        camera = check["iphone_camera"]
+        receive = check["panel"].recv_exact
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "camera.sock"
+            with camera.Camera(path, full_hd=True) as server:
+                with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as peer:
+                    peer.settimeout(4)
+                    peer.connect(str(path))
+                    peer.sendall(b"\x05")
+                    self.assertEqual(struct.unpack("<4I", receive(peer, 16)), (1920, 1080, 1920, 1080))
+                    tag, ts = struct.unpack("<BQ", receive(peer, 9))
+                    self.assertEqual(tag, 0)
+                    self.assertGreater(ts, 0)
+                    data = receive(peer, 1920 * 1080 * 3 // 2)
+                    self.assertEqual(data, camera.chart(0, True))
+                    self.assertEqual(data[-2:], bytes((84, 64)))
+            self.assertGreaterEqual(server.frames["back"], 1)
 
     @unittest.skipUnless(hasattr(socket, "SO_PEERCRED"), "requires the Linux socket peer check")
     def test_synthetic_camera_stream_has_monotonic_frames_and_rejects_other_modes(self):

@@ -579,6 +579,14 @@ OSStatus −12787 without sending any frames, the test removes its preview
 layer and tries the same data output once. It skips this comparison on
 interruption or after backgrounding. The first result still determines
 whether the capture test passed.
+
+To compare against the full sensor size, select **camera_1080p** under
+**session_comparison** with **iphone_session**, **iphone_gpu** and
+**camera_probe**. This sends the same NV12 pattern at 1920 × 1080, requests
+the matching capture preset, checks the active format and requires
+1920 × 1080 video buffers. The default check continues to use a VGA
+source and preset. Both modes keep the same synthetic permission guard.
+
 The test provider reports when iOS first queries the device clock,
 stream list, formats and controls, and when it configures a stream.
 Each marker carries a single bit. No stream properties are recorded.

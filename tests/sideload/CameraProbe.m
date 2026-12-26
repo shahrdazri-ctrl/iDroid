@@ -82,6 +82,7 @@ static NSString *discover(void) {
 @property(nonatomic) double reported;
 #if IDROID_SESSION_TEST
 @property(nonatomic) BOOL dataOnly;
+@property(nonatomic) BOOL fullHD;
 #endif
 @end
 
@@ -103,6 +104,10 @@ static NSString *discover(void) {
           image.extent.size.height!=CVPixelBufferGetHeight(pixel)) self.failures++;
     }
   }
+#if IDROID_SESSION_TEST
+  if (self.fullHD && (!pixel || CVPixelBufferGetWidth(pixel) != 1920 || CVPixelBufferGetHeight(pixel) != 1080))
+    self.failures++;
+#endif
   if (self.received == 5)
     cameraResult(self.dataOnly ? @"dataFrames" : @"frames", pixel && self.accepted > 0 && !self.invalid && !self.failures);
   double now = NSProcessInfo.processInfo.systemUptime;
@@ -137,6 +142,7 @@ static NSString *discover(void) {
 #if IDROID_SESSION_TEST
 @property(nonatomic, weak) UIStackView *probeControls;
 @property(atomic) BOOL dataOnly;
+@property(nonatomic) BOOL fullHD;
 #endif
 - (void)tap;
 
@@ -239,6 +245,7 @@ static NSString *discover(void) {
       self.preview = nil;
       ProbeSamples *samples = [ProbeSamples new];
       samples.dataOnly = YES;
+      samples.fullHD = self.samples.fullHD;
       samples.report = self.samples.report;
       self.samples = samples;
       [self.output setSampleBufferDelegate:samples queue:dispatch_queue_create("camera.data", DISPATCH_QUEUE_SERIAL)];
@@ -253,7 +260,8 @@ static NSString *discover(void) {
 - (void)waitForCaptureRequest:(NSUInteger)tries {
   if (!tries || self.generation || !self.view.window) return;
   if ([[NSFileManager defaultManager] removeItemAtPath:stagePath(@"start") error:nil]) {
-    // VGA video only. No microphone or photo request.
+    // Video only. No microphone or photo request.
+    self.fullHD = [[NSFileManager defaultManager] removeItemAtPath:stagePath(@"fullHD") error:nil];
     self.format.selectedSegmentIndex = 3;
     [self tap];
     return;
@@ -373,6 +381,9 @@ static NSString *discover(void) {
     else {
       [session addInput:input];
       AVCaptureSessionPreset preset = photoMode ? AVCaptureSessionPresetPhoto : AVCaptureSessionPreset640x480;
+#if IDROID_SESSION_TEST
+      if (!photoMode && self.fullHD) preset = AVCaptureSessionPreset1920x1080;
+#endif
       if (photoMode && ![session canSetSessionPreset:preset]) preset = AVCaptureSessionPreset1920x1080;
       if (![session canSetSessionPreset:preset]) failure = @"Preset unavailable.";
       else session.sessionPreset = preset;
@@ -391,6 +402,14 @@ static NSString *discover(void) {
       }
     }
     [session commitConfiguration];
+#if IDROID_SESSION_TEST
+    if (self.fullHD && !failure) {
+      CMVideoFormatDescriptionRef description = device.activeFormat.formatDescription;
+      CMVideoDimensions active = description ? CMVideoFormatDescriptionGetDimensions(description) : (CMVideoDimensions){0};
+      cameraResult(@"activeHD", [session.sessionPreset isEqual:AVCaptureSessionPreset1920x1080] &&
+                   active.width == 1920 && active.height == 1080);
+    }
+#endif
     CMVideoDimensions largest = {0,0};
     if (!failure && photo) {
       for (NSValue *size in device.activeFormat.supportedMaxPhotoDimensions) {
@@ -400,7 +419,7 @@ static NSString *discover(void) {
       if (largest.width) photo.maxPhotoDimensions = largest;
     }
     NSString *presetName = [session.sessionPreset isEqual:AVCaptureSessionPresetPhoto] ? @"Photo" :
-                           (photoMode ? @"1080p" : @"VGA");
+                           ([session.sessionPreset isEqual:AVCaptureSessionPreset1920x1080] ? @"1080p" : @"VGA");
     dispatch_async(dispatch_get_main_queue(), ^{
       if (attempt != self.generation) return;
       cameraResult(@"configuration", failure == nil);
@@ -410,6 +429,9 @@ static NSString *discover(void) {
       self.photo = photo;
       self.still = photo ? @"pending" : @"video only";
       self.samples = [ProbeSamples new];
+#if IDROID_SESSION_TEST
+      self.samples.fullHD = self.fullHD;
+#endif
       __weak CameraProbe *weakSelf = self;
       self.samples.report = ^(NSUInteger frames, NSString *summary) {
         dispatch_async(dispatch_get_main_queue(), ^{

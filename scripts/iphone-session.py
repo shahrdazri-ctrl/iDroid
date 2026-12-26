@@ -1853,6 +1853,9 @@ def capture_probe(proc, kernel, frames, camera):
         return not frames.closed and foreground(kernel, b"Q")
 
     before = sum(camera.frames.values())
+    if camera.full_hd:
+        print("CameraProbe  testing a 1920 x 1080 source, session and video output")
+        (doc / "CameraProbe-fullHD").touch(exist_ok=False)
     (doc / "CameraProbe-start").touch(exist_ok=False)
     wait_for(proc, 25, lambda: result("requested") == "+" or not active())
     for _ in range(3):
@@ -1875,6 +1878,8 @@ def capture_probe(proc, kernel, frames, camera):
         wait_for(proc, 40, lambda: result("frames") != "?" or result("configuration") == "-" or not active() or
                  compare_capture(result, dict(capture_issues(doc))))
     stages = ("ready", "requested", "allowed", "configuration", "running", "frames")
+    if camera.full_hd:
+        stages += ("activeHD",)
     for stage in (*stages, "foreground", "enabled", "active", "started", "background", "interruption"):
         print("CameraProbe ", stage, STATUS[result(stage)])
     for name, value in capture_issues(doc):
@@ -2850,6 +2855,14 @@ def camera_error_signals(events):
                b"FigCaptureDevice", b"FigCaptureStream", b"FigCapturePipeline", b"FigCaptureSink",
                b"FigCaptureGraph", b"FigCaptureServer", b"FigCaptureClient", b"FigCaptureConnection")
     names = {signal.lower(): signal.decode("ascii") for signal in signals}
+    # Group startup failures by stage. A repeated unsupported read is
+    # different from an unsuccessful capture graph or a disconnected peer.
+    stages = (b"CopyProperty", b"SetProperty", b"Create", b"Invalidate", b"Start", b"Stop",
+              b"Configure", b"Commit", b"SessionPreset", b"Format", b"Output", b"Buffer",
+              b"Clock", b"Source", b"Sink", b"CaptureGraph", b"Connection", b"XPC", b"Client",
+              b"Reserve", b"Assert", b"Permission", b"Thermal", b"Power", b"Busy", b"Timeout",
+              b"MediaServices", b"VideoProcessor", b"Metal", b"IOSurface")
+    startup = {stage.lower(): "-12787 mentions " + stage.decode("ascii") for stage in stages}
     totals = Counter()
     for line in event_lines(events):
         if b"write fd 1:" in line or b"writev fd 1:" in line or b" fd 1]" in line:
@@ -2858,6 +2871,10 @@ def camera_error_signals(events):
             totals["startup OSStatus -12787"] += 1
         if b" fd 2" in line or b"FigCapture" in line or b"Error" in line or b"-12787" in line:
             lower = line.lower()
+            if b"-12787" in line:
+                for keyword, name in startup.items():
+                    if keyword in lower:
+                        totals[name] += 1
             for keyword, name in names.items():
                 if keyword in lower:
                     totals[name] += 1
@@ -3107,7 +3124,8 @@ def boot(home, job, developer, offscreen, phase="standard"):
             result.write(b"-" * len(CAPTURE_STAGES))
     # Android starts CameraLink before the guest. Let the provider
     # negotiate its socket during boot and AVFoundation discovery too.
-    bridge = iphone_camera.Camera(home / "camera.sock") if offscreen else contextlib.nullcontext()
+    full_hd = os.getenv("IDROID_CAMERA_FULL_HD") == "1"
+    bridge = iphone_camera.Camera(home / "camera.sock", full_hd) if offscreen else contextlib.nullcontext()
     with tempfile.TemporaryDirectory() as work, socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock, \
             gpu_session(work, offscreen, full_gpu) as gpu_args, bridge as camera, iphone_route.publish(home):
         address = Path(work) / "panel"
@@ -3204,6 +3222,8 @@ def main():
     if ready.exists() or processes(home / "ikernel"):
         sys.exit("Expected a fresh, stopped CI root.")
     offscreen = os.getenv("IDROID_SESSION_GPU") == "1"
+    if os.getenv("IDROID_CAMERA_FULL_HD") == "1" and (not offscreen or os.getenv("IDROID_CAMERA_PROBE") != "1"):
+        sys.exit("Full HD camera checks require iphone_gpu and camera_probe.")
     if os.getenv("IDROID_SYSTEM_GPU") == "1":
         if not offscreen or os.getenv("IDROID_STORE_COMPOSITOR") == "1" or os.getenv("IDROID_VERIFY_STORE") == "1":
             sys.exit("Full iPhone composition requires iphone_gpu without the optional store checks.")

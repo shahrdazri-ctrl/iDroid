@@ -13,15 +13,17 @@ import time
 
 
 WIDTH, HEIGHT = 640, 480
+HD_SIZE = (1920, 1080)
 
 
-def chart(phase):
+def chart(phase, full_hd=False):
     """Four equal quadrants in NV12. Alternate the two diagonals."""
-    green = bytes((84, 64)) * (WIDTH // 4)
-    purple = bytes((164, 192)) * (WIDTH // 4)
+    width, height = HD_SIZE if full_hd else (WIDTH, HEIGHT)
+    green = bytes((84, 64)) * (width // 4)
+    purple = bytes((164, 192)) * (width // 4)
     left, right = (green, purple) if phase == 0 else (purple, green)
-    return bytes((120,)) * (WIDTH * HEIGHT) + (
-        (left + right) * (HEIGHT // 4) + (right + left) * (HEIGHT // 4))
+    return bytes((120,)) * (width * height) + (
+        (left + right) * (height // 4) + (right + left) * (height // 4))
 
 
 def viewfinder_phase(frame):
@@ -54,8 +56,9 @@ def viewfinder_phase(frame):
 
 
 class Camera:
-    def __init__(self, path):
+    def __init__(self, path, full_hd=False):
         self.path = path
+        self.full_hd = full_hd
         self.frames = Counter()
         self.connections = Counter()
         self.sent = set()
@@ -123,8 +126,9 @@ class Camera:
                     return
                 if not lens:
                     return
-                pictures = chart(0), chart(1)
-                peer.sendall(struct.pack("<4I", WIDTH, HEIGHT, WIDTH, HEIGHT))
+                size = HD_SIZE if self.full_hd else (WIDTH, HEIGHT)
+                pictures = chart(0, self.full_hd), chart(1, self.full_hd)
+                peer.sendall(struct.pack("<4I", *size, *size))
                 count = 0
                 while not self.stop.is_set():
                     # Preview-only, at most 10 fps. The test never requests a still.

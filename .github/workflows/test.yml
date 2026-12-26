@@ -83,6 +83,7 @@ on:
           - ethernet
           - web_catalog
           - system_gpu
+          - camera_1080p
           - store_after_reboot
           - store_after_storekit
           - commcenter
@@ -146,6 +147,11 @@ jobs:
         if: inputs.session_comparison == 'web_catalog' && (!inputs.iphone_session || inputs.verify_store || inputs.store_compositor)
         run: |
           echo "::error::Choose iphone_session without verify_store or store_compositor for web_catalog."
+          exit 1
+      - name: Require the synthetic camera for the full HD comparison
+        if: inputs.session_comparison == 'camera_1080p' && (!inputs.iphone_session || !inputs.iphone_gpu || !inputs.camera_probe)
+        run: |
+          echo "::error::Select iphone_session, iphone_gpu and camera_probe for camera_1080p."
           exit 1
       - name: Validate the optional App Store comparisons
         if: >-
@@ -921,6 +927,7 @@ jobs:
           IDROID_PUBLISH_ROUTE: ${{ inputs.session_comparison == 'ethernet' && '1' || '0' }}
           IDROID_WEB_CATALOG: ${{ (inputs.session_comparison == 'web_catalog' || inputs.session_comparison == 'system_gpu') && '1' || '0' }}
           IDROID_CAMERA_PROBE: ${{ inputs.camera_probe && inputs.iphone_gpu && '1' || '0' }}
+          IDROID_CAMERA_FULL_HD: ${{ inputs.session_comparison == 'camera_1080p' && '1' || '0' }}
           IDROID_IPA_LIFECYCLE: ${{ inputs.ipa_lifecycle && '1' || '0' }}
         run: |
           set -euo pipefail
