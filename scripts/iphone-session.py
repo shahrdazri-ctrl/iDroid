@@ -3279,7 +3279,7 @@ def boot(home, job, developer, offscreen, phase="standard"):
         elif compositor or trace_camera:
             # The guest has no account. This log stays inside the temporary
             # directory and is never attached to CI or copied to Android.
-            clients = "cameracaptured,CamRunner" if trace_camera else "AppStore,appstored,amsaccountsd,itunesstored"
+            clients = "cameracaptured,CamRunner" if trace_camera else ",".join(iphone_services.STORE_TRACE_CLIENTS)
             args[-1:-1] = ["--only", clients,
                            "--log", "trap", "--guest-env", "OS_ACTIVITY_DT_MODE=1"]
         events = Path(work) / "events"

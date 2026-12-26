@@ -124,8 +124,29 @@ SOCKET_ERRORS = {
 }
 
 
+# This order is also passed to ikernel's --only. Its filtered TCP
+# summaries identify a program by position, never by a name from a log.
+STORE_TRACE_CLIENTS = ("AppStore", "appstored", "amsaccountsd", "itunesstored")
+NETWORK_SAMPLE = re.compile(
+    rb"\[net ([1-9])\] (?:socket error ([0-9]{1,3})|tcp (query|close) tx([0-2]) rx([0-2]))\n")
+TRANSFER = ("0-1", "2-8191", "8192+")
+
+
+def transport_sample(line):
+    hit = NETWORK_SAMPLE.fullmatch(line)
+    if not hit or int(hit[1]) > len(STORE_TRACE_CLIENTS):
+        return None
+    program = STORE_TRACE_CLIENTS[int(hit[1]) - 1]
+    if hit[2]:
+        code = int(hit[2])
+        return program + " SO_ERROR " + ("clear" if not code else SOCKET_ERRORS.get(code, "other"))
+    return f"{program} TCP {hit[3].decode('ascii')} tx {TRANSFER[int(hit[4])]} rx {TRANSFER[int(hit[5])]}"
+
+
 def socket_result(line):
     """Group socket failures without retaining identifiers, addresses or payloads."""
+    if line.startswith(b"[net "):
+        return transport_sample(line)
     if (not line.startswith(b"[") or (b") = errno " not in line and b"] connect" not in line)
             or not (m := SOCKET_RETURN.fullmatch(line))):
         return None

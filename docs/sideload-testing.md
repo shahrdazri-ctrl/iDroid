@@ -438,6 +438,13 @@ workflow output. The report also groups socket errors by Darwin system
 call and error name. Pending connections are ordinary nonblocking calls.
 Even a successful call could be local. Unsupported socket options and
 network policy requests are grouped by known operation names. It also
+counts the socket errors read by each of those programs. For TCP sockets
+with data it samples the kernel's sent and received byte counters when
+an app queries the connection or closes the descriptor. The buckets are
+0–1, 2–8,191 and 8,192 or more bytes. These counts include protocol
+overhead, can describe the same connection more than once and do not
+identify the remote server, an HTTP status or a completed transaction.
+Long-lived connections may have no samples. The trace also
 reports calls that returned an unsupported operation, invalid argument
 or unavailable device, using the kernel's checked-in syscall names.
 For the observed Apple Media Services errors, it counts references to

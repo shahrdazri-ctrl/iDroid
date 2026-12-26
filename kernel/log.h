@@ -23,6 +23,9 @@ enum class Log : uint32_t {
 extern uint32_t g_log_mask;
 // --only PROG,PROG: the detailed kinds (trap, enter, vm, path) only in these programs.
 extern char g_log_only[256];
+// One-based index of this program in --only, zero without an exact match.
+// Allows per-program summaries without logging a guest-supplied name.
+extern unsigned g_log_selector;
 uint32_t g_log_full_mask();
 // Called when a process takes on a program: applies --only.
 void log_program(const char* base);

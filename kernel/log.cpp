@@ -18,26 +18,32 @@ namespace idroid {
 // are unconditional.
 uint32_t g_log_mask = 0;
 char g_log_only[256];
+unsigned g_log_selector = 0;
 namespace {
 uint32_t g_full = 0;
 }
 uint32_t g_log_full_mask() { return g_full; }
 
 void log_program(const char* base) {
+  g_log_selector = 0;
   if (!g_log_only[0]) return;
   if (!g_full) g_full = g_log_mask;
   constexpr uint32_t kDetail = static_cast<uint32_t>(Log::kTrap) | static_cast<uint32_t>(Log::kEnter) |
                                static_cast<uint32_t>(Log::kVm) | static_cast<uint32_t>(Log::kPath) |
                                static_cast<uint32_t>(Log::kCaller);
-  bool match = false;
+  unsigned position = 1;
   size_t n = strlen(base);
   for (const char* p = g_log_only; *p;) {
     const char* e = strchr(p, ',');
     size_t len = e ? static_cast<size_t>(e - p) : strlen(p);
-    if (len == n && strncmp(p, base, n) == 0) match = true;
+    if (len == n && strncmp(p, base, n) == 0) {
+      g_log_selector = position;
+      break;
+    }
+    ++position;
     p += len + (e ? 1 : 0);
   }
-  g_log_mask = match ? g_full : (g_full & ~kDetail);
+  g_log_mask = g_log_selector ? g_full : (g_full & ~kDetail);
 }
 
 void log_init() {

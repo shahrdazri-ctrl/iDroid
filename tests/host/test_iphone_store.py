@@ -476,6 +476,21 @@ class StoreTest(unittest.TestCase):
                              [("connect ENETUNREACH", 2), ("connectx pending", 1), ("connectx returned", 1),
                               ("sendmsg_x ENOTSUP", 1), ("setsockopt ENODEV", 1), ("stderr records", 1)])
 
+    def test_filtered_network_results_report_only_counters_and_known_clients(self):
+        with tempfile.TemporaryDirectory() as work:
+            path = Path(work) / "events"
+            path.write_bytes(
+                b"[net 1] socket error 0\n[net 2] socket error 54\n[net 4] socket error 252\n"
+                b"[net 1] tcp close tx1 rx2\n[net 3] tcp query tx0 rx1\n"
+                b"[net 0] socket error 54\n[net 5] socket error 0\n[net 11] tcp close tx1 rx2\n"
+                b"[net 1] tcp query tx2 rx3\n[net 2] tcp close tx1 rx2 private\n"
+                b"payload [net 1] tcp close tx1 rx2\n[net 3] socket error 54@private.example\n"
+                b"[net 1] tcp close tx2 rx2")
+            self.assertEqual(session["store_error_signals"](path),
+                             [("AppStore SO_ERROR clear", 1), ("AppStore TCP close tx 2-8191 rx 8192+", 1),
+                              ("amsaccountsd TCP query tx 0-1 rx 2-8191", 1), ("appstored SO_ERROR ECONNRESET", 1),
+                              ("itunesstored SO_ERROR other", 1)])
+
     def test_store_only_identifies_known_unsupported_network_calls(self):
         result = session["iphone_services"].socket_result
         self.assertEqual(result(b"[9] necp_client_action(0x5, 0xb, 0xfeef, 0x10) = errno 0x2d\n"),

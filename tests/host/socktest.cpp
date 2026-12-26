@@ -45,6 +45,7 @@
 #include "../../kernel/commpage.h"
 #include "../../kernel/darwin.h"
 #include "../../kernel/identity.h"
+#include "../../kernel/log.h"
 #include "../../kernel/path.h"
 #include "../../kernel/network_route.h"
 #include "../../kernel/proc.h"
@@ -177,9 +178,16 @@ static uint64_t mock_time = 1000;
 namespace idroid {
 char g_exe_path[1024] = "/data/local/tmp/idroid/socktest";
 uint32_t g_log_mask = 0;
+unsigned g_log_selector = 0;
+static char last_trace[96] = {};
 void logf(const char* fmt, ...) {
   va_list ap;
   va_start(ap, fmt);
+  if (g_log_selector && !strncmp(fmt, "[net ", 5)) {
+    vsnprintf(last_trace, sizeof last_trace, fmt, ap);
+    va_end(ap);
+    return;
+  }
   vfprintf(stderr, fmt, ap);
   va_end(ap);
   fputc(10, stderr);
@@ -2008,7 +2016,13 @@ static void pending_error() {
     bool ok = ready && get(G(kData), 0) == darwin::EFAULT_;
     *P<uint32_t>(kLen) = len;
     *P<int>(kData) = -1;
+    g_log_mask = static_cast<uint32_t>(Log::kTrap);
+    g_log_selector = 1;
+    last_trace[0] = 0;
     ok = ok && get(dst, G(kLen)) == error;
+    g_log_selector = 0;
+    g_log_mask = 0;
+    ok = ok && !strcmp(last_trace, "[net 1] socket error 61");
     int expected = -1, refused = darwin::ECONNREFUSED_;
     uint32_t used = dst ? std::min<uint32_t>(len, sizeof refused) : 0;
     if (!error) memcpy(&expected, &refused, used);
@@ -2476,6 +2490,17 @@ int main() {
   tcp_endpoints::Tuple tuple{};
   check("connected TCP snapshot", !fstat(client, &socket_id) && tcp_endpoints::lookup(socket_id, tuple) &&
         tuple.state == 4 && tuple.remote_port == port);
+  g_log_mask = static_cast<uint32_t>(Log::kTrap);
+  g_log_selector = 2;
+  *P<uint32_t>(kLen) = 4;
+  r = call(B_getsockopt, {static_cast<uint64_t>(client), 0xffff, 0x1007, G(kData), G(kLen)});
+  check("filtered socket error trace", !r.err && !*P<int>(kData) &&
+        !strcmp(last_trace, "[net 2] socket error 0"));
+  *P<uint32_t>(kLen) = 4;
+  r = call(B_getsockopt, {static_cast<uint64_t>(server), IPPROTO_TCP, 0x106, G(kData), G(kLen)});
+  check("TCP query reports only traffic buckets", !r.err && !strcmp(last_trace, "[net 2] tcp query tx0 rx1"));
+  g_log_selector = 0;
+  g_log_mask = 0;
   int alias = dup(client);
   check("replace a duplicate with the listener", alias >= 0 && dup2(listener, alias) == alias);
   tcp_endpoints::disconnected(alias, socket_id);
@@ -2483,6 +2508,12 @@ int main() {
   close(alias);
   linger reset{1, 0};
   check("request a peer reset", !setsockopt(server, SOL_SOCKET, SO_LINGER, &reset, sizeof reset));
+  g_log_mask = static_cast<uint32_t>(Log::kTrap);
+  g_log_selector = 3;
+  trap::net_fd_closed(server);
+  check("TCP close samples data before releasing the socket", !strcmp(last_trace, "[net 3] tcp close tx0 rx1"));
+  g_log_selector = 0;
+  g_log_mask = 0;
   close(server);
   pollfd ready{client, POLLIN, 0};
   check("peer reset received", poll(&ready, 1, 1000) == 1 && (ready.revents & POLLERR));
