@@ -787,6 +787,29 @@ class SessionTest(unittest.TestCase):
                          "verify", "submit", "type", "confirm", "passcode", "error", "allow"):
             self.assertIsNone(choose(sheet + line(obstacle, 950) + link), obstacle)
 
+    def test_question_above_sign_in_methods_requires_both_descriptions(self):
+        def line(text, top):
+            return [(s, 180 + i * 90, top, 84, 30, 96) for i, s in enumerate(text.split())]
+        def choose(items):
+            flags = check["screen_flags"](b"P", " ".join(b[0] for b in items))
+            return check["settings_row"](flags, items, 800, 1600, True)
+        question = line("don’t have an apple account?", 774)
+        device = line("use another apple device", 890)
+        nearby = line("bring another apple device nearby", 942) + line("to sign in", 996)
+        manual = line("sign in manually", 1120)
+        password = line("enter an email and password", 1174)
+        identity = line("and verify your identity.", 1230)
+        sheet = question + device + nearby + manual + password + identity
+        self.assertEqual(choose(sheet), (.5025, 789/1600))
+        self.assertEqual(choose(device + manual + question + password + identity + nearby), (.5025, 789/1600))
+        for missing in (question, device, nearby, manual, password):
+            self.assertIsNone(choose([b for b in sheet if b not in missing]))
+        self.assertIsNone(choose(sheet[:-3] + line("verify", 1230)))
+        self.assertIsNone(choose(sheet[:-4] + line("verify your identity", 1510)))
+        for alert in ("verification code", "confirm", "next", "enter", "password reset", "forgot",
+                      "resend", "verify", "approve", "keyboard", "cancel", "ok", "payment", "continue"):
+            self.assertIsNone(choose(sheet + line(alert, 1360)), alert)
+
     def test_registration_question_must_agree_with_isolated_line(self):
         target = check["registration_link"]
         frame = (360, 800, 0, b"\xff" * 360 * 800 * 4)

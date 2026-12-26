@@ -602,6 +602,25 @@ def registration_controls(boxes, width, height):
             return boxes
         i = min(devices, key=lambda n: boxes[n][2])
         a, b, c, d = (boxes[n][2] / height for n in (i, j, k, m))
+        # The iPhone 14 at 390 × 844 also puts the question above
+        # both sign-in options. Here "verify your identity" is in the
+        # manual method's password description. Match the two complete
+        # descriptions and their positions, never a separate Verify row.
+        if (.46 < d < a - .015 and a + .045 < c < b - .014 and b < .96 and
+                labels.count("another") == 2 and labels.count("enter") == 1 and
+                labels.count("bring") == 1 and labels.count("nearby") == 1 and
+                labels[m:m+3] == ["don't", "have", "an"] and labels[k-2:k] == ["sign", "in"] and
+                labels[j:j+3] == ["verify", "your", "identity"] and
+                min(boxes[n][5] for n in (i, j, k)) >= 80):
+            bring, nearby, enter = (boxes[labels.index(word)][2] / height for word in ("bring", "nearby", "enter"))
+            device = intro_words([box for box in boxes if a + .008 < box[2] / height < c - .008])
+            manual = intro_words([box for box in boxes if c + .008 < box[2] / height < b + .04])
+            if (a + .008 < bring <= nearby + .008 and nearby < c - .008 and
+                    c + .008 < enter <= b + .008 and b - enter < .16 and
+                    all(phrase in device for phrase in (" bring ", " another ", " nearby ", " to sign in ")) and
+                    all(phrase in manual for phrase in (" enter ", " password ", " verify your identity ")) and
+                    not any(s in labels for s in ("approve", "keyboard", "forgot", "touch", "cancel", "reset"))):
+                return boxes[:j] + boxes[j + 1:]
         description = [item for item in boxes if a + .01 < item[2] / height < c - .01]
         words = intro_words(description)
         if (.12 < a < b < c < d < .95 and b - a > .013 and c - b > .015 and d - c > .05 and
@@ -1066,9 +1085,10 @@ def observe_screen(proc, kernel, sock, frames, name, action, target, registratio
                     # Before navigating to the account setup screen, require
                     # two independent OCR passes on the same settled frame.
                     if row and frames.last == frame:
-                        confirmed = registration_candidate and registration_candidate[0] == frame and all(
-                            abs(a - b) < .02 for a, b in zip(row, registration_candidate[1]))
-                        registration_candidate = (frame, row)
+                        confirmed = (registration_candidate and registration_candidate[0] == frame
+                                     and registration_candidate[2] != mode and all(
+                                         abs(a - b) < .01 for a, b in zip(row, registration_candidate[1])))
+                        registration_candidate = (frame, row, mode)
                         if not confirmed:
                             time.sleep(1)
                             continue
