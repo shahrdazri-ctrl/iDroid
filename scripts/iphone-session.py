@@ -1287,7 +1287,7 @@ def observe_product(proc, kernel, frames, mobile):
                 print("LaunchProbe  StoreKit section", *markers)
 
 
-def audio_signal(pcm, bits):
+def audio_signal(pcm, bits, *, threshold=.01):
     """Measure the known 997 Hz calibration signal on the private CI speaker link."""
     if bits not in (16, 32) or len(pcm) % (bits // 4):
         return "invalid"
@@ -1299,7 +1299,7 @@ def audio_signal(pcm, bits):
     for i, (l, r) in enumerate(frames):
         if not math.isfinite(l) or not math.isfinite(r):
             return "invalid"
-        if abs(l) > .01 * scale:
+        if abs(l) > threshold * scale:
             if first is None:
                 first = i
             last = i
@@ -1368,13 +1368,28 @@ def calibration_result(pcm, bits):
     if bits not in (16, 32) or len(pcm) % size:
         return "invalid"
     scale = 1.0 if bits == 32 else 32768.0
-    frames = struct.iter_unpack("<ff" if bits == 32 else "<hh", pcm)
-    start = next((i for i, (l, _) in enumerate(frames) if abs(l) > .01 * scale), 0)
+    fmt = "<ff" if bits == 32 else "<hh"
+    # Measurement mode can bypass the speaker's gain as well as its
+    # crossfeed. Keep the original level requirement for a normal pass.
+    # If neither tone reaches it, report the quieter signal separately.
+    def onset(level):
+        frames = struct.iter_unpack(fmt, pcm)
+        return next((i for i, (l, _) in enumerate(frames) if abs(l) > level * scale), None)
+    start = onset(.01)
+    quiet = start is None
+    if quiet:
+        start = onset(.001)
+        if start is None:
+            return audio_signal(pcm, bits) + "  independent tones unavailable"
     # Place the cut in the 500 ms silent interval. Leave enough room for
     # the device's internal DSP to settle at both ends of the second tone.
     first = pcm[:(start + 108000) * size]
     second = pcm[(start + 120000) * size:(start + 216000) * size]
-    return audio_signal(first, bits) + "  independent tones " + stereo_layout(second, bits)
+    result = audio_signal(first, bits, threshold=.001 if quiet else .01)
+    if quiet and result != "invalid":
+        peak = max(abs(l) for l, _ in struct.iter_unpack(fmt, first)) / scale
+        result = f"low level  L peak {20 * math.log10(peak):.1f} dBFS  " + result
+    return result + "  independent tones " + stereo_layout(second, bits)
 
 
 def speaker(address):
@@ -2517,7 +2532,13 @@ def inspect(proc, kernel, sock, address, job, developer, camera=None, phase="sta
             raise RuntimeError("display asleep")
     lifecycle = os.getenv("IDROID_IPA_LIFECYCLE") == "1"
     if phase == "relaunch":
-        return lifecycle_checks(proc, kernel, sock, frames, 2, address.with_name("audio")), False
+        failed = lifecycle_checks(proc, kernel, sock, frames, 2, address.with_name("audio"))
+        # Match the first launch. Let UIKit background GroupProbe and
+        # flush its preferences before stopping the entire guest.
+        if foreground(kernel, b"B"):
+            home_button(proc, kernel, sock)
+            time.sleep(3)
+        return failed, False
     if job is None:
         wide = phase == "wide"
         compositor = phase == "store-gpu"

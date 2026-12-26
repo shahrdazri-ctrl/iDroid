@@ -208,6 +208,17 @@ def build_ipa(out, build, *, session=False):
         (out / f"LaunchProbe-{build}.ipa").write_bytes(ipa.read_bytes())
 
 
+def build_session(out):
+    # Keep both builds in the same cache and give them the same visible
+    # tap guards and audio checks. The standalone probes stay local.
+    for version in (1, 2):
+        build_ipa(out, version, session=True)
+        build_group(out, version, session=True)
+    build_group(out, 1, isolated=True, session=True)
+    build_developer(out, session=True)
+    build_camera(out, session=True)
+
+
 def check(records):
     if not isinstance(records, list) or len(records) != 3:
         raise ValueError("Expected three runs in one data container (install, relaunch, update)")

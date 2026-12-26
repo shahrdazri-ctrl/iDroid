@@ -685,16 +685,7 @@ jobs:
           python3 - <<'PY'
           import runpy
           from pathlib import Path
-          smoke = runpy.run_path("scripts/ipa-smoke.py")
-          out = Path("build/guest")
-          smoke["build_ipa"](out, 1, session=True)
-          smoke["build_developer"](out, session=True)
-          smoke["build_camera"](out, session=True)
-          # One complete session cache regardless of which checks run.
-          smoke["build_ipa"](out, 2)
-          for version in (1, 2):
-              smoke["build_group"](out, version, session=True)
-          smoke["build_group"](out, 1, isolated=True, session=True)
+          runpy.run_path("scripts/ipa-smoke.py")["build_session"](Path("build/guest"))
           PY
       # Restore the exact bundle set built in apk.yml, keyed to the same
       # Xcode version, upstream sources, shader data and fork patch series.

@@ -6,6 +6,8 @@ IPAS = ("LaunchProbe-1.ipa", "LaunchProbe-2.ipa", "DevProbe.ipa", "CameraProbe.i
         "GroupProbe-1.ipa", "GroupProbe-2.ipa", "IsolationProbe-1.ipa")
 BUILDS = (1, 1, 2)
 GROUP_ERRORS = {b"G": "group unavailable", b"S": "suite unavailable", b"P": "persistence mismatch",
+                b"F": "group file missing", b"H": "group preference missing", b"L": "private preference differs",
+                b"U": "group preference differs", b"D": "group file differs",
                 b"M": "private marker missing", b"R": "file read failed", b"-": "unexpected result"}
 
 

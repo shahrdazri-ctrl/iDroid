@@ -308,13 +308,18 @@ socket. The first uses default playback, the second asks for Apple's
 to reduce processing and the third also requests two output channels
 if supported. Each trial records its own active mode, channel count and
 request outcome. Check the independent tones on the host as well as
-the channel count reported by iOS. The audio test does not use a
+the channel count reported by iOS. A low-level report includes the
+left channel peak when the entire recording on that channel stayed at or
+below −40 dBFS. The test then uses a −60 dBFS threshold to measure
+the timing separately. This does not count as a normal-level pass.
+The audio test does not use a
 microphone or change playback policy in any other app.
 
 The same option installs GroupProbe and verifies that its share extension
 is present. It checks the containing app's private preferences, group
 file and shared preferences across relaunch and update. IsolationProbe
-must not obtain the group's container URL. Only a fixed result marker
+must not obtain the group's container URL. GroupProbe goes to the
+background before the test stops the guest. Only a fixed result marker
 from each app is read. This test does not open the share sheet. Use the
 [extension test](#group-container-and-share-extension) for that step.
 These extra launches finish before any optional free app request.

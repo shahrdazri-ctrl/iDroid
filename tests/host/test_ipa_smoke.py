@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 import zipfile
 import zlib
 
@@ -20,6 +21,19 @@ PROBE = runpy.run_path(str(SMOKE))
 
 
 class Lifecycle(unittest.TestCase):
+    def test_update_keeps_the_session_button_and_audio_checks(self):
+        session = PROBE["build_session"]
+        builders = {name: mock.Mock() for name in ("build_ipa", "build_group", "build_developer", "build_camera")}
+        out = Path("test-session")
+        with mock.patch.dict(session.__globals__, builders):
+            session(out)
+        both = [mock.call(out, n, session=True) for n in (1, 2)]
+        self.assertEqual(builders["build_ipa"].call_args_list, both)
+        self.assertEqual(builders["build_group"].call_args_list,
+                         both + [mock.call(out, 1, isolated=True, session=True)])
+        for name in ("build_developer", "build_camera"):
+            builders[name].assert_called_once_with(out, session=True)
+
     def test_separate_catalog_and_bundle_fixtures(self):
         with tempfile.TemporaryDirectory() as tmp:
             catalog, app = Path(tmp) / "Checks.xcassets", Path(tmp) / "DevProbe.app"

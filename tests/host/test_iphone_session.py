@@ -623,6 +623,13 @@ class SessionTest(unittest.TestCase):
         report = check["calibration_result"](bytes(8000) + first + bytes(24000 * 8) + separate * 2, 32)
         self.assertTrue(report.startswith("ok  2.000 s  997.0 Hz"))
         self.assertIn("independent tones separated", report)
+        quiet = synth(lambda l, r: (l / 30, -l / 60)) * 2
+        second = synth(lambda l, r: (l / 30, r / 30)) * 2
+        report = check["calibration_result"](bytes(48000 * 8) + quiet + bytes(24000 * 8) + second, 32)
+        self.assertTrue(report.startswith("low level  L peak -44.4 dBFS  ok  2.000 s  997.0 Hz"), report)
+        self.assertIn("independent tones separated", report)
+        self.assertTrue(check["calibration_result"](bytes(80000), 32).startswith("silent or too short"))
+        self.assertTrue(check["calibration_result"](struct.pack("<ff", 0, math.nan), 32).startswith("invalid"))
 
     def test_audio_record_must_be_local_and_known(self):
         with tempfile.TemporaryDirectory() as temp:

@@ -59,6 +59,11 @@ class UpdateTest(unittest.TestCase):
         self.assertEqual(trials.group_status(self.mobile, 3), "persisted")
         marker.write_bytes(b"P")
         self.assertEqual(trials.group_status(self.mobile, 3), "persistence mismatch")
+        for code, reason in ((b"F", "group file missing"), (b"H", "group preference missing"),
+                             (b"L", "private preference differs"), (b"U", "group preference differs"),
+                             (b"D", "group file differs")):
+            marker.write_bytes(code)
+            self.assertEqual(trials.group_status(self.mobile, 3), reason)
         marker.write_bytes(b"3private@example.com")
         self.assertEqual(trials.group_status(self.mobile, 3), "unexpected marker")
         other = self.docs / "IsolationProbe-result"

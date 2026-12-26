@@ -24,8 +24,16 @@ static NSString *checkGroup(void) {
 #else
   NSUserDefaults *local = NSUserDefaults.standardUserDefaults;
   NSString *previous = [local stringForKey:@"lastMarker"];
-  if (previous && (![previous isEqualToString:disk] || ![previous isEqualToString:saved]))
+  if (previous && (![previous isEqualToString:disk] || ![previous isEqualToString:saved])) {
+#ifdef IDROID_SESSION_TEST
+    if (!disk) return @"GROUP_FILE_MISSING";
+    if (!saved) return @"GROUP_PREFERENCE_MISSING";
+    if ([disk isEqualToString:saved]) return @"PRIVATE_PREFERENCE_MISMATCH";
+    if ([disk isEqualToString:previous]) return @"GROUP_PREFERENCE_MISMATCH";
+    if ([saved isEqualToString:previous]) return @"GROUP_FILE_MISMATCH";
+#endif
     return @"PERSISTENCE_MISMATCH";
+  }
   if (!previous && (disk || saved)) return @"PRIVATE_MARKER_MISSING";
   if (!disk && !(error && [error.domain isEqualToString:NSCocoaErrorDomain] &&
                  error.code == NSFileReadNoSuchFileError)) return @"FILE_READ_FAILED";
@@ -62,6 +70,8 @@ static NSString *checkGroup(void) {
   NSString *name = @"GroupProbe-result";
   NSDictionary *trials = @{@"Build 1 · Run 1": @"1", @"Build 1 · Run 2": @"2", @"Build 2 · Run 3": @"3",
       @"GROUP_UNAVAILABLE": @"G", @"SUITE_UNAVAILABLE": @"S", @"PERSISTENCE_MISMATCH": @"P",
+      @"GROUP_FILE_MISSING": @"F", @"GROUP_PREFERENCE_MISSING": @"H", @"PRIVATE_PREFERENCE_MISMATCH": @"L",
+      @"GROUP_PREFERENCE_MISMATCH": @"U", @"GROUP_FILE_MISMATCH": @"D",
       @"PRIVATE_MARKER_MISSING": @"M", @"FILE_READ_FAILED": @"R"};
   NSString *result = trials[label.text] ?: @"-";
 #endif
