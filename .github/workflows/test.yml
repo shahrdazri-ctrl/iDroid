@@ -86,6 +86,9 @@ on:
           - camera_1080p
           - camera_lenses
           - camera_s23
+          - camera_s23_front
+          - camera_s23_ultrawide
+          - camera_s23_photo
           - store_after_reboot
           - store_after_storekit
           - store_quiet
@@ -156,7 +159,7 @@ jobs:
           exit 1
       - name: Require the synthetic camera for the full HD comparison
         if: >-
-          contains(fromJSON('["camera_1080p","camera_lenses","camera_s23"]'), inputs.session_comparison)
+          startsWith(inputs.session_comparison, 'camera_')
           && (!inputs.iphone_session || !inputs.iphone_gpu || !inputs.camera_probe)
         run: |
           echo "::error::Select iphone_session, iphone_gpu and camera_probe for the camera comparisons."
@@ -941,8 +944,10 @@ jobs:
           IDROID_PUBLISH_ROUTE: ${{ inputs.session_comparison == 'ethernet' && '1' || '0' }}
           IDROID_WEB_CATALOG: ${{ (inputs.session_comparison == 'web_catalog' || inputs.session_comparison == 'system_gpu') && '1' || '0' }}
           IDROID_CAMERA_PROBE: ${{ inputs.camera_probe && inputs.iphone_gpu && '1' || '0' }}
-          IDROID_CAMERA_FULL_HD: ${{ contains(fromJSON('["camera_1080p","camera_lenses","camera_s23"]'), inputs.session_comparison) && '1' || '0' }}
-          IDROID_CAMERA_S23: ${{ inputs.session_comparison == 'camera_s23' && '1' || '0' }}
+          IDROID_CAMERA_FULL_HD: ${{ startsWith(inputs.session_comparison, 'camera_') && '1' || '0' }}
+          IDROID_CAMERA_S23: ${{ startsWith(inputs.session_comparison, 'camera_s23') && '1' || '0' }}
+          IDROID_CAMERA_LENS: ${{ inputs.session_comparison == 'camera_s23_front' && 'front' || inputs.session_comparison == 'camera_s23_ultrawide' && 'ultra-wide' || 'back' }}
+          IDROID_CAMERA_STILL: ${{ inputs.session_comparison == 'camera_s23_photo' && '1' || '0' }}
           IDROID_CAMERA_LENSES: ${{ inputs.session_comparison == 'camera_lenses' && '1' || '0' }}
           IDROID_IPA_LIFECYCLE: ${{ inputs.ipa_lifecycle && '1' || '0' }}
         run: |

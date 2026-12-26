@@ -23,6 +23,33 @@ static void cameraIssue(NSString *stage, NSError *error) {
         [NSString stringWithFormat:@"%@ %ld", kind, (long)error.code] : @"other";
   [value writeToFile:stagePath(stage) atomically:YES encoding:NSUTF8StringEncoding error:nil];
 }
+
+// Require actual image decoding and the two alternating test colours.
+// Accept either orientation of the synthetic chart. Report one bit only.
+static BOOL matchesStill(NSData *data) {
+  UIImage *image = data.length ? [UIImage imageWithData:data] : nil;
+  CGImageRef pixels = image.CGImage;
+  if (!pixels) return NO;
+  size_t w = CGImageGetWidth(pixels), h = CGImageGetHeight(pixels);
+  if (MAX(w, h) != 1920 || MIN(w, h) != 1080) return NO;
+  uint8_t samples[8 * 8 * 4] = {0};
+  CGColorSpaceRef color = CGColorSpaceCreateDeviceRGB();
+  if (!color) return NO;
+  CGContextRef context = CGBitmapContextCreate(samples, 8, 8, 8, 32, color,
+      kCGBitmapByteOrder32Big | kCGImageAlphaPremultipliedLast);
+  CGColorSpaceRelease(color);
+  if (!context) return NO;
+  CGContextDrawImage(context, CGRectMake(0, 0, 8, 8), pixels);
+  CGContextRelease(context);
+  int first = 0;
+  for (int i = 0; i < 4; ++i) {
+    const uint8_t *p = samples + 4 * ((2 + 4 * (i / 2)) * 8 + 2 + 4 * (i % 2));
+    int tile = p[1] > MAX(p[0], p[2]) + 30 ? 1 : p[1] + 30 < MIN(p[0], p[2]) ? -1 : 0;
+    if (!i) first = tile;
+    if (!tile || tile != ((i == 1 || i == 2) ? -first : first)) return NO;
+  }
+  return YES;
+}
 #else
 #define cameraResult(stage, value) ((void)0)
 #endif
@@ -260,9 +287,13 @@ static NSString *discover(void) {
 - (void)waitForCaptureRequest:(NSUInteger)tries {
   if (!tries || self.generation || !self.view.window) return;
   if ([[NSFileManager defaultManager] removeItemAtPath:stagePath(@"start") error:nil]) {
-    // Video only. No microphone or photo request.
+    // The disposable build only sees the host's generated pattern.
     self.fullHD = [[NSFileManager defaultManager] removeItemAtPath:stagePath(@"fullHD") error:nil];
-    self.format.selectedSegmentIndex = 3;
+    NSFileManager *files = NSFileManager.defaultManager;
+    if ([files removeItemAtPath:stagePath(@"front") error:nil]) self.lens.selectedSegmentIndex = 1;
+    else if ([files removeItemAtPath:stagePath(@"ultra-wide") error:nil]) self.lens.selectedSegmentIndex = 2;
+    self.format.selectedSegmentIndex =
+        self.fullHD && [files removeItemAtPath:stagePath(@"photo") error:nil] ? 1 : 3;
     [self tap];
     return;
   }
@@ -365,6 +396,7 @@ static NSString *discover(void) {
   dispatch_async(self.queue, ^{
     NSString *after = discover();
     AVCaptureDevice *device = [AVCaptureDevice defaultDeviceWithDeviceType:type mediaType:AVMediaTypeVideo position:pos];
+    cameraResult(@"lens", device.position == pos && [device.deviceType isEqual:type]);
     BOOL fallback = !device && lens>=2;
     if (fallback) device = [AVCaptureDevice defaultDeviceWithDeviceType:AVCaptureDeviceTypeBuiltInWideAngleCamera
         mediaType:AVMediaTypeVideo position:pos];
@@ -382,7 +414,7 @@ static NSString *discover(void) {
       [session addInput:input];
       AVCaptureSessionPreset preset = photoMode ? AVCaptureSessionPresetPhoto : AVCaptureSessionPreset640x480;
 #if IDROID_SESSION_TEST
-      if (!photoMode && self.fullHD) preset = AVCaptureSessionPreset1920x1080;
+      if (self.fullHD) preset = AVCaptureSessionPreset1920x1080;
 #endif
       if (photoMode && ![session canSetSessionPreset:preset]) preset = AVCaptureSessionPreset1920x1080;
       if (![session canSetSessionPreset:preset]) failure = @"Preset unavailable.";
@@ -473,6 +505,7 @@ static NSString *discover(void) {
         if (photo && session.running) {
           AVCapturePhotoSettings *settings = [AVCapturePhotoSettings photoSettings];
           if (largest.width) settings.maxPhotoDimensions = largest;
+          cameraResult(@"shutter", YES);
           [photo capturePhotoWithSettings:settings delegate:self];
         }
       });
@@ -486,6 +519,14 @@ static NSString *discover(void) {
 
 - (void)captureOutput:(AVCapturePhotoOutput *)output didFinishProcessingPhoto:(AVCapturePhoto *)photo
                 error:(NSError *)error {
+#if IDROID_SESSION_TEST
+  cameraIssue(@"photoError", error);
+  cameraIssue(@"photoUnderlying", error.userInfo[NSUnderlyingErrorKey]);
+  cameraResult(@"photoProcessed", !error && photo);
+  NSData *bytes = error ? nil : photo.fileDataRepresentation;
+  cameraResult(@"photoEncoded", bytes.length > 0);
+  cameraResult(@"photoDecoded", matchesStill(bytes));
+#endif
   CMVideoDimensions d = photo.resolvedSettings.photoDimensions;
   NSString *result = error ? error.localizedDescription : [NSString stringWithFormat:@"still %d×%d",d.width,d.height];
   dispatch_async(dispatch_get_main_queue(), ^{

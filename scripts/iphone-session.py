@@ -1880,7 +1880,8 @@ def pattern_prompt(frame, mode):
 
 def capture_issues(doc):
     """Only allow the test fixture's numeric domain codes, never a localized description."""
-    for name in ("error", "underlying", "interrupted", "dataError", "dataUnderlying"):
+    for name in ("error", "underlying", "interrupted", "dataError", "dataUnderlying",
+                 "photoError", "photoUnderlying"):
         path = doc / ("CameraProbe-" + name)
         if not path.is_file() or path.is_symlink():
             continue
@@ -1915,6 +1916,9 @@ def capture_probe(proc, kernel, frames, camera):
             or not isinstance(camera, iphone_camera.Camera) or camera.path != home / "camera.sock"
             or not camera.path.is_socket()):
         raise RuntimeError("CameraProbe requires the software camera on the disposable ARM64 guest")
+    lens = os.getenv("IDROID_CAMERA_LENS", "back")
+    if lens not in ("back", "front", "ultra-wide") or camera.still and lens != "back":
+        raise RuntimeError("CameraProbe requires a known synthetic lens")
     var = home / "root/private/var"
     state = var / "idroid"
     apps = var / "mobile/Containers/Data/Application"
@@ -1940,7 +1944,13 @@ def capture_probe(proc, kernel, frames, camera):
     def active():
         return not frames.closed and foreground(kernel, b"Q")
 
-    before = sum(camera.frames.values())
+    print("CameraProbe  requested lens", lens)
+    before = camera.frames[lens]
+    stills = camera.stills[lens]
+    if lens != "back":
+        (doc / ("CameraProbe-" + lens)).touch(exist_ok=False)
+    if camera.still:
+        (doc / "CameraProbe-photo").touch(exist_ok=False)
     if camera.full_hd:
         print("CameraProbe  testing a 1920 x 1080 source, session and video output")
         (doc / "CameraProbe-fullHD").touch(exist_ok=False)
@@ -1966,18 +1976,26 @@ def capture_probe(proc, kernel, frames, camera):
     if result("allowed") == "+":
         wait_for(proc, 40, lambda: result("frames") != "?" or result("configuration") == "-" or not active() or
                  compare_capture(result, dict(capture_issues(doc))))
-    stages = ("ready", "requested", "allowed", "configuration", "running", "frames")
+    stages = ("ready", "requested", "allowed", "lens", "configuration", "running", "frames")
     if camera.full_hd:
         stages += ("activeHD",)
+    if camera.still:
+        if result("running") == "+" and active():
+            wait_for(proc, 30, lambda: result("photoDecoded") != "?" or not active())
+        stages += ("shutter", "photoProcessed", "photoEncoded", "photoDecoded")
     for stage in (*stages, "foreground", "enabled", "active", "started", "background", "interruption"):
         print("CameraProbe ", stage, STATUS[result(stage)])
     for name, value in capture_issues(doc):
         print("CameraProbe  session", name, value)
-    delta = sum(camera.frames.values()) - before
+    delta = camera.frames[lens] - before
     print("CameraProbe  simulated frames sent", delta)
     verified = active() and delta >= 5 and all(result(stage) == "+" for stage in stages)
+    if camera.still:
+        sent = camera.stills[lens] - stills
+        print("CameraProbe  simulated stills sent", sent)
+        verified = verified and sent == 1
     print("CameraProbe  provider before comparison", *camera_stages(state / "session-capture"))
-    if not delta and active() and compare_capture(result, dict(capture_issues(doc))):
+    if not camera.still and not delta and active() and compare_capture(result, dict(capture_issues(doc))):
         (doc / "CameraProbe-compare").touch(exist_ok=False)
         wait_for(proc, 30, lambda: result("dataFrames") != "?" or not active() or
                  "dataUnderlying" in dict(capture_issues(doc)))
@@ -1986,7 +2004,7 @@ def capture_probe(proc, kernel, frames, camera):
         for name, value in capture_issues(doc):
             if name.startswith("data"):
                 print("CameraProbe  without preview", name, value)
-        print("CameraProbe  without preview simulated frames sent", sum(camera.frames.values()) - before)
+        print("CameraProbe  without preview simulated frames sent", camera.frames[lens] - before)
         print("CameraProbe  provider without preview", *camera_stages(state / "session-capture"))
     return verified
 
@@ -3317,7 +3335,10 @@ def boot(home, job, developer, offscreen, phase="standard"):
     # Android starts CameraLink before the guest. Let the provider
     # negotiate its socket during boot and AVFoundation discovery too.
     full_hd = os.getenv("IDROID_CAMERA_FULL_HD") == "1"
-    bridge = iphone_camera.Camera(home / "camera.sock", full_hd) if offscreen else contextlib.nullcontext()
+    still = os.getenv("IDROID_CAMERA_STILL") == "1"
+    if still and (not full_hd or os.getenv("IDROID_CAMERA_PROBE") != "1" or compositor or not offscreen):
+        raise RuntimeError("Synthetic stills require the separate full HD CameraProbe session")
+    bridge = iphone_camera.Camera(home / "camera.sock", full_hd, still) if offscreen else contextlib.nullcontext()
     with tempfile.TemporaryDirectory() as work, socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock, \
             gpu_session(work, offscreen, full_gpu) as gpu_args, bridge as camera, iphone_route.publish(home):
         address = Path(work) / "panel"

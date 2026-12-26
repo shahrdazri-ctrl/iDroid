@@ -1,11 +1,12 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Synthetic camera.sock peer for the disposable ARM64 iPhone session.
 
-Exercise CameraLink's little-endian NV12 stream without opening a camera,
-requesting access, touching the shutter, saving images or reading any files.
+Exercise CameraLink's little-endian NV12 stream with an in-memory pattern.
+Never open a physical camera, read a sensor or store media.
 """
 from collections import Counter
 import os
+import select
 import socket
 import struct
 import threading
@@ -56,10 +57,12 @@ def viewfinder_phase(frame):
 
 
 class Camera:
-    def __init__(self, path, full_hd=False):
+    def __init__(self, path, full_hd=False, still=False):
         self.path = path
         self.full_hd = full_hd
+        self.still = still
         self.frames = Counter()
+        self.stills = Counter()
         self.connections = Counter()
         self.sent = set()
         self.stop = threading.Event()
@@ -130,12 +133,38 @@ class Camera:
                 pictures = chart(0, self.full_hd), chart(1, self.full_hd)
                 peer.sendall(struct.pack("<4I", *size, *size))
                 count = 0
+                controls = bytearray()
+                pending = 0
                 while not self.stop.is_set():
-                    # Preview-only, at most 10 fps. The test never requests a still.
+                    # Match CameraLink's controls. A frame rate or metering
+                    # payload can contain bytes that look like shutter commands.
+                    if self.still and select.select([peer], [], [], 0)[0]:
+                        chunk = peer.recv(128)
+                        if not chunk:
+                            return
+                        controls.extend(chunk)
+                        while controls:
+                            cmd = controls[0]
+                            command_size = 5 if cmd >= 128 else 3 if cmd == 6 else 1
+                            if len(controls) < command_size:
+                                break
+                            if cmd in (1, 3, 4):
+                                pending += 1
+                            elif cmd not in (2, 5, 6) and cmd < 64:
+                                return
+                            del controls[:command_size]
+                    # Keep at most one picture request outstanding and
+                    # never send a still without an explicit request.
+                    if pending > 1:
+                        return
                     phase = (count // 10) % 2
-                    peer.sendall(struct.pack("<BQ", 0, time.monotonic_ns()))
+                    peer.sendall(struct.pack("<BQ", pending, time.monotonic_ns()))
                     peer.sendall(pictures[phase])
-                    self.frames[lens] += 1
+                    if pending:
+                        self.stills[lens] += 1
+                        pending = 0
+                    else:
+                        self.frames[lens] += 1
                     self.sent.add(phase)
                     count += 1
                     self.stop.wait(.1)

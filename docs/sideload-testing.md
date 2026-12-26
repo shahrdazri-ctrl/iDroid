@@ -643,7 +643,7 @@ CameraProbe IPA through the normal inbox and opens its VGA
 video mode. Only on that fresh ARM64 Linux guest with the software pattern
 socket connected, the test can allow CameraProbe's camera request. Two
 independent readings must identify the fixture, its exact usage text and
-the same button. No audio, photo or physical camera is involved. The test
+the same button. No audio or physical camera is involved. The test
 reports the permission result, session state, a five-frame check of pixel
 dimensions and timestamps, and the number of synthetic frames sent.
 In this disposable build the fixture also observes capture errors,
@@ -670,6 +670,16 @@ have Java compute the same fallback optical fields as the S23 Ultra
 app when Camera2 gives only the resolution. It omits an autofocus
 override. Both comparisons use simulated images. See the
 [lens estimates](../guest/camera/README.md#lens-information-on-the-galaxy-s23-ultra).
+
+With the same options, **camera_s23_front** and **camera_s23_ultrawide**
+require both the chosen AVFoundation lens and five frames sent to that
+specific lens. A fallback to the back wide lens fails these checks.
+**camera_s23_photo** adds one still request on the simulated back wide
+lens. The software camera receives the shutter over the existing control
+socket and returns a tagged 1920 × 1080 pattern. CameraProbe checks
+processing, encoding, dimensions and the four decoded colour tiles in
+memory. It writes only success flags and known error codes. No picture
+is saved. The other modes leave synthetic still responses disabled.
 
 The test provider reports when iOS first queries the device clock,
 stream list, formats and controls, and when it configures a stream.

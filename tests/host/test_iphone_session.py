@@ -1657,6 +1657,32 @@ class SessionTest(unittest.TestCase):
             self.assertGreaterEqual(server.frames["back"], 1)
 
     @unittest.skipUnless(hasattr(socket, "SO_PEERCRED"), "requires the Linux socket peer check")
+    def test_only_complete_shutter_commands_return_a_synthetic_still(self):
+        camera = check["iphone_camera"]
+        receive = check["panel"].recv_exact
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "camera.sock"
+            for permitted in (False, True):
+                with camera.Camera(path, still=permitted) as server:
+                    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as peer:
+                        peer.settimeout(4)
+                        peer.connect(str(path))
+                        peer.sendall(b"\x05")
+                        self.assertEqual(struct.unpack("<4I", receive(peer, 16)), (640, 480, 640, 480))
+                        def frame():
+                            tag, ts = struct.unpack("<BQ", receive(peer, 9))
+                            self.assertIn(receive(peer, 640 * 480 * 3 // 2), (camera.chart(0), camera.chart(1)))
+                            return tag
+                        # Split both payloads, including shutter-like parameter values.
+                        peer.sendall(b"\x05\x06\x01")
+                        self.assertEqual([frame(), frame()], [0, 0])
+                        peer.sendall(b"\x03\x80\x01\x03")
+                        self.assertEqual([frame(), frame()], [0, 0])
+                        peer.sendall(b"\x01\x04\x02\x01")
+                        self.assertEqual(sum(frame() for _ in range(4)), int(permitted))
+                    self.assertEqual(server.stills["back"], int(permitted))
+
+    @unittest.skipUnless(hasattr(socket, "SO_PEERCRED"), "requires the Linux socket peer check")
     def test_synthetic_camera_stream_has_monotonic_frames_and_rejects_other_modes(self):
         camera = check["iphone_camera"]
         receive = check["panel"].recv_exact
