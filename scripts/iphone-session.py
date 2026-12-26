@@ -487,6 +487,23 @@ def registration_link(boxes, width, height, frame=None):
     return None
 
 
+def registration_barrier(boxes):
+    """Diagnose skipped navigation without returning any text from a frame."""
+    words = " " + " ".join(b[0].strip(".,:?!") for b in boxes) + " "
+    for name, phrases in (
+            ("name-or-birth", ("first name", "last name", "birthday", "birth")),
+            ("confirm-action", ("confirm", "done", "ok", "submit", "send")),
+            ("agreement", ("allow", "accept", "terms", "agree")),
+            ("next-step", ("continue", "next")),
+            ("other-account", ("already have",)),
+            ("billing", ("payment",)),
+            ("verification-step", ("verify", "code", "verification")),
+            ("error-alert", ("error",))):
+        if any(" " + phrase + " " in words for phrase in phrases):
+            return name
+    return None
+
+
 def settings_row(flags, boxes, width, height, registration=False, frame=None):
     """Only navigation rows of a fresh signed-out Preferences screen."""
     # On first boot Settings sometimes shows only "Apple Account" while
@@ -505,9 +522,7 @@ def settings_row(flags, boxes, width, height, registration=False, frame=None):
     if registration and "sign-in-choices" in flags:
         if set(flags) != {"account", "sign-in", "account-creation-link", "sign-in-choices"}:
             return None
-        if any(" " + word + " " in words for word in (
-                "first name", "last name", "birthday", "birth", "confirm", "done", "accept", "continue",
-                "terms", "next", "submit", "agree", "already have", "payment", "verification", "send")):
+        if registration_barrier(boxes):
             return None
         return registration_link(boxes, width, height, frame)
     # A manual sign-in row may have explanatory text about entering
@@ -667,13 +682,22 @@ def sheet_title_check(flags, boxes, frame):
         return None, "other-controls"
     width, height = frame[:2]
     hits = []
-    for token, x, y, w, h, confidence in boxes:
+    for i, (token, x, y, w, h, confidence) in enumerate(boxes):
         if token == "new" and confidence >= 85 and .12 * width < x + w / 2 < .88 * width:
             center = (y + h / 2) / height
             if .062 < center < .32 and .011 < h / height < .064:
-                hits.append(((x + w / 2) / width, center))
+                hits.append((((x + w / 2) / width, center), i))
     if len(hits) == 1:
-        return hits[0], "identified"
+        return hits[0][0], "identified"
+    # The feature list may also begin with "New". Only resolve the
+    # ambiguity for an exact heading, separate from all the other lines.
+    if len(hits) > 1:
+        (point, index), *others = sorted(hits, key=lambda hit: hit[0][1])
+        if (index > 0 and question_text(boxes[index - 1][0]) == "what's" and
+                boxes[index - 1][5] >= 85 and index + 1 < len(boxes) and
+                boxes[index + 1][0] in ("on", "in") and boxes[index + 1][5] >= 85 and
+                all(hit[1] - point[1] > .065 for hit, _ in others)):
+            return point, "heading-above-description"
     return None, "title-position-or-confidence" if not hits else "multiple-titles"
 
 
@@ -775,6 +799,12 @@ def observe_screen(proc, kernel, sock, frames, name, action, target, registratio
             if action == b"I" and tapped <= {"scroll"} and "store-tabs" in flags and "store-intro" in flags:
                 heading, status = sheet_title_check(flags, boxes, frame)
                 print("AppStore  informational sheet title", status)
+                if status == "other-controls":
+                    copy = intro_words(boxes)
+                    print("AppStore  sheet context", *(marker for marker, keys in (
+                        ("account-copy", ("account", "redeem", "purchase history")),
+                        ("offer-copy", ("subscribe", "free trial", "pre order", "price", "offer")),
+                        ("settings-copy", ("settings",))) if any(" " + key + " " in copy for key in keys)))
                 if heading and frames.last == frame:
                     confirmed = heading_candidate and heading_candidate[0] == frame and all(
                         abs(a - b) < .01 for a, b in zip(heading_candidate[1], heading))
@@ -788,7 +818,8 @@ def observe_screen(proc, kernel, sock, frames, name, action, target, registratio
                     time.sleep(1)
                     continue
                 heading_candidate = None
-                if attempt < 3 and status in ("title-position-or-confidence", "feature-list-unconfirmed"):
+                if attempt < 3 and status in ("title-position-or-confidence", "feature-list-unconfirmed",
+                                             "multiple-titles", "other-controls"):
                     time.sleep(1)
                     continue
             if attempt == 0 and action == b"P" and "sign-in-choices" in flags:
@@ -811,7 +842,8 @@ def observe_screen(proc, kernel, sock, frames, name, action, target, registratio
                               "ambiguous" if len(first) != 1 else
                               "outside link area" if not .46 < first[0][2] / frame[1] < .95 else
                               "low confidence" if first[0][5] < 80 else
-                              "other controls" if registration_link(boxes, *frame[:2], frame) else
+                              (registration_barrier(boxes) or "other controls")
+                              if registration_link(boxes, *frame[:2], frame) else
                               "line geometry" if next((b for b in boxes if question_text(b[0]) == "account"
                                                        and b[2] > frame[1] * .46), None) else "word boundaries")
                     # Before navigating to the account setup screen, require

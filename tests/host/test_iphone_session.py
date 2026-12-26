@@ -550,6 +550,16 @@ class SessionTest(unittest.TestCase):
         self.assertIn("account-name-form", form)
         self.assertIsNone(row(form, words + boxes, 800, 1600, True))
 
+    def test_registration_diagnostics_use_fixed_categories(self):
+        classify = check["registration_barrier"]
+        unrelated = [("private-example@example.com",), ("123456",)]
+        self.assertIsNone(classify(unrelated))
+        for reason, words in (("verification-step", "enter verification code"),
+                              ("next-step", "continue"), ("agreement", "terms of use"),
+                              ("other-account", "already have an account"),
+                              ("billing", "payment"), ("error-alert", "error")):
+            self.assertEqual(classify(unrelated + [(word,) for word in words.split()]), reason)
+
     def test_registration_question_must_agree_with_isolated_line(self):
         target = check["registration_link"]
         frame = (360, 800, 0, b"\xff" * 360 * 800 * 4)
@@ -649,6 +659,9 @@ class SessionTest(unittest.TestCase):
         self.assertEqual(title(flags, boxes, frame), (170.5/360, 142.5/800))
         high = [boxes[0], ("new", 62, 67, 39, 12, 96), *boxes[2:]]
         self.assertEqual(title(flags, high, frame), (81.5/360, 73/800))
+        self.assertEqual(title(flags, high + [("new", 49, 221, 42, 12, 97)], frame), (81.5/360, 73/800))
+        self.assertIsNone(title(flags, high + [("new", 49, 95, 42, 12, 97)], frame))
+        self.assertIsNone(title(flags, [(*high[0][:-1], 54), *high[1:], ("new", 49, 221, 42, 12, 97)], frame))
         self.assertIsNone(title(flags, [boxes[0], ("new", 62, 19, 39, 12, 96), *boxes[2:]], frame))
         self.assertIsNone(title(flags, [boxes[0], ("new", 62, 67, 39, 8, 96), *boxes[2:]], frame))
         for added in ("privacy", "settings", "sign in", "continue", "allow", "redeem", "get",
