@@ -114,6 +114,19 @@ class StoreTest(unittest.TestCase):
                     with mock.patch.dict(os.environ, IDROID_STORE_SEARCH="0"):
                         self.assertTrue(launch(*args, first_link=True))
                         self.assertFalse(marker.exists())
+                front = b"-"
+                with mock.patch.dict(os.environ, IDROID_STORE_APPS="1"):
+                    with self.assertRaises(RuntimeError):
+                        launch(*args, first_link=True)
+                    marker = marker.with_name("session-https-apps")
+                    with mock.patch.dict(os.environ, IDROID_STORE_SEARCH="0"):
+                        stale = marker.with_name("session-https-testflight")
+                        stale.touch()
+                        with self.assertRaises(RuntimeError):
+                            launch(*args, first_link=True)
+                        stale.unlink()
+                        self.assertTrue(launch(*args, first_link=True))
+                        self.assertFalse(marker.exists())
                 marker = marker.with_name("session-web-testflight")
                 for front in (b"I", b"U", b"P"):
                     with self.assertRaises(RuntimeError):

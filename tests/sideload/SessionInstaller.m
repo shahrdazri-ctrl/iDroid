@@ -122,7 +122,7 @@ static void observeSession(void) {
           }
         }
         // Compare the ordinary HTTPS launch path on a fresh iPhone with
-        // store links. Only two searches and Apple's public TestFlight page.
+        // store links. Only public searches, Apps and TestFlight.
         static const struct {
           const char *trigger;
           __unsafe_unretained NSString *page;
@@ -130,6 +130,7 @@ static void observeSession(void) {
             {"/private/var/idroid/session-web-testflight", @"https://apps.apple.com/us/iphone/search?term=TestFlight"},
             {"/private/var/idroid/session-web-garageband", @"https://apps.apple.com/us/iphone/search?term=GarageBand"},
             {"/private/var/idroid/session-https-testflight", @"https://apps.apple.com/us/app/testflight/id899247664"},
+            {"/private/var/idroid/session-https-apps", @"https://apps.apple.com/us/iphone/apps"},
         };
         for (size_t i = 0; i < sizeof catalog / sizeof catalog[0]; ++i) {
           if (unlink(catalog[i].trigger) != 0) continue;

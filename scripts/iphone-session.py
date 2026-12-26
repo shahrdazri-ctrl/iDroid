@@ -1263,17 +1263,23 @@ def disposable_store():
             ("RUNNER_OS", "Linux"), ("RUNNER_ARCH", "ARM64")))
 
 
+STORE_LINKS = {"IDROID_STORE_SEARCH": ("session-web-testflight", "TestFlight search"),
+               "IDROID_STORE_PRODUCT": ("session-https-testflight", "TestFlight product"),
+               "IDROID_STORE_APPS": ("session-https-apps", "Apps category")}
+
+
 def first_store_link(kernel, frames):
-    """Start the signed-out comparison only through one fixed TestFlight link."""
-    search = os.getenv("IDROID_STORE_SEARCH") == "1"
-    product = os.getenv("IDROID_STORE_PRODUCT") == "1"
-    if not disposable_store() or search == product:
-        raise RuntimeError("Choose a single TestFlight link for a disposable store compositor session")
+    """Start the signed-out comparison only through one fixed public link."""
+    selected = [value for key, value in STORE_LINKS.items() if os.getenv(key) == "1"]
+    if not disposable_store() or len(selected) != 1:
+        raise RuntimeError("Choose a single public link for a disposable store compositor session")
     state = kernel.parent / "root/private/var/idroid"
-    marker = state / ("session-web-testflight" if search else "session-https-testflight")
-    if frames.closed or not foreground(kernel, b"-") or "AppStore" in processes(kernel) or marker.exists():
-        raise RuntimeError("Expected Home before opening the TestFlight link")
-    print("Store check  first launch through the public TestFlight", "search" if search else "product", "link")
+    name, label = selected[0]
+    marker = state / name
+    if (frames.closed or not foreground(kernel, b"-") or "AppStore" in processes(kernel)
+            or any((state / flag).exists() or (state / flag).is_symlink() for flag, _ in STORE_LINKS.values())):
+        raise RuntimeError("Expected Home before opening the store link")
+    print("Store check  first launch through the public", label, "link")
     marker.touch(exist_ok=False)
     return marker
 
@@ -1284,7 +1290,7 @@ def launch(proc, kernel, sock, frames, name, action, registration=False, *, firs
     marker = None
     if first_link:
         if name != "AppStore" or action != b"I" or already:
-            raise RuntimeError("Expected a fresh App Store for the TestFlight link")
+            raise RuntimeError("Expected a fresh App Store for the public link")
         marker = first_store_link(kernel, frames)
     else:
         command(kernel.parent, action)
@@ -2918,9 +2924,9 @@ def inspect(proc, kernel, sock, address, job, developer, camera=None, phase="sta
             launch(proc, kernel, sock, frames, "Preferences", b"P", registration=True)
             print("Requesting the App Store again at the stock iPhone 14 size")
         checkpoint("store launch")
-        if compositor and (os.getenv("IDROID_STORE_SEARCH") == "1" or os.getenv("IDROID_STORE_PRODUCT") == "1"):
+        if compositor and any(os.getenv(key) == "1" for key in STORE_LINKS):
             if not launch(proc, kernel, sock, frames, "AppStore", b"I", first_link=True):
-                raise RuntimeError("The TestFlight link did not open a new native App Store view")
+                raise RuntimeError("The public link did not open a new native App Store view")
         else:
             launch(proc, kernel, sock, frames, "AppStore", b"I")
         service_registration(home)
@@ -3454,8 +3460,7 @@ def main():
     warm = os.getenv("IDROID_STORE_REBOOT") == "1"
     first = os.getenv("IDROID_STORE_AFTER_STOREKIT") == "1"
     quiet = os.getenv("IDROID_STORE_QUIET") == "1"
-    search = os.getenv("IDROID_STORE_SEARCH") == "1"
-    comparisons = (stock, warm, first, quiet, search, os.getenv("IDROID_STORE_PRODUCT") == "1",
+    comparisons = (stock, warm, first, quiet, *(os.getenv(key) == "1" for key in STORE_LINKS),
                    os.getenv("IDROID_STORE_IPHONE14") == "1")
     if sum(comparisons) > 1:
         sys.exit("Choose only one store comparison.")

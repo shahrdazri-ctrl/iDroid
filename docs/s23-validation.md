@@ -317,6 +317,16 @@ passed the signal delivery and thread shutdown checks. The store trace
 had previously recorded five missing thread shutdown calls during launch.
 Correcting those calls does not by itself establish store connectivity.
 
+In the [repeat native search](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/52015836519/job/160832820181)
+the missing thread calls disappeared. The App Store and all three
+traced media services each reported TCP connections with at least
+8,192 bytes received. These counts include protocol overhead and do
+not identify any request. Search displayed the TestFlight heading
+and five tabs, followed by Cannot Connect. Five request cancellations
+were observed again. Neither product link reached a verified Get
+button. LaunchProbe's StoreKit callbacks succeeded, but the presented
+sheet still showed a welcome screen.
+
 The [offline audio test](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/51980017682/job/160714989759)
 used AVAudioEngine to mix 16 stereo tracks at 48 kHz. DevProbe exported
 the audio, reopened it and checked the stereo samples on both boots.

@@ -498,8 +498,11 @@ TestFlight subtitle and the Search tab in two readings. It never taps
 a result. A match counts separately from category browsing and the
 free app check, which still requires a verified product page.
 
-Use **store_product** for the same first launch through Apple's US
-TestFlight product link. Opening the URL alone does not count as a
+Use **store_apps** for the same first launch via Apple's
+[Apps category](https://apps.apple.com/us/iphone/apps). A browser
+redirect or an empty tab is insufficient. The test still requires
+content and navigation between two categories. Use **store_product**
+for Apple's US TestFlight product link. Opening the URL alone does not count as a
 download. **store_iphone14** instead starts from the icon at 390 × 844
 points with 3× backing, matching the Android iPhone 14 display preset.
 This comparison takes precedence over **store_fhd**. Neither option
