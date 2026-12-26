@@ -341,6 +341,58 @@ class StoreTest(unittest.TestCase):
                     self.assertIn("TestFlight Get", missing)
                     get.assert_not_called()
 
+    @mock.patch("time.sleep")
+    def test_storekit_comparison_only_observes_an_opted_in_fresh_product_controller(self, _):
+        observe = session["store_sheet"]
+        env = dict(GITHUB_EVENT_NAME="workflow_dispatch", IDROID_TARGET="local",
+                   RUNNER_OS="Linux", RUNNER_ARCH="ARM64", IDROID_VERIFY_STORE="1",
+                   IDROID_STORE_COMPOSITOR="1", IDROID_STORE_SHEET="1")
+        stage, sideload = mock.Mock(), mock.Mock()
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, env, clear=True), \
+                mock.patch.dict(observe.__globals__, stage_probe=stage, sideload=sideload,
+                                store_observation=lambda *_: ("ok", "available", "loaded", True, "loaded"),
+                                foreground=lambda *args: args[-1] == b"L", processes=lambda *_: {"Runner"},
+                                read_panel=self.read), mock.patch.object(store, "request_get") as get, \
+                mock.patch.object(session["panel"], "touch") as touch:
+            kernel = Path(tmp) / "ikernel"
+            args = (None, kernel, None, self.frames, Path(tmp) / "audio")
+            for key in env:
+                with mock.patch.dict(os.environ, {key: ""}), self.assertRaises(RuntimeError):
+                    observe(*args)
+            stage.assert_not_called()
+            observe(*args)
+            self.assertIn("TestFlight details visible, Get position confirmed", self.output.getvalue())
+            self.read.return_value = page(self.product + [box("password", 200, 150)])
+            observe(*args)
+            self.assertIn("TestFlight details unconfirmed", self.output.getvalue())
+            self.read.return_value = page(self.product[:-2])
+            observe(*args)
+            self.assertEqual(self.output.getvalue().count("TestFlight details visible"), 1)
+            document = Path(tmp) / "root/private/var/mobile/Containers/Data/Application/app/Documents"
+            document.mkdir(parents=True)
+            (document / "LaunchTrials.json").touch()
+            with self.assertRaises(RuntimeError):
+                observe(*args)
+            self.assertEqual(sideload.call_count, 3)
+            get.assert_not_called()
+            touch.assert_not_called()
+
+    def test_comparison_is_separate_from_the_native_store_result(self):
+        verify = session["verify_store"]
+        env = dict(GITHUB_EVENT_NAME="workflow_dispatch", IDROID_TARGET="local", IDROID_STORE_SHEET="1",
+                   IDROID_STORE_COMPOSITOR="1", IDROID_VERIFY_STORE="1")
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, env, clear=True):
+            args = (None, Path(tmp) / "ikernel", None, self.frames, "++-+++++", Path(tmp) / "audio")
+            for ready, offline in ((True, True), (False, False), (True, False)):
+                observe = mock.Mock()
+                with mock.patch.dict(verify.__globals__, store_first_run=lambda *_: ready,
+                                     store_sheet=observe, launch=lambda *_: False,
+                                     confirmed_store_error=lambda *_: offline,
+                                     foreground=lambda *_: False), mock.patch.object(store, "browse", return_value=False):
+                    missing = verify(*args)
+                    self.assertEqual(4, len(missing))
+                    self.assertEqual(observe.call_count, int(ready and offline))
+
     def test_no_implicit_install_and_no_action_on_sign_in(self):
         verify = session["verify_store"]
         with tempfile.TemporaryDirectory() as work:

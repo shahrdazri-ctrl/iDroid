@@ -71,6 +71,10 @@ on:
         type: boolean
         description: With store_compositor, use the Galaxy S23 Ultra FHD+ profile (1080 × 2316 at 3×). Otherwise use HD+ (720 × 1544 at 2×).
         default: false
+      store_sheet:
+        type: boolean
+        description: With store_compositor, also observe the TestFlight StoreKit sheet from LaunchProbe if the native catalog stays offline. No input on the sheet.
+        default: false
       camera_probe:
         type: boolean
         description: With iphone_session and iphone_gpu, let the test IPA access only the software pattern on the disposable Linux guest.
@@ -117,6 +121,11 @@ jobs:
       gpu_perf: ${{ steps.filter.outputs.gpu_perf }}
       host_py: ${{ steps.filter.outputs.host_py }}
     steps:
+      - name: Validate the optional StoreKit comparison
+        if: inputs.store_sheet && !inputs.store_compositor
+        run: |
+          echo "::error::Select store_compositor to compare the native catalog and the StoreKit sheet."
+          exit 1
       - name: Validate the App Store compositor test options
         if: inputs.store_compositor && (!inputs.iphone_session || !inputs.iphone_gpu || !inputs.verify_store || inputs.camera_probe || inputs.ipa_lifecycle)
         run: |
@@ -846,6 +855,7 @@ jobs:
           IDROID_VERIFY_STORE: ${{ inputs.verify_store && '1' || '0' }}
           IDROID_STORE_COMPOSITOR: ${{ inputs.store_compositor && '1' || '0' }}
           IDROID_STORE_FHD: ${{ inputs.store_compositor && inputs.store_fhd && '1' || '0' }}
+          IDROID_STORE_SHEET: ${{ inputs.store_compositor && inputs.store_sheet && '1' || '0' }}
           IDROID_CAMERA_PROBE: ${{ inputs.camera_probe && inputs.iphone_gpu && '1' || '0' }}
           IDROID_IPA_LIFECYCLE: ${{ inputs.ipa_lifecycle && '1' || '0' }}
         run: |

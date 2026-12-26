@@ -352,6 +352,15 @@ temporary trace of the App Store and three store services. The trace
 stays in the disposable runner's temporary directory. Only fixed names
 and counts go to the workflow output. After the initial load, the test
 selects at most one more category and taps Get at most once.
+
+Select **store_sheet** with **store_compositor** to compare StoreKit
+instead of opening the account shortcut after a persistent connection
+error. The test only installs the developer's LaunchProbe fixture for
+this comparison if no Get was sent and two screen readings confirm
+the offline catalog. It observes the TestFlight product controller
+without touching its controls. This preserves the native App Store
+browsing and installation results even when the sheet loads.
+
 The log counts swap, present and
 error events in the first 16 MiB
 of the temporary graphics log. This run omits the sideload and additional

@@ -2105,7 +2105,44 @@ def confirmed_store_error(frames, active, read):
     return not frames.closed and active() and frames.last == frame
 
 
-def verify_store(proc, kernel, sock, frames, outcome):
+def store_sheet(proc, kernel, sock, frames, audio):
+    """Observe the product controller in our own fixture after native first-run setup."""
+    if (not audio or any(os.getenv(k) != v for k, v in (
+            ("IDROID_STORE_SHEET", "1"), ("IDROID_STORE_COMPOSITOR", "1"), ("IDROID_VERIFY_STORE", "1"),
+            ("GITHUB_EVENT_NAME", "workflow_dispatch"), ("IDROID_TARGET", "local"),
+            ("RUNNER_OS", "Linux"), ("RUNNER_ARCH", "ARM64")))):
+        raise RuntimeError("StoreKit comparison requires a disposable store compositor session")
+    home = kernel.parent
+    mobile = home / "root/private/var/mobile"
+    if list((mobile / "Containers/Data/Application").glob("*/Documents/LaunchTrials.json")):
+        raise RuntimeError("StoreKit comparison requires a fresh test app")
+    print("StoreKit comparison  observing the public TestFlight product sheet")
+    sideload(proc, kernel, sock, frames, stage_probe(home), audio)
+    if not store_observation(mobile)[3]:
+        print("StoreKit comparison  no product controller presentation")
+        return
+
+    def active():
+        return foreground(kernel, b"L") and "Runner" in processes(kernel)
+
+    def product(*readings):
+        return all({"testflight-title", "product-details"} <= set(flags) and
+                   not {"garageband-title", "catalog-text"} & set(flags) and
+                   any(b[0] == "apple" and b[5] >= 85 for b in boxes)
+                   for flags, boxes, _, _ in readings)
+
+    # Never send input to the sheet. The native store results above
+    # stand even when Apple's product controller can display the listing.
+    screens = iphone_store.read_twice(frames, active, read_panel, b"T", product, 10)
+    if not screens:
+        print("StoreKit comparison  TestFlight details unconfirmed")
+        return
+    points = [iphone_store.get_point(*s) for s in screens]
+    print("StoreKit comparison  TestFlight details visible, Get position",
+          "confirmed" if iphone_store.matching_point(*points) else "unconfirmed")
+
+
+def verify_store(proc, kernel, sock, frames, outcome, audio=None):
     """Manual check, only on the workflow's disposable signed-out guest."""
     home = kernel.parent
     state = home / "root/private/var/idroid"
@@ -2178,11 +2215,14 @@ def verify_store(proc, kernel, sock, frames, outcome):
         print("Store result ", label, "verified" if ok else "unverified")
     if (compositor and ready and not sent and not browsed and
             confirmed_store_error(frames, active, read_panel)):
-        # Distinguish a failed public feed from the account view after
-        # first-run setup. The account page is observed without any input.
-        print("Store check  opening the account shortcut from an empty catalog")
-        home_button(proc, kernel, sock)
-        launch(proc, kernel, sock, frames, "AppStore", b"M")
+        if os.getenv("IDROID_STORE_SHEET") == "1":
+            store_sheet(proc, kernel, sock, frames, audio)
+        else:
+            # Distinguish a failed public feed from the account view after
+            # first-run setup. The account page is observed without any input.
+            print("Store check  opening the account shortcut from an empty catalog")
+            home_button(proc, kernel, sock)
+            launch(proc, kernel, sock, frames, "AppStore", b"M")
     return [label for label, ok in results.items() if not ok]
 
 
@@ -2260,7 +2300,7 @@ def inspect(proc, kernel, sock, address, job, developer, camera=None, phase="sta
         network_evidence(outcome)
         system_resolver(home)
         if os.environ.get("IDROID_VERIFY_STORE") == "1":
-            missing = verify_store(proc, kernel, sock, frames, outcome)
+            missing = verify_store(proc, kernel, sock, frames, outcome, address.with_name("audio"))
             return failed + missing, not (wide or compositor) and wide_intro_check(missing, kernel, frames)
         return failed, False
     data = request_service_report(proc, home)
@@ -2638,6 +2678,8 @@ def main():
     if ready.exists() or processes(home / "ikernel"):
         sys.exit("Expected a fresh, stopped CI root.")
     offscreen = os.getenv("IDROID_SESSION_GPU") == "1"
+    if os.getenv("IDROID_STORE_SHEET") == "1" and os.getenv("IDROID_STORE_COMPOSITOR") != "1":
+        sys.exit("The StoreKit comparison requires the store compositor test.")
     if os.getenv("IDROID_STORE_COMPOSITOR") == "1":
         if (not offscreen or os.getenv("IDROID_VERIFY_STORE") != "1" or
                 os.getenv("IDROID_CAMERA_PROBE") == "1" or os.getenv("IDROID_IPA_LIFECYCLE") == "1"):
