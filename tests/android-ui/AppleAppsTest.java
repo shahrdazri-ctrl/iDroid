@@ -252,6 +252,52 @@ public class AppleAppsTest {
                 ClassParameter.from(Device.class, Device.PHONE));
     }
 
+    private static NetworkCheck pendingCheck() {
+        NetworkCheck check = ReflectionHelpers.callConstructor(NetworkCheck.class,
+                ClassParameter.from(Device.class, Device.PHONE), ClassParameter.from(boolean.class, true));
+        ReflectionHelpers.setStaticField(NetworkCheck.class, "current", check);
+        return check;
+    }
+
+    @Test public void oldAppleServiceReportDoesNotFollowAnIphoneRestart() throws IOException {
+        prepare();
+        MainActivity activity = Robolectric.buildActivity(MainActivity.class).get();
+        NetworkCheck check = pendingCheck();
+        ReflectionHelpers.setField(check, "unseen", "old service result");
+        NetworkCheck.showApple(activity);
+        row(activity.getString(R.string.net_previous, "old service result"));
+        latest().cancel();
+        idle();
+        check = pendingCheck();
+        ReflectionHelpers.setField(check, "unseen", "old service result");
+        ReflectionHelpers.setStaticField(Kernel.class, "generation", Kernel.generation() + 1);
+        NetworkCheck.showApple(activity);
+        row(R.string.net_run);
+        latest().cancel();
+        idle();
+    }
+
+    @Test public void lateAppleServiceReportCannotDescribeTheNextNetwork() throws IOException {
+        prepare();
+        MainActivity activity = Robolectric.buildActivity(MainActivity.class).get();
+        NetworkCheck check = pendingCheck();
+        NetworkCheck.showApple(activity);
+        Dialog running = latest();
+        ReflectionHelpers.setField(check, "missingHelper", true);
+        ReflectionHelpers.setStaticField(NetworkLink.class, "defaultGeneration", NetworkLink.defaultGeneration() + 1);
+        ReflectionHelpers.callInstanceMethod(check, "finish", ClassParameter.from(String.class, "old service result"));
+        row(R.string.apple_check_changed);
+        assertTrue(running.isShowing());
+        assertNull(find(running.getWindow().getDecorView(), "old service result"));
+        assertNull(find(running.getWindow().getDecorView(), activity.getString(R.string.apple_repair)));
+        running.cancel();
+        idle();
+        NetworkCheck.showApple(activity);
+        row(R.string.net_run);
+        latest().cancel();
+        idle();
+    }
+
     @Test public void offerLocalRepairOnlyForThisBoot() throws IOException {
         prepare();
         Application app = RuntimeEnvironment.getApplication();

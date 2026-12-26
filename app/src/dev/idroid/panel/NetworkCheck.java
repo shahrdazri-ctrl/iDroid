@@ -32,11 +32,16 @@ final class NetworkCheck {
 
     private final boolean apple;
     private final int boot = Kernel.generation();
+    private final long network = NetworkLink.defaultGeneration();
     private boolean missingHelper;
 
     private NetworkCheck(Device device, boolean apple) {
         this.device = device;
         this.apple = apple;
+    }
+
+    private boolean expired() {
+        return apple && (boot != Kernel.generation() || network != NetworkLink.defaultGeneration());
     }
 
     private static String androidNetwork(Context c) {
@@ -75,8 +80,9 @@ final class NetworkCheck {
     static void showApple(Activity a) { show(a, Device.PHONE, true); }
 
     private static boolean running(Activity a, Device device, boolean apple) {
+        if (current != null && current.unseen != null && current.expired()) current = null;
         if (current == null || current.unseen != null) return false;
-        if (current.device == device && current.apple == apple) current.observe(a);
+        if (current.device == device && current.apple == apple && !current.expired()) current.observe(a);
         else Dialogs.builder(a).setMessage(a.getString(R.string.net_busy, current.device.system))
                 .setPositiveButton(android.R.string.ok, null).show();
         return true;
@@ -136,7 +142,7 @@ final class NetworkCheck {
     }
 
     private void offerRepair(Activity activity, Dialogs.Builder builder) {
-        if (apple && missingHelper && boot == Kernel.generation())
+        if (apple && missingHelper && !expired())
             builder.setNeutralButton(R.string.apple_repair, (d, w) -> SignInRepair.confirm(activity, boot));
     }
 
@@ -147,7 +153,9 @@ final class NetworkCheck {
             if (dialog == null || !dialog.isShowing()) continue;
             Activity a = dialog.getOwnerActivity();
             if (a == null || a.isDestroyed() || a.isFinishing()) continue;
-            if (missingHelper && boot == Kernel.generation()) {
+            if (expired()) {
+                dialog.setMessage(a.getString(R.string.apple_check_changed));
+            } else if (missingHelper && boot == Kernel.generation()) {
                 dialog.dismiss();
                 Dialogs.Builder builder = Dialogs.builder(a).setTitle(R.string.apple_check)
                         .setMessage(message).setPositiveButton(android.R.string.ok, null);
@@ -160,12 +168,12 @@ final class NetworkCheck {
             shown = true;
         }
         dialogs.clear();
-        if (shown) current = null;
+        if (shown || expired()) current = null;
         else unseen = message;
     }
 
     private String check(Context c) throws IOException, ErrnoException {
-        if (Device.current(c) != device || !device.ios() || !device.installed(c))
+        if (expired() || Device.current(c) != device || !device.ios() || !device.installed(c))
             return c.getString(R.string.net_not_running);
         // 只读取本次独占创建的文件描述符，旧进程的迟到结果无法写入下一次检查。
         File file = new File(device.home(c), "network-check.report");
@@ -178,7 +186,10 @@ final class NetworkCheck {
             byte[] codes = new byte[apple ? NetworkReport.APPLE_SIZE : 3];
             int n = 0;
             while (SystemClock.elapsedRealtime() < deadline) {
-                if (Device.current(c) != device) return c.getString(R.string.net_unavailable);
+                // After a handover keep ownership until the guest finishes.
+                // An earlier request must never write into a new report.
+                if (Device.current(c) != device || (apple && boot != Kernel.generation()))
+                    return c.getString(R.string.net_unavailable);
                 int bytes = Os.read(fd, codes, n, codes.length - n);
                 if (bytes > 0) n += bytes;
                 if (apple ? NetworkReport.appleComplete(codes, n) : NetworkReport.complete(codes, n)) break;

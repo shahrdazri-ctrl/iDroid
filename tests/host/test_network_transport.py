@@ -377,7 +377,14 @@ public class TransportReplay {
         expectLink(0x0727, "192.0.2.1", "192.0.2.53");
         Network sameLease = new Network();
         byte[] firstPath = Files.readAllBytes(path);
+        long generation = NetworkLink.defaultGeneration();
+        cm.primary.onAvailable(a);
+        if (NetworkLink.defaultGeneration() != generation)
+            throw new AssertionError("duplicate network invalidated a pending service check");
         cm.primary.onAvailable(sameLease);
+        if (NetworkLink.defaultGeneration() == generation)
+            throw new AssertionError("service check crossed an identical lease handover");
+        generation = NetworkLink.defaultGeneration();
         cm.primary.onCapabilitiesChanged(sameLease, wifi);
         cm.primary.onLinkPropertiesChanged(sameLease, p);
         expectLink(0x0727, "192.0.2.1", "192.0.2.53");
@@ -385,6 +392,8 @@ public class TransportReplay {
         if (Arrays.equals(firstPath, secondPath)) throw new AssertionError("identical lease handover lost");
         cm.primary.onLost(a);
         cm.primary.onLinkPropertiesChanged(sameLease, p);
+        if (NetworkLink.defaultGeneration() != generation)
+            throw new AssertionError("stale callback invalidated an active service check");
         if (!Arrays.equals(secondPath, Files.readAllBytes(path)))
             throw new AssertionError("duplicate or stale event produced another handover");
         // When a full-tunnel VPN is also the default network, the VPN loop must

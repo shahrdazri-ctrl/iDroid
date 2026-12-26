@@ -576,6 +576,9 @@ coexist with a blocked authentication server. The report includes independent
 TLS handshakes to the [four account hosts listed by Apple](https://support.apple.com/en-gb/101555).
 These use the guest's certificate checks and send no application data. A pass
 confirms connectivity to that host at test time. It gives no account access.
+If the iPhone restarts or Android changes its default network during
+the check, S23 Lab discards the outdated service report. Open **Check
+Apple services** again to test the new connection.
 
 Test a signed-out launch, offline launch, cancelled sign-in and service timeout
 before any account-dependent flow. In apps you maintain, show the local first screen

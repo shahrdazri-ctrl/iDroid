@@ -175,6 +175,19 @@ to the share parser and do not exercise a Samsung browser.
 
 ## Android menu and installer
 
+- On Android 16 and 17, reopening Check Apple services after a guest
+  restart could display a saved result from the previous boot. Both
+  tests reproduced this on the earlier code. All 44 Robolectric checks
+  passed after tying a result to one boot and one default network.
+  Simulating a handover during a check suppressed the late result and
+  the repair button. The separate Java replay of Android callbacks
+  verified a replacement with the same address and a delayed loss
+  callback from the old network.
+- The [Android 16 run of 3ac121be](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/51980955998/job/160718658572)
+  passed the same installed APK, media, share filter and display checks
+  as c9c8ab17. Its iOS helper retained the four consented Apple Account
+  TLS destinations. The extra store content checks run only in the
+  disposable Linux test.
 - [Build c9c8ab17 on Android 16](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/51979016543/job/160711036573)
   passed the decoder, 62 pipe and IPA, 32 camera orientation, synthetic
   camera resume and silent music reconnect checks. The installed ARM64

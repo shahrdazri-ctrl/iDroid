@@ -46,6 +46,13 @@ import java.util.concurrent.ThreadLocalRandom;
  */
 final class NetworkLink extends ConnectivityManager.NetworkCallback {
     private static NetworkLink current;
+    // Writers hold NetworkLink.class. A diagnostics dialog can compare
+    // generations without blocking on route publication or retaining a
+    // Network object, an address, or a name.
+    private static volatile long defaultGeneration;
+
+    static long defaultGeneration() { return defaultGeneration; }
+
     private final ConnectivityManager cm;
     private final File file;
     private final File lockFile;
@@ -153,6 +160,7 @@ final class NetworkLink extends ConnectivityManager.NetworkCallback {
                 current.releaseLock();
             }
             current = new NetworkLink(cm, home);
+            ++defaultGeneration;
             cm.registerDefaultNetworkCallback(current);
             NetworkRequest vpnReq = new NetworkRequest.Builder()
                     .addTransportType(NetworkCapabilities.TRANSPORT_VPN)
@@ -190,6 +198,7 @@ final class NetworkLink extends ConnectivityManager.NetworkCallback {
             if (current != this) return;
             Network previous = defaultNetwork;
             if (!network.equals(defaultNetwork)) {
+                ++defaultGeneration;
                 defaultProperties = null;
             }
             defaultNetwork = network;
@@ -218,6 +227,7 @@ final class NetworkLink extends ConnectivityManager.NetworkCallback {
     @Override public void onLost(Network network) {
         synchronized (NetworkLink.class) {
             if (current != this || !network.equals(defaultNetwork)) return;
+            ++defaultGeneration;
             defaultNetwork = null;
             defaultProperties = null;
             forgetIfInactive(network);

@@ -16,6 +16,7 @@
     <string name="apple_create">Create an account at account.apple.com</string>
     <string name="apple_wait">Waiting for the iOS Home Screen. Cancel to keep the current app open.</string>
     <string name="apple_check">Check Apple services</string>
+    <string name="apple_check_changed">The iPhone session or Android network changed during the check. Run Check Apple services again on the current connection.</string>
     <string name="apple_consent">Check the iOS sign-in helper, app registrations and network status. Test HTTPS at account.apple.com, apps.apple.com, testflight.apple.com and www.icloud.com and look up the public US TestFlight listing at itunes.apple.com. Apple sees your IP address. No cookies, account details or files are sent. Redirects are disabled.</string>
     <string name="apple_tls_consent">Also test secure connections to account.apple.com, appleid.cdn-apple.com, idmsa.apple.com and gsa.apple.com. These TLS checks send no sign-in information.</string>
     <string name="apple_tls_report">Apple Account connections (TLS)\naccount.apple.com · %1$s\nappleid.cdn-apple.com · %2$s\nidmsa.apple.com · %3$s\ngsa.apple.com · %4$s</string>
