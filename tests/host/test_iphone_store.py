@@ -394,6 +394,19 @@ class StoreTest(unittest.TestCase):
                 check(self.frames, self.active, self.read, self.tap)
             self.tap.assert_not_called()
 
+    @mock.patch("time.sleep")
+    def test_transient_first_launch_copy_is_not_a_ready_store(self, _):
+        check = session["store_first_run"]
+        env = dict(IDROID_STORE_COMPOSITOR="1", IDROID_VERIFY_STORE="1",
+                   GITHUB_EVENT_NAME="workflow_dispatch", IDROID_TARGET="local",
+                   RUNNER_OS="Linux", RUNNER_ARCH="ARM64")
+        transient = page([box("today", 30, 130), box("apps", 50, 830), box("search", 640, 1450)])
+        with mock.patch.dict(os.environ, env, clear=True):
+            self.read.side_effect = [transient, page([box("app", 250, 80), box("store", 330, 80)]),
+                                     ((), []), page([box("sign", 60, 240), box("in", 145, 240)])]
+            self.assertFalse(check(self.frames, self.active, self.read, self.tap))
+            self.tap.assert_not_called()
+
     def test_alternative_tab_requires_a_shared_row_and_two_matching_error_screens(self):
         tabs = category("today")[1][:5]
         error = [box("cannot", 263, 600), box("connect", 342, 600), box("retry", 365, 799)]

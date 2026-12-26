@@ -19,6 +19,11 @@ with mock.patch.object(sys, "path", list(sys.path)):
     check = runpy.run_path(str(Path(__file__).resolve().parents[2] / "scripts/iphone-session.py"))
 
 
+def store_bar():
+    return (("store-tabs",), [(s, 45 + i*145, 1450, 70, 24, 96)
+                               for i, s in enumerate(check["iphone_store"].TABS)])
+
+
 class SessionTest(unittest.TestCase):
     def test_reopen_signup_once_only_after_exit_and_keep_first_failure(self):
         signup = check["signup_launch"]
@@ -1276,11 +1281,34 @@ class SessionTest(unittest.TestCase):
                 "read_panel": mock.Mock()}), contextlib.redirect_stdout(io.StringIO()):
             for slow, count, reads in (("0", 4, 2), ("1", 11, 2), ("1", 18, 1)):
                 read = observe.__globals__["read_panel"]
-                read.side_effect = [((), [])] * count + [welcome] * reads + [(("store-tabs",), [])]
+                read.side_effect = [((), [])] * count + [welcome] * reads + [store_bar()]
                 with mock.patch.dict(os.environ, IDROID_STORE_COMPOSITOR=slow):
                     observe(None, None, None, frames, "AppStore", b"I", b"I")
                 self.assertEqual([c.args[1] for c in tap.call_args_list], [0, 2] if reads == 2 else [])
                 tap.reset_mock()
+
+    @mock.patch("time.sleep")
+    def test_launch_copy_above_an_incomplete_tab_bar_does_not_end_intro_observation(self, _):
+        observe = check["observe_screen"]
+        frames = mock.Mock(closed=False, last=(800, 1600, 0, b"fixture"))
+        # The first product link can briefly show Today, Apps and a
+        # single Search label below them before What's New has appeared.
+        partial = [("today", 60, 90, 120, 40, 93), ("apps", 55, 840, 80, 25, 92),
+                   ("search", 610, 1450, 74, 24, 97)]
+        transient = (("store-tabs", "store-text"), partial)
+        labels = "what's new on the app store continue"
+        welcome = (check["screen_flags"](b"I", labels),
+                   [(w, 340, 150, 120, 35, 90) for w in labels.split()[:-1]] +
+                   [("continue", 340, 1300, 120, 35, 90)])
+        with mock.patch.object(check["panel"], "touch") as tap, \
+                mock.patch.dict(os.environ, IDROID_STORE_COMPOSITOR="1"), \
+                mock.patch.dict(observe.__globals__, {
+                    "foreground": lambda *_: True, "processes": lambda *_: {"AppStore"},
+                    "welcome_markers": lambda *_: (), "wait_for": lambda *_: False,
+                    "read_panel": mock.Mock(side_effect=[transient, ((), []), welcome, welcome, store_bar()])}), \
+                contextlib.redirect_stdout(io.StringIO()):
+            observe(None, None, None, frames, "AppStore", b"I", b"I")
+            self.assertEqual([c.args[1] for c in tap.call_args_list], [0, 2])
 
     def test_welcome_disappearing_during_the_animation_wait_gets_no_touch(self):
         observe = check["observe_screen"]
@@ -1297,7 +1325,7 @@ class SessionTest(unittest.TestCase):
                     "foreground": lambda *_: True, "processes": lambda *_: {"AppStore"},
                     "welcome_markers": lambda *_: (), "wait_for": lambda *_: False,
                     "store_regions": lambda *_: (),
-                    "read_panel": mock.Mock(side_effect=[welcome, welcome, (("store-tabs",), [])])}), \
+                    "read_panel": mock.Mock(side_effect=[welcome, welcome, store_bar()])}), \
                 contextlib.redirect_stdout(io.StringIO()):
             observe(None, None, None, frames, "AppStore", b"I", b"I")
             self.assertEqual(frames.last[3], b"different")

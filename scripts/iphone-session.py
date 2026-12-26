@@ -1035,6 +1035,12 @@ def observe_registration(kernel, frames, before):
     print("Settings registration result  unconfirmed")
 
 
+def store_launch_copy(flags, boxes, width, height):
+    """Tab names can appear in a partial launch frame before the first-run sheet."""
+    return (bool(flags) and set(flags) <= {"store-text", "store-tabs"} and
+            not iphone_store.tab_geometry(boxes, width, height))
+
+
 def observe_screen(proc, kernel, sock, frames, name, action, target, registration=False):
     # StoreKit and WebKit can launch a foreground process long before
     # rendering their first page, particularly on the CI CPU renderer.
@@ -1249,7 +1255,9 @@ def observe_screen(proc, kernel, sock, frames, name, action, target, registratio
                 else:
                     time.sleep(1)
                 continue
-        if expected.intersection(flags) or attempt == last:
+        pending = (action == b"I" and slow_store and frame and
+                   store_launch_copy(flags, boxes, *frame[:2]))
+        if (not pending and expected.intersection(flags)) or attempt == last:
             return
         if not wait_for(proc, 4 if slow_store else 7, lambda: not foreground(kernel, target)):
             continue
@@ -2462,6 +2470,7 @@ def store_first_run(frames, active, read, tap, checkpoint=lambda _: None):
             declined = True
             continue
         if (not flags or intro_flags(flags, True) or intro_flags(flags, False)
+                or store_launch_copy(flags, boxes, *frame[:2])
                 or "loading" in flags and not iphone_store.barrier((f for f in flags if f != "loading"), boxes)):
             continue
         if iphone_store.offline_catalog(flags, boxes):
