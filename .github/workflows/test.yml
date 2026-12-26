@@ -51,6 +51,10 @@ on:
         type: boolean
         description: Cross-build iPhone tests on Intel with Xcode 26.6 (no native arm64 Mac reference run)
         default: false
+      iphone_session:
+        type: boolean
+        description: Boot a fresh iPhone and check Settings, App Store startup and public Apple HTTPS without a login
+        default: false
 
 # A newer push to a pull request or a ci/** branch ends its older run. A run on main goes to its
 # end: it is the one whose kept guest programs (guest-kept) every pull request reads, and ended
@@ -530,6 +534,10 @@ jobs:
         run: |
           INPUTS=$(git ls-files -s -- tests/guest tests/abi 'guest/installer/*.h' guest/location/host-fix.h guest/panel \
             scripts/build-guest.sh scripts/test-abi.sh scripts/abi-compare.py)
+          if [ "${{ inputs.iphone_session }}" = true ]; then
+            EXTRA=$(git ls-files -s -- guest scripts/build-installer.sh scripts/build-dns.sh scripts/build-stopwatch.sh site/idroid-logo.svg)
+            INPUTS=$(printf '%s\n%s' "$INPUTS" "$EXTRA")
+          fi
           [ -n "$INPUTS" ]
           echo "key=guest-xcode-${XCODE_VERSION}${{ inputs.alternate_mac && '-intel' || '' }}-$(printf '%s\n' "$INPUTS" | sha256sum | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
       - uses: actions/cache/restore@v6
@@ -566,6 +574,12 @@ jobs:
         run: |
           scripts/build-guest.sh
           rm -rf build/guest/*.dSYM
+      - name: Build the guest services for the manual iPhone session
+        if: inputs.iphone_session
+        run: |
+          scripts/build-dns.sh
+          scripts/build-installer.sh
+          cp build/guest-dns/idroid-dns build/guest-installer/idroid-installd build/guest/
       # The same ABI tests on this Mac's own XNU: the kept records have to be what it answers.
       - name: ABI tests on XNU
         if: ${{ !inputs.alternate_mac }}
@@ -688,3 +702,14 @@ jobs:
           [ -e build/android/ikernel-base ] || { echo "no ikernel of the base: nothing to compare"; exit 0; }
           scripts/bench-compare.py --summary "$GITHUB_STEP_SUMMARY" "$IDROID_LOCAL_DIR/root" \
             build/android/ikernel-base build/android/ikernel
+      - name: Boot a disposable iPhone and check Apple app startup
+        if: inputs.iphone_session
+        timeout-minutes: 10
+        run: |
+          set -euo pipefail
+          . scripts/device.sh
+          trap dkill EXIT
+          dkill
+          install -m 755 build/guest/idroid-dns build/guest/idroid-installd "$D/root/usr/libexec/"
+          build/host/fwprep job -root "$D/root"
+          python3 -u scripts/iphone-session.py
