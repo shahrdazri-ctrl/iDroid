@@ -5,7 +5,7 @@
 #include <cstring>
 
 namespace idroid::trap {
-// Native IPv6-only routes use the exact address selected by the host.
+// IPv6 routes use the exact source address selected by the host.
 // A link may have more than one temporary address, even in a single prefix.
 struct IPv6Route {
   using Address = std::array<uint8_t, 16>;
@@ -49,18 +49,23 @@ struct NetworkRoute {
   // source and checks the publisher lock before reading these records.
   static constexpr uint32_t v6_magic = 0x364e5849;  // 'IXN6'
   static constexpr size_t v6_record_size = 44;
-  bool match_v6(const uint8_t (&entry)[v6_record_size], const IPv6Route::Address& source) {
+  bool match_v6(const uint8_t (&entry)[v6_record_size], const IPv6Route::Address& source, bool stacked) {
     auto word = [](const uint8_t* p) {
       return uint32_t(p[3]) << 24 | uint32_t(p[2]) << 16 | uint32_t(p[1]) << 8 | p[0];
     };
     const uint32_t length = word(entry + 20), metadata = word(entry + 40);
-    if (addr || word(entry) != v6_magic || length > 128 || (metadata & 0x81) != 0x81 ||
+    if (word(entry) != v6_magic || length > 128 || (metadata & 0x81) != 0x81 ||
         source == IPv6Route::Address{} || memcmp(entry + 4, source.data(), source.size())) return false;
+    // The host replaces the two files separately. Never mix an old VPN,
+    // transport, cost or interface with the new one. The v4 default bit
+    // is independent of the v6 default. CLAT has no published v4 record.
+    if (addr && !stacked && (!published || (flags >> 8) <= 1 || ((flags ^ metadata) & ~1u))) return false;
     native6.source = source;
     native6.prefix = length;
     memcpy(native6.gateway.data(), entry + 24, native6.gateway.size());
-    flags = metadata;
-    ipv6 = published = true;
+    if (!addr || stacked) flags = metadata;
+    if (!addr) published = true;
+    ipv6 = true;
     return true;
   }
   bool expensive() const { return (flags & 0x60) == 0x60; }  // cost known and metered

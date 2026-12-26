@@ -1642,6 +1642,25 @@ static void necp_monitor() {
     check("PF_ROUTE withdraws native IPv6 before restoring IPv4",
           record(2, 176) && record(0x0d, 76) && record(0x0e, 136) &&
           record(0x0c, 68) && record(1, 144) && !readable(monitor));
+    ipv6_usable = true;
+    check("NECP keeps both routes on a dual-stack handoff",
+          change(mobile | 0x80, true) && (gmem[2053] & 12) == 12 &&
+          trap::network_route().native6 && details(first, 5, 0x3401));
+    check("PF_ROUTE adds IPv6 without withdrawing the existing IPv4 address",
+          record(0x0e, 136) && record(0x0c, 76) && record(1, 176) && !readable(monitor));
+    const int probes6 = ipv6_probes, probes4 = route_probes;
+    trap::necp_route_tick();
+    check("dual-stack monitoring samples each family once per tick",
+          ipv6_probes == probes6 + 1 && route_probes == probes4 + 1 &&
+          !readable(first) && !readable(second) && !readable(monitor));
+    check("dual-stack handover must not combine IPv4 cellular with stale Wi-Fi metadata",
+          publish6(44, 64, 2, (wifi | 0x80) & 0xff) && !trap::network_route().native6 &&
+          consume(first, true) && consume(first, true) && consume(second, true) &&
+          record(2, 176) && record(0x0d, 76) && record(0x0e, 136) && !readable(monitor));
+    check("dual-stack handover must not mix IPv6 from another host index",
+          publish6(44, 64, 2, cellular) && consume(first, true) && consume(first, true) &&
+          consume(second, true) && change((mobile | 0x80) + 0x100, true) && !trap::network_route().native6);
+    check("back to a single IPv4 stack on the first network", change(mobile, true));
     if (monitor >= 0) {
       trap::net_fd_closed(monitor);
       close(monitor);
@@ -3304,6 +3323,22 @@ int main() {
           dr.err == 0 && *P<uint64_t>(kLen) == 8 &&
           *P<uint32_t>(kData) == want1.s_addr && *P<uint32_t>(kData + 4) == want2.s_addr);
 
+    std::string parent_file = test_root + "/../network-v6";
+    uint8_t parent[44] = {'I', 'X', 'N', '6'};
+    memcpy(parent + 4, trap::source6, 16);
+    parent[20] = 64;
+    parent[40] = 0xed;
+    parent[41] = 7;
+    if (FILE* f = fopen(parent_file.c_str(), "wb")) {
+      fwrite(parent, sizeof parent, 1, f);
+      fclose(f);
+    }
+    ipv6_usable = true;
+    auto stacked = trap::network_route();
+    check("CLAT keeps its real IPv4 source and the parent cellular cost and IPv6 address",
+          stacked.addr == route_addr && !stacked.published && stacked.native6 && stacked.expensive() &&
+          stacked.functional_type() == 5 && stacked.ipv6 && !stacked.mask && !stacked.gateway);
+
     if (FILE* f = fopen(v4_file.c_str(), "wb")) {
       fwrite(&active_src, sizeof active_src, 1, f);
       fclose(f);
@@ -3311,6 +3346,9 @@ int main() {
     *P<uint64_t>(kLen) = 16;
     dr = trap::dns4(args);
     check("dns4 rejects truncated network-v4 even on stacked CLAT", !dr.err && *P<uint64_t>(kLen) == 0);
+    check("truncated CLAT snapshot cannot attach a stale IPv6 address", !trap::network_route().native6);
+    unlink(parent_file.c_str());
+    ipv6_usable = false;
 
     if (FILE* f = fopen(v4_file.c_str(), "wb")) {
       uint32_t rec[4] = {active_src, htonl(0xffffff00u), htonl(0x0a0000feu), htonl(1u)};

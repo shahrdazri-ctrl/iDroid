@@ -117,6 +117,10 @@ NetIfInfo net_if_info() {
             route.native6 ? route.flags >> 8 : 0};
   NetIfInfo info{route.addr};
   info.mtu = route.mtu;
+  if (route.native6) {
+    info.native6 = route.native6;
+    info.index6 = route.flags >> 8;
+  }
   const uint32_t dest = htonl(0xc0000201);
 
   // A stacked CLAT link can supply IPv4 while LinkProperties lists only
@@ -134,7 +138,7 @@ NetIfInfo net_if_info() {
     }
     freeifaddrs(list);
   }
-  if (!found) return {0, 0, 0, false, route.mtu};
+  if (!found) return {0, 0, 0, false, route.mtu, info.native6, info.index6};
   info.gateway = gateway_to(dest, info.addr, info.has_default);
   return info;
 }
@@ -274,7 +278,9 @@ Sys net_rt_dump(int af, int op, int flags_arg, uint64_t oldp, uint64_t oldlenp) 
   if (want_flags && info.addr && info.has_default && (af == 0 || af == 2)) {
     route_message::default_route(out, op == 7 ? 0x14 : 0x04 /* RTM_GET2 / RTM_GET */, info.gateway);
   }
-  if (info.native6 && info.has_default && (af == 0 || af == 30)) {
+  // native6 always has a verified default. A stacked or split IPv4
+  // interface need not publish a full v4 default on the same link.
+  if (info.native6 && (af == 0 || af == 30)) {
     const int32_t flags6 = route_message::flags(info.native6.gateway != IPv6Route::Address{});
     if ((op != 2 && op != 10) || (flags6 & flags_arg) != 0)
       route_message::default_route6(out, op == 7 ? 0x14 : 0x04, info.native6.gateway.data());

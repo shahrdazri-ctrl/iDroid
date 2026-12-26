@@ -11,6 +11,7 @@
 #include "../../kernel/wifi.h"
 #include "../../kernel/proc.h"
 #include "../../kernel/trap.h"
+#include "../../guest/dns/route_lease.h"
 namespace idroid::wifi {
 CarPlayLink active;
 CarPlayLink carplay_link() { return active; }
@@ -108,8 +109,51 @@ int main() {
   name[3] = 30;
   if (dump() != 176 || bytes[93] != 30 || bytes[121] != 30 || bytes[149] != 30 ||
       memcmp(bytes + 128, fixture.native6.gateway.data(), 16) || bytes[144] != 4) return 16;
+  fixture.addr = htonl(0x0a000002);
+  fixture.mask = htonl(0xffffff00);
+  name[3] = 0;
+  fixture.gateway = htonl(0x0a000001);
+  name[4] = kNetRtFlags;
+  name[5] = kRtfUp;
+  constexpr size_t v4 = 140, v6 = 176;
+  const size_t both = dump();
+  if (both != v4 + v6 || bytes[93] != 2 || bytes[v4 + 93] != 30) return 19;
+  Lease lease{};
+  lease.addr.s_addr = fixture.addr;
+  memcpy(&lease.addr6, fixture.native6.source.data(), 16);
+  lease.prefix6 = 61;
+  if (lease_routes(&lease, 4, bytes, both) != 1 || lease.router.s_addr != fixture.gateway ||
+      memcmp(&lease.router6, fixture.native6.gateway.data(), 16) ||
+      memcmp(&lease.addr6, fixture.native6.source.data(), 16) || lease.prefix6 != 61) return 21;
+  // The guest service must see both defaults in either order. A failed
+  // sysctl snapshot must not clear the secondary family by accident.
+  uint8_t reversed[v4 + v6];
+  memcpy(reversed, bytes + v4, v6);
+  memcpy(reversed + v6, bytes, v4);
+  lease.router.s_addr = 0;
+  lease.router6 = {};
+  if (lease_routes(&lease, 4, reversed, both) != 1 || lease.router.s_addr != fixture.gateway ||
+      memcmp(&lease.router6, fixture.native6.gateway.data(), 16)) return 22;
+  for (size_t n = 1; n < both; ++n) {
+    if (n != v4 && lease_routes(&lease, 4, bytes, n) != -1) return 23;
+  }
+  reversed[92] = 255;
+  if (lease_routes(&lease, 4, reversed, both) != -1 || lease.prefix6 != 61 ||
+      memcmp(&lease.router6, fixture.native6.gateway.data(), 16)) return 24;
+  Lease other = lease;
+  if (lease_routes(&other, 5, bytes, both) != 1 || other.router.s_addr ||
+      !IN6_IS_ADDR_UNSPECIFIED(&other.addr6) || other.prefix6 != 0) return 25;
+  fixture.flags &= ~1u;
+  if (dump() != 176 || bytes[93] != 30 || lease_routes(&lease, 4, bytes, 176) != 1 ||
+      lease.router.s_addr || lease.prefix6 != 61) return 20;
+  fixture.addr = 0;
+  fixture.flags |= 1;
+  name[3] = 30;
   fixture.native6.gateway = {};
   if (dump() != 168 || (bytes[8] & 2) || bytes[121] != 18 || bytes[122] != 4) return 17;
+  lease.addr.s_addr = 0;
+  if (lease_routes(&lease, 4, bytes, 168) != 1 || !IN6_IS_ADDR_UNSPECIFIED(&lease.router6) ||
+      lease.prefix6 != 61 || lease_routes(&lease, 4, nullptr, 0) != 0) return 26;
   for (int op : {3, 6}) {
     const size_t start = (op == 3 ? 112 : 160) + 24;
     name[4] = op;

@@ -4,14 +4,9 @@
 #include <CoreFoundation/CoreFoundation.h>
 #include <arpa/inet.h>
 #include <stdbool.h>
+#include "route_lease.h"
 
 #define SERVICE_KEY "State:/Network/Service/dev.idroid.en0/"
-
-struct Lease {
-  struct in_addr addr, mask, router;
-  struct in6_addr addr6, router6;
-  int prefix6;
-};
 
 struct DnsServers {
   size_t count;
@@ -68,39 +63,52 @@ static CFDictionaryRef dictionary(const void** keys, const void** values, CFInde
                             &kCFTypeDictionaryValueCallBacks);
 }
 
+static CFDictionaryRef address_state(const struct Lease* lease, bool v6) {
+  const bool via = v6 ? !IN6_IS_ADDR_UNSPECIFIED(&lease->router6) : lease->router.s_addr != 0;
+  CFArrayRef addresses = v6 ? one_address(AF_INET6, &lease->addr6) : one_address(AF_INET, &lease->addr);
+  CFArrayRef masks = v6 ? one_prefix(lease->prefix6) : one_address(AF_INET, &lease->mask);
+  CFArrayRef router = !via ? NULL : v6 ? one_address(AF_INET6, &lease->router6) : one_address(AF_INET, &lease->router);
+  const void* ip_keys[] = {CFSTR("Addresses"), v6 ? CFSTR("PrefixLength") : CFSTR("SubnetMasks"),
+                           CFSTR("InterfaceName"), CFSTR("Router")};
+  const void* ip_values[] = {addresses, masks, CFSTR("en0"), via ? CFArrayGetValueAtIndex(router, 0) : NULL};
+  CFDictionaryRef ip = dictionary(ip_keys, ip_values, via ? 4 : 3);
+  if (router) CFRelease(router);
+  CFRelease(masks);
+  CFRelease(addresses);
+  return ip;
+}
+
 // Keep the exact service dictionaries we publish. Checking them in the
 // steady state then needs no additional address parsing or CFString creation.
 static CFDictionaryRef service_state(const struct Lease* lease, const struct DnsServers* dns_list) {
-  const bool v6 = !lease->addr.s_addr;
-  const bool via = v6 ? !IN6_IS_ADDR_UNSPECIFIED(&lease->router6) : lease->router.s_addr != 0;
-  CFStringRef addr_key = v6 ? CFSTR(SERVICE_KEY "IPv6") : CFSTR(SERVICE_KEY "IPv4");
-  CFArrayRef addresses = v6 ? one_address(AF_INET6, &lease->addr6) : one_address(AF_INET, &lease->addr);
-  CFArrayRef masks = v6 ? one_prefix(lease->prefix6) : one_address(AF_INET, &lease->mask);
-  CFArrayRef router = v6 ? one_address(AF_INET6, &lease->router6) : one_address(AF_INET, &lease->router);
-  // Only use the local relay on native IPv6. Android owns DNS64 and Private DNS.
-  CFArrayRef servers = server_addresses(v6 ? NULL : dns_list);
-  const void* ip_keys[] = {CFSTR("Addresses"), v6 ? CFSTR("PrefixLength") : CFSTR("SubnetMasks"),
-                           CFSTR("InterfaceName"), CFSTR("Router")};
-  const void* ip_values[] = {addresses, masks, CFSTR("en0"), CFArrayGetValueAtIndex(router, 0)};
+  const bool v4 = lease->addr.s_addr != 0;
+  const bool v6 = !IN6_IS_ADDR_UNSPECIFIED(&lease->addr6);
+  const bool via = (v4 && lease->router.s_addr) || (v6 && !IN6_IS_ADDR_UNSPECIFIED(&lease->router6));
+  // Only use the local relay on IPv6-only links. Android owns DNS64 and Private DNS.
+  CFArrayRef servers = server_addresses(v4 ? dns_list : NULL);
   // Direct links have no router for IPMonitor to elect as primary. Ask
   // configd for a supplemental resolver matching the root domain instead.
   const void* root = CFSTR("");
   CFArrayRef domains = CFArrayCreate(NULL, &root, 1, &kCFTypeArrayCallBacks);
   const void* dns_keys[] = {CFSTR("ServerAddresses"), CFSTR("SupplementalMatchDomains")};
   const void* dns_values[] = {servers, domains};
-  CFDictionaryRef ip = dictionary(ip_keys, ip_values, via ? 4 : 3);
   CFDictionaryRef dns = dictionary(dns_keys, dns_values, via ? 1 : 2);
   CFRelease(domains);
-  const void* keys[] = {addr_key, CFSTR(SERVICE_KEY "DNS")};
-  const void* values[] = {ip, dns};
-  CFDictionaryRef both = dictionary(keys, values, 2);
-  CFRelease(dns);
-  CFRelease(ip);
+  const void* keys[] = {CFSTR(SERVICE_KEY "DNS"), NULL, NULL};
+  const void* values[] = {dns, NULL, NULL};
+  CFIndex count = 1;
+  if (v4) {
+    keys[count] = CFSTR(SERVICE_KEY "IPv4");
+    values[count++] = address_state(lease, false);
+  }
+  if (v6) {
+    keys[count] = CFSTR(SERVICE_KEY "IPv6");
+    values[count++] = address_state(lease, true);
+  }
+  CFDictionaryRef state = dictionary(keys, values, count);
+  for (CFIndex i = 0; i < count; ++i) CFRelease(values[i]);
   CFRelease(servers);
-  CFRelease(router);
-  CFRelease(masks);
-  CFRelease(addresses);
-  return both;
+  return state;
 }
 
 // Other configd clients may annotate a service. Compare only the properties
@@ -117,15 +125,15 @@ static bool service_fields(CFDictionaryRef expected, CFTypeRef current, const CF
 
 static bool service_matches(CFDictionaryRef expected, CFTypeRef ipv4, CFTypeRef ipv6, CFTypeRef dns) {
   if (!expected) return false;
-  const bool v6 = CFDictionaryContainsKey(expected, CFSTR(SERVICE_KEY "IPv6"));
-  if (v6 ? ipv4 != NULL : ipv6 != NULL) return false;
-  CFStringRef addr_key = v6 ? CFSTR(SERVICE_KEY "IPv6") : CFSTR(SERVICE_KEY "IPv4");
+  CFDictionaryRef v4 = CFDictionaryGetValue(expected, CFSTR(SERVICE_KEY "IPv4"));
+  CFDictionaryRef v6 = CFDictionaryGetValue(expected, CFSTR(SERVICE_KEY "IPv6"));
   const CFStringRef address_keys[] = {CFSTR("Addresses"), CFSTR("SubnetMasks"), CFSTR("PrefixLength"),
                                      CFSTR("InterfaceName"),
                                      CFSTR("Router")};
   const CFStringRef resolver_keys[] = {CFSTR("ServerAddresses"), CFSTR("SupplementalMatchDomains")};
-  return service_fields(CFDictionaryGetValue(expected, addr_key), v6 ? ipv6 : ipv4,
-                        address_keys, sizeof address_keys / sizeof *address_keys) &&
+  const size_t n = sizeof address_keys / sizeof *address_keys;
+  return (v4 ? service_fields(v4, ipv4, address_keys, n) : !ipv4) &&
+         (v6 ? service_fields(v6, ipv6, address_keys, n) : !ipv6) &&
          service_fields(CFDictionaryGetValue(expected, CFSTR(SERVICE_KEY "DNS")), dns,
                         resolver_keys, sizeof resolver_keys / sizeof *resolver_keys);
 }

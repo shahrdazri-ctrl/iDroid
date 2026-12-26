@@ -68,11 +68,15 @@ bit 6 metered and bit 7 an IPv6 route. Bits 8 through 31 hold the host index.
 `network-v4` keeps its original 16-byte format of four network-order words for address,
 mask, gateway and flags. A host can publish both files for a dual-stack link.
 
-Without a usable IPv4 source, the kernel accepts only a complete record with bits 0
-and 7 set while the publisher holds `network-dns.lock` and a host IPv6 socket selects
-the same source. The guest uses the loopback resolver on IPv6-only links. Switching
-families replaces the service address and withdraws the old one in a single store
-update. An old snapshot cannot authorize reading a previous network's DNS servers.
+The kernel accepts only a complete IPv6 record with bits 0 and 7 set while the
+publisher holds `network-dns.lock` and a host IPv6 socket selects the same source.
+When both families are published, en0 advertises both addresses only for matching
+host indices, transports and cost. Each family has its own default route. A
+translated IPv4 source in 192.0.0.0/29 with an empty IPv4 snapshot can use the
+IPv6 parent's transport and cost. Its IPv4 mask and gateway still come from the
+live host. An old snapshot cannot authorize reading a previous network's DNS
+servers. The guest uses the loopback resolver on IPv6-only links. One store
+update publishes the active families, withdraws obsolete ones and updates DNS.
 
 ### What holds for every link
 

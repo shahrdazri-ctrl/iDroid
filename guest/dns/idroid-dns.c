@@ -336,7 +336,7 @@ static int serve_queries(void) {
   return 1;
 }
 
-// en0's service in configd's store: State:/Network/Service/<id>/IPv4 and DNS. IPMonitor
+// en0's service in configd's store: State:/Network/Service/<id>/{IPv4,IPv6,DNS}. IPMonitor
 // makes a service with an address and router primary. A direct link gets a supplemental
 // resolver instead. NECP wakes us on link changes. The timer also catches a
 // restarted configd or a stale address, router or resolver after handoff.
@@ -362,17 +362,6 @@ extern int necp_client_action(int necp_fd, uint32_t action, uint8_t* client_id,
 
 #include "service_state.h"
 #define PROXY_KEY "State:/Network/Global/Proxies"
-
-enum { kNetRtFlags = 2, kRtfUp = 1, kRtfGateway = 2, kRtaxDst = 0, kRtaxGateway = 1, kRtaxMax = 8 };
-struct RouteMessage {
-  uint16_t msglen;
-  uint8_t version, type;
-  uint16_t index;
-  int32_t flags, addrs, pid, seq, error, use;
-  uint32_t inits;
-  uint32_t metrics[14];
-};
-_Static_assert(sizeof(struct RouteMessage) == 92, "struct rt_msghdr");
 
 static void read_host_dns4(struct DnsServers* out) {
   memset(out, 0, sizeof *out);
@@ -408,62 +397,31 @@ static int read_lease(struct Lease* lease) {
       lease->addr6 = *addr;
       lease->prefix6 = prefix;
     }
-    if (i->ifa_addr->sa_family != AF_INET) continue;
+    // en0 can have both families. Preserve the first address of each,
+    // including the CarPlay address, independent of getifaddrs ordering.
+    if (i->ifa_addr->sa_family != AF_INET || lease->addr.s_addr) continue;
     lease->addr = ((struct sockaddr_in*)i->ifa_addr)->sin_addr;
     if (i->ifa_netmask) lease->mask = ((struct sockaddr_in*)i->ifa_netmask)->sin_addr;
-    break;
   }
   freeifaddrs(list);
-  const bool v6 = !lease->addr.s_addr;
-  if (v6 && IN6_IS_ADDR_UNSPECIFIED(&lease->addr6)) return 0;
+  const bool v6 = !IN6_IS_ADDR_UNSPECIFIED(&lease->addr6);
+  if (!v6 && !lease->addr.s_addr) return 0;
   unsigned index = if_nametoindex("en0");
-  int mib[6] = {CTL_NET, PF_ROUTE, 0, v6 ? AF_INET6 : AF_INET, kNetRtFlags, v6 ? kRtfUp : kRtfGateway};
+  // A single routing snapshot contains both defaults on dual-stack links.
+  // Direct cellular links have RTF_UP without RTF_GATEWAY.
+  int family = !v6 ? AF_INET : lease->addr.s_addr ? AF_UNSPEC : AF_INET6;
+  int mib[6] = {CTL_NET, PF_ROUTE, 0, family, kNetRtFlags, v6 ? kRtfUp : kRtfGateway};
   size_t size = 0;
   if (!index || sysctl(mib, 6, NULL, &size, NULL, 0) != 0) return -1;
-  if (!size) return v6 ? 0 : 1;
-  bool routed = !v6;
+  if (!size) return lease_routes(lease, index, NULL, 0);
   char* table = malloc(size);
   if (!table || sysctl(mib, 6, table, &size, NULL, 0) != 0) {
     free(table);
     return -1;
   }
-  // Each message: its header, then its addresses in RTA_ bit order, each rounded up to 4 bytes.
-  for (char* at = table; at + sizeof(struct RouteMessage) <= table + size;) {
-    struct RouteMessage* rtm = (struct RouteMessage*)at;
-    if (rtm->msglen < sizeof *rtm || at + rtm->msglen > table + size) break;
-    char* end = at + rtm->msglen;
-    struct sockaddr* found[kRtaxMax] = {0};
-    char* sa = (char*)(rtm + 1);
-    for (int bit = 0; bit < kRtaxMax && sa + 2 <= end; ++bit) {
-      if (!(rtm->addrs & (1 << bit))) continue;
-      size_t sa_len = (uint8_t)sa[0];
-      if (sa + (sa_len ? sa_len : 4) > end) break;
-      found[bit] = (struct sockaddr*)sa;
-      sa += sa_len ? ((sa_len + 3) & ~(size_t)3) : 4;
-    }
-    struct sockaddr* dst = found[kRtaxDst];
-    struct sockaddr* gw = found[kRtaxGateway];
-    if (v6 && rtm->index == index && dst && dst->sa_family == AF_INET6 &&
-        dst->sa_len >= sizeof(struct sockaddr_in6) && gw &&
-        IN6_IS_ADDR_UNSPECIFIED(&((struct sockaddr_in6*)dst)->sin6_addr)) {
-      if (gw->sa_family == AF_INET6 && gw->sa_len >= sizeof(struct sockaddr_in6)) {
-        lease->router6 = ((struct sockaddr_in6*)gw)->sin6_addr;
-      } else if (gw->sa_family != AF_LINK || (rtm->flags & kRtfGateway)) {
-        at = end;
-        continue;
-      }
-      routed = true;
-      break;
-    }
-    if (!v6 && rtm->index == index && dst && dst->sa_family == AF_INET && dst->sa_len >= 8 && gw &&
-        gw->sa_family == AF_INET && gw->sa_len >= 8 && !((struct sockaddr_in*)dst)->sin_addr.s_addr) {
-      lease->router = ((struct sockaddr_in*)gw)->sin_addr;
-      break;
-    }
-    at = end;
-  }
+  int state = lease_routes(lease, index, table, size);
   free(table);
-  return routed ? 1 : 0;
+  return state;
 }
 
 #if !defined(IDROID_DNS_MAC)
@@ -701,8 +659,9 @@ static void publish_service(void) {
     // Remembered only once the store has it, so a refused change is made again next time.
     if (expected) CFRelease(expected);
     expected = up ? service_state(&now, &dns) : NULL;
-    // Remove the old address family in the very same write as its replacement.
-    CFArrayRef remove = !up ? keys : now.addr.s_addr ? drop6 : drop4;
+    // Only remove absent families, in the same write as the replacement.
+    CFArrayRef remove = !up ? keys : !now.addr.s_addr ? drop4 :
+                        IN6_IS_ADDR_UNSPECIFIED(&now.addr6) ? drop6 : NULL;
     if (!store_set(store, expected, remove, NULL)) {
       fprintf(stderr, "idroid-dns: cannot publish en0's service: %s\n", sc_error_string(sc_error()));
       if (expected) CFRelease(expected);

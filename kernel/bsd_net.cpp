@@ -116,23 +116,26 @@ bool read_published_route(NetworkRoute& route) {
 
 // Never infer that a saved Android snapshot is still the default route.
 // A matching live source is required even if a publisher still holds the lock.
-void read_native_v6(NetworkRoute& route) {
+void read_native_v6(NetworkRoute& route, bool stacked = false) {
   char file[path::kMax + 32];
   int len = snprintf(file, sizeof file, "%s/../network-v6", path::root());
   if (len < 0 || static_cast<size_t>(len) >= sizeof file) return;
   FILE* f = fopen(file, "rb");
-  if (!f) return;
+  if (!f && !route.addr) return;
   IPv6Route::Address source;
   uint32_t mtu = 1500;
   uint8_t entry[NetworkRoute::v6_record_size];
   if (net_ipv6_source(source.data(), &mtu)) {
-    while (fread(entry, 1, sizeof entry, f) == sizeof entry) {
-      if (!route.match_v6(entry, source)) continue;
-      route.mtu = mtu;
+    // Older dual-stack hosts advertise bit 7 without a separate source
+    // file. Keep their NECP support without inventing a lease or router.
+    if (route.addr) route.ipv6 = true;
+    while (f && fread(entry, 1, sizeof entry, f) == sizeof entry) {
+      if (!route.match_v6(entry, source, stacked)) continue;
+      route.mtu = std::min(route.mtu, mtu);
       break;
     }
   }
-  fclose(f);
+  if (f) fclose(f);
 }
 
 struct RouteSample {
@@ -146,7 +149,11 @@ RouteSample sample_route() {
   if (!sample.route.addr && (errno == EMFILE || errno == ENFILE)) return sample;
   if (dns_publisher_alive()) {
     if (sample.route.addr) sample.current_dns = read_published_route(sample.route);
-    else read_native_v6(sample.route);
+    // read_published_route accepts a missing source record only for an
+    // empty publication and a live RFC 7335 stacked CLAT source.
+    const bool stacked = sample.current_dns && !sample.route.published;
+    if (!sample.route.addr || stacked || (sample.route.flags & 0x80))
+      read_native_v6(sample.route, stacked);
   }
   return sample;
 }
@@ -4850,11 +4857,6 @@ void refresh_route() {
   }
   const uint64_t now = commpage::absolute_time();
   if (route.routed()) {
-    // Only probe on a dual-stack publication or on stacked CLAT, where
-    // LinkProperties belongs to the IPv6 parent and network-v4 is empty.
-    // Do not probe extra sockets on IPv4-only networks.
-    if (sample.current_dns && (!route.published || (route.flags & 0x80)))
-      route.ipv6 = net_ipv6_source();
     g_route_seen_up = true;
     g_route_last_up = now;
     g_route_last = route;
