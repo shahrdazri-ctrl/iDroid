@@ -178,16 +178,38 @@ def bsd_names():
 
 BSD_CALLS = bsd_names()
 BSD_FAILURE = re.compile(
-    rb"\[[0-9]{1,10}\] ([a-z0-9_]{1,64})\((?:(?:0|0x[0-9a-f]{1,16}), ){3}"
-    rb"(?:0|0x[0-9a-f]{1,16})\) = errno (0x[0-9a-f]{1,2})\n"
+    rb"\[[0-9]{1,10}\] ([a-z0-9_]{1,64})\((0|0x[0-9a-f]{1,16}), (?:0|0x[0-9a-f]{1,16}), "
+    rb"(0|0x[0-9a-f]{1,16}), (?:0|0x[0-9a-f]{1,16})\) = errno (0x[0-9a-f]{1,2})\n"
 )
 ABI_ERRORS = {19: "ENODEV", 22: "EINVAL", 45: "ENOTSUP", 78: "ENOSYS", 102: "EOPNOTSUPP"}
+# Interface selectors from XNU bsd/sys/proc_info{,_private}.h. Only
+# identify a query when its selector is defined for this operation.
+PROC_QUERIES = {
+    1: "LISTPIDS", 2: "PIDINFO", 3: "PIDFDINFO", 5: "SETCONTROL",
+    6: "PIDFILEPORTINFO", 8: "DIRTYCONTROL", 9: "PIDRUSAGE",
+    10: "PIDORIGINATORINFO", 11: "LISTCOALITIONS", 12: "CANUSEFGHW",
+    13: "PIDDYNKQUEUEINFO", 14: "UDATA_INFO", 15: "SET_DYLD_IMAGES",
+}
+PROC_FLAVORS = {
+    2: {5: "THREADINFO", 6: "LISTTHREADS", 7: "REGIONINFO", 10: "THREADPATHINFO",
+        12: "WORKQUEUEINFO", 14: "LISTFILEPORTS", 15: "THREADID64INFO", 19: "ARCHINFO",
+        21: "NOTEEXIT", 26: "LISTUPTRS", 27: "LISTDYNKQUEUES", 28: "LISTTHREADIDS",
+        29: "VMRTFAULTINFO", 32: "IPCTABLEINFO", 33: "THREADSCHEDINFO", 34: "THREADCOUNTS"},
+    3: {3: "SOCKETINFO", 4: "PSEMINFO", 5: "PSHMINFO", 7: "KQUEUEINFO",
+        9: "KQUEUE_EXTINFO", 10: "CHANNELINFO"},
+}
 
 
 def abi_failure(line):
     if (line.startswith(b"[") and b") = errno " in line and (m := BSD_FAILURE.fullmatch(line))
-            and m[1] in BSD_CALLS and (error := ABI_ERRORS.get(int(m[2], 16)))):
-        return m[1].removesuffix(b"_nocancel").decode("ascii") + " " + error
+            and m[1] in BSD_CALLS and (error := ABI_ERRORS.get(int(m[4], 16)))):
+        result = m[1].removesuffix(b"_nocancel").decode("ascii") + " " + error
+        if m[1] in (b"proc_info", b"proc_info_extended_id"):
+            operation = int(m[2], 16)
+            result += " " + PROC_QUERIES.get(operation, "other")
+            if operation in PROC_FLAVORS:
+                result += " " + PROC_FLAVORS[operation].get(int(m[3], 16), "other")
+        return result
     return None
 
 

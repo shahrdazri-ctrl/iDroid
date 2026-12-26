@@ -309,6 +309,14 @@ identify a specific failed request or explain its cancellation.
 StoreKit 2 again returned a storefront in DevProbe. The product controller
 in a separate fixture showed welcome text and no confirmed listing.
 
+The [introduction error comparison](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/52013909224/job/160828614685)
+confirmed the error on What's New but did not confirm Home after the
+Home button. It skipped the two StoreKit fixtures. The next
+[thread test](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/52014851350/job/160829959056)
+passed the signal delivery and thread shutdown checks. The store trace
+had previously recorded five missing thread shutdown calls during launch.
+Correcting those calls does not by itself establish store connectivity.
+
 The [offline audio test](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/51980017682/job/160714989759)
 used AVAudioEngine to mix 16 stereo tracks at 48 kHz. DevProbe exported
 the audio, reopened it and checked the stereo samples on both boots.

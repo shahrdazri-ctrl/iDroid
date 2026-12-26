@@ -532,6 +532,18 @@ class StoreTest(unittest.TestCase):
                               ("getattrlistbulk ENOSYS", 1), ("kevent_id ENOTSUP", 1),
                               ("stderr records", 1), ("sysctl EINVAL", 1)])
 
+    def test_process_query_failures_name_only_known_operation_and_flavor_pairs(self):
+        result = session["iphone_services"].abi_failure
+        self.assertEqual(result(b"[9] proc_info(0x2, 0xdad, 0x1c, 0xabcd) = errno 0x2d\n"),
+                         "proc_info ENOTSUP PIDINFO LISTTHREADIDS")
+        self.assertEqual(result(b"[7] proc_info_extended_id(0x3, 0, 0x9, 0xf) = errno 0x16\n"),
+                         "proc_info_extended_id EINVAL PIDFDINFO KQUEUE_EXTINFO")
+        self.assertEqual(result(b"[9] proc_info(0x3, 0xdad, 0x1c, 0xabcd) = errno 0x2d\n"),
+                         "proc_info ENOTSUP PIDFDINFO other")
+        self.assertEqual(result(b"[9] proc_info(0xabc, 0xdad, 0x1c, 0xabcd) = errno 0x2d\n"),
+                         "proc_info ENOTSUP other")
+        self.assertIsNone(result(b"[9] proc_info(0x2, 0xdad, 0x1c, 0xabcd) = errno 0x2d private\n"))
+
     def test_store_media_error_subjects_exclude_dynamic_values(self):
         with tempfile.TemporaryDirectory() as work:
             path = Path(work) / "events"
@@ -884,6 +896,20 @@ class StoreTest(unittest.TestCase):
             self.assertEqual(developer.call_count, 3)
             get.assert_not_called()
             touch.assert_not_called()
+
+    @mock.patch("time.sleep")
+    def test_fixed_introduction_error_stops_earlier_without_authorizing_input(self, _):
+        check = session["store_first_run"]
+        title = [box(word, 52, 142) for word in "what's new on the app store".split()]
+        labels = title + [box("could", 82, 710), box("not", 159, 710), box("continue", 300, 1332, 192)]
+        self.read.return_value = page(labels)
+        layout = ("high-confidence", "same-line", "body", "small", "could-not")
+        with mock.patch.dict(check.__globals__, disposable_store=lambda: True, store_error_layout=lambda *_: layout), \
+                mock.patch("time.monotonic", side_effect=[0, 5, 10, 15]):
+            self.assertFalse(check(self.frames, self.active, self.read, self.tap))
+            self.assertIn("unchanged introduction error", self.output.getvalue())
+            self.assertEqual(self.read.call_count, 6)
+            self.tap.assert_not_called()
 
     def test_stalled_introduction_probe_requires_a_matching_error_and_home(self):
         verify = session["verify_store"]

@@ -447,6 +447,8 @@ identify the remote server, an HTTP status or a completed transaction.
 Long-lived connections may have no samples. The trace also
 reports calls that returned an unsupported operation, invalid argument
 or unavailable device, using the kernel's checked-in syscall names.
+Process information errors include the known operation and, where
+applicable, the type of process or descriptor information requested.
 For the observed Apple Media Services errors, it counts references to
 topics such as storefront, configuration, account and network on the
 same line. The test discards thread numbers, identifiers, addresses and
@@ -526,7 +528,11 @@ shortcut check. The comparison runs only if no Get was sent and two
 screen readings confirm the offline catalog or the same error in the
 body of What's New. For the latter the runner also requires independent
 confirmation of that line. It leaves the page untouched and checks for
-Home before opening the fixtures. DevProbe checks whether
+Home before opening the fixtures. A confirmed error on an unchanged
+introduction for at least 15 seconds can end the wait early. This never
+enables a tap. The observer allows up to 20 seconds for Home and reports
+whether the display changed if the transition times out.
+DevProbe checks whether
 the legacy payment queue has a storefront before and after the StoreKit 2
 query and three seconds later. It records only availability. LaunchProbe
 then presents the TestFlight product controller. The test observes the

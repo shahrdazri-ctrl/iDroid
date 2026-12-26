@@ -1618,12 +1618,12 @@ def install_probe(proc, kernel, job, name, bundle):
     return apps[0]
 
 
-def home_button(proc, kernel, sock):
+def home_button(proc, kernel, sock, timeout=6):
     # Give SpringBoard its normal Home transition after a store product sheet.
     for down in (1, 0):
         sock.sendall(struct.pack("<5I", panel.KEY, 0x0C, 0x40, down, 0))
         time.sleep(0.08)
-    wait_for(proc, 6, lambda: foreground(kernel, b"-"))
+    wait_for(proc, timeout, lambda: foreground(kernel, b"-"))
     time.sleep(1)
 
 
@@ -2362,6 +2362,7 @@ def store_first_run(frames, active, read, tap, checkpoint=lambda _: None):
     declined = retried = switched = searched = False
     intro_retry = False
     previous = None
+    stalled = None
     for attempt in range(22):
         if attempt:
             time.sleep(3)
@@ -2385,6 +2386,16 @@ def store_first_run(frames, active, read, tap, checkpoint=lambda _: None):
                         if " " + token + " " in words:
                             note = "error marker " + token
                             break
+                    # A fixed error can otherwise leave the caller waiting
+                    # through 22 identical reads. This only stops input. The
+                    # independent check in verify_store still has to pass.
+                    if stalled is None or stalled[0] != frame:
+                        stalled = frame, time.monotonic()
+                    elif time.monotonic() - stalled[1] >= 15 and confirmed_intro_error(frames, active, read):
+                        print("Store check  unchanged introduction error")
+                        return False
+                else:
+                    stalled = None
                 print("Store check  Continue retry withheld", note)
                 previous = None
                 continue
@@ -2697,9 +2708,15 @@ def verify_store(proc, kernel, sock, frames, outcome, audio=None, checkpoint=lam
         # require SpringBoard before starting the separate test apps.
         print("StoreKit comparison  leaving the stalled introduction untouched")
         checkpoint("StoreKit after introduction error")
-        home_button(proc, kernel, sock)
+        before = frames.count
+        home_button(proc, kernel, sock, 20)
         if not frames.closed and foreground(kernel, b"-") and not active():
             store_sheet(proc, kernel, sock, frames, audio)
+        else:
+            print("StoreKit comparison  Home unconfirmed",
+                  "closed" if frames.closed else "asleep" if frames.on is False else "connected",
+                  "new frame" if frames.count > before else "no new frame",
+                  "App Store in front" if active() else "foreground unknown")
     elif (compositor and ready and not sent and not browsed and
             confirmed_store_error(frames, active, read_panel)):
         if os.getenv("IDROID_STORE_SHEET") == "1":
