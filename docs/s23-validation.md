@@ -54,6 +54,35 @@ It read the same project after reboot and retained preferences and a local
 Keychain marker. The system document picker opened and Files showed Recents.
 These checks did not select a file or import a project into another app.
 
+The [dual-stack build on an IPv4 runner](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/51942549231/job/160603036468)
+reported IPv4, service DNS and global DNS through configd on both boots.
+It had no IPv6 address. The four Apple Account TLS checks passed. Settings
+opened the identifier form and Safari displayed the sign-up form. On
+reboot the test saw registration text but did not locate the link reliably.
+The introductory page still covered the App Store. No account was created.
+
+## Android menu and installer
+
+- A temporary Robolectric 4.18.1 harness loaded S23 Lab's compiled resources
+  on Android 16 and 17. It used 360 × 772 dp at 320, 480 and 640 dpi,
+  corresponding to 720 × 1544, 1080 × 2316 and 1440 × 3088 pixels. The
+  harness opened the account menu, cancelled each wait for the guest Home
+  Screen, checked the web choices and service consent text and rejected
+  an invalid URL. It also sent a public GarageBand link to SendActivity,
+  checked its normalized destination and confirmed the token worked once.
+  The guest-ready flag and installed files were simulated. These runs
+  did not boot a guest from Android or measure the One UI keyboard.
+- The [installer change](https://github.com/shahrdazri-ctrl/iDroid/commit/16bacbc4)
+  removed 5,500 readlink and 495 newfstatat calls in a Linux strace of
+  500 entries grouped in five folders. The staged path was eleven components
+  deep. Each destination still has its own canonical path check.
+  In 50 pairs of extractions to temporary memory-backed storage, alternating
+  order within one Java process after ten warm-up pairs, 37 pairs were
+  faster. Separate 12,000-file runs were noisy enough to reverse the result.
+  Both versions extracted a synthetic 1,862,270,976-byte package of stored
+  files with a 64 MiB Java heap. Large-file timings were inconclusive.
+  The sample packages contained no third-party app resources.
+
 ## Display and startup checks
 
 - The [S23 Ultra](https://news.samsung.com/global/take-your-passions-further-with-the-new-samsung-galaxy-s23-series-designed-for-a-premium-experience-today-and-beyond)
