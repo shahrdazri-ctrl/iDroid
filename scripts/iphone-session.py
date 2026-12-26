@@ -760,6 +760,8 @@ def welcome_markers(frame, boxes):
     yield ("no-blue-button", "one-blue-button", "several-blue-buttons")[min(2, len(spans))]
     for label in ("get started", "next", "done", "learn more", "privacy", "terms", "by continuing",
                   "account", "purchases", "features", "notifications", "advertising", "personalized",
+                  "could not", "could not be completed", "could not be saved", "could not connect",
+                  "could not load", "cannot connect", "unable to", "try again", "request", "ok",
                   "what s new on", "what s new in", "what s new with", "what s new for"):
         if " " + label + " " in words:
             yield label.replace(" ", "-") + "-text"
@@ -806,6 +808,8 @@ def store_intro_target(flags, boxes, width, height):
         return None, "title-or-label"
     if interactive_copy(words):
         return None, "interactive-text"
+    if iphone_store.barrier((), boxes) == "error":
+        return None, "error"
     hits = list(row_positions(boxes, width, height, ("continue",), .62, .955))
     if len(hits) != 1 or not .40 < hits[0][0] < .60:
         return None, "button-position-or-confidence"
@@ -1178,6 +1182,14 @@ def observe_screen(proc, kernel, sock, frames, name, action, target, registratio
                     time.sleep(0.16 if action == b"I" and slow_store else 0.08)
                     panel.touch(sock, 2, *row)
                     time.sleep(5)
+                    if action == b"I" and slow_store and frames.last and not frames.closed:
+                        # Only compare the feature sheet, excluding the status bar.
+                        # Report no pixels or user content from a possible alert.
+                        after = frames.last
+                        offset = frame[0] * 4 * (frame[1] // 10)
+                        same = (after[:2] == frame[:2] and
+                                memoryview(after[3])[offset:] == memoryview(frame[3])[offset:])
+                        print("AppStore  sheet five seconds after Continue", "unchanged" if same else "changed")
                     if action == b"P" and registration and page == "registration-link":
                         observe_registration(kernel, frames, frame)
                         return
@@ -2640,6 +2652,15 @@ def inspect(proc, kernel, sock, address, job, developer, camera=None, phase="sta
         if not wait_for(proc, 10, lambda: frames.on):
             raise RuntimeError("display asleep")
     lifecycle = os.getenv("IDROID_IPA_LIFECYCLE") == "1"
+    if phase == "store-prep":
+        # Let the system finish the initial app migration and check
+        # connectivity before any request to open the store or its links.
+        print("Store check  first boot, no store launch or sideload")
+        service_registration(home)
+        network_evidence(report(request_service_report(proc, home)))
+        system_resolver(home)
+        store_transport(home)
+        return [], False
     if phase == "relaunch":
         failed = lifecycle_checks(proc, kernel, sock, frames, 2, address.with_name("audio"))
         # Match the first launch. Let UIKit background GroupProbe and
@@ -3042,7 +3063,7 @@ def gpu_session(work, enabled, compositor=False):
 def boot(home, job, developer, offscreen, phase="standard"):
     kernel = home / "ikernel"
     root = home / "root"
-    compositor = phase == "store-gpu"
+    compositor = phase in ("store-prep", "store-gpu")
     full_gpu = compositor or os.getenv("IDROID_SYSTEM_GPU") == "1"
     capture = root / "private/var/idroid/session-capture"
     if offscreen:
@@ -3122,7 +3143,14 @@ def prepare_reboot(home, expected):
     # Keep the same data partition, preferences, app and Keychain databases.
     subprocess.run(["bash", "-ec", ". scripts/device.sh; dkill"], check=True)
     var = home / "root/private/var"
-    if processes(home / "ikernel") or previous_session(var) != expected:
+    if processes(home / "ikernel"):
+        raise RuntimeError("guest still running before reboot")
+    if expected is None:
+        # The warm store check must remain separate from app lifecycle
+        # tests. Missing and ambiguous markers both read as ?? there.
+        if any((var / "mobile/Containers/Data/Application").glob("*/Documents/DevProbe-previous")):
+            raise RuntimeError("unexpected app marker before first store launch")
+    elif previous_session(var) != expected:
         raise RuntimeError("guest did not stop with the expected app markers")
     state = var / "idroid"
     (state / "home-ready").unlink()
@@ -3150,7 +3178,10 @@ def main():
     if comparison not in {"0", "1", "stock_store_job", "commcenter", "adprivacyd", "networkserviceproxy", "symptomsd"}:
         sys.exit("Unknown store comparison.")
     stock = comparison != "0"
-    if (stock or os.getenv("IDROID_STORE_SHEET") == "1") and os.getenv("IDROID_STORE_COMPOSITOR") != "1":
+    warm = os.getenv("IDROID_STORE_REBOOT") == "1"
+    if warm and stock:
+        sys.exit("Use an unmodified service configuration for the store reboot comparison.")
+    if (stock or warm or os.getenv("IDROID_STORE_SHEET") == "1") and os.getenv("IDROID_STORE_COMPOSITOR") != "1":
         sys.exit("The App Store comparisons require the store compositor test.")
     if os.getenv("IDROID_STORE_COMPOSITOR") == "1":
         if (not offscreen or os.getenv("IDROID_VERIFY_STORE") != "1" or
@@ -3161,6 +3192,10 @@ def main():
         if stock:
             subprocess.run(["./with-apfs.sh", "test", "-v", "-count=1", "-run", "^TestDisposableStoreJob$", "."],
                            cwd="tools/fwprep", check=True)
+        if warm:
+            boot(home, None, None, True, phase="store-prep")
+            prepare_reboot(home, None)
+            print("Store check  first store launch will be on the second boot")
         missing, _ = boot(home, None, None, True, phase="store-gpu")
         if missing:
             raise RuntimeError("unverified App Store compositor checks " + ", ".join(missing))

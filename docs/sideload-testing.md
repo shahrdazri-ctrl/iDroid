@@ -429,6 +429,13 @@ in Safari and reports redirects to the App Store separately. It sends no
 input to either page. A visible web result does not verify the native
 catalog, Get button or installation.
 
+Use **store_after_reboot** under **session_comparison** with
+**store_compositor** to check whether first-boot work interferes with
+opening the store. The first boot checks system services and the network,
+then shuts down without launching the App Store or installing test apps.
+The second boot uses the same Data volume, display and service policy.
+Only that boot can perform the single free TestFlight check.
+
 Select **store_sheet** with **store_compositor** to compare StoreKit
 after a persistent connection error. This takes the place of the account
 shortcut check. The comparison runs only if no Get was sent and two

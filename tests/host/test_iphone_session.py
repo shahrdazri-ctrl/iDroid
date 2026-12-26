@@ -263,10 +263,40 @@ class SessionTest(unittest.TestCase):
                         self.assertEqual(run.call_args.args[0][-2], "^TestDisposableStoreJob$")
                 with mock.patch.dict(os.environ, IDROID_STOCK_STORE_JOB="other"), self.assertRaises(SystemExit):
                     main()
+                with mock.patch.dict(os.environ, IDROID_STORE_REBOOT="1"), \
+                        mock.patch.dict(main.__globals__, prepare_reboot=mock.Mock()) as env:
+                    boot.reset_mock()
+                    with mock.patch.dict(os.environ, IDROID_STORE_COMPOSITOR="0"), self.assertRaises(SystemExit):
+                        main()
+                    with mock.patch.dict(os.environ, IDROID_STOCK_STORE_JOB="commcenter"), self.assertRaises(SystemExit):
+                        main()
+                    boot.assert_not_called()
+                    main()
+                    home = Path(work).resolve()
+                    self.assertEqual(boot.call_args_list, [
+                        mock.call(home, None, None, True, phase="store-prep"),
+                        mock.call(home, None, None, True, phase="store-gpu")])
+                    env["prepare_reboot"].assert_called_once_with(home, None)
                 boot.return_value = (["category browsing"], False)
                 with self.assertRaisesRegex(RuntimeError, "category browsing"):
                     main()
                 stage.assert_not_called()
+
+    def test_store_prep_cannot_open_the_store_or_install_an_app(self):
+        inspect = check["inspect"]
+        steps = mock.Mock()
+        methods = {name: getattr(steps, name) for name in (
+            "wait_for", "panel", "request_service_report", "launch", "report", "service_registration",
+            "verify_store", "network_evidence", "system_resolver", "store_transport", "sideload")}
+        with mock.patch.dict(inspect.__globals__, methods), contextlib.redirect_stdout(io.StringIO()), \
+                mock.patch.dict(os.environ, IDROID_STORE_COMPOSITOR="1", IDROID_VERIFY_STORE="1"):
+            self.assertEqual(inspect(None, Path("/test/ikernel"), mock.Mock(), Path("/test/panel"),
+                                     None, None, None, "store-prep"), ([], False))
+        steps.request_service_report.assert_called_once()
+        steps.store_transport.assert_called_once()
+        steps.verify_store.assert_not_called()
+        steps.launch.assert_not_called()
+        steps.sideload.assert_not_called()
 
     def test_offscreen_session_fails_and_stops_if_device_never_becomes_ready(self):
         session = check["gpu_session"]
@@ -1257,7 +1287,8 @@ class SessionTest(unittest.TestCase):
         self.assertEqual(row(new_flags + ("continue-text",), on_store + [button], 800, 1600), (.5, 1317.5 / 1600))
         self.assertIsNone(row(new_flags + ("continue-text", "privacy-prompt"), new_items + [button], 800, 1600))
         self.assertIsNone(row(new_flags + ("continue-text",), new_items[1:] + [button], 800, 1600))
-        for prompt in ("terms", "agree", "get", "install", "tracking", "subscribe", "allow", "pay"):
+        for prompt in ("terms", "agree", "get", "install", "tracking", "subscribe", "allow", "pay",
+                       "could not", "cannot connect", "unable to"):
             self.assertIsNone(row(flags, items + [button, (prompt, 200, 510, 40, 30, 90)], 800, 1600))
         for other in (items[1:] + [button], items + [button, button], items + [("continue", 340, 100, 120, 35, 99)],
                       items + [("continue", 340, 1300, 120, 35, 75)]):
@@ -1302,6 +1333,10 @@ class SessionTest(unittest.TestCase):
         labels = [(s,) for s in "what's new in the app store learn more private-example@example.com".split()]
         self.assertEqual(list(check["welcome_markers"]((360, 800, 0, frame), labels)),
                          ["intro-heading", "one-blue-button", "learn-more-text", "what-s-new-in-text"])
+        labels += [(s,) for s in "request could not be completed ok private text".split()]
+        self.assertEqual(list(check["welcome_markers"]((360, 800, 0, frame), labels)),
+                         ["intro-heading", "one-blue-button", "learn-more-text", "could-not-text",
+                          "could-not-be-completed-text", "request-text", "ok-text", "what-s-new-in-text"])
 
     def test_store_footer_needs_two_clear_consistent_labels_without_consent_or_adjacent_text(self):
         read = check["footer_continue"]

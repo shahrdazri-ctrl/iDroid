@@ -83,6 +83,7 @@ on:
           - ethernet
           - web_catalog
           - system_gpu
+          - store_after_reboot
           - commcenter
           - adprivacyd
           - networkserviceproxy
@@ -148,7 +149,7 @@ jobs:
       - name: Validate the optional App Store comparisons
         if: >-
           (inputs.store_sheet ||
-          contains(fromJSON('["stock_store_job","commcenter","adprivacyd","networkserviceproxy","symptomsd"]'),
+          contains(fromJSON('["stock_store_job","commcenter","adprivacyd","networkserviceproxy","symptomsd","store_after_reboot"]'),
           inputs.session_comparison)) && !inputs.store_compositor
         run: |
           echo "::error::Select store_compositor for store_sheet and original service comparisons."
@@ -912,7 +913,8 @@ jobs:
           IDROID_STORE_COMPOSITOR: ${{ inputs.store_compositor && '1' || '0' }}
           IDROID_STORE_FHD: ${{ inputs.store_compositor && inputs.store_fhd && '1' || '0' }}
           IDROID_STORE_SHEET: ${{ inputs.store_compositor && inputs.store_sheet && '1' || '0' }}
-          IDROID_STOCK_STORE_JOB: ${{ inputs.store_compositor && inputs.session_comparison != 'ethernet' && inputs.session_comparison != 'standard' && inputs.session_comparison || '0' }}
+          IDROID_STOCK_STORE_JOB: ${{ inputs.store_compositor && inputs.session_comparison != 'ethernet' && inputs.session_comparison != 'standard' && inputs.session_comparison != 'store_after_reboot' && inputs.session_comparison || '0' }}
+          IDROID_STORE_REBOOT: ${{ inputs.session_comparison == 'store_after_reboot' && '1' || '0' }}
           IDROID_PUBLISH_ROUTE: ${{ inputs.session_comparison == 'ethernet' && '1' || '0' }}
           IDROID_WEB_CATALOG: ${{ (inputs.session_comparison == 'web_catalog' || inputs.session_comparison == 'system_gpu') && '1' || '0' }}
           IDROID_CAMERA_PROBE: ${{ inputs.camera_probe && inputs.iphone_gpu && '1' || '0' }}
