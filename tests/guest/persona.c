@@ -12,6 +12,8 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <mach/mach.h>
+#include <mach-o/dyld.h>
+#include <mach-o/loader.h>
 #include <spawn.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -30,6 +32,37 @@ voucher_t voucher_adopt(voucher_t);
 uid_t voucher_get_current_persona(void);
 int sandbox_container_path_for_pid(pid_t, char* buffer, size_t size);
 int _sandbox_in_a_container(void);
+extern int __proc_info(int, int, uint32_t, uint64_t, void*, int);
+
+// Check both voucher APIs against the main image's LC_UUID without
+// printing the process identifier, executable UUID or any voucher data.
+static int check_origin(mach_voucher_t task_voucher) {
+  const struct mach_header_64* mh = (const struct mach_header_64*)_dyld_get_image_header(0);
+  if (!mh || mh->magic != MH_MAGIC_64 || mh->filetype != MH_EXECUTE || !task_voucher) return 0;
+  const uint8_t* start = (const uint8_t*)(mh + 1);
+  const uint8_t* uuid = NULL;
+  for (uint32_t i = 0, pos = 0; i < mh->ncmds; ++i) {
+    if (mh->sizeofcmds - pos < sizeof(struct load_command)) return 0;
+    const struct load_command* cmd = (const struct load_command*)(start + pos);
+    if (cmd->cmdsize < sizeof(*cmd) || cmd->cmdsize > mh->sizeofcmds - pos) return 0;
+    if (cmd->cmd == LC_UUID && cmd->cmdsize == sizeof(struct uuid_command)) {
+      uuid = ((const struct uuid_command*)cmd)->uuid;
+      break;
+    }
+    pos += cmd->cmdsize;
+  }
+  pid_t origin = 0;
+  mach_voucher_attr_content_size_t size = sizeof origin;
+  if (!uuid || mach_voucher_attr_command(task_voucher, MACH_VOUCHER_ATTR_KEY_BANK, 1, NULL, 0,
+                                         (mach_voucher_attr_content_t)&origin, &size) != KERN_SUCCESS ||
+      size != sizeof origin || origin != getpid()) return 0;
+  struct { uint8_t uuid[16]; pid_t pid; } info = {};
+  uint8_t only[16] = {}, uniq[56] = {};
+  return __proc_info(10, 0, 3, 0, &info, sizeof info) == sizeof info && info.pid == origin &&
+         __proc_info(10, origin, 1, 0, only, sizeof only) == sizeof only &&
+         __proc_info(2, origin, 17, 0, uniq, sizeof uniq) == sizeof uniq &&
+         !memcmp(info.uuid, uuid, 16) && !memcmp(only, uuid, 16) && !memcmp(uniq, uuid, 16);
+}
 int sandbox_check(pid_t pid, const char* operation, int type, ...);
 int sandbox_init_with_parameters(const char* profile, uint64_t flags, const char* const parameters[], char** errorbuf);
 char* sandbox_extension_issue_file(const char* ext_class, const char* path, uint32_t flags);
@@ -411,6 +444,12 @@ int main(int argc, char** argv) {
   if (tv_after) mach_port_deallocate(mach_task_self(), tv_after);
 
   // Direct thread_set_mach_voucher / thread_swap_mach_voucher checks.
+  if (thr_set_v) {
+    int ok = thr_set_v(self_thr, self_kv) == KERN_SUCCESS && check_origin(self_kv);
+    if (thr_set_v(self_thr, MACH_VOUCHER_NULL) != KERN_SUCCESS) ok = 0;
+    printf("voucher origin and executable UUID: %s\n", ok ? "ok" : "FAIL");
+    bad += !ok;
+  }
   kern_return_t kr_tset = thr_set_v ? thr_set_v(self_thr, kv) : KERN_FAILURE;
   uid_t kset = (uid_t)-1;
   int r_kset = kget ? kget(&kset) : -2;

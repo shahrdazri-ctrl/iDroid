@@ -1205,11 +1205,18 @@ uint64_t serve(trap::Ctx& c, Kobj kind, const Request& rq, uint8_t* out, uint32_
       if (kind != Kobj::kVoucher) break;
       uint32_t key = arg<uint32_t>(rq, 0), command = arg<uint32_t>(rq, 4), in_count = arg<uint32_t>(rq, 8);
       uint32_t out_cap = in_count <= 4096 ? arg<uint32_t>(rq, 12 + ((in_count + 3) & ~3u)) : 0;
-      if (key != 3 || (command != 3 && command != 4) || out_cap < 4) {
+      // XNU osfmk/bank/bank_types.h: BANK_ORIGINATOR_PID (1) returns
+      // the original work submitter even after the receiving task adopts it.
+      if (key != 3 || (command != 1 && command != 3 && command != 4)) {
         n = r.simple(KERN_INVALID_ARGUMENT);
         return 0;
       }
-      uint32_t val = command == 3 ? static_cast<uint32_t>(rq.kobj_data) : 1u;
+      if (out_cap < 4 || (command == 1 && ipc::voucher_origin(rq.kobj_data) <= 0)) {
+        n = r.simple(out_cap < 4 ? 3 /* KERN_NO_SPACE */ : 18 /* KERN_INVALID_VALUE */);
+        return 0;
+      }
+      uint32_t val = command == 1 ? static_cast<uint32_t>(ipc::voucher_origin(rq.kobj_data)) :
+                     command == 3 ? static_cast<uint32_t>(rq.kobj_data) : 1u;
       uint32_t payload[2] = {4, val};
       n = r.simple(KERN_SUCCESS, payload, 8);
       return 0;

@@ -605,6 +605,10 @@ class StoreTest(unittest.TestCase):
                          "proc_info_extended_id EINVAL PIDFDINFO KQUEUE_EXTINFO")
         self.assertEqual(result(b"[9] proc_info(0x3, 0xdad, 0x1c, 0xabcd) = errno 0x2d\n"),
                          "proc_info ENOTSUP PIDFDINFO other")
+        self.assertEqual(result(b"[9] proc_info(0xa, 0, 0x3, 0xabcd) = errno 0x16\n"),
+                         "proc_info EINVAL PIDORIGINATORINFO PID_UUID")
+        self.assertEqual(result(b"[9] proc_info(0xa, 0, 0xdad, 0xabcd) = errno 0x2d\n"),
+                         "proc_info ENOTSUP PIDORIGINATORINFO other")
         self.assertEqual(result(b"[9] proc_info(0xabc, 0xdad, 0x1c, 0xabcd) = errno 0x2d\n"),
                          "proc_info ENOTSUP other")
         self.assertIsNone(result(b"[9] proc_info(0x2, 0xdad, 0x1c, 0xabcd) = errno 0x2d private\n"))

@@ -385,8 +385,8 @@ uint64_t mach(Ctx& c, int n, const uint64_t* a) {
     }
     case M_host_create_mach_voucher_trap: {
       // host_create_mach_voucher(host, recipes, size, voucher*). Of a voucher's attributes
-      // this kernel keeps one, the bank attribute's persona: how a thread acts as another
-      // persona (libdispatch asks the adopted voucher for it). A voucher without a bank
+      // this kernel keeps the bank persona and the process that originated
+      // the work. Never take an origin pid from recipe bytes. A voucher without a bank
       // attribute is the null voucher, which every client takes for "nothing to carry".
       // Vouchers travel across Mach IPC via msgh_voucher_port when the receiver passes
       // MACH_RCV_VOUCHER.
@@ -394,6 +394,7 @@ uint64_t mach(Ctx& c, int n, const uint64_t* a) {
       constexpr uint32_t kKeyAll = ~0u, kKeyBank = 3, kCopy = 1, kRemove = 2, kSendPreprocess = 5, kRedeem = 10,
                          kBankCreate = 610, kModifyPersona = 611;
       uint32_t persona = 0;
+      int32_t origin = 0;
       bool have = false;
       if (a[2] > 5120) return KERN_INVALID_ARGUMENT;
       // Copied in whole, once: all of it has to be readable, what the loop skips too.
@@ -408,6 +409,7 @@ uint64_t mach(Ctx& c, int n, const uint64_t* a) {
           uint64_t data = 0;
           if (r[2] && ipc::kobject_of(r[2], &data) == mig::Kobj::kVoucher) {
             persona = static_cast<uint32_t>(data);
+            origin = ipc::voucher_origin(data);
             have = true;
           } else if (bank && r[1] == kRedeem) {
             return 0x14;  // KERN_INVALID_CAPABILITY: nothing to redeem
@@ -415,7 +417,8 @@ uint64_t mach(Ctx& c, int n, const uint64_t* a) {
         } else if (bank && r[1] == kBankCreate) {
           // The calling task's own bank attribute: its persona (mach_voucher_persona_self;
           // libdispatch's task voucher).
-          persona = proc::persona_of_pid(proc::self_pid());
+          origin = proc::self_pid();
+          persona = proc::persona_of_pid(origin);
           have = true;
         } else if (bank && r[1] == kSendPreprocess) {
           // (made ready to travel in a message: the same attribute)
@@ -423,6 +426,7 @@ uint64_t mach(Ctx& c, int n, const uint64_t* a) {
           // struct persona_modify_info { persona_id; unique_pid }. (XNU asks for the
           // persona-management entitlement; entitlements are not enforced here.)
           memcpy(&persona, recipes + off + 16, 4);
+          if (!have) origin = proc::self_pid();
           have = true;
         } else if ((bank || r[0] == kKeyAll) && r[1] == kRemove) {
           have = false;
@@ -431,7 +435,7 @@ uint64_t mach(Ctx& c, int n, const uint64_t* a) {
         }
         off += 16 + r[3];
       }
-      const uint32_t voucher = have ? ipc::kobject_port(mig::Kobj::kVoucher, persona) : 0;
+      const uint32_t voucher = have ? ipc::kobject_port(mig::Kobj::kVoucher, ipc::voucher_bank_data(persona, origin)) : 0;
       if (!put<uint32_t>(a[3], voucher)) {
         if (voucher) ipc::port_deallocate(voucher);
         return KERN_MEMORY_ERROR;

@@ -26,6 +26,8 @@
 #include "../../kernel/log.h"
 #include "../../kernel/path.h"
 #include "../../kernel/proc.h"
+#include "../../kernel/ipc.h"
+#include "../../kernel/signals.h"
 #include "../../kernel/shm.h"
 #include "../../kernel/trap.h"
 #include "../../kernel/wifi.h"
@@ -43,6 +45,22 @@ void Lock::unlock() {}
 static bool g_is_ios = true;
 static proc::Cred g_caller_cred{501, 501, 501, 501, 501, 501};
 static int32_t g_self_pid = 100;
+static ThreadHost g_thread{};
+static int32_t g_origin = -1, g_role = 0;
+static bool g_application = false;
+ThreadHost* self_thread() { return &g_thread; }
+
+namespace ipc {
+uint64_t kobject_key(uint32_t name, mig::Kobj kind) {
+  return name == 12 && kind == mig::Kobj::kThread ? 53 : 0;
+}
+bool thread_voucher_persona_by_key(uint64_t key, uint32_t* persona, int32_t* origin) {
+  if (key != 53 || g_origin == -1) return false;
+  *persona = 789;
+  *origin = g_origin;
+  return true;
+}
+}  // namespace ipc
 static bool g_fail_copy_out = false;
 static bool g_may_signal = true;
 static int g_terminated_pid = 0;
@@ -102,6 +120,19 @@ int resolve(const char* p, bool, char* out, char*, const char*, bool) {
 }  // namespace path
 
 namespace proc {
+bool spawned_as_app() { return g_application; }
+bool task_role_of_pid(int32_t pid, int32_t* role) {
+  *role = pid == 100 ? g_role : 8;
+  return pid == 100 || pid == 200;
+}
+bool image_of(int32_t pid, char* path, size_t cap, ExecImage* image) {
+  char scratch[256];
+  if (!path_of(pid, path ? path : scratch, path ? cap : sizeof scratch)) return false;
+  *image = {};
+  image->uuid[0] = static_cast<uint8_t>(pid);
+  image->uuid[15] = 55;
+  return true;
+}
 Cred& cred() { return g_caller_cred; }
 int32_t self_pid() { return g_self_pid; }
 int ppid_of(int32_t pid) {
@@ -287,6 +318,45 @@ void test_listpids() {
   g_caller_cred = {501, 501, 501, 501, 501, 501};
 }
 
+void test_origin() {
+  struct Origin { uint8_t uuid[16]; int32_t pid; } value = {};
+  static_assert(sizeof(value) == 20);
+  auto origin = [&](int pid, int flavor, size_t cap) { return call_proc(10, pid, flavor, 0, &value, cap); };
+  g_thread.thread_port_key = 53;
+  check(origin(0, 0, 20).err == d::EINVAL_ && origin(100, 4, 0).err == d::EINVAL_, "invalid originator flavor");
+  check(origin(200, 3, 19).err == d::ENOMEM_ && origin(0, 1, 15).err == d::ENOMEM_ &&
+        origin(0, 2, 3).err == d::ENOMEM_, "originator sizes checked before pid");
+  check(origin(100, 3, 20).err == d::EINVAL_, "null voucher has no originator");
+  g_origin = 0;
+  check(origin(0, 1, 16).err == d::ENOATTR_, "no bank origin returns ENOATTR");
+  g_origin = 999;
+  check(origin(0, 3, 20).err == d::ESRCH_ && origin(0, 2, 4).err == d::ESRCH_, "gone originator returns ESRCH");
+  g_origin = 200;
+  check(origin(200, 3, 20).err == d::EINVAL_, "cannot ask about another thread's process");
+  check(origin(0, 1, 20).v0 == 16 && value.uuid[0] == 200 && value.uuid[15] == 55 && value.pid == 0,
+        "origin UUID returns only the submitter image's sixteen bytes");
+  g_thread.thread_port_key = 0;
+  g_thread.thread_port = 12;
+  check(origin(100, 3, 20).v0 == 20 && value.pid == 200 && value.uuid[0] == 200 && value.uuid[15] == 55,
+        "origin pid and UUID refer to the same task through a thread port");
+  check(call_proc(10, 100, 1, 0, nullptr, 16).err == d::EFAULT_, "bad originator destination returns EFAULT");
+  auto background = [&](int expected) {
+    int32_t state = -1;
+    return call_proc(10, 0, 2, 0, &state, 4).v0 == 4 && state == expected;
+  };
+  check(background(1), "daemon observes backgrounded originator");
+  g_application = true;
+  check(background(0), "ordinary app retains its own foreground policy");
+  g_thread.qos_policy_state = qos_nice::kStateBackgroundBit;
+  check(background(1), "thread background policy takes precedence");
+  g_thread.qos_policy_state = 0;
+  g_role = 8;
+  check(background(1), "task background role takes precedence");
+  g_role = 0;
+  g_application = false;
+  g_origin = -1;
+}
+
 void test_pidinfo() {
   check(call_proc(2, 999, 3, 0, nullptr, 0).err == d::ESRCH_, "PIDINFO unknown pid returns ESRCH");
 
@@ -335,6 +405,7 @@ void test_pidinfo() {
 
   uint8_t uniq[56] = {};
   check(!call_proc(2, 200, 17, 0, uniq, sizeof uniq).err, "PROC_PIDUNIQIDENTIFIERINFO succeeds");
+  check(uniq[0] == 200 && uniq[15] == 55, "PROC_PIDUNIQIDENTIFIERINFO carries the mapped UUID");
   uint64_t uid64 = 0, puniq64 = 0;
   int32_t ver = 0;
   memcpy(&uid64, uniq + 16, 8);
@@ -456,6 +527,7 @@ void test_rusage_coalitions_and_misc() {
 }  // namespace
 
 int main() {
+  test_origin();
   test_extended_id();
   test_listpids();
   test_pidinfo();

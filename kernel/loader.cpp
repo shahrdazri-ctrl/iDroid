@@ -1548,6 +1548,7 @@ static int map_macho(const char* guest_path, uint32_t filetype, Image* out) {
   }
   uint64_t mh = 0, entry = 0;
   uint32_t platform = 2;
+  uint8_t uuid[16] = {};
   uint8_t cdhash[20] = {};
   bool has_cdhash = false;
   const long host_page = sysconf(_SC_PAGESIZE);
@@ -1618,6 +1619,8 @@ static int map_macho(const char* guest_path, uint32_t filetype, Image* out) {
     if (cmd == 0x32 /* LC_BUILD_VERSION */ && size >= 12) {
       platform = rd<uint32_t>(cmds + off + 8);
     }
+    if (cmd == 0x1b /* LC_UUID, mach-o/loader.h */ && size == 24)
+      memcpy(uuid, cmds + off + 8, sizeof uuid);
     if (filetype == 2 && cmd == 0x1d /* LC_CODE_SIGNATURE */ && size >= 16) {
       const uint32_t dataoff = rd<uint32_t>(cmds + off + 8);
       const uint32_t datasize = rd<uint32_t>(cmds + off + 12);
@@ -1727,6 +1730,7 @@ static int map_macho(const char* guest_path, uint32_t filetype, Image* out) {
   out->mh = mh;
   out->entry = entry;
   out->platform = platform;
+  memcpy(out->uuid, uuid, sizeof uuid);
   out->has_cdhash = has_cdhash;
   if (has_cdhash) memcpy(out->cdhash, cdhash, sizeof cdhash);
   else memset(out->cdhash, 0, sizeof out->cdhash);

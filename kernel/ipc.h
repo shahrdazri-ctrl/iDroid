@@ -81,9 +81,15 @@ int exception_ports_swap(ExcTarget target, uint64_t target_id, int32_t expected_
                          ExceptionPorts* out);
 
 // Per-thread adopted Mach voucher (bsdthread_ctl SET_SELF, workqueue return,
-// thread_{get,set}_mach_voucher, and persona GET/INFO).
+// thread_{get,set}_mach_voucher, persona GET/INFO and proc_pidoriginatorinfo).
+// The voucher's bank data combines the existing persona in the low word
+// with the creating process's guest pid. A zero high word has no origin.
+inline uint64_t voucher_bank_data(uint32_t persona, int32_t pid) {
+  return persona | (static_cast<uint64_t>(static_cast<uint32_t>(pid)) << 32);
+}
+inline int32_t voucher_origin(uint64_t data) { return static_cast<int32_t>(data >> 32); }
 int thread_set_voucher_by_key(uint64_t thread_key, uint32_t voucher_name);
-bool thread_voucher_persona_by_key(uint64_t thread_key, uint32_t* out_persona);
+bool thread_voucher_persona_by_key(uint64_t thread_key, uint32_t* out_persona, int32_t* origin = nullptr);
 int thread_get_voucher(uint32_t thread_name, uint32_t* out_voucher_name);
 int thread_set_voucher(uint64_t thread_key, uint32_t voucher_name, uint32_t disposition,
                        bool allow_target);

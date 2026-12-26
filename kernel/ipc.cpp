@@ -3062,7 +3062,7 @@ int thread_set_voucher_by_key(uint64_t thread_key, uint32_t voucher_name) {
   return 0;
 }
 
-bool thread_voucher_persona_by_key(uint64_t thread_key, uint32_t* out_persona) {
+bool thread_voucher_persona_by_key(uint64_t thread_key, uint32_t* out_persona, int32_t* origin) {
   if (!thread_key || !out_persona) return false;
   IpcHold h;
   const uint32_t tid = port_for_key(thread_key);
@@ -3074,6 +3074,7 @@ bool thread_voucher_persona_by_key(uint64_t thread_key, uint32_t* out_persona) {
   const Port& vp = g->ports[vid];
   if (vp.kind != Kind::kKobj || vp.kobj != mig::Kobj::kVoucher) return false;
   *out_persona = static_cast<uint32_t>(vp.kobj_data);
+  if (origin) *origin = voucher_origin(vp.kobj_data);
   return true;
 }
 

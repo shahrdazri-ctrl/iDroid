@@ -4769,7 +4769,8 @@ int main(int argc, char** argv) {
     uint32_t thp = ipc::kobject_port(mig::Kobj::kThread, 0);
     uint64_t thk = ipc::kobject_key(thp, mig::Kobj::kThread);
     uint32_t va = ipc::kobject_port(mig::Kobj::kVoucher, 1001);
-    uint32_t vb = ipc::kobject_port(mig::Kobj::kVoucher, 1002);
+    uint32_t vb = ipc::kobject_port(mig::Kobj::kVoucher, ipc::voucher_bank_data(1002, 123456));
+    int32_t origin = -1;
     uint32_t np = ipc::port_allocate(1);
     uint32_t persona = 0, got = 0, refs = 0;
     uint64_t kdata = 0;
@@ -4805,8 +4806,8 @@ int main(int argc, char** argv) {
     // thread_set_voucher MOVE_SEND consumes caller's name and switches adopted voucher to vb (1002).
     check(ipc::thread_set_voucher(thk, vb, 17 /*MOVE_SEND*/, true) == 0 &&
               ipc::port_get_refs(ipc::current_task(), vb, 0, &refs) != 0 &&
-              ipc::thread_voucher_persona_by_key(thk, &persona) && persona == 1002,
-          "thread voucher: thread_set_voucher MOVE_SEND consumes sender name and binds 1002");
+              ipc::thread_voucher_persona_by_key(thk, &persona, &origin) && persona == 1002 && origin == 123456,
+          "thread voucher: MOVE_SEND consumes sender name and retains both persona and origin pid");
 
     // Disallowed peer target rejects both COPY_SEND and MOVE_SEND without altering 1002.
     uint32_t vpeer = ipc::kobject_port(mig::Kobj::kVoucher, 1005);

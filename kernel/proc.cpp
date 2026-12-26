@@ -1305,13 +1305,14 @@ static void* resume_warm_main(void*) {
   return nullptr;
 }
 
-static void publish_dyld(const loader::Image& dyld, bool notify_exec) {
+static void publish_dyld(const loader::Image& dyld, const loader::Image& exe, bool notify_exec) {
   // Single publication point: make standalone dyld's __all_image_info (and NOTE_EXEC for
   // execve/SETEXEC) visible before waking a START_SUSPENDED parent or entering guest code.
   Wakes w;
   {
     shm::Hold h(g->lock);
     self().dyld = {dyld.all_image_info_addr, dyld.all_image_info_size, false};
+    memcpy(self().image.uuid, exe.uuid, sizeof exe.uuid);
     if (notify_exec) {
       // XNU resets requested suppression policy on exec while keeping task_role inherited
       // (osfmk/kern/task.c, osfmk/kern/task_policy.c).
@@ -1675,7 +1676,7 @@ static void publish_dyld(const loader::Image& dyld, bool notify_exec) {
     shm::futex_wake_all(&self().spawn_state);
     fatal("cannot load dyld: errno %d", e);
   }
-  publish_dyld(dyld, notify_exec);
+  publish_dyld(dyld, exe, notify_exec);
   // Mapping the interpreter does not imply that the app reached main or drew a frame.
   if (strstr(resolved, "/var/containers/Bundle/Application/"))
     logf("ikernel: app mapped (pid %d %s)", self_pid(), resolved);

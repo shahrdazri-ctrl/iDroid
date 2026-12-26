@@ -996,7 +996,13 @@ void dyld_record() {
   check(p::dirty_control(1, Dirty::kTrack, Dirty::kTracked).err == 0 &&
         p::dirty_control(1, Dirty::kSet, 1).err == 0 &&
         p::dirty_control(1, Dirty::kGet, 0).v0 == (Dirty::kTracked | Dirty::kIsDirty), "dirty before exec");
-  p::publish_dyld(next, true);
+  idroid::loader::Image executable{};
+  next.uuid[1] = 1;  // the interpreter and executable have different identities
+  executable.uuid[0] = 91;
+  executable.uuid[15] = 99;
+  self.image.uuid[7] = 22;
+  p::publish_dyld(next, executable, true);
+  check(!memcmp(self.image.uuid, executable.uuid, 16), "exec publishes the new executable UUID rather than dyld's");
   check(p::dirty_control(1, Dirty::kGet, 0).v0 == 0 && !self.dirty.busy(0), "exec forgets dirty tracking");
   check(self.execs == execs + 1 && p::dyld_info_of_pid(1, &addr, &size) &&
         addr == next.all_image_info_addr && size == next.all_image_info_size, "exec replaces prior record");
