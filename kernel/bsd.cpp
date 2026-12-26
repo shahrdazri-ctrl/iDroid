@@ -62,6 +62,7 @@
 #include "torch.h"
 #include "wifi.h"
 #include "darwin.h"
+#include "readahead.h"
 #include "download.h"
 #include "loader.h"
 #include "lock.h"
@@ -1378,7 +1379,8 @@ Sys do_mmap(const uint64_t* a) {
     return p > 0 ? static_cast<uint64_t>(p) : 4096ull;
   }();
   const bool code = !anon && !(flags & d::MAP_SHARED_) && (prot & PROT_EXEC);
-  const bool need_meta = !anon && !shared && off >= 0 && (code || host_page < vm::kPage);
+  const bool need_meta =
+      !anon && !shared && off >= 0 && (code || host_page < vm::kPage || readahead::launch_file_prefetch_enabled());
   MapFileMeta meta{};
   void* r = map_file(reinterpret_cast<void*>(addr), len, code ? prot | PROT_WRITE : prot, lflags,
                      anon ? -1 : fd, anon ? 0 : off, need_meta ? &meta : nullptr);
@@ -1391,10 +1393,24 @@ Sys do_mmap(const uint64_t* a) {
     if (meta.is_reg && meta.size > off) {
       uint64_t in_file = static_cast<uint64_t>(meta.size - off);
       const uint64_t bytes = (in_file < len ? in_file : len) & ~3ull;
+      const uint64_t seq_len = std::min((bytes + host_page - 1) & ~(host_page - 1), len);
+      const bool seq = bytes >= 64 * 1024;
+      if (seq) (void)madvise(r, seq_len, MADV_SEQUENTIAL);
       loader::rewrite_tpidrro(addr, bytes);
+      if (seq) (void)madvise(r, seq_len, MADV_NORMAL);
       if (prot == (PROT_READ | PROT_EXEC)) isa_compat::note_image(addr, bytes);
     }
     mprotect(r, len, prot);
+  } else if (!anon && !shared && meta.is_reg && meta.size > off && (prot & PROT_READ) &&
+             !(prot & PROT_WRITE)) {
+    const uint64_t in_file = static_cast<uint64_t>(meta.size - off);
+    const uint64_t take = readahead::claim_launch_file_prefetch(std::min<uint64_t>(in_file, len));
+    if (take > 0) {
+      const uint64_t aligned = std::min((take + host_page - 1) & ~(host_page - 1), len);
+      readahead::advise_willneed_chunked(addr, aligned, aligned, [](uint64_t p, uint64_t n) {
+        (void)madvise(reinterpret_cast<void*>(p), n, MADV_WILLNEED);
+      });
+    }
   }
   // XNU arm64 uses 16 KiB pages, so the partial final 16 KiB page of a regular file is zero-filled
   // to the 16 KiB boundary. On a 4 KiB Linux host, Linux only backs through the 4 KiB boundary
@@ -1727,19 +1743,22 @@ Sys do_fcntl(const uint64_t* a) {
       if (S_ISSOCK(st.st_mode) || (S_ISFIFO(st.st_mode) && anonymous_pipe(fd))) return Sys::fail(d::EBADF_);
       // The two that name a range to read ahead are EINVAL of a directory, which has none.
       if ((cmd == 44 || cmd == 101) && S_ISDIR(st.st_mode)) return Sys::fail(d::EINVAL_);
-      if (S_ISREG(st.st_mode) && cmd == 44) {
-        // Darwin sys/fcntl.h, struct radvisory. Sample banks can be large.
-        // Prefetch only the requested region, capped per hint. A zero
-        // length in posix_fadvise would mean the entire rest of the file.
-        struct Advice { int64_t offset; int32_t count; int32_t pad; } hint;
-        if (!copy_in(&hint, arg, sizeof hint)) return Sys::fail(d::EFAULT_);
-        if (hint.offset >= 0 && hint.offset < st.st_size && hint.count > 0) {
-          const int64_t bytes = std::min<int64_t>(st.st_size - hint.offset,
-                                                  std::min<int32_t>(hint.count, 2 << 20));
-          (void)posix_fadvise(fd, hint.offset, bytes, POSIX_FADV_WILLNEED);
+      if (S_ISREG(st.st_mode)) {
+        const auto prefetch = [&](int64_t offset, int64_t count) {
+          const auto bytes = readahead::file_hint_length(st.st_size, offset, count);
+          if (bytes > 0) (void)posix_fadvise(fd, offset, bytes, POSIX_FADV_WILLNEED);
+        };
+        if (cmd == 44) {
+          struct Advice { int64_t offset; int32_t count; int32_t pad; } hint{};
+          if (!copy_in(&hint, arg, sizeof hint)) return Sys::fail(d::EFAULT_);
+          prefetch(hint.offset, hint.count);
+        } else if (cmd == 101) {
+          struct SpecRead { uint32_t flags, reserved; int64_t offset, length; } hint{};
+          if (!copy_in(&hint, arg, sizeof hint)) return Sys::fail(d::EFAULT_);
+          prefetch(hint.offset, hint.length);
+        } else if (cmd == 45) {
+          (void)posix_fadvise(fd, 0, 0, arg ? POSIX_FADV_NORMAL : POSIX_FADV_RANDOM);
         }
-      } else if (S_ISREG(st.st_mode) && cmd == 45) {
-        (void)posix_fadvise(fd, 0, 0, arg ? POSIX_FADV_NORMAL : POSIX_FADV_RANDOM);
       }
       return Sys::ok();
     }
@@ -4329,6 +4348,24 @@ Sys bsd(Ctx& c, int n, const uint64_t* a) {
       if ((a[2] == 5 || a[2] == 7) && a[1] && vm::range_in_guest(a[0], a[1])) {
         uint64_t plo = (a[0] + 4095) & ~4095ull, phi = (a[0] + a[1]) & ~4095ull;
         if (plo < phi) madvise(reinterpret_cast<void*>(plo), phi - plo, 8 /*MADV_FREE*/);
+      }
+      int ladvice = 0;
+      if (readahead::darwin_madvise_to_linux(a[2], &ladvice) && a[1]) {
+        static const uint64_t host_page = []() {
+          long p = sysconf(_SC_PAGESIZE);
+          return p > 0 ? static_cast<uint64_t>(p) : 4096ull;
+        }();
+        uint64_t plo = 0, plen = 0;
+        if (readahead::align_advice_range(a[0], a[1], host_page, vm::kGuestLo, vm::guest_hi(),
+                                          &plo, &plen)) {
+          if (ladvice == MADV_WILLNEED) {
+            readahead::advise_willneed_chunked(
+                plo, plen, readahead::kMaxGuestMadvWillneed,
+                [](uint64_t p, uint64_t n) { (void)madvise(reinterpret_cast<void*>(p), n, MADV_WILLNEED); });
+          } else {
+            (void)madvise(reinterpret_cast<void*>(plo), plen, ladvice);
+          }
+        }
       }
       return Sys::ok();
     }
