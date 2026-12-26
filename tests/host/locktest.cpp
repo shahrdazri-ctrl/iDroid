@@ -924,6 +924,19 @@ int main() {
         launching_ie.track(D::kTracked | D::kIdleExit | D::kLaunching, 10 * kSec);
         D awaiting_approval{};
         awaiting_approval.track(D::kTracked | D::kIdleExit, now - 30 * kSec);
+        // At severe pressure, selection must use the same assertion clock
+        // as early reclaim and the final check under the process table lock.
+        for (const char* service : {"/usr/libexec/akd", "/usr/libexec/appstored", sso}) {
+          if (proc::shed_tier(service, 5, small, ready_ie, ms_assert, now) != -1 ||
+              proc::shed_tier(service, 3, small, ready_ie, ms_assert, now) != 2 ||
+              proc::shed_tier(service, 5, small, ready_ie, ms_assert_relinquished, now) != -1 ||
+              proc::shed_tier(service, 3, small, ready_ie, ms_assert_relinquished, now) != 2 ||
+              proc::shed_tier(service, 5, small, ready_ie, ms_assert_relinquished, now + 10 * kSec) != 1 ||
+              proc::shed_tier(daemon, 5, small, ready_ie, ms_assert_relinquished, now) != 1) {
+            printf("shed_tier(account priority assertion, %s): FAILED\n", service);
+            failures++;
+          }
+        }
         if (proc::is_reapable_idle_exit("/usr/libexec/akd", awaiting_approval, ms_default, now, bg_iep.min_idle_ns) ||
             proc::is_reapable_idle_exit("/usr/libexec/appstored", awaiting_approval, ms_default, now, bg_iep.min_idle_ns) ||
             !proc::is_reapable_idle_exit("/usr/libexec/passd", awaiting_approval, ms_default, now, bg_iep.min_idle_ns) ||

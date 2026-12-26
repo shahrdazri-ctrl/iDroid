@@ -355,6 +355,13 @@ ShedLevels shed_levels(long total_kb);
 // its work, which goes last and only once memory is critical. Its client would lose the
 // request (akd, a sign-in), and launchd starts it again for the client's next one.
 int shed_tier(const char* path, long pct, const ShedLevels& levels, bool busy = false);
+// Use the same priority and idle clock at selection and under the lock
+// before a kill. An assertion can cover the gap between two XPC requests.
+inline int shed_tier(const char* path, long pct, const ShedLevels& levels, const DirtyState& dirty,
+                     const MemoryStatus& memstat, int64_t now_ns) {
+  return shed_tier(path, pct, levels, memstat.has_assertion() ||
+                   dirty.busy(now_ns, path, memstat.idle_since_ns));
+}
 // Maximum processes to shed this tick given host memory and the live count of
 // restartable widget, poster and wallpaper extensions. Zero leaves them alone.
 int shed_budget(long total_kb, long avail_kb, long swap_total_kb, long swap_free_kb,

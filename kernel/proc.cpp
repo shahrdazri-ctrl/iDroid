@@ -2521,7 +2521,7 @@ bool shed_picked(int32_t pid, pid_t host, int tier, long pct, const ShedLevels& 
   shm::Hold h(g->lock);
   Proc* p = by_pid(pid);
   if (!p || p->exited || p->host_pid != host) return false;
-  int still = shed_tier(p->path, pct, levels, p->dirty.busy(now, p->path));
+  int still = shed_tier(p->path, pct, levels, p->dirty, p->memstat, now);
   if (still < 0 && allow_idle_daemon &&
       is_early_shed_idle_daemon(p->path, p->dirty, now, p->memstat)) {
     still = 1;
@@ -2690,7 +2690,7 @@ void shed_under_pressure() {
         ++nsusp;
         continue;
       }
-      int tier = shed_tier(p.path, pct, levels, p.dirty.busy(now, p.path));
+      int tier = shed_tier(p.path, pct, levels, p.dirty, p.memstat, now);
       bool from_swap_policy = false;
       if (tier < 0 && sp.shed_idle_daemons &&
           is_early_shed_idle_daemon(p.path, p.dirty, now, p.memstat)) {

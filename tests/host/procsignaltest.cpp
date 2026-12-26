@@ -259,6 +259,8 @@ int main() {
                 .err == 0);
     chk("assertion spares idle-exit", !p::reap_picked_idle_exit(2, host, kNow, 60000000000LL) && calls == 3);
     chk("assertion spares early swap shed", !p::shed_picked(2, host, 1, 19, levels, kNow, true) && calls == 3);
+    chk("a priority assertion acquired since selection also spares severe idle shed",
+        !p::shed_picked(2, host, 1, 5, levels, kNow) && calls == 3);
     // Relinquishing assertion (priority 0) restarts idle aging from release time.
     mpp.priority = 0;
     chk("clear assertion",
@@ -270,6 +272,15 @@ int main() {
     chk("release restarts idle window",
         !p::reap_picked_idle_exit(2, host, released_at + 10000000000LL, 60000000000LL) &&
             calls == 3);
+    // On an 8 GB phone 5% is severe, 3% is critical. An account transaction
+    // ended before the approval UI released its priority assertion.
+    snprintf(child.path, sizeof child.path, "/usr/libexec/appstored");
+    const int64_t wait_end = released_at + 60000000000LL;
+    chk("release restarts the App Store handoff even at severe pressure",
+        !p::shed_picked(2, host, 1, 5, levels, wait_end - 1) && calls == 3);
+    chk("a stale idle pick must not take the critical tier",
+        !p::shed_picked(2, host, 1, 3, levels, wait_end - 1) && calls == 3);
+    snprintf(child.path, sizeof child.path, "/usr/libexec/adid");
     // Deferred elevated-inactive (flags=0) leaves an already-idle daemon in IDLE until next transition.
     chk("deferred elevated inactive enable",
         p::memorystatus_control(M::kCmdElevatedInactiveEnable, 2, 0, 0, 0).err == 0);
