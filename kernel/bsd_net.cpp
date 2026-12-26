@@ -3102,8 +3102,21 @@ Sys send_result(int fd, const Address& dst, bool has_dst, bool dgram, long r, si
   return lo_sent(dst, dgram, r, size);
 }
 
-// Darwin's msghdr has 32-bit vector and control lengths. The iovec array
-// itself has the native arm64 layout.
+// Both sendmsg and connectx pass the native arm64 iovec layout. Take
+// one snapshot of the vector before checking the guest buffer ranges.
+int socket_vectors(uint64_t addr, uint64_t count, std::vector<iovec>& iovs) {
+  if (count > 1024) return d::EINVAL_;
+  if (count == 0) return 0;
+  iovs.resize(count);
+  if (!copy_in(iovs.data(), addr, count * sizeof(iovec))) return d::EFAULT_;
+  for (const auto& part : iovs) {
+    if (part.iov_len && !vm::range_in_guest(reinterpret_cast<uint64_t>(part.iov_base), part.iov_len))
+      return d::EFAULT_;
+  }
+  return 0;
+}
+
+// Darwin's msghdr has 32-bit vector and control lengths.
 Sys socket_message(int fd, uint64_t addr, int flags, bool receive) {
   struct Header {
     uint64_t name;
@@ -3115,18 +3128,8 @@ Sys socket_message(int fd, uint64_t addr, int flags, bool receive) {
   };
   Header h{};
   if (!copy_in(&h, addr, sizeof h)) return Sys::fail(d::EFAULT_);
-  if (h.count < 0 || h.count > 1024) return Sys::fail(d::EINVAL_);
-  std::vector<iovec> iovs(static_cast<size_t>(h.count));
-  if (h.count > 0) {
-    uint64_t iov_addr = reinterpret_cast<uint64_t>(h.iov);
-    if (!copy_in(iovs.data(), iov_addr, static_cast<size_t>(h.count) * sizeof(iovec)))
-      return Sys::fail(d::EFAULT_);
-    for (int32_t i = 0; i < h.count; ++i) {
-      uint64_t base = reinterpret_cast<uint64_t>(iovs[i].iov_base);
-      if (iovs[i].iov_len && !vm::range_in_guest(base, iovs[i].iov_len))
-        return Sys::fail(d::EFAULT_);
-    }
-  }
+  std::vector<iovec> iovs;
+  if (int e = socket_vectors(reinterpret_cast<uint64_t>(h.iov), h.count, iovs)) return Sys::fail(e);
   msghdr msg{};
   msg.msg_iov = iovs.empty() ? nullptr : iovs.data();
   msg.msg_iovlen = h.count;
@@ -3570,6 +3573,28 @@ bool global_ipv6_unreachable(int fd, const sockaddr* sa) {
              (errno == ENETUNREACH || errno == EHOSTUNREACH || errno == EADDRNOTAVAIL || errno == EACCES);
   close(p);
   return bad;
+}
+
+// connectx(2) may include initial TCP or UDP data. An oversized datagram
+// must fail before binding a source or changing the connected peer.
+int initial_vectors(int fd, int family, const uint64_t* a, std::vector<iovec>& iovs) {
+  if (!a[6]) return d::EINVAL_;  // the caller needs the number of queued bytes
+  if ((family != AF_INET && family != AF_INET6) || is_icmp_v4_fd(fd) || is_icmp_v6_fd(fd))
+    return d::ENOTSUP_;
+  if (int e = socket_vectors(a[4], a[5], iovs)) return e;
+  int type = 0;
+  socklen_t len = sizeof type;
+  if (getsockopt(fd, SOL_SOCKET, SO_TYPE, &type, &len)) return d::err(errno);
+  if (type != SOCK_DGRAM && type != SOCK_STREAM) return d::ENOTSUP_;
+  if (type == SOCK_DGRAM) {
+    // 16-bit IPv4 packet length or IPv6 payload length, minus headers.
+    size_t left = 65535 - (family == AF_INET ? 20 : 0) - 8;
+    for (const auto& part : iovs) {
+      if (part.iov_len > left) return d::err(EMSGSIZE);
+      left -= part.iov_len;
+    }
+  }
+  return 0;
 }
 
 Sys connect_socket(int fd, Address& dst) {
@@ -5950,9 +5975,11 @@ bool net_call(int n, const uint64_t* a, Sys* out) {
       if (!copy_in(&ep, a[1], sizeof ep)) { *out = Sys::fail(d::EFAULT_); return true; }
       if (a[6] && !vm::range_in_guest(a[6], sizeof(size_t))) { *out = Sys::fail(d::EFAULT_); return true; }
       if (a[7] && !vm::range_in_guest(a[7], sizeof(uint32_t))) { *out = Sys::fail(d::EFAULT_); return true; }
-      if ((ep.srcif && ep.srcif != kInterfaceIndex) || a[5]) { *out = Sys::fail(d::ENOTSUP_); return true; }
+      if (ep.srcif && ep.srcif != kInterfaceIndex) { *out = Sys::fail(d::ENOTSUP_); return true; }
       Address dst, src;
       int e = dst.read(ep.dst, ep.dst_len);
+      std::vector<iovec> initial;
+      if (!e && a[5]) e = initial_vectors(fd, dst.storage.ss_family, a, initial);
       if (!e && dst.storage.ss_family == AF_INET && is_multipath_fd(fd)) map_ipv4(dst);
       // WebKit retries QUIC path migration indefinitely without NECP flow
       // registrations. Let its TCP candidate win before it starts migrating.
@@ -5977,6 +6004,23 @@ bool net_call(int n, const uint64_t* a, Sys* out) {
       if (!out->err || out->err == d::EINPROGRESS_) {
         size_t sent = 0;
         uint32_t cid = 1;
+        // Ordinary send after connect, without replay or TCP Fast Open.
+        // A pending nonblocking connect reports zero so the application
+        // still owns all bytes. Never queue a second copy in ikernel.
+        if (!out->err && !initial.empty()) {
+          if (local_dgram(fd)) {
+            *out = net_dgram_write(fd, initial.data(), static_cast<int>(initial.size()));
+          } else {
+            msghdr msg{};
+            msg.msg_iov = initial.data();
+            msg.msg_iovlen = initial.size();
+            threads::BlockingGuard bg(threads::fd_may_block(fd));
+            *out = host(sendmsg(fd, &msg, MSG_NOSIGNAL));
+          }
+          if (out->err) return true;
+          sent = out->v0;
+          *out = Sys::ok();
+        }
         if ((a[6] && !copy_out(a[6], &sent, sizeof sent)) ||
             (a[7] && !copy_out(a[7], &cid, sizeof cid)))
           *out = Sys::fail(d::EFAULT_);

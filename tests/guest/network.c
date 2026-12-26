@@ -583,6 +583,19 @@ static int datagram(struct sockaddr* addr) {
       bad = 1;
     }
   }
+  if (!bad) {
+    // Exercise the SDK call on both loopback families. The vector must
+    // arrive as one datagram and the count describes the bytes queued.
+    sa_endpoints_t ep = {.sae_dstaddr = addr, .sae_dstaddrlen = size};
+    struct iovec parts[] = {{(void*)"up", 2}, {(void*)"date", 4}};
+    size_t written = 0;
+    if (connectx(fd, &ep, 0, 0, parts, 2, &written, NULL) || written != 6 ||
+        poll(&p, 1, 2000) != 1 || recv(fd, buf, sizeof buf, MSG_DONTWAIT) != 6 ||
+        memcmp(buf, "update", 6) || poll(&p, 1, 0)) {
+      printf("connectx initial UDP data failed, queued %zu bytes\n", written);
+      bad = 1;
+    }
+  }
   printf("UDP family %u: %s\n", addr->sa_family, bad ? "failed" : "ok");
   close(fd);
   return bad;

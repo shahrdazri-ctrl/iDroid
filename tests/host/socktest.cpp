@@ -1894,6 +1894,77 @@ static void necp_monitor() {
   test_root = "/";
 }
 
+// Darwin connectx(2) can submit a vector with the connection. Use a real
+// loopback listener so that a reported count alone cannot pass the test.
+static void initial_data(int type, bool nonblocking) {
+  int server = socket(AF_INET, type, 0);
+  sockaddr_in addr{};
+  addr.sin_family = AF_INET;
+  addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+  socklen_t size = sizeof addr;
+  if (server < 0 || bind(server, reinterpret_cast<sockaddr*>(&addr), size) ||
+      getsockname(server, reinterpret_cast<sockaddr*>(&addr), &size) ||
+      (type == SOCK_STREAM && listen(server, 1))) {
+    check("connectx listener", false);
+    if (server >= 0) close(server);
+    return;
+  }
+  int fd = socket(AF_INET, type | (nonblocking ? SOCK_NONBLOCK : 0), 0);
+  if (fd < 0) { check("connectx client", false); close(server); return; }
+  struct Endpoints {
+    uint32_t srcif;
+    uint64_t src;
+    uint32_t src_len;
+    uint64_t dst;
+    uint32_t dst_len;
+  };
+  darwin_in(kAddr, addr.sin_port, addr.sin_addr.s_addr);
+  *P<Endpoints>(kPeer) = {0, 0, 0, G(kAddr), 16};
+  auto* parts = P<iovec>(kData);
+  memcpy(gmem + kData + 128, "net..test", 9);
+  parts[0] = {gmem + kData + 128, 3};
+  parts[1] = {nullptr, 0};
+  parts[2] = {gmem + kData + 133, 4};
+  auto connect_with = [&](uint64_t iov, unsigned count, uint64_t bytes) {
+    return call(B_connectx, {static_cast<uint64_t>(fd), G(kPeer), 0, 0, iov, count, bytes, 0});
+  };
+  if (type == SOCK_DGRAM) {
+    check("connectx invalid vector count", connect_with(G(kData), 1025, G(kLen)).err == darwin::EINVAL_);
+    check("connectx missing byte count", connect_with(G(kData), 3, 0).err == darwin::EINVAL_);
+    check("connectx inaccessible vector", connect_with(1, 3, G(kLen)).err == darwin::EFAULT_);
+    parts[2] = {reinterpret_cast<void*>(1), 4};
+    check("connectx invalid buffer", connect_with(G(kData), 3, G(kLen)).err == darwin::EFAULT_);
+    parts[2] = {gmem + kData + 133, 65505};
+    check("connectx oversized atomic datagram",
+          connect_with(G(kData), 3, G(kLen)).err == darwin::err(EMSGSIZE));
+    sockaddr_in peer{};
+    check("connectx bad data leaves socket unconnected",
+          getpeername(fd, reinterpret_cast<sockaddr*>(&peer), &size) == -1 && errno == ENOTCONN && !readable(server));
+    parts[2].iov_len = 4;
+  }
+  *P<size_t>(kLen) = SIZE_MAX;
+  trap::Sys result = connect_with(G(kData), 3, G(kLen));
+  size_t sent = *P<size_t>(kLen);
+  bool queued = !result.err && sent == 7;
+  if (nonblocking && result.err == darwin::EINPROGRESS_) {
+    // No bytes may be claimed until they're actually queued. The
+    // application can send them normally following a pending connect.
+    pollfd p{fd, POLLOUT, 0};
+    queued = sent == 0 && poll(&p, 1, 1000) == 1 && (p.revents & POLLOUT) && writev(fd, parts, 3) == 7;
+  }
+  int peer = -1;
+  if (queued && readable(server, 1000)) peer = type == SOCK_STREAM ? accept(server, nullptr, nullptr) : server;
+  char buf[16]{};
+  bool delivered = peer >= 0 && readable(peer, 1000) && recv(peer, buf, sizeof buf, 0) == 7 &&
+                   !memcmp(buf, "nettest", 7) && !readable(peer);
+  check(type == SOCK_DGRAM ? "connectx initial datagram" : nonblocking ? "connectx pending TCP data" :
+        "connectx initial TCP data", queued && delivered);
+  if (peer >= 0 && peer != server) close(peer);
+  trap::net_fd_closed(fd);
+  close(fd);
+  close(server);
+}
+
 // Connect to a port held but not listening. Each attempt leaves one real
 // ECONNREFUSED for Darwin SO_ERROR, even if the caller asks for only a byte.
 static void pending_error() {
@@ -2321,6 +2392,9 @@ int main() {
   check("invalid IPv6 DNS scope", !trap::dns_scope_id("") && !trap::dns_scope_id("0") &&
         !trap::dns_scope_id("2147483648") && !trap::dns_scope_id("4294967297"));
   necp_monitor();
+  initial_data(SOCK_DGRAM, false);
+  initial_data(SOCK_STREAM, false);
+  initial_data(SOCK_STREAM, true);
   pending_error();
   ipv4_control_prefix();
   rights_control_truncation();

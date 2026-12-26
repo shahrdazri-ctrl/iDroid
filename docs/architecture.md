@@ -856,6 +856,12 @@ the app's network access:
   addresses and ports stay the host's. Such a socket cannot reach the network outside, and
   only its socket-level options apply. Run `IDROID_TARGET=app scripts/test-guest.sh loopdgram`
   on Android. Some devices deny the adb shell user filesystem socket binds.
+- [`connectx(2)`](https://keith.github.io/xcode-man-pages/connectx.2.html)
+  accepts an initial vector on Internet sockets. A completed connection uses
+  one ordinary send and reports the bytes queued. A pending nonblocking
+  connection returns `EINPROGRESS` and zero bytes queued, leaving the caller
+  to send the data after the socket becomes writable. The kernel does not
+  implement TCP Fast Open or defer a connection until a later write.
 - WebKit Networking falls back to TCP for HTTPS: IPv4 UDP port 443 attempts via `connectx`
   return `ENETUNREACH` because QUIC path migration requires NECP flow registrations not yet
   implemented in `ikernel`.
