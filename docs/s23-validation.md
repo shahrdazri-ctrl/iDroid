@@ -193,6 +193,18 @@ separately inside iOS.
   | 500 × 8 KiB | 4,344,332 B | 1,081,584 B |
   | 380 × 64 KiB | 20,775,752 B | 881,952 B |
 
+- A separate test measured the ZIP index scan and iteration before
+  extracting any files. The installer now reads record fields in the
+  directory window and materializes independent entries only for the
+  consumer. A Linux JDK with a 64 MiB heap and 50,000 small stored assets
+  allocated 17,807,120 bytes on the reading thread, down from 39,007,056
+  at `7061361e`. With 8,000 entries in reverse directory order the
+  figures were 4,647,936 and 10,663,760 bytes respectively. These are
+  medians of 15 passes after eight warm-ups, excluding the creation of
+  the archives. The checksums over sizes, name lengths and local offsets
+  matched. Timings varied between runs. Neither case measures peak memory
+  or the duration of an installation on a phone.
+
 ## Display and startup checks
 
 - The [S23 Ultra](https://news.samsung.com/global/take-your-passions-further-with-the-new-samsung-galaxy-s23-series-designed-for-a-premium-experience-today-and-beyond)
@@ -274,8 +286,10 @@ range with its preview while pointing at a moving, well-lit subject.
   median read time over three runs went from 393 ms to 225 ms. Indexing
   went from 44 ms to 19 ms. These measurements exclude output file writes,
   guest registration and launch. Ordered directories now use one 64-bit
-  offset per entry and two fixed 64 KiB read windows. Unordered directories
-  still sort by local offset to preserve duplicate ordering.
+  offset per entry and two 64 KiB read windows. The central directory
+  window can grow once to 131,116 bytes for unusually large names and
+  extra fields. Unordered directories still sort by local offset to
+  preserve duplicate ordering.
 - A separate run of the temporary Camera2 simulator exercised 38 sessions
   with 686 previews and 152 stills after moving camera shutdown off the UI
   thread. A separate 450 ms simulated device close returned from pause in
@@ -363,3 +377,9 @@ from Settings reconnects it. AudioLink now refreshes the pitch and start
 buffer policy on that connection, while retaining music statistics
 through a reconnect in the same mode. Restart iOS after changing
 recording settings to refresh the microphone route too.
+
+The [Android 16 playback run](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/51969907450/job/160683686434)
+verified silent short-buffer drain and transitions into, within and out of
+music mode on the same speaker worker. It used the Android emulator's
+AudioTrack implementation. It did not run GarageBand or measure audible
+quality or latency on a Galaxy.
