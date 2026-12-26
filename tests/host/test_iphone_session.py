@@ -308,6 +308,26 @@ class SessionTest(unittest.TestCase):
             ocr.return_value = (("continue-text",), [valid])
             self.assertEqual(read(b"I", 360, 800, frame), ("continue", 140, 645, 80, 25, 94))
 
+    def test_welcome_requires_one_legible_button_and_reports_no_ocr_text(self):
+        read = check["welcome_button"]
+        blank = b"\xff" * 4 * 360
+        blue = bytearray(b"\x00\x77\xff\xff" * 360)
+        blue[90 * 4:91 * 4] = b"\xff" * 4
+        frame = blank * 630 + bytes(blue) * 55 + blank * 115
+        valid = ("continue", 50, 15, 80, 25, 94)
+        word = (("continue-text",), [valid])
+        with mock.patch.dict(read.__globals__, {"recognize": mock.Mock()}) as env:
+            ocr = env["recognize"]
+            ocr.side_effect = [((), []), word]
+            self.assertEqual(read(b"I", 360, 800, frame), ("continue", 140, 645, 80, 25, 94))
+            self.assertEqual(ocr.call_count, 2)
+            ocr.side_effect = [((), [("agree", *valid[1:])]), word]
+            self.assertIsNone(read(b"I", 360, 800, frame))
+            self.assertEqual(ocr.call_count, 3)
+        labels = [(s,) for s in "what's new in the app store learn more private-example@example.com".split()]
+        self.assertEqual(list(check["welcome_markers"]((360, 800, 0, frame), labels)),
+                         ["intro-heading", "one-blue-button", "learn-more-text"])
+
     def test_no_touch_on_unrecognized_screens_or_a_changed_screen(self):
         observe = check["observe_screen"]
         kernel, frames = mock.Mock(), mock.Mock()

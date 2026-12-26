@@ -240,10 +240,10 @@ def recognize(action, width, height, gray, mode):
     return screen_flags(action, " ".join(box[0] for box in boxes)), boxes
 
 
-def welcome_button(action, width, height, rgba):
-    """Read the center of a single wide blue button. Never navigate by color alone."""
+def welcome_spans(width, height, rgba):
+    """Find wide system-blue regions in the bottom of a phone frame."""
     if width < 320 or height < 600 or len(rgba) != width * height * 4:
-        return None
+        return []
 
     def blue(x, y):
         i = 4 * (width * y + x)
@@ -251,29 +251,46 @@ def welcome_button(action, width, height, rgba):
         return b >= 173 and b - r > 100 and b - g > 36 and g <= 182
 
     spans, start = [], None
-    left, right = width // 4, 3 * width // 4
-    for y in range(int(.58 * height), int(.98 * height)):
-        if blue(left, y) and blue(right, y):
+    # A translucent fill, a separator or a rounded end can interrupt a
+    # single column. Require a solid band to either side of the label.
+    left = [int(x * width) for x in (.22, .25, .28, .31)]
+    right = [width - x - 1 for x in left]
+    stop = int(.99 * height)
+    for y in range(int(.58 * height), stop + 1):
+        if y < stop and all(sum(blue(x, y) for x in side) >= 3 for side in (left, right)):
             if start is None:
                 start = y
         elif start is not None:
             if .03 * height <= y - start <= .10 * height:
                 spans.append((start, y))
             start = None
+    return spans
+
+
+def welcome_button(action, width, height, rgba):
+    """Read the center of a single wide blue button. Never navigate by color alone."""
+    spans = welcome_spans(width, height, rgba)
     if len(spans) != 1:
         return None
     top, bottom = spans[0]
-    # Avoid the rounded ends of the button. Read black letters on white.
-    gray = b"".join(rgba[4 * (width * y + left) + 1:4 * (width * y + right):4] for y in range(top, bottom))
-    gray = gray.translate(bytes(255 if x < 209 else 0 for x in range(256)))
-    flags, words = recognize(action, right - left, bottom - top, gray, "7")
-    if flags != ("continue-text",) or len(words) != 1:
-        return None
-    label, x, y, w, h, confidence = words[0]
-    if (label != "continue" or confidence < 85 or not .15 < w / width < .37
-            or abs((y + h / 2) / (bottom - top) - .5) > .17):
-        return None
-    return label, left + x, top + y, w, h, confidence
+    left, right = width // 4, 3 * width // 4
+    # Avoid the rounded ends. Red provides extra contrast between white
+    # lettering and light blue glass when green alone yields no word.
+    for channel, threshold in ((1, 209), (0, 165)):
+        gray = b"".join(rgba[4 * (width * y + left) + channel:4 * (width * y + right):4]
+                        for y in range(top, bottom))
+        gray = gray.translate(bytes(255 if x < threshold else 0 for x in range(256)))
+        flags, words = recognize(action, right - left, bottom - top, gray, "7")
+        if not words and not flags:
+            continue
+        if flags != ("continue-text",) or len(words) != 1:
+            return None
+        label, x, y, w, h, confidence = words[0]
+        if (label != "continue" or confidence < 85 or not .15 < w / width < .37
+                or abs((y + h / 2) / (bottom - top) - .5) > .17):
+            return None
+        return label, left + x, top + y, w, h, confidence
+    return None
 
 
 def panel_flags(action, frame):
@@ -333,14 +350,32 @@ def intro_flags(flags, button):
     return set(flags) in (expected | {"welcome-text"}, expected | {"whats-new-text"})
 
 
+INTRO_TITLES = (" welcome to the app store ", " what s new in the app store ", " what s new in app store ")
+
+
+def intro_words(boxes):
+    return " " + " ".join(re.findall(r"[a-z0-9]+", " ".join(b[0] for b in boxes))) + " "
+
+
+def welcome_markers(frame, boxes):
+    """Output only an allowlist of fixed categories, even on an unexpected dialog."""
+    width, height, _, rgba = frame
+    words = intro_words(boxes)
+    spans = welcome_spans(width, height, rgba)
+    yield "intro-heading" if any(t in words for t in INTRO_TITLES) else "other-heading"
+    yield ("no-blue-button", "one-blue-button", "several-blue-buttons")[min(2, len(spans))]
+    for label in ("get started", "next", "done", "learn more", "privacy", "terms", "by continuing"):
+        if " " + label + " " in words:
+            yield label.replace(" ", "-") + "-text"
+
+
 def store_intro_target(flags, boxes, width, height):
     # Match only the informational first launch. Never continue through a
     # prompt for consent, privacy choices, terms, login or installation.
     if not intro_flags(flags, True):
         return None, "no-button" if intro_flags(flags, False) else "other-screen"
-    words = " " + " ".join(re.findall(r"[a-z0-9]+", " ".join(b[0] for b in boxes))) + " "
-    titles = (" welcome to the app store ", " what s new in the app store ", " what s new in app store ")
-    if not any(t in words for t in titles) or words.count(" continue ") != 1:
+    words = intro_words(boxes)
+    if not any(t in words for t in INTRO_TITLES) or words.count(" continue ") != 1:
         return None, "title-or-label"
     if any((" " + phrase + " ") in words for phrase in (
             "terms", "agree", "accept", "by continuing", "consent", "subscribe", "authorize", "sign in",
@@ -380,6 +415,8 @@ def observe_screen(proc, kernel, sock, frames, name, action, target):
             else:
                 row, reason = store_intro_target(flags, boxes, *frame[:2])
                 print("AppStore  navigation check", reason)
+                if "store-intro" in flags:
+                    print("AppStore  welcome markers", *welcome_markers(frame, boxes))
             page = "store-welcome" if action == b"I" else (
                 "settings-list" if "settings-list" in flags else "sign-in-choices")
             if "whats-new-text" in flags and action == b"I":
