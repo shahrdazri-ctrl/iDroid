@@ -138,9 +138,16 @@ void read_native_v6(NetworkRoute& route, bool stacked = false) {
   if (f) fclose(f);
 }
 
+// Keep DNS permission separate from the route retained during a brief
+// handover. A published address in one family cannot validate the other.
+struct DnsSources {
+  bool v4 = false;
+  bool v6 = false;
+};
+
 struct RouteSample {
   NetworkRoute route;
-  bool current_dns = false;
+  DnsSources current_dns{};
 };
 
 RouteSample sample_route() {
@@ -148,17 +155,18 @@ RouteSample sample_route() {
   sample.route.addr = net_ipv4_source(&sample.route.mtu);
   if (!sample.route.addr && (errno == EMFILE || errno == ENFILE)) return sample;
   if (dns_publisher_alive()) {
-    if (sample.route.addr) sample.current_dns = read_published_route(sample.route);
+    if (sample.route.addr) sample.current_dns.v4 = read_published_route(sample.route);
     // read_published_route accepts a missing source record only for an
     // empty publication and a live RFC 7335 stacked CLAT source.
-    const bool stacked = sample.current_dns && !sample.route.published;
+    const bool stacked = sample.current_dns.v4 && !sample.route.published;
     if (!sample.route.addr || stacked || (sample.route.flags & 0x80))
       read_native_v6(sample.route, stacked);
+    sample.current_dns.v6 = static_cast<bool>(sample.route.native6);
   }
   return sample;
 }
 
-bool dns_source_current() {
+bool dns4_source_current() {
   if (!dns_publisher_alive()) return false;
   NetworkRoute route;
   route.addr = net_ipv4_source();
@@ -4478,7 +4486,7 @@ struct NecpState {
   bool signalled = false;
   NetworkRoute route;
   uint32_t generation = 1;
-  uint32_t dns_hash = 0;  // active host IPv4 DNS server list digest
+  uint32_t dns_hash = 0;  // active host DNS server list digest
   NecpClient client[4096];
   NecpFlow flow[16384];
   std::span<NecpClient> clients() { return {client, nclients.load()}; }
@@ -4661,40 +4669,50 @@ bool dns_publisher_alive() {
   return alive;
 }
 
-size_t read_host_dns4_list(uint32_t out[4], bool current_dns = dns_source_current()) {
-  if (!current_dns) return 0;
-  size_t n = 0;
+struct HostDns {
+  uint32_t n4 = 0, n6 = 0;
+  uint32_t v4[4]{};
+  in6_addr v6[4]{};
+
+  uint32_t digest() const {
+    uint32_t h = 2166136261u ^ (n4 | (n6 << 8));
+    for (uint32_t i = 0; i < n4; ++i) h = (h ^ v4[i]) * 16777619u;
+    for (uint32_t i = 0; i < n6; ++i)
+      for (uint8_t b : v6[i].s6_addr) h = (h ^ b) * 16777619u;
+    return h;
+  }
+};
+
+HostDns read_host_dns(DnsSources sources) {
+  HostDns out;
+  if (!sources.v4 && !sources.v6) return out;
   char dns_path[path::kMax + 32];
   int dlen = snprintf(dns_path, sizeof dns_path, "%s/../network-dns", path::root());
-  if (dlen < 0 || static_cast<size_t>(dlen) >= sizeof dns_path) return 0;
+  if (dlen < 0 || static_cast<size_t>(dlen) >= sizeof dns_path) return out;
   FILE* f = fopen(dns_path, "r");
-  if (!f) return 0;
+  if (!f) return out;
   char line[128];
-  while (n < 4 && fgets(line, sizeof line, f)) {
-    char ip[96];
-    if (sscanf(line, " %95s", ip) != 1) continue;
+  while (fgets(line, sizeof line, f)) {
+    line[strcspn(line, "\r\n")] = 0;
     in_addr v4{};
-    if (inet_pton(AF_INET, ip, &v4) != 1) continue;
-    uint32_t h = ntohl(v4.s_addr);
-    if (h == 0 || (h >> 24) == 127) continue;
-    bool dup = false;
-    for (size_t i = 0; i < n; ++i)
-      if (out[i] == v4.s_addr) { dup = true; break; }
-    if (!dup) out[n++] = v4.s_addr;
+    in6_addr v6{};
+    if (sources.v4 && out.n4 < 4 && inet_pton(AF_INET, line, &v4) == 1) {
+      uint32_t h = ntohl(v4.s_addr);
+      if (h == 0 || (h >> 24) == 127 || (h >> 24) >= 224) continue;
+      if (std::find(out.v4, out.v4 + out.n4, v4.s_addr) == out.v4 + out.n4)
+        out.v4[out.n4++] = v4.s_addr;
+    } else if (sources.v6 && out.n6 < 4 && inet_pton(AF_INET6, line, &v6) == 1) {
+      // Host zone identifiers have no meaning in a guest resolver plist.
+      if (IN6_IS_ADDR_UNSPECIFIED(&v6) || IN6_IS_ADDR_LOOPBACK(&v6) ||
+          IN6_IS_ADDR_LINKLOCAL(&v6) || IN6_IS_ADDR_MULTICAST(&v6) || IN6_IS_ADDR_V4MAPPED(&v6)) continue;
+      bool duplicate = false;
+      for (uint32_t i = 0; i < out.n6; ++i)
+        if (IN6_ARE_ADDR_EQUAL(&out.v6[i], &v6)) duplicate = true;
+      if (!duplicate) out.v6[out.n6++] = v6;
+    }
   }
   fclose(f);
-  return n;
-}
-
-uint32_t host_dns4_hash(bool current_dns) {
-  uint32_t addrs[4] = {};
-  size_t n = read_host_dns4_list(addrs, current_dns);
-  uint32_t h = 2166136261u ^ static_cast<uint32_t>(n);
-  for (size_t i = 0; i < n; ++i) {
-    h ^= addrs[i];
-    h *= 16777619u;
-  }
-  return h;
+  return out;
 }
 
 // NetworkLink atomically renames network-v4 into place, including when
@@ -4872,7 +4890,7 @@ void refresh_route() {
   notify_routes(route);
   if (g_necp.empty()) return;
   // Preserve main's DNS-only changes, and notify same-address transport/cost changes too.
-  const uint32_t dns_hash = route.routed() ? host_dns4_hash(sample.current_dns) : 0;
+  const uint32_t dns_hash = route.routed() ? read_host_dns(sample.current_dns).digest() : 0;
   uint32_t generation = 0;
   bool changed = false;
   for (auto& desc : g_necp) {
@@ -4944,8 +4962,7 @@ constexpr uint8_t kDnsAgentUuid[16] = {
 // Serializes the nw_resolver_config plist carried by en0's SystemConfig/DNSAgent netagent
 // (Class=0 default, Protocol=0 plain DNS, InterfaceName=en0, NameServers=[...]).
 size_t format_dns_agent_plist(char* out, size_t cap) {
-  uint32_t addrs[4] = {};
-  size_t n = read_host_dns4_list(addrs);
+  const auto dns = read_host_dns(sample_route().current_dns);
   size_t pos = 0;
   auto append = [&](const char* s) {
     if (pos >= cap) return;
@@ -4960,17 +4977,16 @@ size_t format_dns_agent_plist(char* out, size_t cap) {
          "<key>Protocol</key><integer>0</integer>"
          "<key>InterfaceName</key><string>en0</string>"
          "<key>NameServers</key><array>");
-  if (n == 0) {
-    append("<string>127.0.0.1</string>");
-  } else {
-    for (size_t i = 0; i < n; ++i) {
-      char ip[INET_ADDRSTRLEN];
-      if (!inet_ntop(AF_INET, &addrs[i], ip, sizeof ip)) continue;
-      append("<string>");
-      append(ip);
-      append("</string>");
-    }
-  }
+  auto append_address = [&](int family, const void* raw) {
+    char ip[INET6_ADDRSTRLEN];
+    if (!inet_ntop(family, raw, ip, sizeof ip)) return;
+    append("<string>");
+    append(ip);
+    append("</string>");
+  };
+  if (!dns.n4 && !dns.n6) append("<string>127.0.0.1</string>");
+  for (uint32_t i = 0; i < dns.n4; ++i) append_address(AF_INET, &dns.v4[i]);
+  for (uint32_t i = 0; i < dns.n6; ++i) append_address(AF_INET6, &dns.v6[i]);
   append("</array></dict></plist>");
   return pos;
 }
@@ -5110,7 +5126,7 @@ Sys necp_action(const uint64_t* a) {
       up = state.route.routed();
     }
     if (!up || memcmp(req_uuid, kDnsAgentUuid, sizeof kDnsAgentUuid) != 0) return Sys::fail(d::ENOENT_);
-    char plist[640];
+    char plist[1024];  // four each of IPv4 and unscoped IPv6
     const size_t data_len = format_dns_agent_plist(plist, sizeof plist);
     const size_t total = sizeof(NetAgentHeader) + data_len;
     if (size < total) return Sys::fail(d::EINVAL_);
@@ -5338,7 +5354,7 @@ void resolve4_linux_dns(const char* name, size_t name_len, uint8_t* out, size_t 
   int dlen = snprintf(dns_path, sizeof dns_path, "%s/../network-dns", path::root());
   if (dlen < 0 || static_cast<size_t>(dlen) >= sizeof dns_path) return;
   if (access(dns_path, F_OK) == 0) {
-    if (dns_source_current()) {
+    if (dns4_source_current()) {
       if (FILE* f = fopen(dns_path, "r")) {
         char line[128];
         while (nservers < 4 && fgets(line, sizeof line, f)) {
@@ -5763,13 +5779,13 @@ void net_lo_closed(int port) {
 Sys dns4(const uint64_t* a) {
   if (a[4]) return Sys::fail(d::EPERM_);
   if (!a[3]) return a[2] ? Sys::fail(d::EFAULT_) : Sys::ok();
-  uint32_t addrs[4] = {};
-  uint64_t bytes = static_cast<uint64_t>(read_host_dns4_list(addrs)) * sizeof(uint32_t);
+  const auto dns = read_host_dns({dns4_source_current(), false});
+  uint64_t bytes = dns.n4 * sizeof(uint32_t);
   if (!a[2]) return copy_out(a[3], &bytes, sizeof bytes) ? Sys::ok() : Sys::fail(d::EFAULT_);
   uint64_t cap = 0;
   if (!copy_in(&cap, a[3], sizeof cap)) return Sys::fail(d::EFAULT_);
   uint64_t n = std::min(cap, bytes);
-  if (n && !copy_out(a[2], addrs, n)) return Sys::fail(d::EFAULT_);
+  if (n && !copy_out(a[2], dns.v4, n)) return Sys::fail(d::EFAULT_);
   if (!copy_out(a[3], &bytes, sizeof bytes)) return Sys::fail(d::EFAULT_);
   return cap < bytes ? Sys::fail(d::ENOMEM_) : Sys::ok();
 }

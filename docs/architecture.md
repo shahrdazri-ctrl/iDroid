@@ -798,8 +798,9 @@ the app's network access:
   as the file can outlive the panel. Changes to the source, gateway, MTU, transport,
   cost, supported address families or DNS make the results unread again. The last
   route can survive a brief handover for 15 seconds. Plaintext DNS servers are
-  withdrawn as soon as the live source or publisher no longer matches. The app
-  skips identical route publications, while DNS-only changes still wake listeners.
+  withdrawn as soon as the live source or publisher no longer matches. The NECP
+  DNSAgent checks IPv4 and IPv6 sources separately. The app skips identical route
+  publications, while a DNS-only change in either family still wakes listeners.
   Duplicates surviving a fork share the client and
   flow tables with the parent, along with the descriptor's readiness.
 - The process that adds an NECP client may hand it to another by its id, as `airplayd` hands

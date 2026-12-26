@@ -75,8 +75,15 @@ host indices, transports and cost. Each family has its own default route. A
 translated IPv4 source in 192.0.0.0/29 with an empty IPv4 snapshot can use the
 IPv6 parent's transport and cost. Its IPv4 mask and gateway still come from the
 live host. An old snapshot cannot authorize reading a previous network's DNS
-servers. The guest uses the loopback resolver on IPv6-only links. One store
-update publishes the active families, withdraws obsolete ones and updates DNS.
+servers. One store update publishes the active families, withdraws obsolete ones
+and updates DNS.
+
+The optional `network-dns` file lists up to four servers per family, one address
+per line. The NECP DNSAgent publishes unscoped servers from each verified
+address family. If the list is empty, as with active Private DNS, it points
+only to the guest's loopback relay to the host resolver. An IPv6-only configd
+service also uses the local relay so the host can perform DNS64. A scoped
+host address is never copied into the guest's DNSAgent configuration.
 
 ### What holds for every link
 

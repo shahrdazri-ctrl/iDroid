@@ -1634,7 +1634,37 @@ static void necp_monitor() {
           record(0x0c, 76) && record(1, 176) && !readable(monitor));
     check("NECP IPv6-only path is stable", publish6(44, 64, 2, cellular) &&
           !readable(first) && !readable(second));
+    // Only a matching live family may contribute plaintext resolvers.
+    // A DNS-only update must wake NECP without sending fake address changes.
+    const std::string dns_file = std::string(dir) + "/network-dns";
+    auto change_dns = [&](const char* addresses, bool changed, const char* expected) {
+      FILE* df = fopen(dns_file.c_str(), "w");
+      if (!df) return false;
+      bool wrote = fputs(addresses, df) >= 0;
+      if (fclose(df) || !wrote) return false;
+      trap::necp_route_tick();
+      if (changed && !(consume(first, true) && consume(first, true) && consume(second, true))) return false;
+      std::string plist;
+      if (copy_agent(first, dns_uuid, 2048, nullptr, &plist).err || readable(first) ||
+          readable(second) || readable(monitor)) return false;
+      return plist.find(std::string("<key>NameServers</key><array>") + expected + "</array>") != std::string::npos;
+    };
+    constexpr const char* mixed = "192.0.2.53\n::\n::1\nff02::1\nfe80::1%7\n::ffff:192.0.2.1\n"
+                                  "2001:db8::53\n2001:db8:0::53\n";
+    check("NECP selects the live IPv6 resolver, excluding stale IPv4, link-local and duplicate addresses",
+          change_dns(mixed, true, "<string>2001:db8::53</string>"));
+    check("NECP ignores spelling and duplicates with no resolver change",
+          change_dns("2001:0DB8::53\n", false, "<string>2001:db8::53</string>"));
+    check("NECP wakes on IPv6 resolver rotation with no route change",
+          change_dns("2001:db8::54\n", true, "<string>2001:db8::54</string>"));
+    check("NECP drops plaintext IPv6 resolvers when Private DNS takes over",
+          change_dns("", true, "<string>127.0.0.1</string>"));
+    check("NECP accepts a restored IPv6 resolver",
+          change_dns("2001:db8::54\n", true, "<string>2001:db8::54</string>"));
     ipv6_usable = false;
+    check("NECP withdraws IPv6 resolvers during route grace without a file change",
+          change_dns("2001:db8::54\n", true, "<string>127.0.0.1</string>"));
+    unlink(dns_file.c_str());
     check("IPv6 publication alone cannot bring a route up", !trap::network_route().routed());
     route_mtu = 1500;
     check("NECP reports only HAS_IPV4 after native IPv6 handoff",
@@ -1648,6 +1678,22 @@ static void necp_monitor() {
           trap::network_route().native6 && details(first, 5, 0x3401));
     check("PF_ROUTE adds IPv6 without withdrawing the existing IPv4 address",
           record(0x0e, 136) && record(0x0c, 76) && record(1, 176) && !readable(monitor));
+    check("dual-stack NECP publishes both server families from the same verified network",
+          change_dns(mixed, true, "<string>192.0.2.53</string><string>2001:db8::53</string>") &&
+          change_dns("", true, "<string>127.0.0.1</string>"));
+    std::string all_servers, expected_servers;
+    for (int family : {4, 6}) {
+      for (int i = 1; i <= 5; ++i) {
+        const std::string address = (family == 4 ? "192.168.100.10" :
+                                    "2001:db80:ffff:ffff:ffff:ffff:ffff:fff") + std::to_string(i);
+        all_servers += address + "\n";
+        if (i <= 4) expected_servers += "<string>" + address + "</string>";
+      }
+    }
+    check("NECP bounds both resolver lists without truncating long IPv6 addresses",
+          change_dns(all_servers.c_str(), true, expected_servers.c_str()) &&
+          change_dns("", true, "<string>127.0.0.1</string>"));
+    unlink(dns_file.c_str());
     const int probes6 = ipv6_probes, probes4 = route_probes;
     trap::necp_route_tick();
     check("dual-stack monitoring samples each family once per tick",
