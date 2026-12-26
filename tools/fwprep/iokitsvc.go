@@ -333,11 +333,17 @@ func syncRestoredJobs(root string, restored map[string]bool) error {
 			changed = true
 		}
 	}
-	missing := false
+	// One label can name multiple original jobs. For example, launchd
+	// selects a CommCenter variant using the device tree. Keep that
+	// choice in launchd. Never let Go map iteration order choose the
+	// first variant on a fresh restore.
+	missing := map[string]bool{}
 	for label := range restored {
-		missing = missing || !have[label]
+		if restored[label] && !have[label] {
+			missing[label] = true
+		}
 	}
-	if missing {
+	if len(missing) > 0 {
 		origRaw, err := os.ReadFile(cachePath + ".orig")
 		if err != nil {
 			return fmt.Errorf("read launchd.plist.orig: %w", err)
@@ -350,7 +356,7 @@ func syncRestoredJobs(root string, restored map[string]bool) error {
 		for key, rawJob := range origJobs {
 			job, _ := rawJob.(map[string]any)
 			label, _ := job["Label"].(string)
-			if !restored[label] || have[label] {
+			if !missing[label] {
 				continue
 			}
 			restoredOnDemand(job)

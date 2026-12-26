@@ -126,20 +126,25 @@ func compareStoreService(t *testing.T, root, label string) {
 	original := sessionPlist(t, root, cache+".orig")["LaunchDaemons"].(map[string]any)
 	before := sessionPlist(t, root, cache)["LaunchDaemons"].(map[string]any)
 	disabled := sessionPlist(t, root, db+"/disabled.plist")
-	key := ""
+	if disabled[label] != true {
+		t.Fatal("expected that service to be disabled on a fresh root")
+	}
+	count := 0
+	endpoints := false
 	for name, raw := range original {
 		job, _ := raw.(map[string]any)
 		if job["Label"] == label {
-			if key != "" || before[name] != nil || disabled[label] != true || job["MachServices"] == nil {
-				t.Fatal("expected a single omitted firmware service")
+			if before[name] != nil {
+				t.Fatal("expected all variants to be absent on a fresh root")
 			}
-			key = name
+			count++
+			endpoints = endpoints || job["MachServices"] != nil
 			restoredOnDemand(job)
 			before[name] = job
 		}
 	}
-	if key == "" {
-		t.Fatal("this firmware does not supply the service")
+	if count == 0 || !endpoints {
+		t.Fatal("this firmware does not supply the service and its endpoints")
 	}
 	restored := map[string]bool{label: true}
 	if err := syncRestoredJobs(root, restored); err != nil {
@@ -153,7 +158,7 @@ func compareStoreService(t *testing.T, root, label string) {
 		!reflect.DeepEqual(disabled, sessionPlist(t, root, db+"/disabled.plist")) {
 		t.Fatal("the only change should be the original service restored on demand")
 	}
-	t.Logf("registered %s on demand in the disposable guest", label)
+	t.Logf("registered %d original job(s) for %s on demand in the disposable guest", count, label)
 }
 
 func TestStoreServiceComparisonPreservesRequirements(t *testing.T) {
@@ -173,8 +178,16 @@ func checkStoreServiceRequirements(t *testing.T, label string) {
 	job := map[string]any{"Label": label, "Program": "/fixture",
 		"MachServices": map[string]any{"example": true}, "RunAtLoad": true,
 		"_LimitLoadToDeviceTree": []any{"required-hardware"}, "UserName": "example"}
+	jobs := map[string]any{"other": other, "fixture": job}
+	if label == "com.apple.CommCenter" {
+		// launchd chooses between the original variants by matching
+		// device tree conditions. Their label is the same.
+		jobs["alternate"] = map[string]any{"Label": label, "Program": "/alternate",
+			"MachServices": map[string]any{"noncellular": true}, "KeepAlive": true,
+			"_LimitLoadFromDeviceTree": []any{"required-hardware"}}
+	}
 	for file, data := range map[string]map[string]any{
-		cache + ".orig": {"other": other, "fixture": job},
+		cache + ".orig": jobs,
 		cache:           {"other": other},
 	} {
 		if err := writePlist(file, map[string]any{"LaunchDaemons": data}); err != nil {
@@ -189,6 +202,12 @@ func checkStoreServiceRequirements(t *testing.T, label string) {
 	after := sessionPlist(t, root, "System/Library/xpc/launchd.plist")["LaunchDaemons"].(map[string]any)
 	if !reflect.DeepEqual(after["fixture"], job) {
 		t.Fatal("on-demand comparison changed service requirements")
+	}
+	if variant, ok := jobs["alternate"].(map[string]any); ok {
+		delete(variant, "KeepAlive")
+		if !reflect.DeepEqual(after["alternate"], variant) {
+			t.Fatal("on-demand comparison changed alternate job requirements")
+		}
 	}
 }
 
