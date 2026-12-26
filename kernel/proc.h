@@ -425,6 +425,7 @@ void set_panel_visible(bool visible);
 // Suppress cold launch acceleration across processes for as long as a
 // persistent panel reports a power, thermal or memory limit.
 void set_panel_boost_limited(bool limited);
+bool panel_boost_limited();
 // Notify resident shell UI processes (e.g. SpringBoard) that the display panel resumed after
 // being hidden in the background so they can asynchronously warm their swapped-out pages.
 // `skip_host_pid` excludes the calling process when it already runs a local panel warm pass.

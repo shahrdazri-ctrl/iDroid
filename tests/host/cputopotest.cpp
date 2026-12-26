@@ -604,6 +604,20 @@ int main() {
     check(!launch_boost::active() && has_exact_cpus(fake.mask, {0, 1, 2, 3, 4, 5, 6, 7}),
           "launch_boost restores original affinity on deadline expiry");
 
+    // Mid-launch battery or thermal changes should release the fast cores
+    // before the full launch deadline, even on a three-tier CPU.
+    const cpu_topo::Policy galaxy[] = {
+        make_policy(2000000, "0-2"), make_policy(2800000, "3-6"), make_policy(3360000, "7"),
+    };
+    const auto sm8550 = cpu_topo::classify(8, galaxy, 3);
+    check(launch_boost::begin_with(sm8550) && has_exact_cpus(fake.mask, {3, 4, 5, 6, 7}),
+          "cold launch uses the permitted Galaxy performance cores");
+    launch_boost::tick(true);
+    check(!launch_boost::active() && has_exact_cpus(fake.mask, {0, 1, 2, 3, 4, 5, 6, 7}),
+          "a budget change stops the launch boost without waiting for the deadline");
+    launch_boost::tick(false);
+    check(!launch_boost::active(), "a released budget does not replay the interrupted boost");
+
     // CloneGuard expiring mid-clone leaves parent on saved mask.
     fake.now = 5000000000LL;
     check(launch_boost::begin_with(sm8850) && has_exact_cpus(fake.mask, {6, 7}),

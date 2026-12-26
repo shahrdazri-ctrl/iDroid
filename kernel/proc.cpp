@@ -1727,9 +1727,7 @@ static void publish_dyld(const loader::Image& dyld, bool notify_exec) {
   // The panel connection lives in backboardd. Read its current budget
   // after a possible pid_suspend, before requesting launch headroom or
   // placing a new application's main thread on the fastest cores.
-  const bool limited = g->panel_hidden.load(std::memory_order_acquire) ||
-                       g->panel_boost_limited.load(std::memory_order_acquire);
-  if (launch_boost::should_boost(resolved, spawned_as_app(), limited)) {
+  if (launch_boost::should_boost(resolved, spawned_as_app(), panel_boost_limited())) {
     launch_boost::begin_with(cpu_topo::info());
     if (gpu::frame_thread(false, true)) g_frame_thread_sent = true;
   }
@@ -2355,7 +2353,14 @@ bool is_sheddable_suspended_app(const char* path, bool held, int64_t held_since_
 }
 
 void set_panel_boost_limited(bool limited) {
-  if (g) g->panel_boost_limited.store(limited, std::memory_order_release);
+  if (!g) return;
+  g->panel_boost_limited.store(limited, std::memory_order_release);
+  if (limited) home_cores::end();
+}
+
+bool panel_boost_limited() {
+  return g && (g->panel_hidden.load(std::memory_order_acquire) ||
+               g->panel_boost_limited.load(std::memory_order_acquire));
 }
 
 void set_panel_visible(bool visible) {
@@ -2365,6 +2370,7 @@ void set_panel_visible(bool visible) {
     g->panel_hidden_since_ns.store(0, std::memory_order_release);
   } else {
     g->panel_hidden.store(true, std::memory_order_release);
+    home_cores::end();
     const int64_t now = std::chrono::duration_cast<std::chrono::nanoseconds>(
                             std::chrono::steady_clock::now().time_since_epoch())
                             .count();

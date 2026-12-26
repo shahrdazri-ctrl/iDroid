@@ -137,10 +137,10 @@ inline void end() {
   st.deadline_ns = 0;
 }
 
-inline void tick() {
+inline void tick(bool limited = false) {
   State& st = tls_state;
   if (!st.active) return;
-  if (seams().now_ns() >= st.deadline_ns) end();
+  if (limited || seams().now_ns() >= st.deadline_ns) end();
 }
 
 // Children inherit the creator's CPU affinity. Temporarily restore the saved
