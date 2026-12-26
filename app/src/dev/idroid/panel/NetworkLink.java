@@ -21,6 +21,7 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.RandomAccessFile;
 import java.net.Inet4Address;
+import java.net.Inet6Address;
 import java.net.InetAddress;
 import java.nio.channels.FileChannel;
 import java.nio.channels.FileLock;
@@ -221,6 +222,27 @@ final class NetworkLink extends ConnectivityManager.NetworkCallback {
         return Build.VERSION.SDK_INT < 33 || r.getType() == RouteInfo.RTN_UNICAST;
     }
 
+    // A link-local address alone says nothing about Internet connectivity.
+    // Mark only links with both an IPv6 unicast address and a default route.
+    // ikernel checks the effective path for this app before advertising it.
+    private static boolean hasV6Default(LinkProperties lp) {
+        boolean address = false;
+        for (LinkAddress item : lp.getLinkAddresses()) {
+            InetAddress ip = item.getAddress();
+            if (ip instanceof Inet6Address && !ip.isAnyLocalAddress() && !ip.isLoopbackAddress()
+                    && !ip.isLinkLocalAddress() && !ip.isMulticastAddress()) {
+                address = true;
+                break;
+            }
+        }
+        if (!address) return false;
+        for (RouteInfo r : lp.getRoutes()) {
+            if (isUsableRoute(r) && r.isDefaultRoute()
+                    && r.getDestination().getAddress() instanceof Inet6Address) return true;
+        }
+        return false;
+    }
+
     // Usable IPv4 prefixes can describe a full default with /0, two /1s,
     // four /2s, or a mixture. Merge their coverage rather than special-casing /1.
     private static boolean hasFullV4Default(LinkProperties lp) {
@@ -286,6 +308,7 @@ final class NetworkLink extends ConnectivityManager.NetworkCallback {
 
     private LinkSnapshot snapshot(Network network, LinkProperties properties) {
         int value = indexBits(properties.getInterfaceName());
+        if (hasV6Default(properties)) value |= 128;
         // The delivered callback is authoritative; a synchronous query inside
         // that callback can still return the preceding capabilities.
         try { value |= flags(capabilities.containsKey(network)

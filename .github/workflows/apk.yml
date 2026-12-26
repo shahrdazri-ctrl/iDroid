@@ -73,8 +73,9 @@ jobs:
       # key as a changed one is. Not scripts/gpu-sources.sh: a change to it changes no source.
       - id: key
         run: |
-          INPUTS=$(git ls-files -s -- guest tests/host/CameraOutputsTest.m tests/host/GuestAppleAppsTest.m \
-            tests/host/GuestDnsServiceTest.c tests/host/test_dns_proxy.py site/idroid-logo.svg scripts/build-camera.sh scripts/build-airplay.sh \
+          INPUTS=$(git ls-files -s -- guest kernel/host_resolution.h tests/host/CameraOutputsTest.m tests/host/GuestAppleAppsTest.m \
+            tests/host/GuestDnsServiceTest.c tests/host/test_dns_proxy.py tests/host/test_dns_localhost.py \
+            site/idroid-logo.svg scripts/build-camera.sh scripts/build-airplay.sh \
             tests/sideload scripts/ipa-smoke.py scripts/ipa-preflight.py \
             scripts/build-audio.sh scripts/build-gamepad.sh scripts/build-installer.sh scripts/build-dns.sh \
             scripts/build-location.sh scripts/build-cellular.sh scripts/build-stopwatch.sh \
@@ -124,12 +125,13 @@ jobs:
           xcrun --sdk macosx clang -fobjc-arc -Wall tests/host/GuestAppleAppsTest.m \
             -framework Foundation -o "$RUNNER_TEMP/guest-apple-apps"
           "$RUNNER_TEMP/guest-apple-apps"
-      - name: Check IPv4 and DNS service recovery without network access
+      - name: Check IP service recovery and dual-stack resolution without network access
         run: |
           xcrun --sdk macosx clang -Wall -Wextra -Werror -fblocks tests/host/GuestDnsServiceTest.c \
             -framework CoreFoundation -o "$RUNNER_TEMP/guest-dns-service"
           "$RUNNER_TEMP/guest-dns-service"
           python3 -m unittest discover -s tests/host -p 'test_dns_proxy.py'
+          python3 -m unittest discover -s tests/host -p 'test_dns_localhost.py'
       - name: Build and check the unencrypted test IPAs
         run: python3 scripts/ipa-smoke.py --build
 

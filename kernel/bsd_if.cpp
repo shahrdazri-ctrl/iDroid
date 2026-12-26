@@ -340,6 +340,30 @@ uint32_t net_ipv4_source(uint32_t* mtu) {
   return ipv4_source(htonl(0xc0000201), mtu);
 }
 
+// As for IPv4, ask the host which source it would choose. A connected
+// datagram socket sends nothing. Use 2001:db8::1 (RFC 3849) so we never
+// depend on reaching a particular vendor's service or a public resolver.
+bool net_ipv6_usable() {
+  int fd = socket(AF_INET6, SOCK_DGRAM | SOCK_CLOEXEC, 0);
+  if (fd < 0) return false;
+  sockaddr_in6 dst{}, src{};
+  dst.sin6_family = AF_INET6;
+  dst.sin6_port = htons(443);
+  dst.sin6_addr.s6_addr[0] = 0x20;
+  dst.sin6_addr.s6_addr[1] = 0x01;
+  dst.sin6_addr.s6_addr[2] = 0x0d;
+  dst.sin6_addr.s6_addr[3] = 0xb8;
+  dst.sin6_addr.s6_addr[15] = 1;
+  socklen_t size = sizeof src;
+  bool routed = !connect(fd, reinterpret_cast<sockaddr*>(&dst), sizeof dst) &&
+                !getsockname(fd, reinterpret_cast<sockaddr*>(&src), &size);
+  close(fd);
+  const auto* a = &src.sin6_addr;
+  return routed && src.sin6_family == AF_INET6 && !IN6_IS_ADDR_UNSPECIFIED(a) &&
+         !IN6_IS_ADDR_LINKLOCAL(a) && !IN6_IS_ADDR_LOOPBACK(a) &&
+         !IN6_IS_ADDR_MULTICAST(a) && !IN6_IS_ADDR_V4MAPPED(a);
+}
+
 Sys net_mib(const int* name, unsigned n, uint64_t oldp, uint64_t oldlenp) {
   if (n == 6 && name[1] == 17 && name[2] == 0) {  // PF_ROUTE
     int af = name[3], op = name[4], arg = name[5];

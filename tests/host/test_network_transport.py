@@ -98,8 +98,9 @@ STUBS.update({
 })
 STUBS["android.net.LinkProperties"] = STUBS["android.net.LinkProperties"].replace(
     "public java.util.List<LinkAddress> getLinkAddresses() { return java.util.Collections.emptyList(); }",
-    "public String iface=\"7\"; public LinkAddress address = new LinkAddress(); "
-    "public java.util.List<LinkAddress> getLinkAddresses() { return java.util.Collections.singletonList(address); }")
+    "public String iface=\"7\"; public LinkAddress address = new LinkAddress(), extra; "
+    "public java.util.List<LinkAddress> getLinkAddresses() { return extra == null ? "
+    "java.util.Collections.singletonList(address) : java.util.Arrays.asList(address,extra); }")
 STUBS["android.net.LinkProperties"] = STUBS["android.net.LinkProperties"].replace(
     "public java.util.List<RouteInfo> getRoutes() { return java.util.Collections.emptyList(); }",
     "public java.util.List<RouteInfo> routes=new java.util.ArrayList<>(java.util.Collections.singletonList(new RouteInfo())); "
@@ -165,6 +166,24 @@ public class TransportReplay {
                 throw new AssertionError("lost DNS after callback failure");
             return;
         }
+        p.routes.add(new RouteInfo("::",0));
+        cm.primary.onLinkPropertiesChanged(a,p);
+        expect(0x0727);  // no IPv6 source
+        p.extra = new LinkAddress();
+        for (String unusable : new String[] {"::","::1","fe80::1","ff02::1"}) {
+            p.extra.address=InetAddress.getByName(unusable);
+            cm.primary.onLinkPropertiesChanged(a,p);
+            expect(0x0727);
+        }
+        p.extra.address=InetAddress.getByName("2001:db8:1::2");
+        cm.primary.onLinkPropertiesChanged(a,p);
+        expectLink(0x07a7,"192.0.2.1","192.0.2.53");
+        p.routes.remove(1);
+        p.routes.add(new RouteInfo("2001:db8:1::",64));
+        cm.primary.onLinkPropertiesChanged(a,p);
+        expect(0x0727);  // local prefix, no default
+        p.routes.remove(1);
+        p.extra=null;
         Path route = home.resolve("network-v4"), hold = home.resolve("previous-v4");
         Files.createLink(hold, route);
         // One radio can send many capability callbacks with identical routing.

@@ -771,6 +771,9 @@ Darwin interface ioctls, routing sysctls and IOKit expose an Ethernet interface 
 at the same index (4) as NECP. `kernel/bsd_if.cpp` selects the source address with a
 UDP connect which sends no traffic. The panel writes the default network's IPv4
 addresses, masks, gateways and default route presence to `network-v4` beside the root.
+The flags also describe the transport, cost, host interface index and availability
+of an IPv6 unicast address and default route on that link. A connected UDP socket
+supplies the effective IPv4 MTU, capped at the virtual Ethernet MTU of 1500.
 If the active source is absent (for example on a stacked 464XLAT link), the kernel
 queries Linux for that address and its route. A directly connected default route
 identifies the link itself and has no IPv4 gateway.
@@ -789,8 +792,12 @@ the app's network access:
   The process's epoll thread watches the panel's atomic replacement of `network-v4`
   through inotify and checks the effective IPv4 route again, even while clients are
   waiting. Its timer thread also checks every three seconds while clients exist,
-  as the file can outlive the panel. A change of the route (its availability or
-  the source address it selects) makes all their results unread again. Duplicates surviving a fork share the client and
+  as the file can outlive the panel. Changes to the source, gateway, MTU, transport,
+  cost, supported address families or DNS make the results unread again. The last
+  route can survive a brief handover for 15 seconds. Plaintext DNS servers are
+  withdrawn as soon as the live source or publisher no longer matches. The app
+  skips identical route publications, while DNS-only changes still wake listeners.
+  Duplicates surviving a fork share the client and
   flow tables with the parent, along with the descriptor's readiness.
 - The process that adds an NECP client may hand it to another by its id, as `airplayd` hands
   the screen's stream to `avconferenced`: the parameters are kept in a table shared by all
@@ -803,7 +810,15 @@ the app's network access:
 - A socket's low-water marks (`SO_SNDLOWAT`, `SO_RCVLOWAT`) are kept as XNU keeps them, at
   most the buffer's size. Linux refuses to set the send mark, which `Network.framework` sets to
   a datagram's size when the datagram would block, before it waits to send it again.
-- The optional `idroid-dns` daemon uses Android's resolver for IPv4 lookups. It answers
+- On a matching dual-stack path or a stacked 464XLAT link with an effective IPv4
+  source, NECP checks IPv6 routing with a second datagram socket before reporting
+  IPv6 to the guest. The check sends no traffic. A link-local IPv6 address alone is
+  insufficient. This path still depends on IPv4 connectivity for the configd lease.
+- The optional `idroid-dns` daemon uses Android's resolver for IPv4 lookups. A
+  satisfied dual-stack NECP path enables A and AAAA results from a single Android
+  `getaddrinfo(AF_UNSPEC)` request for each DNS-SD lookup. This uses the app's
+  network, including Private DNS. The older IPv4-only operation stays available.
+  A negative Android response never falls through to plaintext DNS. The daemon answers
   `Network.framework` on `com.apple.dnssd.service`. For libc's `getaddrinfo`, it answers
   `mDNSResponder` on the guest's private UDP port `127.0.0.1:53`. It starts at boot so a
   libc lookup can be the first request. If the private UDP listener fails to start,
@@ -851,7 +866,7 @@ To check DNS on a booted test system, build `tests/guest/dnslookup.c` with
 a one-boot launchd job like the one in `scripts/test-audio.sh`, with arguments
 `/usr/local/bin/dnslookup example.com. 20`. The last argument delays the test by
 20 seconds for configd. With network access it should print an IPv4 address and
-`done`. It calls libc first, then checks the local DNS server's empty AAAA answer
+`done`. It calls libc first, then checks the local DNS server's localhost AAAA answer
 and malformed names. A standalone guest does not run the system daemons.
 
 ## Host links (panel & audio)
@@ -897,7 +912,7 @@ and malformed names. A standalone guest does not run the system daemons.
 | `tools/` | `panel.py` (panel and audio link client), `display-relay.c`, `gen_logo.py`, `gen_mig_names.py`, `gen_trap_names.py` |
 | `guest/airplay/` | VideoToolbox encoder plug-in (`H264H7.videoencoder`) for AirPlay HEVC mirroring and `ftvc` (H.264, AirPlay and CarPlay) ([guest/airplay/README.md](../guest/airplay/README.md), `scripts/build-airplay.sh`) |
 | `guest/audio/` | speaker and actuator driver loaded by iOS's audio server (built with the iOS SDK, `arm64e`) |
-| `guest/dns/` | IPv4 DNS bridge (`idroid-dns`) for libc and `Network.framework` (`scripts/build-dns.sh`) |
+| `guest/dns/` | Android DNS bridge (`idroid-dns`) for libc and `Network.framework` (`scripts/build-dns.sh`) |
 | `guest/gamepad/` | GameController HID feedback plugin (haptics, lights, sensors) (`scripts/build-gamepad.sh`) |
 | `guest/installer/` | IPA installer daemon inside iOS (`scripts/build-installer.sh`) |
 | `guest/carplay/` | [Wireless CarPlay](../guest/carplay/README.md) `ftvc` display encoder helpers (built into `H264H7.videoencoder` by `scripts/build-airplay.sh`) |

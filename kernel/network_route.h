@@ -10,6 +10,9 @@ struct NetworkRoute {
   uint32_t addr = 0, mask = 0, gateway = 0;  // network byte order
   uint32_t flags = 0;  // host byte order
   bool published = false;
+  // Bit 7 in the Android snapshot is only a hint. Set this after checking
+  // the effective IPv6 path, including on stacked cellular links.
+  bool ipv6 = false;
   // Virtual Ethernet caps the effective MTU at 1500. A cellular, CLAT or
   // VPN path can be smaller even while the address and gateway are unchanged.
   uint32_t mtu = 1500;

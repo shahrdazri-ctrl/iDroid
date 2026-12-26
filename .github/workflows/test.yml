@@ -536,7 +536,7 @@ jobs:
           INPUTS=$(git ls-files -s -- tests/guest tests/abi 'guest/installer/*.h' guest/location/host-fix.h guest/panel \
             scripts/build-guest.sh scripts/test-abi.sh scripts/abi-compare.py)
           if [ "${{ inputs.iphone_session }}" = true ]; then
-            EXTRA=$(git ls-files -s -- guest scripts/build-dns.sh scripts/ipa-smoke.py scripts/ipa-preflight.py tests/sideload)
+            EXTRA=$(git ls-files -s -- guest kernel/host_resolution.h scripts/build-dns.sh scripts/ipa-smoke.py scripts/ipa-preflight.py tests/sideload)
             INPUTS=$(printf '%s\n%s' "$INPUTS" "$EXTRA")
           fi
           [ -n "$INPUTS" ]

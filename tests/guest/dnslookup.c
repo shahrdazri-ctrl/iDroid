@@ -11,22 +11,28 @@
 #include <sys/socket.h>
 #include <unistd.h>
 
-// Check the bridge separately from the system resolver. AAAA has no records,
-// and a label that cannot be forwarded verbatim must receive FORMERR.
+// Check the bridge separately from the system resolver. localhost has a
+// deterministic AAAA reply even offline. A malformed label gets FORMERR.
 static int query(int fd, uint8_t middle, int rcode) {
-  uint8_t request[] = {0x12, 0x34, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0,
-                       3, 'a', middle, 'b', 0, 0, rcode ? 1 : 28, 0, 1};
+  uint8_t bad[] = {0x12, 0x34, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0,
+                   3, 'a', middle, 'b', 0, 0, 1, 0, 1};
+  uint8_t local[] = {0x56, 0x78, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0,
+                     9, 'l', 'o', 'c', 'a', 'l', 'h', 'o', 's', 't', 0, 0, 28, 0, 1};
+  const uint8_t* request = rcode ? bad : local;
+  ssize_t len = rcode ? sizeof bad : sizeof local;
   struct sockaddr_in server = {.sin_len = sizeof server, .sin_family = AF_INET, .sin_port = htons(53),
                                .sin_addr.s_addr = htonl(INADDR_LOOPBACK)};
-  if (sendto(fd, request, sizeof request, 0, (struct sockaddr*)&server, sizeof server) != sizeof request)
+  if (sendto(fd, request, len, 0, (struct sockaddr*)&server, sizeof server) != len)
     return 0;
   struct pollfd ready = {.fd = fd, .events = POLLIN};
   if (poll(&ready, 1, 3000) != 1) return 0;
   uint8_t response[512];
   ssize_t n = recv(fd, response, sizeof response, 0);
-  return n == (rcode ? 12 : (ssize_t)sizeof request) && !memcmp(request, response, 2) &&
-         (response[2] & 0x80) && (response[3] & 15) == rcode &&
-         response[5] == !rcode && !response[6] && !response[7];
+  if (n < 12 || memcmp(request, response, 2) || !(response[2] & 0x80) || (response[3] & 15) != rcode ||
+      response[5] != !rcode || response[6]) return 0;
+  if (rcode) return n == 12 && !response[7];
+  return n == len + 28 && response[7] == 1 && response[len + 3] == 28 && response[len + 11] == 16 &&
+         !memcmp(response + len + 12, &in6addr_loopback, 16);
 }
 
 int main(int argc, char** argv) {

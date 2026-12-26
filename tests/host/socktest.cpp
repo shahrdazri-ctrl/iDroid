@@ -11,6 +11,7 @@
 #include <android/api-level.h>
 #endif
 #include <arpa/inet.h>
+#include "../../kernel/host_resolution.h"
 #include <fcntl.h>
 #include <ifaddrs.h>
 #include <net/if.h>
@@ -168,6 +169,8 @@ static int route_source = -1;
 static bool limited_probe, lazy_epoll;
 static int probe_epoll = -1;
 static int route_probes = 0;
+static int ipv6_probes = 0;
+static bool ipv6_usable = false;
 static uint64_t mock_time = 1000;
 
 namespace idroid {
@@ -304,12 +307,17 @@ bool is_open_receiver(int fd) { return fd >= 0 && fd == pending_receiver; }
 bool net_call(int n, const uint64_t* a, Sys* out);
 Sys dns4(const uint64_t* a);
 Sys resolve4(const uint64_t* a);
+Sys resolve_addresses(const uint64_t* a);
 bool local_dgram(int fd);
 bool query_dnsproxyd_stream(int fd, const char* name, size_t name_len, uint8_t* stage,
-                            size_t stage_cap, size_t* out_len);
+                            size_t stage_cap, size_t* out_len, IdroidDnsAddresses* both = nullptr);
 int net_lo_closing(int fd);
 void net_lo_closed(int port);
 uint32_t dns_scope_id(const char* zone);
+bool net_ipv6_usable() {
+  ++ipv6_probes;
+  return ipv6_usable;
+}
 uint32_t net_ipv4_source(uint32_t* mtu) {
   if (mtu) *mtu = route_addr ? route_mtu : 1500u;
   ++route_probes;
@@ -1566,7 +1574,15 @@ static void necp_monitor() {
   auto probes_before_tick = route_probes;
   trap::necp_route_tick();
   check("one route probe serves the path and its DNS across NECP clients",
-        route_probes == probes_before_tick + 1 && !readable(first) && !readable(second));
+        route_probes == probes_before_tick + 1 && !ipv6_probes && !readable(first) && !readable(second));
+  check("NECP rejects IPv6 without a usable host path",
+        change(mobile | 0x80, true) && !(gmem[2053] & 8) && details(first, 5, 0x1401));
+  ipv6_usable = true;
+  check("NECP publishes usable dual-stack cellular paths",
+        change(mobile | 0x80, true) && (gmem[2053] & 12) == 12 && details(first, 5, 0x3401));
+  check("NECP drops IPv6 after a return to an IPv4-only link",
+        change(mobile, true) && (gmem[2053] & 12) == 4 && details(first, 5, 0x1401));
+  ipv6_usable = false;
   for (uint32_t mtu : {1380u, 1500u}) {
     route_mtu = mtu;
     check("NECP MTU alone changes path and interface", change(mobile, true) && details(first, 5, 0x1401));
@@ -3321,6 +3337,24 @@ int main() {
     trap::Sys rr = trap::resolve4(rargs);
     check("resolve4 short-circuits numeric 127.0.0.1.",
           rr.err == 0 && *P<size_t>(kLen) == 4 && *P<uint32_t>(kData) == htonl(INADDR_LOOPBACK));
+    rargs[2] = G(2048);
+    rr = trap::resolve_addresses(rargs);
+    check("dual resolver refuses partial output without issuing a request",
+          rr.err == darwin::ENOMEM_ && *P<size_t>(kLen) == sizeof(IdroidDnsAddresses));
+    rr = trap::resolve_addresses(rargs);
+    const auto& address = *P<IdroidDnsAddresses>(2048);
+    check("dual resolver accepts IPv4 literals",
+          !rr.err && address.n4 == 1 && !address.n6 && address.v4[0] == htonl(INADDR_LOOPBACK));
+    constexpr char v6lit[] = "2001:db8:ff::123.";
+    memcpy(gmem + kPeer, v6lit, sizeof v6lit - 1);
+    rargs[5] = sizeof v6lit - 1;
+    rr = trap::resolve_addresses(rargs);
+    in6_addr literal6{};
+    inet_pton(AF_INET6, "2001:db8:ff::123", &literal6);
+    check("dual resolver accepts IPv6 literals",
+          !rr.err && !address.n4 && address.n6 == 1 && !memcmp(address.v6[0], &literal6, 16));
+    gmem[kPeer + 3] = ' ';
+    check("dual resolver rejects invalid names", trap::resolve_addresses(rargs).err == darwin::EINVAL_);
 
     int dpair[2] = {-1, -1};
     if (socketpair(AF_UNIX, SOCK_STREAM, 0, dpair) == 0) {
@@ -3394,6 +3428,24 @@ int main() {
             qok && out_bytes == 8 &&
             memcmp(out_ips, &sa4_1.sin_addr, 4) == 0 &&
             memcmp(out_ips + 4, &sa4_2.sin_addr, 4) == 0);
+
+      if (socketpair(AF_UNIX, SOCK_STREAM, 0, dpair) == 0) {
+        // A single dual query, even when IPv4 capacity is restricted.
+        IdroidDnsAddresses both{};
+        out_bytes = 0;
+        bool sent = send(dpair[1], wire, wlen, MSG_NOSIGNAL) == static_cast<ssize_t>(wlen);
+        shutdown(dpair[1], SHUT_WR);
+        qok = trap::query_dnsproxyd_stream(dpair[0], "dual.test", 9, out_ips, 4, &out_bytes, &both);
+        char command[128]{};
+        constexpr char expected[] = "getaddrinfo dual.test ^ 0 0 1 6 0";
+        ssize_t got = recv(dpair[1], command, sizeof command, MSG_DONTWAIT);
+        check("one Android query delivers A and AAAA records with independent bounds",
+              sent && qok && got == sizeof expected && !memcmp(command, expected, sizeof expected) &&
+              both.n6 == 1 && !memcmp(both.v6[0], &sa6.sin6_addr, 16) &&
+              out_bytes == 4 && !memcmp(out_ips, &sa4_1.sin_addr, 4));
+        close(dpair[0]);
+        close(dpair[1]);
+      } else check("dual DNS socketpair", false);
     }
 
     // Verify global IPv6 reachability probe never masks EBADF, ENOTSOCK, or EAFNOSUPPORT.

@@ -51,6 +51,7 @@
 #include "wifi.h"
 #include "memobj.h"
 #include "network_route.h"
+#include "host_resolution.h"
 #include "route_message.h"
 #include "device_id.h"
 #include "path.h"
@@ -4799,6 +4800,11 @@ void refresh_route() {
   }
   const uint64_t now = commpage::absolute_time();
   if (route.addr) {
+    // Only probe on a dual-stack publication or on stacked CLAT, where
+    // LinkProperties belongs to the IPv6 parent and network-v4 is empty.
+    // Do not probe extra sockets on IPv4-only networks.
+    if (sample.current_dns && (!route.published || (route.flags & 0x80)))
+      route.ipv6 = net_ipv6_usable();
     g_route_seen_up = true;
     g_route_last_up = now;
     g_route_last = route;
@@ -4931,7 +4937,8 @@ size_t necp_result(const uint8_t* id, const NetworkRoute& route, uint32_t genera
     n += 5 + length;
   };
   auto put32 = [&](uint8_t type, uint32_t value) { put(type, &value, 4); };
-  put32(7, up ? 0x100024u : 0u);  // FLAGS: HAS_IPV4 | SATISFIED | IS_GLOBAL_INTERNET
+  // XNU bsd/net/necp.h: HAS_IPV4 (4), HAS_IPV6 (8), SATISFIED and IS_GLOBAL_INTERNET.
+  put32(7, up ? (0x100024u | (route.ipv6 ? 8u : 0u)) : 0u);
   put(1, id, 16);             // CLIENT_ID
   put32(2, 1);                // POLICY_RESULT: pass
   if (up) {
@@ -5084,6 +5091,7 @@ Sys necp_action(const uint64_t* a) {
       shm::Hold hold(state.lock);
       const bool cp = static_cast<bool>(wifi::carplay_link());
       uint32_t flags = (cp || state.route.routed()) ? 0x1400u : 0u;
+      if (!cp && state.route.ipv6) flags |= 0x2000;  // NECP_INTERFACE_FLAG_IPV6_ROUTABLE
       if (!cp && state.route.expensive()) flags |= 1;
       uint32_t ftype = cp ? 3u : state.route.functional_type();
       iface = {"en0", kInterfaceIndex, state.generation, ftype, 0, flags, state.route.mtu};
@@ -5714,11 +5722,14 @@ Sys dns4(const uint64_t* a) {
 
 // Parse a connected Android dnsproxyd stream after sending a getaddrinfo query.
 // Presence, flags, family, type, protocol, address length, and canon_len are big-endian;
-// the sockaddr payload itself is native. Drains ai_canonname and non-IPv4 records cleanly.
+// the sockaddr payload itself is native. Always drain the canonical name
+// and each record, even if one address family has filled its buffer.
+static_assert(sizeof(IdroidDnsAddresses) == 328);
 bool query_dnsproxyd_stream(int fd, const char* name, size_t name_len, uint8_t* stage,
-                            size_t stage_cap, size_t* out_len) {
+                            size_t stage_cap, size_t* out_len, IdroidDnsAddresses* both) {
   char query[320];
-  int n = snprintf(query, sizeof query, "getaddrinfo %.*s ^ 0 2 1 6 0", static_cast<int>(name_len), name) + 1;
+  int n = snprintf(query, sizeof query, "getaddrinfo %.*s ^ 0 %d 1 6 0", static_cast<int>(name_len), name,
+                   both ? AF_UNSPEC : AF_INET) + 1;
   if (n <= 0 || static_cast<size_t>(n) > sizeof query) return false;
   auto recv_exact = [&](void* dst_buf, size_t want) -> bool {
     auto* p = static_cast<uint8_t*>(dst_buf);
@@ -5757,18 +5768,26 @@ bool query_dnsproxyd_stream(int fd, const char* name, size_t name_len, uint8_t* 
     if (!recv_exact(&canon_be, sizeof canon_be)) break;
     uint32_t canon_len = ntohl(canon_be);
     if (canon_len > 1024 || (canon_len && !discard_exact(canon_len))) break;
+    if (ntohl(header[1]) != sa.ss_family) continue;
     if (addr_len >= sizeof(sockaddr_in) && sa.ss_family == AF_INET && *out_len + 4 <= stage_cap) {
       memcpy(stage + *out_len, &reinterpret_cast<const sockaddr_in*>(&sa)->sin_addr, 4);
       *out_len += 4;
+    } else if (both && addr_len >= sizeof(sockaddr_in6) && sa.ss_family == AF_INET6 &&
+               both->n6 < std::size(both->v6)) {
+      const auto* v6 = reinterpret_cast<const sockaddr_in6*>(&sa);
+      // A plain AAAA answer has no place to carry an interface scope.
+      if (v6->sin6_scope_id || IN6_IS_ADDR_LINKLOCAL(&v6->sin6_addr) ||
+          IN6_IS_ADDR_V4MAPPED(&v6->sin6_addr)) continue;
+      memcpy(both->v6[both->n6++], &v6->sin6_addr, 16);
     }
   }
   return true;
 }
 
 // The static NDK resolver cannot query this phone's DNS. Use Android's resolver
-// socket for AF_INET / SOCK_STREAM results, with the app's default network,
-// falling back to /etc/resolv.conf UDP DNS queries on standard Linux hosts.
-Sys resolve4(const uint64_t* a) {
+// socket for SOCK_STREAM results on the app's default network. Retain the
+// original IPv4-only ABI for existing guest tools and single-stack paths.
+static Sys resolve_name(const uint64_t* a, bool dual) {
   if (!a[5] || a[5] > 254) return Sys::fail(d::EINVAL_);
   char name[256] = {};
   size_t cap = 0;
@@ -5778,11 +5797,31 @@ Sys resolve4(const uint64_t* a) {
     if (static_cast<unsigned char>(name[i]) <= ' ' || name[i] == '"' || name[i] == '\\')
       return Sys::fail(d::EINVAL_);
   size_t out_len = 0;
+  if (dual && cap < sizeof(IdroidDnsAddresses)) {
+    size_t needed = sizeof(IdroidDnsAddresses);
+    if (!copy_out(a[3], &needed, sizeof needed)) return Sys::fail(d::EFAULT_);
+    return Sys::fail(d::ENOMEM_);
+  }
   if (!copy_out(a[3], &out_len, sizeof out_len)) return Sys::fail(d::EFAULT_);
   if (!cap) return Sys::ok();
   if (!vm::range_in_guest(a[2], cap)) return Sys::fail(d::EFAULT_);
 
-  // Short-circuit IPv4 literals (with or without trailing root dot) without opening sockets.
+  IdroidDnsAddresses addresses{};
+  uint8_t legacy[256];
+  uint8_t* stage = dual ? reinterpret_cast<uint8_t*>(addresses.v4) : legacy;
+  const size_t stage_cap = dual ? sizeof addresses.v4 : std::min<size_t>(cap, sizeof legacy);
+  auto finish = [&]() {
+    if (dual) {
+      addresses.n4 = static_cast<uint32_t>(out_len / 4);
+      out_len = sizeof addresses;
+      if (!copy_out(a[2], &addresses, out_len)) return Sys::fail(d::EFAULT_);
+    } else if (out_len && !copy_out(a[2], stage, out_len)) {
+      return Sys::fail(d::EFAULT_);
+    }
+    return copy_out(a[3], &out_len, sizeof out_len) ? Sys::ok() : Sys::fail(d::EFAULT_);
+  };
+
+  // Numeric literals (with or without trailing root dot) never need DNS.
   char trimmed[256] = {};
   size_t tlen = a[5];
   if (tlen && name[tlen - 1] == '.') --tlen;
@@ -5790,17 +5829,18 @@ Sys resolve4(const uint64_t* a) {
     memcpy(trimmed, name, tlen);
     in_addr literal{};
     if (inet_pton(AF_INET, trimmed, &literal) == 1) {
-      if (cap >= 4) {
+      if (stage_cap >= 4) {
         out_len = 4;
-        if (!copy_out(a[2], &literal, 4) || !copy_out(a[3], &out_len, sizeof out_len))
-          return Sys::fail(d::EFAULT_);
+        memcpy(stage, &literal, 4);
       }
-      return Sys::ok();
+      return finish();
+    }
+    if (dual && inet_pton(AF_INET6, trimmed, addresses.v6[0]) == 1) {
+      addresses.n6 = 1;
+      return finish();
     }
   }
 
-  uint8_t stage[256] = {};
-  const size_t stage_cap = std::min<size_t>(cap, sizeof stage);
   int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
   if (fd < 0) return Sys::fail(d::err(errno));
   timeval tv{5, 0};
@@ -5814,7 +5854,7 @@ Sys resolve4(const uint64_t* a) {
     threads::BlockingGuard bg;
     if (connect(fd, reinterpret_cast<sockaddr*>(&server), sizeof server) == 0) {
       used_android_dns = true;
-      query_dnsproxyd_stream(fd, name, a[5], stage, stage_cap, &out_len);
+      query_dnsproxyd_stream(fd, name, a[5], stage, stage_cap, &out_len, dual ? &addresses : nullptr);
     }
     close(fd);
     // Only an unreachable resolver socket falls back: a connected dnsproxyd that
@@ -5824,10 +5864,11 @@ Sys resolve4(const uint64_t* a) {
       resolve4_linux_dns(name, a[5], stage, stage_cap, &out_len);
     }
   }
-  if (out_len && !copy_out(a[2], stage, out_len)) return Sys::fail(d::EFAULT_);
-  if (!copy_out(a[3], &out_len, sizeof out_len)) return Sys::fail(d::EFAULT_);
-  return Sys::ok();
+  return finish();
 }
+
+Sys resolve4(const uint64_t* a) { return resolve_name(a, false); }
+Sys resolve_addresses(const uint64_t* a) { return resolve_name(a, true); }
 
 bool net_call(int n, const uint64_t* a, Sys* out) {
   if (n >= B___nexus_open && n <= B___channel_set_opt)

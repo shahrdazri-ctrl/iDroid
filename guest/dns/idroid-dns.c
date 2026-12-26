@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // iOS's name lookups through Android's resolver, which uses the active network's DNS
-// settings, including Private DNS (net.idroid.resolve4). Two ways in:
+// settings, including Private DNS (net.idroid.resolve4 or net.idroid.resolve).
+// Two ways in:
 // - DNS-SD getaddrinfo requests from Network.framework, on com.apple.dnssd.service;
 // - DNS queries from mDNSResponder, which answers libc's getaddrinfo (CFHost, C and C++
 //   HTTP clients; issue #210). It asks the servers of iOS's DNS configuration, which configd
@@ -27,6 +28,7 @@
 #include <unistd.h>
 #include <xpc/xpc.h>
 #include <TargetConditionals.h>
+#include "../../kernel/host_resolution.h"
 
 #if defined(TARGET_OS_OSX) && TARGET_OS_OSX
 #define IDROID_DNS_MAC 1
@@ -60,6 +62,48 @@ static size_t resolve_ipv4(const char* name, size_t len, bool local, uint32_t ad
   if (sysctlbyname("net.idroid.resolve4", addresses, &bytes, (void*)name, len) || bytes > capacity)
     return 0;
   return bytes / sizeof(*addresses);
+}
+
+// The service queue observes changes to the default route. Only a satisfied
+// path advertising IPv6 should incur AAAA queries on Android. Never cache
+// resolver answers across a network or Private DNS policy change.
+static bool have_ipv6;
+
+static void observe_path(const uint8_t* buf, size_t len) {
+  // XNU bsd/net/necp.h: result type FLAGS (7), SATISFIED (0x20), HAS_IPV6 (8).
+  bool available = false;
+  for (size_t at = 0; at + 5 <= len;) {
+    uint32_t size;
+    memcpy(&size, buf + at + 1, 4);
+    if (size > len - at - 5) break;
+    if (buf[at] == 7 && size == 4) {
+      uint32_t flags;
+      memcpy(&flags, buf + at + 5, 4);
+      available = (flags & 0x28u) == 0x28u;
+      break;
+    }
+    at += 5 + size;
+  }
+  __atomic_store_n(&have_ipv6, available, __ATOMIC_RELAXED);
+}
+
+static void resolve_host(const char* name, size_t len, bool local, bool ipv6_only,
+                         struct IdroidDnsAddresses* reply) {
+  memset(reply, 0, sizeof *reply);
+  if (local) {
+    reply->n6 = 1;
+    memcpy(reply->v6[0], &loopback6, sizeof loopback6);
+  } else if (__atomic_load_n(&have_ipv6, __ATOMIC_RELAXED)) {
+    size_t bytes = sizeof *reply;
+    int rc = sysctlbyname("net.idroid.resolve", reply, &bytes, (void*)name, len);
+    if (!rc && bytes == sizeof *reply && reply->n4 <= 16 && reply->n6 <= 16) return;
+    int error = errno;
+    memset(reply, 0, sizeof *reply);
+    // An older kernel can lack the combined operation. A negative or
+    // malformed response must never trigger a second name lookup.
+    if (!rc || error != ENOENT) return;
+  }
+  if (!ipv6_only) reply->n4 = (uint32_t)resolve_ipv4(name, len, local, reply->v4);
 }
 
 static void answer(xpc_connection_t peer, xpc_object_t request);
@@ -142,15 +186,17 @@ static void answer(xpc_connection_t peer, xpc_object_t request) {
   q.want_svcb = xpc_dictionary_get_value(params, "service_scheme") != NULL;
   xpc_retain(peer);
   dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-    uint32_t addresses[16];
+    struct IdroidDnsAddresses addresses;
     bool local = localhost_name(q.host, q.host_len);
-    size_t count = resolve_ipv4(q.host, q.host_len, local, addresses);
+    resolve_host(q.host, q.host_len, local, false, &addresses);
     xpc_object_t results = xpc_array_create(NULL, 0);
     if (q.want_svcb) add_record(results, q.name, kTypeHTTPS, NULL, 0);
-    add_record(results, q.name, kTypeAAAA, local ? &loopback6 : NULL, local ? sizeof(loopback6) : 0);
-    if (!count) add_record(results, q.name, kTypeA, NULL, 0);
-    for (size_t i = 0; i < count; ++i)
-      add_record(results, q.name, kTypeA, &addresses[i], sizeof(addresses[i]));
+    if (!addresses.n6) add_record(results, q.name, kTypeAAAA, NULL, 0);
+    for (uint32_t i = 0; i < addresses.n6; ++i)
+      add_record(results, q.name, kTypeAAAA, addresses.v6[i], sizeof(addresses.v6[i]));
+    if (!addresses.n4) add_record(results, q.name, kTypeA, NULL, 0);
+    for (uint32_t i = 0; i < addresses.n4; ++i)
+      add_record(results, q.name, kTypeA, &addresses.v4[i], sizeof(addresses.v4[i]));
     xpc_object_t event = xpc_dictionary_create(NULL, NULL, 0);
     xpc_dictionary_set_uint64(event, "id", q.req_id);
     xpc_dictionary_set_value(event, "results", results);
@@ -234,8 +280,13 @@ static void reply(struct Query* q) {
         if (!append_address(out, &len, type, &addresses[i], sizeof(addresses[i]))) break;
         ++count;
       }
-    } else if (type == kTypeAAAA && local) {
-      count = append_address(out, &len, type, &loopback6, sizeof(loopback6));
+    } else if (type == kTypeAAAA) {
+      struct IdroidDnsAddresses addresses;
+      resolve_host(name, name_len, local, true, &addresses);
+      for (uint32_t i = 0; i < addresses.n6; ++i) {
+        if (!append_address(out, &len, type, addresses.v6[i], sizeof(addresses.v6[i]))) break;
+        ++count;
+      }
     }
   }
   out[7] = (uint8_t)count;
@@ -647,8 +698,10 @@ static void publish_service(void) {
       if (necp_src) {
         dispatch_source_set_event_handler(necp_src, ^{
           uint8_t buf[128];
-          while (necp_client_action(necp_fd, 16 /* COPY_UPDATED_RESULT */, client_id,
-                                    sizeof client_id, buf, sizeof buf) > 0) {
+          int n;
+          while ((n = necp_client_action(necp_fd, 16 /* COPY_UPDATED_RESULT */, client_id,
+                                         sizeof client_id, buf, sizeof buf)) > 0) {
+            if ((size_t)n <= sizeof buf) observe_path(buf, (size_t)n);
           }
           sync_now();
         });
