@@ -63,7 +63,7 @@ struct Artwork: View {
 struct ListingView: View {
     let entry: Listing
     @State private var showPage = false
-    @State private var showCard = false
+    @StateObject private var card = StoreCard()
 
     var body: some View {
         List {
@@ -103,9 +103,7 @@ struct ListingView: View {
                 Button { showPage = true } label: {
                     Label("View Apple’s web page", systemImage: "safari")
                 }
-                Button { showCard = true } label: {
-                    Label("Show App Store card", systemImage: "rectangle.bottomthird.inset.filled")
-                }
+                cardAction
                 ShareLink(item: entry.webURL)
             } footer: {
                 Text(entry.webURL.absoluteString).textSelection(.enabled)
@@ -114,10 +112,97 @@ struct ListingView: View {
         .navigationTitle("App Details")
         .navigationBarTitleDisplayMode(.inline)
         .sheet(isPresented: $showPage) { WebListing(url: entry.webURL).ignoresSafeArea() }
-        .appStoreOverlay(isPresented: $showCard) {
-            let configuration = SKOverlay.AppConfiguration(appIdentifier: String(entry.id), position: .bottom)
-            configuration.userDismissible = true
-            return configuration
+        .onDisappear { card.dismiss() }
+    }
+
+    @ViewBuilder private var cardAction: some View {
+        switch card.state {
+        case .loading:
+            HStack(spacing: 12) {
+                ProgressView()
+                Text("Loading App Store card…")
+                Spacer()
+                Button("Cancel") { card.dismiss() }.buttonStyle(.borderless)
+            }
+        case .visible:
+            Button("Dismiss App Store card") { card.dismiss() }
+        case .idle, .failed:
+            Button { card.show(entry.id) } label: {
+                Label("Show App Store card", systemImage: "rectangle.bottomthird.inset.filled")
+            }
+            if case .failed(let explanation) = card.state {
+                Text(explanation).font(.footnote).foregroundStyle(.secondary)
+            }
+        }
+    }
+}
+
+// Keep StoreKit in charge of the actual card. A scene can be covered,
+// disappear or reject a recommendation without ever drawing one.
+@MainActor
+private final class StoreCard: NSObject, ObservableObject, SKOverlayDelegate {
+    enum State { case idle, loading, visible, failed(String) }
+    @Published private(set) var state = State.idle
+    private var current: SKOverlay?
+    private weak var scene: UIWindowScene?
+
+    func show(_ id: Int64) {
+        guard current == nil else { return }
+        let active = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+            .filter { $0.activationState == .foregroundActive && $0.keyWindow != nil }
+        guard active.count == 1, let window = active.first else {
+            state = .failed("Return to App Finder and try again.")
+            return
+        }
+        let config = SKOverlay.AppConfiguration(appIdentifier: String(id), position: .bottom)
+        config.userDismissible = true
+        let overlay = SKOverlay(configuration: config)
+        scene = window
+        current = overlay
+        state = .loading
+        overlay.delegate = self
+        overlay.present(in: window)
+    }
+
+    func dismiss() {
+        guard current != nil else { return }
+        let window = scene
+        clear()
+        if let window { SKOverlay.dismiss(in: window) }
+    }
+
+    private func clear() {
+        current?.delegate = nil
+        current = nil
+        scene = nil
+        state = .idle
+    }
+
+    func storeOverlayDidFinishPresentation(_ overlay: SKOverlay, transitionContext: SKOverlay.TransitionContext) {
+        if current === overlay { state = .visible }
+    }
+
+    func storeOverlayDidFinishDismissal(_ overlay: SKOverlay, transitionContext: SKOverlay.TransitionContext) {
+        if current === overlay { clear() }
+    }
+
+    func storeOverlayDidFailToLoad(_ overlay: SKOverlay, error: Error) {
+        guard current === overlay else { return }
+        clear()
+        let failure = error as NSError
+        let code = failure.domain == SKErrorDomain ? SKError.Code(rawValue: failure.code) : nil
+        switch code {
+        case .overlayCancelled: break
+        case .overlayPresentedInBackgroundScene:
+            state = .failed("Return to App Finder and try again.")
+        case .storeProductNotAvailable:
+            state = .failed("This app is unavailable in the current App Store region. The chart region only changes public listings.")
+        case .overlayTimeout:
+            state = .failed("The App Store card timed out. Check your network or view Apple’s web page.")
+        case .unsupportedPlatform, .clientInvalid:
+            state = .failed("StoreKit can’t show a card here. You can still view Apple’s web page.")
+        default:
+            state = .failed("The App Store couldn’t load this card. Try Apple’s web page above.")
         }
     }
 }
