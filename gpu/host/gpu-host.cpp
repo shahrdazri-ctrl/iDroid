@@ -97,6 +97,7 @@
 #include "RgfxUserClientABI.hpp"
 
 #include "gpu_link.h"
+#include "mem_warm.hpp"
 
 #include "control_wait.hpp"
 #include "display_events.hpp"
@@ -353,7 +354,7 @@ struct SurfaceBlock {
                                         // or `releasing`: the device refused its release
   bool making = true;                   // its SURFACE_PAGES is not answered yet
   bool releasing = false;               // its BLOCK_RELEASE is not answered yet
-  uint64_t cpu_gen = 0;                 // its count of read-write CPU locks
+  uint64_t cpu_gen = 0;                 // advances on CPU write locks and publications
   bool syncing = false;                 // a CPU lock of it is making its pages current
   bool written = false;                 // a command buffer wrote it since the pages were last made current
   SurfaceWrites::List writes;  // (queue, seqno) of the buffers that write it, not retired
@@ -418,6 +419,21 @@ class Host {
 
   bool start(DisplayOut* display, uint64_t surface_ram_bytes) {
     display_out_ = display;
+    if (display_out_) {
+      display_out_->set_release_callback(
+          [](void* ctx, uint64_t name, uint64_t value) {
+            static_cast<Host*>(ctx)->display_signal(name, value);
+          },
+          this,
+          [](void* ctx, uint64_t name) {
+            return static_cast<Host*>(ctx)->display_event_admit(name);
+          });
+      display_out_->set_showing_callback(
+          [](void* ctx, bool showing) {
+            static_cast<Host*>(ctx)->warm_.on_visibility(showing);
+          },
+          this);
+    }
     RvgMemoryRange ram_range = {};
     RvgMemoryMap ram_map = {&ram_range, 1};
     if (surface_ram_bytes) {
@@ -533,6 +549,8 @@ class Host {
         surfaces_in_place_ ? "in place, cached" : "copied", (unsigned long long)(ram_size_ >> 20),
         info.version == RGFX_DEVICE_INFO_VERSION ? info.min_linear_alignment_bgra8 : 0);
     apply_placement();
+    warm_.start();
+    warm_.trigger_start();
     return true;
   }
 
@@ -700,6 +718,9 @@ class Host {
               },
               [&] {
                 if (g_verbose) copied_at = trace_now_ms();
+                if (display_out_ && display_event_ready(rq.in[6]) &&
+                    display_out_->defer_release(rq.in[2], rq.in[6], rq.in[7]))
+                  return true;
                 return display_signal(rq.in[6], rq.in[7]) == kIOReturnSuccess;
               });
           // A declined picture whose render's wait failed is the failed wait it was before the
@@ -763,6 +784,23 @@ class Host {
           rp.out[1] = gpulink::kSurfacePolling;
           pass_fd = ram_fd_;
           break;
+        case gpulink::kSurfacePublish: {
+          if (rq.scalars_in != 1 || !rq.in[0] || rq.in[0] > UINT32_MAX) {
+            rp.result = kIOReturnBadArgument;
+            break;
+          }
+          // Export is not another CPU lock. Never wait for a writer or
+          // replace a dirty device image with the contents of the pages.
+          std::lock_guard<std::mutex> hold(surface_lock_);
+          auto it = surfaces_.find(static_cast<uint32_t>(rq.in[0]));
+          if (it != surfaces_.end()) {
+            SurfaceBlock& b = it->second;
+            if (!b.making && !b.releasing && !b.syncing && !b.written && b.writes.empty())
+              store64(region_ + b.offset + kSurfaceGenAt, ++b.cpu_gen);
+          }
+          rp.result = kIOReturnSuccess;
+          break;
+        }
         case gpulink::kSurfaceLock:
           rp.result = surface_lock(fd, static_cast<uint32_t>(rq.in[0]), rq.in[1] != 0);
           break;
@@ -2699,16 +2737,22 @@ class Host {
 
   // No process holds the port: its name goes, and the display's event of it.
   void event_unname(uint64_t name) {
+    if (display_out_) display_out_->begin_unname(name);
     EventPort e;
+    bool found = false;
     {
       std::lock_guard<std::mutex> hold(lock_);
       auto it = events_.find(name);
-      if (it == events_.end()) return;
-      e = it->second;
-      display_events_.unlink(it->second);
-      events_.erase(it);
-      events_changed_.notify_all();
+      if (it != events_.end()) {
+        found = true;
+        e = it->second;
+        display_events_.unlink(it->second);
+        events_.erase(it);
+        events_changed_.notify_all();
+      }
     }
+    if (display_out_) display_out_->end_unname(name);
+    if (!found) return;
     if (!e.display_obj && !e.exported && !e.exporting) return;
     // Invalidate the host port and wake its waiters before waiting for an
     // unrelated display operation. Its device object still lives until this
@@ -3801,6 +3845,17 @@ class Host {
     }
   }
 
+  bool display_event_admit(uint64_t name) {
+    std::lock_guard<std::mutex> hold(lock_);
+    auto it = events_.find(name);
+    return it != events_.end() && it->second.exported && it->second.display_ready;
+  }
+
+  bool display_event_ready(uint64_t name) {
+    if (display_event_admit(name)) return true;
+    return display_event(name) != 0;
+  }
+
   int32_t display_signal(uint64_t name, uint64_t value) {
     uint64_t obj = 0;
     {
@@ -4151,7 +4206,7 @@ class Host {
   DisplayOut* display_out_ = nullptr;  // --display: where presented surfaces go
   static constexpr uint32_t kPresentCopied = 0x49444350;  // IDCP, CompleteAnswer::android_copy_notice
   static constexpr uint64_t kSwapWaitMaxMs = 60000;  // the most of a swap's wait a present adds to it
-  static constexpr int kHiddenPresentWaitMs = 500;  // paces backgrounded-app presents to ~2 Hz while keeping panel-link fallback alive
+  static constexpr int kHiddenPresentWaitMs = 100;  // paces backgrounded-app presents to ~10 Hz while bounding evented iOS surface bursts well below 1024 MiB surface RAM
   int present_drawn_ms_ = kPresentDrawnMs;  // how long a present waits for its picture
   std::atomic<uint64_t> presents_not_drawn_{0};
   FrameHint frame_hint_{say, g_guest_work_hint};
@@ -4171,6 +4226,7 @@ class Host {
   std::mutex size_cache_lock_;
   std::unordered_map<SizeDescKey, RgfxSizeAndAlign, SizeDescHash> size_cache_cur_, size_cache_prev_;
   GpuPerf perf_{say};
+  MemWarm warm_{say};
   const int placement_fd_ = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
   PeerWatcher peers_;
 };

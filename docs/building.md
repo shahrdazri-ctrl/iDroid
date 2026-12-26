@@ -6,7 +6,7 @@ How to build iDroid from source, package the Android APK, deploy from a computer
 ## Build requirements
 
 - **macOS with Xcode:** the iOS SDK builds the components that run inside iOS
-  (`guest/audio`, `guest/camera`, `guest/clipboard`, `guest/dns`, `guest/gamepad`, `guest/installer`, `guest/location`, `guest/maps`, `guest/panel`, `guest/share`, `tests/guest`, and the Metal bundle).
+  (`guest/airdrop`, `guest/airplay`, `guest/audio`, `guest/camera`, `guest/cellular`, `guest/clipboard`, `guest/dns`, `guest/gamepad`, `guest/installer`, `guest/location`, `guest/maps`, `guest/panel`, `guest/share`, `guest/stopwatch`, `tests/guest`, and the Metal bundle).
 - **Android SDK & NDK:** Android SDK (platform 37, build-tools) and NDK 29.
 - **Build tools:** CMake, Ninja, a JDK, Go (see `tools/fwprep/go.mod`), and Python 3
   ([`uv`](https://github.com/astral-sh/uv) for `fw/isa_census.py`).
@@ -46,12 +46,13 @@ Build each component and pack the APK:
 ```sh
 scripts/build.sh            # ikernel                   -> build/android/ikernel
 scripts/build-camera.sh     # Camera2 guest provider  -> build/camera
-scripts/build-airplay.sh    # screen mirroring encoder  -> build/guest-airplay
+scripts/build-airplay.sh    # AirPlay HEVC + CarPlay ftvc encoder -> build/guest-airplay
 scripts/build-audio.sh      # the speaker's driver      -> build/guest-audio
 scripts/build-gamepad.sh    # controller feedback      -> build/guest-gamepad
 scripts/build-dns.sh        # DNS for Network.framework -> build/guest-dns
-scripts/build-installer.sh  # IPA installer, Maps/share/sensors and Mac input agent -> build/guest-installer
+scripts/build-installer.sh  # IPA installer, Maps/share/sensors, stopwatch pair and Mac input agent -> build/guest-installer
 scripts/build-location.sh   # the location daemon       -> build/guest-location
+scripts/build-cellular.sh   # the mobile signal daemon  -> build/guest-cellular
 scripts/build-apk.sh        # the Android app           -> build/apk/idroid.apk
 ```
 
@@ -137,6 +138,7 @@ macOS ([`ipsw`](https://github.com/blacktop/ipsw) works too):
 build/host/fwprep ls IMAGE.aea [PATH]
 build/host/fwprep extract IMAGE.aea DEST [PATH]
 build/host/fwprep decrypt IMAGE.aea OUT
+build/host/fwprep ota OTA.aea DEST [DEVICETREE]   # the System volume of a full OTA update
 ```
 
 For a Mac download, **Settings → Apps and files → Extract apps from a DMG**
@@ -155,7 +157,8 @@ The next extraction or deleting the Mac removes an interrupted copy.
 
 The reader accepts unencrypted, single-file UDIF images with XML block tables,
 HFS+/HFSX or one supported APFS volume. The input and extracted files are each
-limited to 4 GiB in total. HFS+ files needing resource forks, filesystem
-compression or overflow extents and links leaving the bundle are unsupported.
+limited to 4 GiB in total. HFS+ files needing resource forks (other than those
+of filesystem compression) or overflow extents and links leaving the bundle are
+unsupported.
 This does not mount the volume or run package installers. The firmware commands
 above still require APFS for disk images.

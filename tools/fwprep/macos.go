@@ -11,6 +11,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"hash/fnv"
+	"io"
 	"math"
 	"os"
 	"path/filepath"
@@ -34,6 +35,34 @@ func macVolumeUUID(bsd string) string {
 	_, _ = h.Write([]byte("macos-" + bsd))
 	sum := h.Sum32()
 	return fmt.Sprintf("DAC0%04X-0000-4000-8000-%012X", sum>>16, sum&0xFFFF)
+}
+
+// macTrackpadService builds the built-in pointer HID service for macOS so hidd's
+// IOHIDPointerScrollFilter binds System Settings -> Trackpad -> Tracking speed
+// (HIDTrackpadAcceleration) and trackpad scroll scaling to it.
+func macTrackpadService(id *ids) *regNode {
+	element := func(page, usage uint64, relative bool) value {
+		return vDict{{"UsagePage", vNum(page)}, {"Usage", vNum(usage)}, {"IsRelative", vBool(relative)}}
+	}
+	pointer := vArray{element(1, 0x30, true), element(1, 0x31, true)} // X, Y
+	for button := uint64(1); button <= 5; button++ {
+		pointer = append(pointer, element(9, button, false))
+	}
+	scroll := vArray{element(1, 0x38, true), element(0x0C, 0x238, true)}
+	return hidService(id, "pointer", "Apple Internal Trackpad", 0x01, 0x02, vDict{
+		{"DeviceUsagePairs", vArray{
+			vDict{{"DeviceUsagePage", vNum(1)}, {"DeviceUsage", vNum(2)}},
+			vDict{{"DeviceUsagePage", vNum(1)}, {"DeviceUsage", vNum(1)}}}},
+		{"RelativePointer", vDict{{"Elements", pointer}}},
+		{"Scroll", vDict{{"Elements", scroll}}},
+		{"SupportedHIDEventMask", vNum(1<<17 | 1<<6)}, // pointer and scroll
+		{"HIDPointerButtonCount", vU32(5)},
+		{"HIDPointerAccelerationType", vStr("HIDTrackpadAcceleration")},
+		{"HIDScrollAccelerationType", vStr("HIDTrackpadScrollAcceleration")},
+		// IOHIDEventService's default resolutions in 16.16 fixed point.
+		{"HIDPointerResolution", vU32(400 << 16)},
+		{"HIDScrollResolution", vU32(9 << 16)},
+	})
 }
 
 // buildMacRegistry builds the IOKit registry for an Apple Silicon Mac firmware.
@@ -114,6 +143,12 @@ func buildMacRegistryWithIdentity(dt *dtNode, devID *deviceIdentity) *regNode {
 				}
 				continue
 			}
+			if len(p.value) > 0 && isAllZero(p.value) {
+				if f, ok := macFills[p.name]; ok {
+					props.set(p.name, vData(f))
+					continue
+				}
+			}
 			props.set(p.name, vData(p.value))
 		}
 		name := "device-tree"
@@ -188,31 +223,48 @@ func buildMacRegistryWithIdentity(dt *dtNode, devID *deviceIdentity) *regNode {
 		service("AppleSEPManager", "AppleSEPManager", base, nil, id),
 		service("IOKitDiagnostics", "IOKitDiagnostics", base, nil, id),
 		service("IOUserServer", "IOUserServer", base, nil, id),
+		// LiveFS, FSKit's file systems in the kernel: fskitd hands it its port at start and
+		// quits without it, and StorageKit (diskutil, Settings' Storage) waits on fskitd.
+		service("com_apple_filesystems_lifs", "com_apple_filesystems_lifs", base, nil, id),
 		batteryService(id),
 	}
 
 	// APFS storage hierarchy for macOS (System sealed + Data RW + Preboot + VM + iSC).
 	media := []string{"IOMedia", "IOStorage", "IOService", "IORegistryEntry", "OSObject"}
 	const apfsContent = "41504653-0000-11AA-AA11-00306543ECAC"
+	const apfsContainerContent = "EF57347C-0000-11AA-AA11-00306543ECAC"
 	roleValues := map[string]uint64{
 		"System": 0x1, "User": 0x2, "Recovery": 0x4, "VM": 0x8, "Preboot": 0x10,
 		"Installer": 0x20, "Data": 0x40, "Update": 0xC0, "xART": 0x100, "Hardware": 0x140,
 	}
-	volume := func(bsd, role, name string, writable, sealed bool, snapshot string) *regNode {
-		parts := strings.Split(bsd, "s")
-		minor, _ := strconv.Atoi(parts[len(parts)-1])
+	// Each volume its own device number: disk1s1 is 1,4 and the next volumes count on from there.
+	// uuidKey is the name a volume had before the APFS disks were synthesized (disk0s1s1): its
+	// UUID stays the one the Data volume was made with.
+	// System and Data share VolGroupUUID so macOS volume-group lookups (e.g. Install.framework's
+	// IFDiskManager) map firmlinked Data paths (/Applications, /Library) back to "/".
+	bootVolGroupUUID := macVolumeUUID("disk0s1s1")
+	nextMinor := uint64(4)
+	volume := func(bsd, uuidKey, role, name string, writable, sealed bool, snapshot string) *regNode {
+		minor := nextMinor
+		nextMinor++
+		var unit uint64
+		fmt.Sscanf(bsd, "disk%d", &unit)
 		sealedStr := "No"
 		if sealed {
 			sealedStr = "Yes"
 		}
 		props := vDict{
 			{"BSD Name", vStr(bsd)}, {"RoleValue", vNum(roleValues[role])},
-			{"BSD Major", vNum(1)}, {"BSD Minor", vNum(uint64(minor + 3))},
-			{"Role", strs(role)}, {"FullName", vStr(name)}, {"UUID", vStr(macVolumeUUID(bsd))},
-			{"Content", vStr(apfsContent)}, {"Writable", vBool(writable)}, {"Sealed", vStr(sealedStr)},
+			{"BSD Major", vNum(1)}, {"BSD Minor", vNum(minor)}, {"BSD Unit", vNum(unit)},
+			{"Role", strs(role)}, {"FullName", vStr(name)}, {"UUID", vStr(macVolumeUUID(uuidKey))},
+			{"Content", vStr(apfsContent)}, {"Content Hint", vStr(apfsContent)}, {"Writable", vBool(writable)},
+			{"Sealed", vStr(sealedStr)},
 			{"Whole", vBool(false)}, {"Leaf", vBool(true)}, {"Removable", vBool(false)},
 			{"Ejectable", vBool(false)}, {"Encrypted", vBool(false)}, {"Size", vNum(64 << 30)},
 			{"Preferred Block Size", vNum(4096)}, {"Open", vBool(true)}, {"Status", vStr("Online")},
+		}
+		if role == "System" || role == "Data" {
+			props = append(props, kv{"VolGroupUUID", vStr(bootVolGroupUUID)})
 		}
 		var kids []*regNode
 		if snapshot != "" {
@@ -235,17 +287,16 @@ func buildMacRegistryWithIdentity(dt *dtNode, devID *deviceIdentity) *regNode {
 		chain:  []string{"AppleAPFSContainer", "IOStorage", "IOService", "IORegistryEntry", "OSObject"},
 		planes: 1, id: id.take(),
 		props: vDict{
-			{"BSD Name", vStr("disk0s1")},
-			{"Content", vStr("EF57347C-0000-11AA-AA11-00306543ECAC")},
+			{"Content", vStr(apfsContainerContent)},
 			{"UUID", vStr("DAC00000-0000-4000-8000-0000000000C0")},
 		},
 		children: []*regNode{
-			volume("disk0s1s1", "System", "Macintosh HD", false, true, "com.apple.os.update-0000000000000000"),
-			volume("disk0s1s2", "Data", "Data", true, false, ""),
-			volume("disk0s1s3", "Preboot", "Preboot", true, false, ""),
-			volume("disk0s1s4", "VM", "VM", true, false, ""),
-			volume("disk0s1s5", "Recovery", "Recovery", true, false, ""),
-			volume("disk0s1s6", "Update", "Update", true, false, ""),
+			volume("disk1s1", "disk0s1s1", "System", "Macintosh HD", false, true, ""),
+			volume("disk1s2", "disk0s1s2", "Data", "Data", true, false, ""),
+			volume("disk1s3", "disk0s1s3", "Preboot", "Preboot", true, false, ""),
+			volume("disk1s4", "disk0s1s4", "VM", "VM", true, false, ""),
+			volume("disk1s5", "disk0s1s5", "Recovery", "Recovery", true, false, ""),
+			volume("disk1s6", "disk0s1s6", "Update", "Update", true, false, ""),
 		},
 	}
 	const iscGUID = "69646961-6700-11AA-AA11-00306543ECAC"
@@ -254,22 +305,52 @@ func buildMacRegistryWithIdentity(dt *dtNode, devID *deviceIdentity) *regNode {
 		chain:  []string{"AppleAPFSContainer", "IOStorage", "IOService", "IORegistryEntry", "OSObject"},
 		planes: 1, id: id.take(),
 		props: vDict{
-			{"BSD Name", vStr("disk0s2")},
-			{"Content", vStr("EF57347C-0000-11AA-AA11-00306543ECAC")},
+			{"Content", vStr(apfsContainerContent)},
 			{"UUID", vStr("DAC00000-0000-4000-8000-0000000000C1")},
 		},
 		children: []*regNode{
-			volume("disk0s2s1", "Preboot", "iSCPreboot", true, false, ""),
-			volume("disk0s2s2", "xART", "xART", true, false, ""),
-			volume("disk0s2s3", "Hardware", "Hardware", true, false, ""),
+			volume("disk2s1", "disk0s2s1", "Preboot", "iSCPreboot", true, false, ""),
+			volume("disk2s2", "disk0s2s2", "xART", "xART", true, false, ""),
+			volume("disk2s3", "disk0s2s3", "Hardware", "Hardware", true, false, ""),
 		},
+	}
+	// As on a Mac, an APFS partition holds a container scheme, and the scheme a synthesized whole
+	// disk (diskN, AppleAPFSMedia) with the container and its volumes (diskNsM) under it.
+	// StorageKit finds a container's physical stores as the IOMedia parents of the scheme
+	// above its disk; without them storagekitd retries every 100 ms for ever.
+	apfsDisk := func(unit, size uint64, c *regNode) *regNode {
+		minor := nextMinor
+		nextMinor++
+		return &regNode{
+			name: "AppleAPFSContainerScheme", class: "AppleAPFSContainerScheme",
+			chain:  []string{"AppleAPFSContainerScheme", "IOPartitionScheme", "IOStorage", "IOService", "IORegistryEntry", "OSObject"},
+			planes: 1, id: id.take(),
+			children: []*regNode{{
+				name: "AppleAPFSMedia", class: "AppleAPFSMedia", chain: cat(media, "AppleAPFSMedia"),
+				planes: 1, id: id.take(),
+				props: vDict{
+					{"BSD Name", vStr(fmt.Sprintf("disk%d", unit))}, {"Whole", vBool(true)}, {"Leaf", vBool(false)},
+					{"Content", vStr(apfsContainerContent)}, {"Content Hint", vStr(apfsContainerContent)},
+					{"BSD Major", vNum(1)}, {"BSD Minor", vNum(minor)}, {"BSD Unit", vNum(unit)},
+					{"Size", vNum(size)}, {"Preferred Block Size", vNum(4096)}, {"Writable", vBool(true)},
+					{"Removable", vBool(false)}, {"Ejectable", vBool(false)}, {"Open", vBool(true)},
+				},
+				children: []*regNode{c},
+			}},
+		}
 	}
 	physical := &regNode{
 		name: "APPLE SSD", class: "IOMedia", chain: media, planes: 1, id: id.take(),
 		props: vDict{
 			{"BSD Name", vStr("disk0")}, {"Whole", vBool(true)}, {"Size", vNum(128 << 30)},
 			{"BSD Major", vNum(1)}, {"BSD Minor", vNum(0)}, {"Preferred Block Size", vNum(4096)},
-			{"Content", vStr("GUID_partition_scheme")},
+			{"Content", vStr("GUID_partition_scheme")}, {"BSD Unit", vNum(0)}, {"Leaf", vBool(false)},
+			{"Writable", vBool(true)}, {"Removable", vBool(false)}, {"Ejectable", vBool(false)},
+			// DiskArbitration takes a disk's icon from the media or the drivers above it.
+			{"IOMediaIcon", vDict{
+				{"CFBundleIdentifier", vStr("com.apple.iokit.IOStorageFamily")},
+				{"IOBundleResourceFile", vStr("Internal.icns")},
+			}},
 		},
 		children: []*regNode{
 			{
@@ -279,9 +360,10 @@ func buildMacRegistryWithIdentity(dt *dtNode, devID *deviceIdentity) *regNode {
 					{"Content", vStr(strings.Replace(apfsContent, "41504653", "7C3457EF", 1))},
 					{"Content Hint", vStr(strings.Replace(apfsContent, "41504653", "7C3457EF", 1))},
 					{"BSD Major", vNum(1)}, {"BSD Minor", vNum(1)}, {"Preferred Block Size", vNum(4096)},
-					{"Whole", vBool(false)}, {"Size", vNum(128 << 30)},
+					{"Whole", vBool(false)}, {"Size", vNum(128 << 30)}, {"BSD Unit", vNum(0)}, {"Leaf", vBool(false)},
+					{"Writable", vBool(true)}, {"Removable", vBool(false)}, {"Ejectable", vBool(false)},
 				},
-				children: []*regNode{container},
+				children: []*regNode{apfsDisk(1, 128<<30, container)},
 			},
 			{
 				name: "iSCContainer", class: "IOMedia", chain: media, planes: 1, id: id.take(),
@@ -290,9 +372,10 @@ func buildMacRegistryWithIdentity(dt *dtNode, devID *deviceIdentity) *regNode {
 					{"Content", vStr(iscGUID)},
 					{"Content Hint", vStr(iscGUID)},
 					{"BSD Major", vNum(1)}, {"BSD Minor", vNum(2)}, {"Preferred Block Size", vNum(4096)},
-					{"Whole", vBool(false)}, {"Size", vNum(512 << 20)},
+					{"Whole", vBool(false)}, {"Size", vNum(512 << 20)}, {"BSD Unit", vNum(0)}, {"Leaf", vBool(false)},
+					{"Writable", vBool(true)}, {"Removable", vBool(false)}, {"Ejectable", vBool(false)},
 				},
-				children: []*regNode{iscContainer},
+				children: []*regNode{apfsDisk(2, 512<<20, iscContainer)},
 			},
 		},
 	}
@@ -301,7 +384,7 @@ func buildMacRegistryWithIdentity(dt *dtNode, devID *deviceIdentity) *regNode {
 	// HID services: desktop keyboard (0x01/0x06), trackpad pointer (0x01/0x02), consumer buttons (0x0C/0x01).
 	services = append(services,
 		hidService(id, "keyboard", "Apple Internal Keyboard", 0x01, 0x06, nil),
-		hidService(id, "pointer", "Apple Internal Trackpad", 0x01, 0x02, nil),
+		macTrackpadService(id),
 		hidService(id, "buttons", "Buttons", 0x0C, 0x01, nil),
 		hidService(id, "touchscreen", "Touchscreen", 0x0D, 0x04,
 			vDict{{"DisplayIntegrated", vBool(true)}, {"displayUUID", vStr(displayUUID)}}),
@@ -627,6 +710,9 @@ var macCoreDaemons = map[string]bool{
 // a context, so the password it is given is never verified and the sheet only shakes
 // (issue #3317, twelve "Unable to get LA context" entries in the guest's unified log).
 // It stays on demand like the rest of this list: launchd spawns it when a client asks.
+// com.apple.suhelperd is kept on demand as well: softwareupdated asks it to create the
+// download folder of an update, and with the job cut every download (the Command Line
+// Tools that xcode-select and Homebrew install) fails as "could not be verified".
 var macDisabledDaemons = map[string]bool{
 	"com.apple.DumpPanic":                        true,
 	"com.apple.DumpPanicRecoveryOS":              true,
@@ -699,7 +785,6 @@ var macDisabledDaemons = map[string]bool{
 	"com.apple.symptomsd-diag":                   true,
 	"com.apple.spindump":                         true,
 	"com.apple.SubmitDiagInfo":                   true,
-	"com.apple.suhelperd":                        true,
 	"com.apple.dasd":                             true,
 	"com.apple.coreduetd":                        true,
 	"com.apple.biomed":                           true,
@@ -757,7 +842,8 @@ var macCoreAgents = map[string]bool{
 // Cloud, Siri/AI, and hardware-only agents that consume gigabytes of RAM or
 // crash-loop in the guest even when poked on demand.
 // com.apple.chronod is deliberately absent: it is required by WidgetKit and lives in
-// macCoreAgents above.
+// macCoreAgents above. Photos uses photolibraryd to open and create its library,
+// and its widget uses photoanalysisd. Keep their Mach services on demand.
 var macDisabledAgents = map[string]bool{
 	"dev.idroid.macos.desktop":                               true,
 	"com.apple.Siri":                                         true,
@@ -800,9 +886,7 @@ var macDisabledAgents = map[string]bool{
 	"com.apple.transparencyd":                                true,
 	"com.apple.ScreenTimeAgent":                              true,
 	"com.apple.knowledge-agent":                              true,
-	"com.apple.photoanalysisd":                               true,
 	"com.apple.mediaanalysisd":                               true,
-	"com.apple.photolibraryd":                                true,
 	"com.apple.askpermissiond":                               true,
 	"com.apple.AskPermissionUI":                              true,
 	"com.apple.assistant_cdmd":                               true,
@@ -855,7 +939,7 @@ func macJobProgram(job map[string]any) string {
 	return ""
 }
 
-const macLaunchdPruneVersion = "mac-14\n"
+const macLaunchdPruneVersion = "mac-16\n"
 
 // enableMacMenuBarHost enables the macOS 27 MenuBarAgent.  Its LaunchAgent carries a
 // feature-flag Disabled condition for MenuBarQFA; with the flag off launchd keeps the job
@@ -872,12 +956,40 @@ func enableMacMenuBarHost(root string) error {
 	})
 }
 
+// removeAndSyncDir unlinks path and fsyncs its parent directory so the removal
+// reaches disk before subsequent mutations run.
+func removeAndSyncDir(path string) error {
+	if err := os.Remove(path); err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return err
+	}
+	dir, err := os.Open(filepath.Dir(path))
+	if err != nil {
+		return err
+	}
+	syncErr := dir.Sync()
+	closeErr := dir.Close()
+	if syncErr != nil {
+		return syncErr
+	}
+	return closeErr
+}
+
 // applyMacLaunchdPruning prunes System launchd jobs, removes legacy desktop backdrop
 // helper artifacts on upgrade, and writes the prune version stamp only once all writes succeed.
 func applyMacLaunchdPruning(root string) error {
 	oldMask := syscall.Umask(0)
 	defer syscall.Umask(oldMask)
 
+	// Invalidate any existing stamp durably before modifying or removing live job
+	// directories: an interruption mid-rebuild must not leave a current stamp over
+	// missing or partially restored plists.
+	stampPath := filepath.Join(root, "System/Library/xpc/.launchd.pruned")
+	if err := removeAndSyncDir(stampPath); err != nil {
+		return err
+	}
 	if err := enableMacMenuBarHost(root); err != nil {
 		return err
 	}
@@ -893,7 +1005,10 @@ func applyMacLaunchdPruning(root string) error {
 	if err := removeLegacyMacDesktopBackdrop(root); err != nil {
 		return err
 	}
-	stampPath := filepath.Join(root, "System/Library/xpc/.launchd.pruned")
+	// The job files above are plain writes: flush them before the stamp, or a phone that
+	// restarts on its own right after leaves them zero-filled under a current stamp, and
+	// launchd starts nothing past the boot tasks.
+	syscall.Sync()
 	if err := writeFileAtomic(stampPath, []byte(macLaunchdPruneVersion)); err != nil {
 		return err
 	}
@@ -1038,10 +1153,39 @@ func refreshMacLaunchd(root string) error {
 		return err
 	}
 	stampPath := filepath.Join(root, "System/Library/xpc/.launchd.pruned")
-	if b, err := os.ReadFile(stampPath); err == nil && string(b) == macLaunchdPruneVersion {
+	if b, err := os.ReadFile(stampPath); err == nil && string(b) == macLaunchdPruneVersion &&
+		!macLaunchJobLost(root) {
 		return nil
 	}
 	return applyMacLaunchdPruning(root)
+}
+
+// macLaunchJobLost reports a regular .plist job file that is empty or starts with zeros:
+// written by an fwprep that did not flush them before a crash. Pruning again makes them
+// anew from the .orig copies.
+func macLaunchJobLost(root string) bool {
+	for _, rel := range []string{
+		"System/Library/LaunchDaemons", "System/Library/LaunchAgents",
+		"Library/Apple/System/Library/LaunchDaemons", "Library/Apple/System/Library/LaunchAgents",
+	} {
+		entries, _ := os.ReadDir(filepath.Join(root, rel))
+		for _, e := range entries {
+			if !e.Type().IsRegular() || !strings.HasSuffix(e.Name(), ".plist") {
+				continue
+			}
+			f, err := os.Open(filepath.Join(root, rel, e.Name()))
+			if err != nil {
+				continue
+			}
+			head := make([]byte, 8)
+			n, err := f.Read(head)
+			f.Close()
+			if (n == 0 && err == io.EOF) || (n > 0 && bytes.Count(head[:n], []byte{0}) == n) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 const macInputJobKey = "/System/Library/LaunchAgents/dev.idroid.mac-input.plist"
@@ -1366,11 +1510,20 @@ func pruneMacLaunchDir(root, relDir string, core map[string]bool, reabsorbDisabl
 			if reabsorbDisabled {
 				// Re-absorb any plists moved to LaunchAgents.disabled by an earlier build.
 				dis := dir + ".disabled"
-				if disEntries, derr := os.ReadDir(dis); derr == nil {
-					for _, e := range disEntries {
-						_ = os.Rename(filepath.Join(dis, e.Name()), filepath.Join(dir, e.Name()))
+				entries, err := os.ReadDir(dis)
+				if err != nil && !os.IsNotExist(err) {
+					return err
+				}
+				if err == nil {
+					// Leave unmoved jobs for a retry before taking the .orig snapshot.
+					for _, e := range entries {
+						if err := os.Rename(filepath.Join(dis, e.Name()), filepath.Join(dir, e.Name())); err != nil {
+							return err
+						}
 					}
-					_ = os.RemoveAll(dis)
+					if err := os.Remove(dis); err != nil {
+						return err
+					}
 				}
 			}
 			if err := os.Rename(dir, orig); err != nil {
@@ -2000,7 +2153,38 @@ func ensureMacFramebufferPrefs(root string) error {
 		}
 		_ = os.Chmod(dst, 0o644)
 	}
-	return nil
+	return ensureMacLinearWindowServerSurfaces(root)
+}
+
+// iDroid normalizes compressed IOSurface formats to linear storage. If
+// WindowServer expects compressed display pages it can reject the returned
+// format and clear a page before each composite. Set the default in the
+// WindowServer domain, which is distinct from the lowercase framebuffer plist.
+func ensureMacLinearWindowServerSurfaces(root string) error {
+	const key = "CAEnableIOSurfaceCompression"
+	path := filepath.Join(root, "Library/Preferences/com.apple.WindowServer.plist")
+	raw, err := os.ReadFile(path)
+	if err == nil {
+		var prefs map[string]any
+		if _, err := plist.Unmarshal(raw, &prefs); err != nil {
+			return fmt.Errorf("decode %s: %w", path, err)
+		}
+		if _, set := prefs[key]; set {
+			return nil
+		}
+		return mergePlist(path, map[string]any{key: false})
+	}
+	if !os.IsNotExist(err) {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	data, err := plist.Marshal(map[string]any{key: false}, plist.BinaryFormat)
+	if err != nil {
+		return err
+	}
+	return writeFileAtomic(path, data)
 }
 
 // macIdentityPanel reads the panel geometry from the root's identity file.
@@ -2295,6 +2479,23 @@ func preferMacLoginJPEG(root string) error {
 	return os.Rename(heic, backup)
 }
 
+// Photos needs a real Pictures directory for its library. Foundation uses
+// ~/.Trash when resolving the home volume's Trash. Prepare both before login
+// and leave existing entries, including links, alone.
+func ensureMacHomeDirectories(root string) error {
+	r, err := os.OpenRoot(root)
+	if err != nil {
+		return err
+	}
+	defer r.Close()
+	for _, name := range []string{"Pictures", ".Trash"} {
+		if err := r.Mkdir(filepath.Join("Users", macDefaultUser, name), 0o700); err != nil && !os.IsExist(err) {
+			return err
+		}
+	}
+	return nil
+}
+
 // prepareMacOSData initializes a macOS root extracted from an IPSW so it boots directly to the
 // macOS LoginWindow and Aqua desktop for user "darwin" (password "darwin").
 func prepareMacOSData(root string) error {
@@ -2350,6 +2551,9 @@ func prepareMacOSData(root string) error {
 		if err := os.MkdirAll(filepath.Join(root, d), 0o755); err != nil {
 			return err
 		}
+	}
+	if err := ensureMacHomeDirectories(root); err != nil {
+		return err
 	}
 	if _, err := ensureDeviceIdentity(root); err != nil {
 		return fmt.Errorf("device identity: %w", err)

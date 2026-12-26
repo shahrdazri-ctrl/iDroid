@@ -49,9 +49,10 @@ static void levels(void) {
   wire[1] = 235;
   wire[16] = 16;
   wire[17] = 240;
-  CVPixelBufferRef full = NULL, scratch = NULL;
+  CVPixelBufferRef full = NULL;
+  uint16_t cropW = 0, cropH = 0;
   assert(!CVPixelBufferCreate(NULL, 4, 4, kCVPixelFormatType_420YpCbCr8BiPlanarFullRange, NULL, &full));
-  assert(fill_output(full, wire, 4, 4, &scratch));
+  assert(fill_nv12(full, wire, 4, 4, &cropW, &cropH));
   assert(!CVPixelBufferLockBaseAddress(full, kCVPixelBufferLock_ReadOnly));
   uint8_t *y = CVPixelBufferGetBaseAddressOfPlane(full, 0);
   uint8_t *uv = CVPixelBufferGetBaseAddressOfPlane(full, 1);

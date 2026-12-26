@@ -48,6 +48,10 @@ bool test_signal_pending;
 bool guest_sigchld_autoreap() { return test_autoreap; }
 bool guest_signal_has_pending(ThreadHost*) { return test_signal_pending; }
 bool guest_signal_is_caught(int) { return false; }
+namespace iokit {
+std::atomic<int32_t> last_released;
+void release_process(int32_t pid) { last_released = pid; }
+}
 namespace torch {
 void on_process_exit() {}
 void release_process(int32_t) {}
@@ -126,7 +130,24 @@ extern "C" int __wrap_waitid(idtype_t type, id_t id, siginfo_t* si, int options)
 
 // These resource kinds are not used here. Fail if a teardown unexpectedly reaches one.
 
-namespace idroid::iosurface { void port_gone(uint32_t) { fatal("unexpected IOSurface"); } }
+#ifndef IDROID_REAL_IOSURFACE  // surfaceexittest.cpp has the kernel's own
+namespace idroid::iosurface {
+void port_gone(uint32_t) { fatal("unexpected IOSurface"); }
+// Another surface can have the process's from here on: it must have ended on the host.
+void process_gone(int32_t pid) {
+  for (const auto& p : proc::g->procs) {
+    if (p.pid != pid || p.host_pid <= 0) continue;
+    char path[32], stat[256] = {};
+    snprintf(path, sizeof path, "/proc/%d/stat", p.host_pid);
+    FILE* f = fopen(path, "re");
+    if (!f) continue;
+    const char* state = fgets(stat, sizeof stat, f) ? strrchr(stat, ')') : nullptr;
+    if (state && state[2] != 'Z' && state[2] != 'X') fatal("surfaces taken from pid %d, which still runs", pid);
+    fclose(f);
+  }
+}
+}
+#endif
 namespace idroid::memobj { void port_gone(uint64_t) { fatal("unexpected memory entry"); } }
 namespace idroid::gpu { void event_port_gone(uint64_t) { fatal("unexpected GPU event"); } }
 
@@ -342,6 +363,7 @@ void silent_termination() {
   check(!w.result.err && w.result.v0 == static_cast<uint64_t>(c.pid) && w.status == SIGTERM,
         "wildcard wait returns unreported host signal");
   refs(baseline_refs);
+  check(idroid::iokit::last_released == c.pid, "waiter releases unreported producer by guest PID");
   puts("ok blocked wildcard wait catches silent SIGTERM");
 }
 
@@ -356,6 +378,7 @@ void killed_after_exit_report() {
   host_ended(c);
   p::poll_children();
   check(p::g->procs[c.slot].task_gone, "observer cleans reported-but-killed child");
+  check(idroid::iokit::last_released == c.pid, "observer releases dead producer by guest PID");
   check(p::g->procs[c.slot].status == SIGKILL, "host signal supersedes pre-exit status");
   refs(baseline_refs);
   p::poll_children();
@@ -969,7 +992,12 @@ void dyld_record() {
   next.all_image_info_addr = 0x104002000;
   next.all_image_info_size = 192;
   uint32_t execs = self.execs;
+  using Dirty = p::DirtyState;
+  check(p::dirty_control(1, Dirty::kTrack, Dirty::kTracked).err == 0 &&
+        p::dirty_control(1, Dirty::kSet, 1).err == 0 &&
+        p::dirty_control(1, Dirty::kGet, 0).v0 == (Dirty::kTracked | Dirty::kIsDirty), "dirty before exec");
   p::publish_dyld(next, true);
+  check(p::dirty_control(1, Dirty::kGet, 0).v0 == 0 && !self.dirty.busy(0), "exec forgets dirty tracking");
   check(self.execs == execs + 1 && p::dyld_info_of_pid(1, &addr, &size) &&
         addr == next.all_image_info_addr && size == next.all_image_info_size, "exec replaces prior record");
   check(p::update_dyld_info(0x180003000, 256) && !p::update_dyld_info(0x180004000, 256),
@@ -1461,4 +1489,5 @@ int main(int argc, char** argv) {
   if (!strcmp(group, "all") || !strcmp(group, "reap")) background_and_orphan_cleanup();
   if (!strcmp(group, "all") || !strcmp(group, "q1")) q1_late_child(true);
   puts("done");
+  return 0;
 }

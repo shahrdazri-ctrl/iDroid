@@ -9,7 +9,7 @@ import struct
 import zipfile
 
 
-LIBS = """ikernel idroidpanel idroidrelay fwprep gpuhost reims_vgpu reims_vgpu_compile
+LIBS = """ikernel idroidpanel idroidrelay idroidkeygrab fwprep gpuhost reims_vgpu reims_vgpu_compile
 idroid_vulkan vulkan_freedreno vulkan_panfrost file_redirect_hook gsl_alloc_hook hook_impl main_hook"""
 ASSETS = """LICENSE NOTICES.txt camera/ISP.mediacapture airplay/H264H7.videoencoder
 gpu/reims-graphics.bundle/reims-graphics gpu-watch/reims-graphics.bundle/reims-graphics
@@ -17,6 +17,8 @@ gpu-mac/reims-graphics.bundle/Contents/MacOS/reims-graphics
 audio/iDroidAudio.driver/iDroidAudio audio-mac/iDroidAudio.driver/Contents/MacOS/iDroidAudio
 gamepad/GamepadOutput.plugin/GamepadOutput
 daemons/idroid-dns daemons/idroid-sensors.dylib daemons/idroid-pkgclient daemons/idroid-location
+daemons/idroid-airdrop.dylib daemons/idroid-status-bar.dylib daemons/idroid-camera-zoom.dylib
+cellular/idroid-cellular native-clock-phone/idroid-stopwatch.dylib native-clock-watch/idroid-stopwatch.dylib
 daemons/idroid-map-snapshot.dylib daemons/idroid-installd daemons-mac/idroid-dns daemons-mac/idroid-mac-input
 share/Payload/Install.app/Install share/Payload/Install.app/PlugIns/Folder.appex/Folder
 share/Payload/Install.app/PlugIns/Share.appex/Share"""

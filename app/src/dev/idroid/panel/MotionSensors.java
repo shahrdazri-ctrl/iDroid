@@ -122,15 +122,33 @@ final class MotionSensors implements SensorEventListener {
         if (us != 0) cachedPortraitRotation = readPortraitSensorRotation();
         if (sensor == DEVICE_MOTION) {
             if (rotation == null) return;
-            if (motion != null) {
-                SensorAccess.stop(manager, motion, null);
-                motion.stop();
-            }
-            micros[sensor] = us;
-            motion = us == 0 ? null : new DeviceMotion(Math.max(us, FASTEST_US));
-            if (motion != null && !motion.start()) {
-                motion = null;
+            if (us == 0) {
+                if (motion != null) {
+                    SensorAccess.stop(manager, motion, null);
+                    motion.stop();
+                    motion = null;
+                }
                 micros[sensor] = 0;
+            } else {
+                DeviceMotion prev = motion;
+                DeviceMotion next = new DeviceMotion(Math.max(us, FASTEST_US), prev);
+                if (next.start()) {
+                    motion = next;
+                    micros[sensor] = us;
+                    if (prev != null) {
+                        SensorAccess.stop(manager, prev, null);
+                        prev.stop();
+                    }
+                } else {
+                    SensorAccess.stop(manager, next, null);
+                    next.stop();
+                    if (prev != null) {
+                        SensorAccess.stop(manager, prev, null);
+                        prev.stop();
+                        motion = null;
+                    }
+                    micros[sensor] = 0;
+                }
             }
         } else if (sensor == COMPASS_MOTION) {
             if (compassRotation == null || compassMag == null) return;
@@ -308,9 +326,13 @@ final class MotionSensors implements SensorEventListener {
     private final Sensor rotation, rate, userAcceleration;
     private DeviceMotion motion;
 
-    // A new registration starts with empty caches, even on a reconnect at the same rate.
+    // Cold starts and reconnects start with empty caches; non-zero rate changes inherit the
+    // previous instance's cached rate, acceleration, last attitude timestamp, and any pending
+    // cold-start identity filter.
     private final class DeviceMotion implements SensorEventListener {
         private final int us, rateLatency, accelerationLatency;
+        private final boolean coldStart;
+        private final long seedAttitudeNs;
         private final float[] lastRate = new float[3], lastAcceleration = new float[3];
         private final float[] quaternion = new float[4], motionSample = new float[10];
         private long rateTime, accelerationTime = -1;
@@ -329,10 +351,21 @@ final class MotionSensors implements SensorEventListener {
             @Override public void cancelCoalesce() { handler.removeCallbacks(coalesceTimeout); }
         };
 
-        DeviceMotion(int us) {
+        DeviceMotion(int us, DeviceMotion prev) {
             this.us = us;
             rateLatency = latency(rate);
             accelerationLatency = latency(userAcceleration);
+            if (prev != null) {
+                System.arraycopy(prev.lastRate, 0, lastRate, 0, 3);
+                rateTime = prev.rateTime;
+                System.arraycopy(prev.lastAcceleration, 0, lastAcceleration, 0, 3);
+                accelerationTime = prev.accelerationTime;
+                seedAttitudeNs = prev.pacer != null ? prev.pacer.lastAttitudeNs() : -1L;
+                coldStart = prev.pacer == null || prev.pacer.isDroppingInitialIdentity();
+            } else {
+                seedAttitudeNs = -1L;
+                coldStart = true;
+            }
         }
 
         private int latency(Sensor sensor) {
@@ -352,7 +385,8 @@ final class MotionSensors implements SensorEventListener {
                     && SensorAccess.listen(manager, this, accel, us, 0, handler)) {
                 raw = new MotionAxes.RawAcceleration();
             }
-            pacer = new MotionAxes.MotionPacer(us, raw, pacerCallback);
+            pacer = new MotionAxes.MotionPacer(us, raw, pacerCallback, coldStart);
+            if (seedAttitudeNs >= 0) pacer.seedLastAttitudeNs(seedAttitudeNs);
             if (raw == null && userAcceleration != null) {
                 SensorAccess.listen(manager, this, userAcceleration, us, accelerationLatency, handler);
             }

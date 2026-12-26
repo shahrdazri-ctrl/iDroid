@@ -46,23 +46,24 @@ final class NetworkLink extends ConnectivityManager.NetworkCallback {
     private RandomAccessFile lockRaf;
     private FileLock publisherLock;
     private Network defaultNetwork;
+    private LinkProperties defaultProperties;
     private final LinkedHashSet<Network> vpnNetworks = new LinkedHashSet<>();
     private final HashMap<Network, NetworkCapabilities> capabilities = new HashMap<>();
-    private final HashMap<Network, LinkProperties> links = new HashMap<>();
+    private final HashMap<Network, LinkProperties> vpnLinks = new HashMap<>();
 
     // The default and VPN subscriptions can refer to the same Network.
     // Drop the old snapshot only when neither subscription still owns it.
     private void forgetIfInactive(Network network) {
         if (network != null && !network.equals(defaultNetwork) && !vpnNetworks.contains(network)) {
             capabilities.remove(network);
-            links.remove(network);
+            vpnLinks.remove(network);
         }
     }
 
     private LinkProperties properties(Network network) {
         // A synchronous query in a callback can return the old DNS, route or
         // MTU. Use it only for the initial snapshot before the first callback.
-        return links.containsKey(network) ? links.get(network) : cm.getLinkProperties(network);
+        return vpnLinks.containsKey(network) ? vpnLinks.get(network) : cm.getLinkProperties(network);
     }
 
     private final ConnectivityManager.NetworkCallback vpnCallback = new ConnectivityManager.NetworkCallback() {
@@ -77,7 +78,7 @@ final class NetworkLink extends ConnectivityManager.NetworkCallback {
         @Override public void onLinkPropertiesChanged(Network network, LinkProperties properties) {
             synchronized (NetworkLink.class) {
                 if (current != NetworkLink.this || !vpnNetworks.contains(network)) return;
-                links.put(network, properties);
+                vpnLinks.put(network, properties);
                 refreshAll();
             }
         }
@@ -94,6 +95,7 @@ final class NetworkLink extends ConnectivityManager.NetworkCallback {
             synchronized (NetworkLink.class) {
                 if (current != NetworkLink.this) return;
                 if (!vpnNetworks.remove(network)) return;
+                vpnLinks.remove(network);
                 forgetIfInactive(network);
                 refreshAll();
             }
@@ -142,7 +144,6 @@ final class NetworkLink extends ConnectivityManager.NetworkCallback {
                 current.releaseLock();
             }
             current = new NetworkLink(cm, home);
-            current.defaultNetwork = cm.getActiveNetwork();
             cm.registerDefaultNetworkCallback(current);
             NetworkRequest vpnReq = new NetworkRequest.Builder()
                     .addTransportType(NetworkCapabilities.TRANSPORT_VPN)
@@ -154,6 +155,13 @@ final class NetworkLink extends ConnectivityManager.NetworkCallback {
                 // Keep Android's UID-scoped default (which may itself be a
                 // VPN). Never substitute another transport or public resolver.
                 Log.w("iDroid", "Additional VPN monitoring unavailable", unavailable);
+            }
+            if (current.defaultNetwork == null) {
+                current.defaultNetwork = cm.getActiveNetwork();
+                if (current.defaultNetwork != null) {
+                    try { current.defaultProperties = cm.getLinkProperties(current.defaultNetwork); }
+                    catch (RuntimeException ignored) { }
+                }
             }
             current.refreshAll();
             current.acquireLock();
@@ -172,6 +180,9 @@ final class NetworkLink extends ConnectivityManager.NetworkCallback {
         synchronized (NetworkLink.class) {
             if (current != this) return;
             Network previous = defaultNetwork;
+            if (!network.equals(defaultNetwork)) {
+                defaultProperties = null;
+            }
             defaultNetwork = network;
             forgetIfInactive(previous);
             refreshAll();
@@ -181,7 +192,8 @@ final class NetworkLink extends ConnectivityManager.NetworkCallback {
     @Override public void onLinkPropertiesChanged(Network network, LinkProperties properties) {
         synchronized (NetworkLink.class) {
             if (current != this || !network.equals(defaultNetwork)) return;
-            links.put(network, properties);
+            // As with capabilities, the callback can be newer than a synchronous query.
+            defaultProperties = properties;
             refreshAll();
         }
     }
@@ -198,6 +210,7 @@ final class NetworkLink extends ConnectivityManager.NetworkCallback {
         synchronized (NetworkLink.class) {
             if (current != this || !network.equals(defaultNetwork)) return;
             defaultNetwork = null;
+            defaultProperties = null;
             forgetIfInactive(network);
             refreshAll();
         }
@@ -242,7 +255,8 @@ final class NetworkLink extends ConnectivityManager.NetworkCallback {
         for (Network vpn : vpnNetworks) {
             if (vpn == null || seen.contains(vpn)) continue;
             try {
-                LinkProperties lp = properties(vpn);
+                LinkProperties lp = vpn.equals(defaultNetwork)
+                        ? defaultProperties : properties(vpn);
                 if (hasFullV4Default(lp)) {
                     seen.add(vpn);
                     out.add(snapshot(vpn, lp));
@@ -250,17 +264,10 @@ final class NetworkLink extends ConnectivityManager.NetworkCallback {
             } catch (RuntimeException ignored) {
             }
         }
-        Network def = defaultNetwork;
-        if (def != null && !seen.contains(def)) {
-            try {
-                LinkProperties lp = properties(def);
-                if (lp != null) {
-                    seen.add(def);
-                    out.add(snapshot(def, lp));
-                }
-            } catch (RuntimeException ignored) {
-            }
-        }
+        // After a transition, onLinkPropertiesChanged supplies the new route and DNS.
+        // Querying here can briefly pair the new transport with the old network's data.
+        if (defaultProperties != null && !seen.contains(defaultNetwork))
+            out.add(snapshot(defaultNetwork, defaultProperties));
         return out;
     }
 

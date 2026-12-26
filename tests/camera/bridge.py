@@ -37,11 +37,15 @@ stubs = {
         public static class MemoryInfo {public long totalMem=12L<<30,availMem=8L<<30,threshold; public boolean lowMemory;}
         public void getMemoryInfo(MemoryInfo i){}
     }''',
-    'android.graphics.ImageFormat': 'class ImageFormat {public static int YUV_420_888=35;}',
-    'android.graphics.Rect': 'class Rect {public int left,right,top,bottom; public int width(){return 0;} public int height(){return 0;}}',
+    'android.graphics.ImageFormat': 'class ImageFormat {public static int YUV_420_888=35,JPEG=256;}',
+    'android.graphics.Rect': 'class Rect {public int left,right,top,bottom; public int width(){return right-left;} public int height(){return bottom-top;} public boolean isEmpty(){return width()<=0||height()<=0;}}',
+    'android.util.Rational': 'record Rational(float floatValue) {}',
+    'android.hardware.camera2.params.MeteringRectangle': '''record MeteringRectangle(int x,int y,int w,int h,int weight){
+        public static int METERING_WEIGHT_MAX=1000;
+    }''',
     'android.util.Size': 'record Size(int getWidth,int getHeight) {}',
     'android.util.SizeF': 'record SizeF(float getWidth,float getHeight) {}',
-    'android.util.Range': 'record Range<T>(T getLower) {}',
+    'android.util.Range': 'record Range<T extends Comparable<T>>(T getLower,T getUpper) {public T clamp(T value){return value.compareTo(getLower)<0?getLower:value.compareTo(getUpper)>0?getUpper:value;}}',
     'android.util.DisplayMetrics': 'class DisplayMetrics {public int widthPixels=1080,heightPixels=1920;}',
     'android.hardware.display.DisplayManager': 'class DisplayManager {public android.view.Display getDisplay(int n){return null;}}',
     'android.view.Display': '''class Display {public static int DEFAULT_DISPLAY; public Mode getMode(){return null;}
@@ -49,15 +53,20 @@ stubs = {
     'android.view.Surface': 'record Surface(android.media.ImageReader reader) {}',
     'android.util.Log': '''class Log {
         public static void i(String tag,String msg){System.out.println(msg);}
+        public static void w(String tag,String msg){System.err.println(msg);}
         public static void w(String tag,String msg,Throwable t){System.err.println(msg+": "+t);}
     }''',
     'android.os.SystemClock': 'class SystemClock {public static long uptimeMillis(){return System.nanoTime()/1000000;}}',
     'android.os.Process': 'class Process {public static int myUid(){return 1000;}}',
     'android.os.Build': '''class Build {public static class VERSION {public static int SDK_INT=35;}
-        public static class VERSION_CODES {public static int P=28,R=30,S=31;}}''',
+        public static class VERSION_CODES {public static int P=28,Q=29,R=30,S=31;}}''',
     'android.os.HandlerThread': '''class HandlerThread {
         ScheduledThreadPoolExecutor exec = new ScheduledThreadPoolExecutor(1);
-        public HandlerThread(String name){exec.setExecuteExistingDelayedTasksAfterShutdownPolicy(false);}
+        public HandlerThread(String name){
+            exec.setExecuteExistingDelayedTasksAfterShutdownPolicy(false);
+            // Android's Handler declines a post after quitSafely instead of throwing.
+            exec.setRejectedExecutionHandler(new ThreadPoolExecutor.DiscardPolicy());
+        }
         public void start(){}
         public ScheduledThreadPoolExecutor getLooper(){return exec;}
         public void quitSafely(){exec.shutdown();}
@@ -88,6 +97,7 @@ stubs = {
         public LocalSocket accept()throws IOException{return new LocalSocket(fd.accept());}
         public void close()throws IOException{fd.close();}
     }''',
+    'android.net.Credentials': 'record Credentials(int getPid,int getUid) {}',
     'android.net.LocalSocket': '''class LocalSocket implements Closeable {
         public static int SOCKET_STREAM=1;
         ServerSocketChannel server;
@@ -96,8 +106,7 @@ stubs = {
         LocalSocket(SocketChannel socket){this.socket=socket;}
         public void bind(LocalSocketAddress addr)throws IOException{server.bind(java.net.UnixDomainSocketAddress.of(addr.path()));}
         public ServerSocketChannel getFileDescriptor(){return server;}
-        public LocalSocket getPeerCredentials(){return this;}
-        public int getUid(){return 1000;}
+        public Credentials getPeerCredentials(){return new Credentials(1234,1000);}
         public void setSoTimeout(int ms){}
         public InputStream getInputStream(){return Channels.newInputStream(socket);}
         public OutputStream getOutputStream()throws IOException{return new OutputStream(){
@@ -112,24 +121,42 @@ stubs = {
     }''',
     'android.hardware.camera2.CameraAccessException': 'class CameraAccessException extends Exception {}',
     'android.hardware.camera2.params.StreamConfigurationMap': '''class StreamConfigurationMap {
-        public android.util.Size[] getOutputSizes(int format){return new android.util.Size[]{
+        public long getOutputMinFrameDuration(int format,android.util.Size size){return 16666666L;}
+        public android.util.Size[] getOutputSizes(int format){
+            if(format==android.graphics.ImageFormat.JPEG)return null;
+            return new android.util.Size[]{
             new android.util.Size(640,480), new android.util.Size(1920,1080),new android.util.Size(4032,3024)};}
     }''',
     'android.hardware.camera2.CameraCharacteristics': '''class CameraCharacteristics {
         public static int LENS_FACING_FRONT=0,LENS_FACING_BACK=1,REQUEST_AVAILABLE_CAPABILITIES_BURST_CAPTURE=6;
-        public static String LENS_FACING="side",SENSOR_ORIENTATION="mount",SCALER_STREAM_CONFIGURATION_MAP="map",
-            REQUEST_AVAILABLE_CAPABILITIES="caps",CONTROL_ZOOM_RATIO_RANGE="zoom",LENS_INFO_AVAILABLE_FOCAL_LENGTHS="lens",
-            LENS_INFO_AVAILABLE_APERTURES="f", SENSOR_INFO_PHYSICAL_SIZE="size",SENSOR_INFO_PIXEL_ARRAY_SIZE="pixels",
-            LENS_INFO_MINIMUM_FOCUS_DISTANCE="focus",SCALER_AVAILABLE_ROTATE_AND_CROP_MODES="rotate";
+        public record Key<T>(String name){}
+        public static Key<Integer> LENS_FACING=new Key<>("side"),SENSOR_ORIENTATION=new Key<>("mount"),
+            CONTROL_MAX_REGIONS_AE=new Key<>("maxAe"),CONTROL_MAX_REGIONS_AF=new Key<>("maxAf");
+        public static Key<android.hardware.camera2.params.StreamConfigurationMap> SCALER_STREAM_CONFIGURATION_MAP=new Key<>("map");
+        public static Key<int[]> REQUEST_AVAILABLE_CAPABILITIES=new Key<>("caps"),SCALER_AVAILABLE_ROTATE_AND_CROP_MODES=new Key<>("rotate"),
+            CONTROL_AE_AVAILABLE_MODES=new Key<>("ae"),CONTROL_AF_AVAILABLE_MODES=new Key<>("af"),
+            CONTROL_AWB_AVAILABLE_MODES=new Key<>("awb"),EDGE_AVAILABLE_EDGE_MODES=new Key<>("edge"),
+            NOISE_REDUCTION_AVAILABLE_NOISE_REDUCTION_MODES=new Key<>("noise"),LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION=new Key<>("ois");
+        public static Key<android.util.Range<Float>> CONTROL_ZOOM_RATIO_RANGE=new Key<>("zoom");
+        public static Key<android.util.Range<Integer>[]> CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES=new Key<>("fps");
+        public static Key<android.util.Range<Integer>> CONTROL_AE_COMPENSATION_RANGE=new Key<>("comp");
+        public static Key<android.util.Rational> CONTROL_AE_COMPENSATION_STEP=new Key<>("step");
+        public static Key<android.util.SizeF> SENSOR_INFO_PHYSICAL_SIZE=new Key<>("size");
+        public static Key<android.graphics.Rect> SENSOR_INFO_ACTIVE_ARRAY_SIZE=new Key<>("array");
+        public static Key<float[]> LENS_INFO_AVAILABLE_FOCAL_LENGTHS=new Key<>("lens"),LENS_INFO_AVAILABLE_APERTURES=new Key<>("f");
+        public static Key<Float> LENS_INFO_MINIMUM_FOCUS_DISTANCE=new Key<>("focus");
+        public static Key<Boolean> FLASH_INFO_AVAILABLE=new Key<>("flash");
         final boolean front;
         CameraCharacteristics(boolean front){this.front=front;}
         public Set<String> getPhysicalCameraIds(){return Set.of();}
-        @SuppressWarnings("unchecked") public <T>T get(String k){
-            Object value=switch(k){
+        @SuppressWarnings("unchecked") public <T>T get(Key<T> k){
+            Object value=switch(k.name()){
                 case "side" -> front?0:1;
                 case "mount" -> 90;
                 case "map" -> new android.hardware.camera2.params.StreamConfigurationMap();
                 case "caps" -> new int[]{6};
+                case "fps" -> new android.util.Range[]{new android.util.Range<>(30,60)};
+                case "zoom" -> new android.util.Range<>(1f,4f);
                 default -> null;
             };
             return (T)value;
@@ -174,9 +201,28 @@ stubs = {
         }
         public void close(){session=null;m.closes++;}
     }''',
+    'android.hardware.camera2.CaptureResult': '''class CaptureResult {
+        public static int CONTROL_AE_STATE,CONTROL_AF_STATE,CONTROL_AE_STATE_INACTIVE,CONTROL_AE_STATE_CONVERGED=2,
+            CONTROL_AE_STATE_LOCKED=3,CONTROL_AE_STATE_FLASH_REQUIRED=4,CONTROL_AF_STATE_INACTIVE,
+            CONTROL_AF_STATE_ACTIVE_SCAN=3,CONTROL_AF_STATE_PASSIVE_SCAN=1,LENS_APERTURE,
+            LOGICAL_MULTI_CAMERA_ACTIVE_PHYSICAL_ID,SENSOR_EXPOSURE_TIME,SENSOR_SENSITIVITY;
+        public <T> T get(int key){return null;}
+        public long getFrameNumber(){return 1;}
+    }''',
+    'android.hardware.camera2.TotalCaptureResult': 'class TotalCaptureResult extends CaptureResult {}',
     'android.hardware.camera2.CaptureRequest': '''class CaptureRequest {
         public static int SCALER_ROTATE_AND_CROP_NONE=0,SCALER_ROTATE_AND_CROP_180=2,SCALER_ROTATE_AND_CROP,
-            CONTROL_ZOOM_RATIO,FLASH_MODE,FLASH_MODE_TORCH;
+            CONTROL_AE_EXPOSURE_COMPENSATION, CONTROL_AE_MODE, CONTROL_AE_MODE_ON,
+            CONTROL_AE_MODE_ON_ALWAYS_FLASH, CONTROL_AE_MODE_ON_AUTO_FLASH,
+            CONTROL_AE_PRECAPTURE_TRIGGER, CONTROL_AE_PRECAPTURE_TRIGGER_IDLE,
+            CONTROL_AE_PRECAPTURE_TRIGGER_START, CONTROL_AE_REGIONS, CONTROL_AE_TARGET_FPS_RANGE,
+            CONTROL_AF_MODE, CONTROL_AF_MODE_AUTO, CONTROL_AF_MODE_CONTINUOUS_PICTURE,
+            CONTROL_AF_MODE_CONTINUOUS_VIDEO, CONTROL_AF_REGIONS, CONTROL_AF_TRIGGER,
+            CONTROL_AF_TRIGGER_CANCEL, CONTROL_AF_TRIGGER_START, CONTROL_AWB_MODE,
+            CONTROL_AWB_MODE_AUTO, CONTROL_ZOOM_RATIO, EDGE_MODE, EDGE_MODE_HIGH_QUALITY,
+            FLASH_MODE, JPEG_ORIENTATION, JPEG_QUALITY, LENS_OPTICAL_STABILIZATION_MODE,
+            LENS_OPTICAL_STABILIZATION_MODE_ON, NOISE_REDUCTION_MODE,
+            NOISE_REDUCTION_MODE_HIGH_QUALITY;
         public static class Builder {
             public void set(int k,Object v){}
             public void addTarget(Surface target){}
@@ -189,7 +235,11 @@ stubs = {
             public abstract void onConfigured(CameraCaptureSession s);
             public abstract void onConfigureFailed(CameraCaptureSession s);
         }
-        public static class CaptureCallback {public void onCaptureFailed(CameraCaptureSession s,CaptureRequest req,CaptureFailure fail){}}
+        public static class CaptureCallback {
+            public void onCaptureStarted(CameraCaptureSession s,CaptureRequest req,long timestamp,long number){}
+            public void onCaptureFailed(CameraCaptureSession s,CaptureRequest req,CaptureFailure fail){}
+            public void onCaptureCompleted(CameraCaptureSession s,CaptureRequest req,TotalCaptureResult result){}
+        }
         public final List<Surface> targets;
         final CameraManager m;
         CameraCaptureSession(CameraManager m,List<Surface> targets){this.m=m;this.targets=targets;}
@@ -232,7 +282,7 @@ import android.os.Handler;
 """
 panel = Path('app/src/dev/idroid/panel')
 sources = [panel / (name + '.java') for name in
-           'CameraLink CameraYuv CameraScale CameraStream CameraSelection LocalSocketInput PhonePerformance'.split()]
+           'CameraLink CameraYuv CameraScale CameraStream CameraSelection CameraMetering CameraFlash CameraLensGeometry LocalSocketInput PhonePerformance'.split()]
 with tempfile.TemporaryDirectory(dir="build") as tmp:
     for key, code in stubs.items():
         package, name = key.rsplit('.', 1)

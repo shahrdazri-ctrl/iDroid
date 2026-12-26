@@ -389,9 +389,11 @@ bool is_macos_sealed_guest_path(const char* guest_path) {
   auto pfx = [&](const char* s, size_t len) {
     return strncmp(guest_path, s, len) == 0 && (guest_path[len] == 0 || guest_path[len] == '/');
   };
+  // /usr/local is a firmlink into the Data volume (/usr/share/firmlinks): installers and
+  // package managers write there.
   return (pfx("/System", 7) && !pfx("/System/Volumes/Data", 20) &&
           !pfx("/System/Volumes/Hardware", 24)) ||
-         pfx("/usr", 4) || pfx("/bin", 4) || pfx("/sbin", 5);
+         (pfx("/usr", 4) && !pfx("/usr/local", 10)) || pfx("/bin", 4) || pfx("/sbin", 5);
 }
 
 bool is_macos_sealed_host_path(const char* host_path) {
@@ -747,7 +749,12 @@ void apply_guest_mode(struct ::stat& st, const char* host_path, int fd, bool fol
       st.st_uid = own[0];
       st.st_gid = own[1];
     } else {
-      const Owner def = S_ISLNK(st.st_mode) ? link_owner(host_path, fd) : default_owner(host_path, fd);
+      // Linux forbids user.* xattrs on symlinks, sockets, and FIFOs (set_owner ignores
+      // EPERM for them), so inherit the parent directory's guest owner instead of defaulting
+      // to root outside the home directory.
+      const Owner def = (S_ISLNK(st.st_mode) || S_ISSOCK(st.st_mode) || S_ISFIFO(st.st_mode))
+                            ? link_owner(host_path, fd)
+                            : default_owner(host_path, fd);
       st.st_uid = def.uid;
       st.st_gid = def.gid;
     }

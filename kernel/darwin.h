@@ -10,14 +10,14 @@ namespace idroid::darwin {
 
 // errno (Darwin values; suffixed to avoid the host's macros).
 enum : int {
-  EPERM_ = 1, ENOENT_ = 2, ESRCH_ = 3, EINTR_ = 4, EIO_ = 5, EBADF_ = 9, ECHILD_ = 10,
+  EPERM_ = 1, ENOENT_ = 2, ESRCH_ = 3, EINTR_ = 4, EIO_ = 5, E2BIG_ = 7, EBADF_ = 9, ECHILD_ = 10,
   EDEADLK_ = 11, ENOMEM_ = 12, EACCES_ = 13, EFAULT_ = 14, EBUSY_ = 16, EEXIST_ = 17, EXDEV_ = 18,
   ENODEV_ = 19, ENXIO_ = 6, ENOTDIR_ = 20, EISDIR_ = 21, EINVAL_ = 22, EMFILE_ = 24, ENOTTY_ = 25, ENOSPC_ = 28,
   ESPIPE_ = 29, EROFS_ = 30, EPIPE_ = 32, ERANGE_ = 34, EAGAIN_ = 35, EINPROGRESS_ = 36,
   EALREADY_ = 37, ENOTSOCK_ = 38, ENOPROTOOPT_ = 42, EPROTONOSUPPORT_ = 43,
   ENOTSUP_ = 45, EAFNOSUPPORT_ = 47, EADDRNOTAVAIL_ = 49, ETIMEDOUT_ = 60,
   ECONNREFUSED_ = 61, ELOOP_ = 62, ENAMETOOLONG_ = 63, ENOTEMPTY_ = 66, ENOLCK_ = 77,
-  ENOSYS_ = 78, EOVERFLOW_ = 84, ECANCELED_ = 89, ENOATTR_ = 93, EOPNOTSUPP_ = 102,
+  ENOSYS_ = 78, EOVERFLOW_ = 84, ECANCELED_ = 89, ENOATTR_ = 93, EBADMSG_ = 94, EOPNOTSUPP_ = 102,
   EOWNERDEAD_ = 105,
 };
 
@@ -43,6 +43,12 @@ enum : int {
 inline constexpr int AT_FDCWD_ = -2;
 inline constexpr int AT_EACCESS_ = 0x10;
 inline constexpr int AT_SYMLINK_NOFOLLOW_ = 0x20;
+inline constexpr int AT_SYMLINK_FOLLOW_ = 0x40;
+// Neither the last component nor any before it may be a link: XNU's namei stops with ELOOP
+// at a link it would have to follow, and a call that does not follow its last component
+// (AT_SYMLINK_NOFOLLOW, unlinkat, linkat's first path without AT_SYMLINK_FOLLOW) is given
+// a last link itself. fstatat, faccessat, fchmodat, fchownat, unlinkat and linkat take it.
+inline constexpr int AT_SYMLINK_NOFOLLOW_ANY_ = 0x800;
 inline constexpr int AT_REMOVEDIR_ = 0x80;
 // The bits fstatat, and fchmodat and fchownat, take for flags: AT_SYMLINK_NOFOLLOW 0x20,
 // AT_SYMLINK_NOFOLLOW_ANY 0x800, AT_RESOLVE_BENEATH 0x2000 and AT_UNIQUE 0x8000, and of

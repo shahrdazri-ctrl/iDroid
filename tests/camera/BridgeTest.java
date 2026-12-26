@@ -169,15 +169,19 @@ class Device {
     static final int PHONE=1;
     static int current(Object c){return PHONE;}
 }
-class CameraControls {
-    boolean change(int n){return false;}
-    void apply(CameraCharacteristics c,CaptureRequest.Builder b){}
+class CameraJpeg {
+    static byte[] decodeToNv12Frame(byte[] data,int w,int h,int rotation,long timestamp){throw new AssertionError();}
 }
 class TorchLink {
     interface CameraTorch {void set(boolean on);}
-    static void cameraStreaming(String id,CameraTorch t){}
+    static void cameraOpening(String id,boolean flash,CameraTorch t){}
+    static boolean cameraConfigured(String id,boolean flash,CameraTorch t){return false;}
+    static boolean isCurrentCameraRequest(CameraTorch t,boolean on){return true;}
     static void cameraClosed(CameraTorch t){}
     static void cameraTorchSet(CameraTorch t,boolean on){}
 }
-class VideoEncoderLink {static void serve(Object s,boolean hevc){throw new AssertionError();}}
+class VideoEncoderLink {
+    static final int MODE_CAMERA_AVC=8,MODE_SCREEN_HEVC=9,MODE_CARPLAY_AVC=11;
+    static void serve(Object s,int mode,int rate){throw new AssertionError();}
+}
 class R {static class string {static int camera_permission_off,camera_black,camera_retry;}}

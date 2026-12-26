@@ -17,6 +17,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <bit>
 #include <initializer_list>
 #include <map>
 #include <mutex>
@@ -250,6 +251,8 @@ bool adopt(const char* from, const std::vector<uint8_t>& bytes) {
 
 // The host's socket, "" for none. Set before the first fork.
 std::string g_host;
+// All clients write to the same log, including those started after the host died.
+std::atomic<uint32_t>* g_refusals = nullptr;
 // The handshake peer is shared by this boot's clients, including forked children.
 int g_host_pidfd = -1;
 pid_t g_host_pid = -1;
@@ -339,7 +342,9 @@ bool connect_host(int fd) {
 int dial() {
   int fd = socket(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0);
   if (fd >= 0 && !connect_host(fd)) {
+    const int error = errno;
     ::close(fd);
+    errno = error;
     return -1;
   }
   return fd;
@@ -383,9 +388,26 @@ bool exchange(int fd, const gpulink::Request& rq, const void* struct_in, gpulink
   while (n < 0 && errno == EINTR && !thread_ending());
   if (n < 0) return false;  // No control message was received.
   int got = -1;
-  for (cmsghdr* cm = CMSG_FIRSTHDR(&reply); cm; cm = CMSG_NXTHDR(&reply, cm))
-    if (cm->cmsg_level == SOL_SOCKET && cm->cmsg_type == SCM_RIGHTS) memcpy(&got, CMSG_DATA(cm), sizeof got);
-  bool ok = n >= static_cast<ssize_t>(sizeof rp) && (reply.msg_flags & MSG_TRUNC) == 0;
+  bool cmsg_bad = false;
+  for (cmsghdr* cm = CMSG_FIRSTHDR(&reply); cm; cm = CMSG_NXTHDR(&reply, cm)) {
+    if (cm->cmsg_level != SOL_SOCKET || cm->cmsg_type != SCM_RIGHTS) continue;
+    if (cm->cmsg_len < CMSG_LEN(0)) {
+      cmsg_bad = true;
+      continue;
+    }
+    const size_t count = (cm->cmsg_len - CMSG_LEN(0)) / sizeof(int);
+    for (size_t i = 0; i < count; ++i) {
+      int fd_in = -1;
+      memcpy(&fd_in, CMSG_DATA(cm) + i * sizeof(int), sizeof fd_in);
+      if (got < 0) got = fd_in;
+      else if (fd_in >= 0) {
+        ::close(fd_in);
+        cmsg_bad = true;
+      }
+    }
+  }
+  bool ok = n >= static_cast<ssize_t>(sizeof rp) && !cmsg_bad &&
+            (reply.msg_flags & (MSG_TRUNC | MSG_CTRUNC)) == 0;
   if (ok) {
     memcpy(&rp, recv_buf, sizeof rp);
     ok = sizeof rp + rp.struct_out_size == static_cast<size_t>(n) && rp.scalars_out <= gpulink::kScalars;
@@ -433,7 +455,16 @@ int take_connection(uint32_t* generation, uint64_t* owner, bool require_open) {
   }
   const int fd = dial();
   if (fd < 0) {
-    logf("ikernel: the GPU's host at %s is gone (errno %d)", g_host.c_str(), errno);
+    // Repeated refusals can displace the crash from the previous boot's 64 KiB
+    // tail. Keep the first and each doubling, without delaying a single retry.
+    const int error = errno;
+    if (error == ECONNREFUSED) {
+      const uint32_t count = g_refusals->fetch_add(1, std::memory_order_relaxed) + 1;
+      if (std::has_single_bit(count))
+        logf("ikernel: the GPU's host at %s is gone (errno %d), refusals so far: %u", g_host.c_str(), error, count);
+    } else {
+      logf("ikernel: the GPU's host at %s is gone (errno %d)", g_host.c_str(), error);
+    }
     return -1;
   }
   {
@@ -467,6 +498,7 @@ int take_connection(uint32_t* generation, uint64_t* owner, bool require_open) {
     ::close(fd);
     return -2;
   }
+  g_refusals->store(0, std::memory_order_relaxed);
   if (!g_client) {
     g_client = rp.client;
     g_key = rp.key;
@@ -773,7 +805,10 @@ bool use_host(const char* socket_path) {
     logf("ikernel: --gpu %s: the host gave no device", socket_path);
     g_host.clear();
   }
-  if (ok) g_gone = shm::make<GonePorts>();
+  if (ok) {
+    g_gone = shm::make<GonePorts>();
+    g_refusals = shm::make<std::atomic<uint32_t>>();
+  }
   return ok;
 }
 
@@ -802,9 +837,12 @@ void write_corevideo_alignment() {
   const char* root = path::root();
   if (!root || !*root) return;
   char dir[path::kMax], file[path::kMax + 64], fresh[path::kMax + 80];
-  snprintf(dir, sizeof dir, "%s/private/var/preferences", root);
-  snprintf(file, sizeof file, "%s/com.apple.corevideo.plist", dir);
-  snprintf(fresh, sizeof fresh, "%s.new", file);
+  int dlen = snprintf(dir, sizeof dir, "%s/private/var/preferences", root);
+  if (dlen < 0 || static_cast<size_t>(dlen) >= sizeof dir) return;
+  int flen = snprintf(file, sizeof file, "%s/com.apple.corevideo.plist", dir);
+  if (flen < 0 || static_cast<size_t>(flen) >= sizeof file) return;
+  int nlen = snprintf(fresh, sizeof fresh, "%s.new", file);
+  if (nlen < 0 || static_cast<size_t>(nlen) >= sizeof fresh) return;
   char plist[512];
   const int n = snprintf(plist, sizeof plist,
                          "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
@@ -814,6 +852,7 @@ void write_corevideo_alignment() {
                          "\t<key>corevideo_minimum_alignment</key>\n\t<integer>%u</integer>\n"
                          "</dict>\n</plist>\n",
                          g_surface_rows);
+  if (n <= 0 || static_cast<size_t>(n) >= sizeof plist) return;
   // The same file already there: nothing to write.
   if (int fd = ::open(file, O_RDONLY | O_CLOEXEC); fd >= 0) {
     char have[sizeof plist];
@@ -823,7 +862,21 @@ void write_corevideo_alignment() {
   }
   mkdir(dir, 0755);
   int fd = ::open(fresh, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
-  bool ok = fd >= 0 && write(fd, plist, n) == n;
+  bool ok = fd >= 0;
+  size_t off = 0;
+  while (ok && off < static_cast<size_t>(n)) {
+    ssize_t w = write(fd, plist + off, static_cast<size_t>(n) - off);
+    if (w < 0) {
+      if (errno == EINTR) continue;
+      ok = false;
+      break;
+    }
+    if (w == 0) {
+      ok = false;
+      break;
+    }
+    off += static_cast<size_t>(w);
+  }
   if (fd >= 0) ok = ::close(fd) == 0 && ok;
   if (ok) ok = rename(fresh, file) == 0;
   if (!ok) {
@@ -1240,6 +1293,8 @@ bool surface_ram(int* fd, uint64_t* size, bool* polling) {
   if (polling) *polling = g_ram_polling;
   return true;
 }
+
+void surface_publish(uint32_t id) { any_call(gpulink::kSurfacePublish, {id}); }
 
 void surface_lock(uint32_t id, bool read_only) { any_call(gpulink::kSurfaceLock, {id, read_only ? 1u : 0u}); }
 

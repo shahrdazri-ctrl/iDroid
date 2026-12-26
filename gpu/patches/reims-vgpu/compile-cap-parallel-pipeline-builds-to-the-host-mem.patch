@@ -7,25 +7,26 @@ Subject: [PATCH] compile: cap parallel pipeline builds to the host memory
 Signed-off-by: shahrd Azri <shahrdazri@gmail.com>
 Upstream-Status: Pending
 ---
- crates/reims-vgpu/src/graphics/compile.rs | 8 +++++++-
- 1 file changed, 7 insertions(+), 1 deletion(-)
+ crates/reims-vgpu/src/graphics/compile.rs | 9 ++++++++-
+ 1 file changed, 8 insertions(+), 1 deletion(-)
 
 diff --git a/crates/reims-vgpu/src/graphics/compile.rs b/crates/reims-vgpu/src/graphics/compile.rs
-index 05f809ba880d638f12018f0b2ad31f9063a83213..82875aa59fbbfd17fd3198e538f7a1de22b1ca43 100644
+index 381a1cb2f9672eba97298117c5719da4010ea0c5..75b5d768e39455ec38ac6ff44a30b7b4f1bf0fcb 100644
 --- a/crates/reims-vgpu/src/graphics/compile.rs
 +++ b/crates/reims-vgpu/src/graphics/compile.rs
-@@ -608,7 +608,13 @@ impl CompilePool {
-     /// clock.
+@@ -792,7 +792,14 @@ impl CompilePool {
      pub(crate) fn new(now: Now) -> CompilePool {
          let cores = std::thread::available_parallelism().map_or(MIN_THREADS, |n| n.get());
--        CompilePool::with_threads(compile_pool_threads(cores), now)
-+        // Also respect the Android launcher's memory budget, keeping a spare thread.
+         let room = reims_vgpu_vulkan::os::free_memory_beside_guest;
+-        CompilePool::with_threads(compile_pool_threads(cores), now, room)
++        // Bound the number of concurrent driver builds in addition to checking
++        // free memory before each one. Keep a spare worker for foreground traffic.
 +        let ceiling = std::env::var("REIMS_VGPU_COMPILE_WORKERS")
 +            .ok()
 +            .and_then(|value| value.parse::<usize>().ok())
 +            .unwrap_or(MAX_THREADS)
 +            .clamp(MIN_THREADS, MAX_THREADS);
-+        CompilePool::with_threads(compile_pool_threads(cores).min(ceiling), now)
++        CompilePool::with_threads(compile_pool_threads(cores).min(ceiling), now, room)
      }
  
      /// The platform's monotonic clock, as the pool reads it.

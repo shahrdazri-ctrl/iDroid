@@ -8,14 +8,14 @@ Signed-off-by: shahrd Azri <shahrdazri@gmail.com>
 Upstream-Status: Pending
 ---
  crates/reims-vgpu/src/graphics.rs            | 12 +++-
- crates/reims-vgpu/src/graphics/precompile.rs | 70 +++++++++++++++++---
- 2 files changed, 70 insertions(+), 12 deletions(-)
+ crates/reims-vgpu/src/graphics/precompile.rs | 68 +++++++++++++++++---
+ 2 files changed, 69 insertions(+), 11 deletions(-)
 
 diff --git a/crates/reims-vgpu/src/graphics.rs b/crates/reims-vgpu/src/graphics.rs
-index 9ec644e86f411833eeb5257465abe560621cfc8b..17dac5e9e3c27d0b39453646fcf7b38f4f113e2d 100644
+index 45213abb912de3e24c1eca7717c5fc23ef9bb4f9..114b0a786b7faa7e77f15d2b7eb10740d20e0708 100644
 --- a/crates/reims-vgpu/src/graphics.rs
 +++ b/crates/reims-vgpu/src/graphics.rs
-@@ -5741,7 +5741,11 @@ impl<P: ApiPlatform> GraphicsControl<P> {
+@@ -6322,7 +6322,11 @@ impl<P: ApiPlatform> GraphicsControl<P> {
          const BATCH: usize = 32;
          // Publish admission before scanning a large cache.
          precompile::progress("running", 0, 0, 0);
@@ -28,7 +28,7 @@ index 9ec644e86f411833eeb5257465abe560621cfc8b..17dac5e9e3c27d0b39453646fcf7b38f
          let total = entries.len();
          log::warn!(target: "reims_vgpu::graphics", "precompile: {total} entries");
          let started = Instant::now();
-@@ -5751,7 +5755,9 @@ impl<P: ApiPlatform> GraphicsControl<P> {
+@@ -6332,7 +6336,9 @@ impl<P: ApiPlatform> GraphicsControl<P> {
          let base = u64::from(precompile::CONTEXT) << RGFX_CONTEXT_OBJ_ID_SHIFT;
          let mut stopped = false;
          precompile::progress("running", 0, total, 0);
@@ -39,45 +39,43 @@ index 9ec644e86f411833eeb5257465abe560621cfc8b..17dac5e9e3c27d0b39453646fcf7b38f
              if matches!(precompile::take_request(), Some(precompile::Request::Stop)) {
                  stopped = true;
                  break;
-@@ -5771,7 +5777,7 @@ impl<P: ApiPlatform> GraphicsControl<P> {
+@@ -6351,7 +6357,7 @@ impl<P: ApiPlatform> GraphicsControl<P> {
                  let decoder = me
                      .decoders
                      .sender(Some(precompile::CONTEXT), Sinks::default());
 -                let outcome = me.precompile_one(&decoder, kept, &mut libraries, base, &mut next_id);
 +                let outcome = me.precompile_one(&decoder, &kept, &mut libraries, base, &mut next_id);
-                 precompile::making(None);
+                 precompile::made();
                  outcome
              });
 diff --git a/crates/reims-vgpu/src/graphics/precompile.rs b/crates/reims-vgpu/src/graphics/precompile.rs
-index baf6abdebd1a9d26cc739a144444ee6c742838e1..452f32a59e2b56193060ac333a5c8df1d1bb270c 100644
+index 6a55c321001084531a31261e7ff79082b3210e60..9ac2f79ca7d483b26c5f23ec75be3f24a662caba 100644
 --- a/crates/reims-vgpu/src/graphics/precompile.rs
 +++ b/crates/reims-vgpu/src/graphics/precompile.rs
-@@ -255,18 +255,44 @@ pub(crate) fn note_pipeline(form: &[u8], libraries: &[(u32, LibraryKey)]) {
-     let _ = store.writes.send(Write::Entry { hash, bytes, keys });
- }
+@@ -364,17 +364,42 @@ pub(crate) fn note_pipeline(form: &[u8], libraries: &[(u32, LibraryKey)]) {
  
--/// Every entry kept, the first seen first.
+ /// Every entry kept, the first seen first; none where the marker of a host that ended is still
+ /// there, as nothing is made then ([`making`]) and there is no use in reading them.
 -pub(crate) fn entries() -> Vec<Entry> {
-+/// Every entry kept, the first seen first. None means Android stopped the
-+/// scan under pressure. Drop the partial list before compiling anything.
++/// An interrupted scan returns None, so the partial list is never replayed.
 +pub(crate) fn entries() -> Option<Vec<Entry>> {
-     let Some(store) = store() else {
+     let Some(store) = store().filter(|s| !s.marker_stays) else {
 -        return Vec::new();
 +        return Some(Vec::new());
      };
 -    let mut out: Vec<Entry> = names(&store.dir.join("entries"))
 -        .into_iter()
--        .filter(|h| !store.quarantined.contains(h))
 -        .filter_map(|h| parse(h, &fs::read(entry_path(&store.dir, &h)).ok()?))
+-        .filter(|e| !store.quarantine.holds(&e.hash, &e.libraries))
 -        .collect();
-+    scan(&store.dir, &store.quarantined, || {
++    scan(&store.dir, &store.quarantine, || {
 +        fs::remove_file(store.dir.join("stop")).is_ok()
 +    })
 +}
 +
 +fn scan(
 +    dir: &Path,
-+    quarantined: &HashSet<Hash>,
++    quarantine: &Quarantine,
 +    mut stop: impl FnMut() -> bool,
 +) -> Option<Vec<Entry>> {
 +    let mut out = Vec::new();
@@ -90,13 +88,12 @@ index baf6abdebd1a9d26cc739a144444ee6c742838e1..452f32a59e2b56193060ac333a5c8df1
 +        let Some(hash) = file.file_name().to_str().and_then(unhex) else {
 +            continue;
 +        };
-+        if quarantined.contains(&hash) {
-+            continue;
-+        }
 +        let Ok(bytes) = fs::read(entry_path(dir, &hash)) else {
 +            continue;
 +        };
-+        if let Some(entry) = parse(hash, &bytes) {
++        if let Some(entry) = parse(hash, &bytes)
++            && !quarantine.holds(&hash, &entry.libraries)
++        {
 +            out.push(entry);
 +        }
 +    }
@@ -106,21 +103,22 @@ index baf6abdebd1a9d26cc739a144444ee6c742838e1..452f32a59e2b56193060ac333a5c8df1
  }
  
  fn parse(hash: Hash, bytes: &[u8]) -> Option<Entry> {
-@@ -536,6 +562,32 @@ mod tests {
+@@ -647,6 +672,33 @@ mod tests {
          (hash, bytes)
      }
  
 +    #[test]
 +    fn interrupted_scan_keeps_entries_for_a_later_boot() {
 +        let dir = scratch("scan");
-+        let mut excluded = HashSet::new();
++        let mut excluded = Quarantine::default();
++        excluded.libraries.insert([42; 32]);
 +        for i in 0..70u8 {
-+            let (hash, mut bytes) = entry_bytes(&[i], &[]);
++            let (hash, mut bytes) = entry_bytes(&[i], &[(1, [i; 32])]);
 +            let end = bytes.len();
 +            bytes[end - 8..].copy_from_slice(&u64::from(70 - i).to_le_bytes());
 +            fs::write(entry_path(&dir, &hash), bytes).unwrap();
 +            if i == 30 {
-+                excluded.insert(hash);
++                excluded.entries.insert(hash);
 +            }
 +        }
 +        let mut polls = 0;
@@ -130,9 +128,9 @@ index baf6abdebd1a9d26cc739a144444ee6c742838e1..452f32a59e2b56193060ac333a5c8df1
 +        });
 +        assert!(interrupted.is_none());
 +        let replay = scan(&dir, &excluded, || false).unwrap();
-+        assert_eq!(replay.len(), 69);
++        assert_eq!(replay.len(), 68);
 +        assert!(replay.windows(2).all(|pair| pair[0].first_seen < pair[1].first_seen));
-+        assert!(replay.iter().all(|entry| !excluded.contains(&entry.hash)));
++        assert!(replay.iter().all(|entry| !excluded.holds(&entry.hash, &entry.libraries)));
 +        fs::remove_dir_all(dir).unwrap();
 +    }
 +

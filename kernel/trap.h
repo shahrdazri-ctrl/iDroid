@@ -12,6 +12,8 @@
 #include <cstdint>
 #include <ucontext.h>
 
+#include "fsevents.h"
+
 namespace idroid {
 struct ThreadHost;
 }
@@ -102,8 +104,8 @@ int replace_guest_slot(int from, int to, int flags);
 void init_ino_cache();
 // Optional Mac volume backed by an existing casefold directory. Set once at boot.
 bool set_casefold_volume(const char* guest);
-// Generate kern.bootsessionuuid once before the first fork so every guest process shares it.
-void init_boot_session_uuid();
+// Set kern.bootsessionuuid and kern.boottime once before any guest forks.
+void init_boot_session();
 void record_inode_path(int32_t fsid, uint64_t ino, const char* guest_path, bool listed = false);
 void note_inode_path(int32_t fsid, uint64_t ino, const char* guest_path);
 bool lookup_inode_path(int32_t fsid, uint64_t ino, char* out, size_t cap);
@@ -229,6 +231,19 @@ bool volume_root(const char* guest);
 // Prefix for the physical spelling of a Mac firmlink, or nullptr.
 const char* firmlink_mount(const char* guest);
 
+// The FSEvents (fsevents.h) of a call that changes what is at a host path. For a file about to
+// be removed or renamed this is made before the call, and posted after it if it succeeded. It
+// looks nothing up unless a watcher wants the event.
+struct EventFile {
+  int32_t type;
+  bool known = false;
+  fsevents::File file;
+  EventFile(int32_t event, const char* host);
+  void post(const EventFile* to = nullptr) const;  // to: a rename's destination, before it
+};
+// After a file or directory was made at host.
+void event_created(const char* host);
+
 // The audit user id (auid) for an audit session id (bsd_misc.cpp), or -1 (AU_DEFAUDITID).
 int32_t audit_auid_of(int32_t asid);
 
@@ -246,9 +261,10 @@ int fchmod_extended(int fd, uint32_t uid, uint32_t gid, int32_t mode);
 Sys named_sem_open(const char* name, int oflag, uint32_t value);
 Sys named_sem_unlink(const char* name);
 
-// APFS fsctl/ffsctl handlers and path getattrlist (bsd_fs.cpp).
+// APFS fsctl/ffsctl handlers, path getattrlist, and fd setattrlist (bsd_fs.cpp).
 bool apfs_fsctl(int fd, uint64_t path_addr, uint32_t req, uint64_t data, uint64_t options, Sys* out);
 Sys getattrlist_path(const char* guest_path, uint64_t alist, uint64_t buf, size_t size, uint64_t options);
+Sys fsetattrlist_fd(int fd, uint64_t alist, uint64_t buf, size_t size, uint64_t options);
 
 const char* bsd_name(int num);
 const char* mach_name(int num);

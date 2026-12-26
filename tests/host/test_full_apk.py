@@ -2,6 +2,7 @@
 """Exercise APK packaging checks with small, generated fixtures."""
 import io
 from pathlib import Path, PurePosixPath
+import xml.etree.ElementTree as ET
 import plistlib
 import runpy
 import struct
@@ -52,6 +53,23 @@ class FullApk(unittest.TestCase):
 
     def test_complete(self):
         self.verify()
+
+    def test_fork_authorities(self):
+        # aapt2 --rename-manifest-package leaves literal provider authorities
+        # alone. A shared authority prevents installation alongside upstream.
+        root = Path(__file__).resolve().parents[2]
+        manifest = ET.parse(root / 'app/AndroidManifest.xml')
+        android = '{http://schemas.android.com/apk/res/android}'
+        providers = manifest.findall('application/provider')
+        self.assertTrue(providers)
+        seen = set()
+        for provider in providers:
+            for name in provider.attrib[android + 'authorities'].split(';'):
+                self.assertTrue(name.startswith('dev.shahrdazri.s23lab.'), name)
+                self.assertNotIn(name, seen)
+                seen.add(name)
+        self.assertIn('dev.shahrdazri.s23lab.watchsettings', seen)
+        self.assertIn('dev.shahrdazri.s23lab.airdrop', seen)
 
     def test_missing_camera(self):
         del self.files['assets/camera/ISP.mediacapture']

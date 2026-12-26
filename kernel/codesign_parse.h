@@ -228,13 +228,14 @@ inline void copy_bounded_cstr(char* dst, size_t cap, const uint8_t* src, size_t 
   dst[n] = '\0';
 }
 
-inline void replace_blob(uint8_t** dst, uint32_t* dst_len, const uint8_t* src, uint32_t len) {
+inline bool replace_blob(uint8_t** dst, uint32_t* dst_len, const uint8_t* src, uint32_t len) {
   uint8_t* p = static_cast<uint8_t*>(malloc(len));
-  if (!p) return;
+  if (!p) return false;
   free(*dst);
   *dst = p;
   memcpy(*dst, src, len);
   *dst_len = len;
+  return true;
 }
 
 // Extracts the preferred SHA-256 CDHash (first 20 bytes) from a Mach-O LC_CODE_SIGNATURE
@@ -245,28 +246,29 @@ inline bool parse_cdhash_at(int fd, uint64_t sig_file_offset, uint32_t sig_size,
   uint8_t* blob = static_cast<uint8_t*>(malloc(sig_size));
   if (!blob) return false;
   bool has_cdhash = false;
-  if (pread(fd, blob, sig_size, static_cast<off_t>(sig_file_offset)) ==
-          static_cast<ssize_t>(sig_size) &&
-      be32(blob) == 0xfade0cc0) {
-    uint32_t count = be32(blob + 8);
-    const uint32_t max_count = (sig_size - 12) / 8;
-    if (count > max_count) count = max_count;
-    bool best_sha256 = false;
-    for (uint32_t k = 0; k < count; ++k) {
-      const uint32_t type = be32(blob + 12 + k * 8);
-      const uint32_t boff = be32(blob + 16 + k * 8);
-      if (boff > sig_size || sig_size - boff < 8) continue;
-      const uint8_t* b = blob + boff;
-      const uint32_t magic = be32(b), blen = be32(b + 4);
-      if (blen < 8 || blen > sig_size - boff) continue;
-      if (magic == 0xfade0c02 && (type == 0 || (type >= 0x1000 && type < 0x1005))) {
-        const uint8_t htype = blen > 37 ? b[37] : 0;
-        if (htype == 2 && (!has_cdhash || !best_sha256)) {
-          uint8_t digest[32];
-          sha256(b, blen, digest);
-          memcpy(cdhash_out, digest, 20);
-          has_cdhash = true;
-          best_sha256 = true;
+  if (pread_all(fd, blob, sig_size, sig_file_offset) && be32(blob) == 0xfade0cc0) {
+    const uint32_t slen = be32(blob + 4);
+    if (slen >= 12 && slen <= sig_size) {
+      uint32_t count = be32(blob + 8);
+      const uint32_t max_count = (slen - 12) / 8;
+      if (count > max_count) count = max_count;
+      bool best_sha256 = false;
+      for (uint32_t k = 0; k < count; ++k) {
+        const uint32_t type = be32(blob + 12 + k * 8);
+        const uint32_t boff = be32(blob + 16 + k * 8);
+        if (boff > slen || slen - boff < 8) continue;
+        const uint8_t* b = blob + boff;
+        const uint32_t magic = be32(b), blen = be32(b + 4);
+        if (blen < 8 || blen > slen - boff) continue;
+        if (magic == 0xfade0c02 && (type == 0 || (type >= 0x1000 && type < 0x1005))) {
+          const uint8_t htype = blen > 37 ? b[37] : 0;
+          if (htype == 2 && (!has_cdhash || !best_sha256)) {
+            uint8_t digest[32];
+            sha256(b, blen, digest);
+            memcpy(cdhash_out, digest, 20);
+            has_cdhash = true;
+            best_sha256 = true;
+          }
         }
       }
     }
@@ -318,54 +320,65 @@ inline bool parse_macho_signature(int fd, ParsedSig* s, bool eager_cdhash = true
               be32(blob) == 0xfade0cc0) {
             uint32_t slen = be32(blob + 4);
             if (slen >= 12 && slen <= datasize) {
+              const bool sb_ok = !keep_superblob || replace_blob(&s->superblob, &s->superblob_len, blob, slen);
+              if (!sb_ok) {
+                free(blob);
+                off += csz;
+                continue;
+              }
               s->superblob_file_off = base + dataoff;
-              s->superblob_len = slen;
-              if (keep_superblob) replace_blob(&s->superblob, &s->superblob_len, blob, slen);
-            }
-            uint32_t count = be32(blob + 8);
-            uint32_t max_count = (datasize - 12) / 8;
-            if (count > max_count) count = max_count;
-            bool best_sha256 = false;
-            for (uint32_t k = 0; k < count; ++k) {
-              uint32_t type = be32(blob + 12 + k * 8), boff = be32(blob + 16 + k * 8);
-              if (boff > datasize || datasize - boff < 8) continue;
-              const uint8_t* b = blob + boff;
-              uint32_t magic = be32(b), blen = be32(b + 4);
-              if (blen < 8 || blen > datasize - boff) continue;
-              if (magic == 0xfade0c02 && (type == 0 || (type >= 0x1000 && type < 0x1005))) {
-                uint8_t htype = blen > 37 ? b[37] : 0;
-                if (type == 0) {
-                  if (blen >= 24) {
-                    uint32_t version = be32(b + 8), ioff = be32(b + 20);
-                    s->cd_flags = be32(b + 12);
-                    if (ioff < blen) copy_bounded_cstr(s->ident, sizeof s->ident, b + ioff, blen - ioff);
-                    if (version >= 0x20200 && blen >= 52) {
-                      uint32_t toff = be32(b + 48);
-                      if (toff && toff < blen) copy_bounded_cstr(s->team, sizeof s->team, b + toff, blen - toff);
+              if (!keep_superblob) s->superblob_len = slen;
+              s->cd_pending = false;
+              s->cd_off = 0;
+              s->cd_len = 0;
+              s->cd_file_off = 0;
+              s->has_cdhash = false;
+              memset(s->cdhash, 0, sizeof s->cdhash);
+              uint32_t count = be32(blob + 8);
+              uint32_t max_count = (slen - 12) / 8;
+              if (count > max_count) count = max_count;
+              bool best_sha256 = false;
+              for (uint32_t k = 0; k < count; ++k) {
+                uint32_t type = be32(blob + 12 + k * 8), boff = be32(blob + 16 + k * 8);
+                if (boff > slen || slen - boff < 8) continue;
+                const uint8_t* b = blob + boff;
+                uint32_t magic = be32(b), blen = be32(b + 4);
+                if (blen < 8 || blen > slen - boff) continue;
+                if (magic == 0xfade0c02 && (type == 0 || (type >= 0x1000 && type < 0x1005))) {
+                  uint8_t htype = blen > 37 ? b[37] : 0;
+                  if (type == 0) {
+                    if (blen >= 24) {
+                      uint32_t version = be32(b + 8), ioff = be32(b + 20);
+                      s->cd_flags = be32(b + 12);
+                      if (ioff < blen) copy_bounded_cstr(s->ident, sizeof s->ident, b + ioff, blen - ioff);
+                      if (version >= 0x20200 && blen >= 52) {
+                        uint32_t toff = be32(b + 48);
+                        if (toff && toff < blen) copy_bounded_cstr(s->team, sizeof s->team, b + toff, blen - toff);
+                      }
                     }
+                    ok = true;
                   }
-                  ok = true;
-                }
-                if (htype == 2 && !best_sha256) {
-                  if (!eager_cdhash && boff <= s->superblob_len &&
-                      blen <= s->superblob_len - boff) {
-                    s->cd_off = boff;
-                    s->cd_len = blen;
-                    s->cd_file_off = base + dataoff + boff;
-                    s->cd_pending = true;
-                  } else {
-                    uint8_t digest[32];
-                    sha256(b, blen, digest);
-                    memcpy(s->cdhash, digest, 20);
-                    s->has_cdhash = true;
-                    s->cd_pending = false;
+                  if (htype == 2 && !best_sha256) {
+                    if (!eager_cdhash && boff <= s->superblob_len &&
+                        blen <= s->superblob_len - boff) {
+                      s->cd_off = boff;
+                      s->cd_len = blen;
+                      s->cd_file_off = base + dataoff + boff;
+                      s->cd_pending = true;
+                    } else {
+                      uint8_t digest[32];
+                      sha256(b, blen, digest);
+                      memcpy(s->cdhash, digest, 20);
+                      s->has_cdhash = true;
+                      s->cd_pending = false;
+                    }
+                    best_sha256 = true;
                   }
-                  best_sha256 = true;
+                } else if (magic == 0xfade7171) {
+                  replace_blob(&s->ents, &s->ents_len, b, blen);
+                } else if (magic == 0xfade7172) {
+                  replace_blob(&s->der, &s->der_len, b, blen);
                 }
-              } else if (magic == 0xfade7171) {
-                replace_blob(&s->ents, &s->ents_len, b, blen);
-              } else if (magic == 0xfade7172) {
-                replace_blob(&s->der, &s->der_len, b, blen);
               }
             }
           }
@@ -377,6 +390,74 @@ inline bool parse_macho_signature(int fd, ParsedSig* s, bool eager_cdhash = true
   }
   free(cmds);
   return ok;
+}
+
+// The end of the range a signature SuperBlob covers, from the codeLimit of its primary
+// CodeDirectory rounded up to that directory's signing page, which is the end XNU reports
+// (ubc_cs_blob_add -> csb_end_offset). F_ADDFILESIGS_FOR_DYLD_SIM is handed the blob rather than
+// the image and answers with that end, relative to the start of the image; dyld_sim aborts when
+// the range it is told about does not reach its own signature. Each directory is checked the way
+// cs_validate_codedirectory checks it before its limit is used, and must carry the code hash slots
+// for the range it claims. A blob with no CodeDirectory, or with two that disagree, is not one
+// signature and is rejected.
+inline bool read_superblob_code_limit(int fd, uint64_t blob_off, uint64_t blob_size,
+                                      uint32_t* out_end) {
+  if (blob_size < 12 || blob_size > kMaxSigBytes) return false;
+  uint8_t hdr[12];
+  if (!pread_all(fd, hdr, sizeof hdr, blob_off)) return false;
+  if (be32(hdr) != 0xfade0cc0) return false;
+  const uint32_t len = be32(hdr + 4);
+  if (len < 12 || len > blob_size) return false;
+  const uint32_t count = be32(hdr + 8);
+  if (count > (len - 12) / 8) return false;
+  uint8_t* blob = static_cast<uint8_t*>(malloc(len));
+  if (!blob) return false;
+  bool ok = pread_all(fd, blob, len, blob_off);
+  uint32_t end = 0;
+  bool found = false;
+  for (uint32_t k = 0; ok && k < count; ++k) {
+    const uint32_t type = be32(blob + 12 + k * 8), off = be32(blob + 16 + k * 8);
+    // Index types 0 and 0x1000..0x1004 name CodeDirectories. One of those that does not hold a
+    // well-formed directory is a damaged signature, not a slot to pass over: the directory it
+    // replaced may have been the one that covers the image.
+    if (type != 0 && (type < 0x1000 || type >= 0x1005)) continue;
+    if (off > len || len - off < 8) {
+      ok = false;
+      break;
+    }
+    const uint8_t* b = blob + off;
+    const uint32_t blen = be32(b + 4);
+    if (be32(b) != 0xfade0c02 || blen < 88 || blen > len - off) {
+      ok = false;
+      break;
+    }
+    const uint32_t hash_off = be32(b + 16), special = be32(b + 24), code_slots = be32(b + 28);
+    const uint32_t limit = be32(b + 32);
+    const uint8_t hash_size = b[36], hash_type = b[37], page_shift = b[39];
+    const uint8_t want = hash_type == 1 || hash_type == 3 ? 20
+                         : hash_type == 2               ? 32
+                         : hash_type == 4               ? 48
+                                                        : 0;
+    if (want == 0 || hash_size != want || (page_shift != 12 && page_shift != 14) ||
+        hash_off > blen || special > hash_off / hash_size ||
+        code_slots > (blen - hash_off) / hash_size || limit == 0 ||
+        static_cast<uint64_t>(code_slots) << page_shift < limit) {
+      ok = false;
+      break;
+    }
+    const uint64_t page_mask = (1ULL << page_shift) - 1;
+    const uint64_t rounded = (static_cast<uint64_t>(limit) + page_mask) & ~page_mask;
+    if (rounded > UINT32_MAX || (found && rounded != end)) {
+      ok = false;
+      break;
+    }
+    end = static_cast<uint32_t>(rounded);
+    found = true;
+  }
+  free(blob);
+  if (!ok || !found) return false;
+  *out_end = end;
+  return true;
 }
 
 // CS_OPS_STATUS flag bits and CS_OPS_VALIDATION_CATEGORY values (XNU osfmk/kern/cs_blobs.h).
