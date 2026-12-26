@@ -20,7 +20,8 @@
 
 extern int syscall(int, ...);
 enum { sys_proc_info = 336, sys_necp_open = 501, sys_necp_client_action = 502 };
-enum { add = 1, remove_ = 2, copy_parameters = 3, copy_result = 4, copy_updated = 16, claim = 19 };
+enum { add = 1, remove_ = 2, copy_parameters = 3, copy_result = 4, copy_route_statistics = 11,
+       copy_updated = 16, claim = 19 };
 
 static const uint8_t any[16];  // a wildcard id: every client of the descriptor
 static int failed;
@@ -79,10 +80,16 @@ static int claimer(void) {
   CHECK(gone(fd, claim, ids.closed));    // its creator's descriptor is closed
   CHECK(gone(fd, claim, ids.orphaned));  // its creator is dead
   CHECK(gone(fd, copy_parameters, ids.claimed));
+  CHECK(gone(fd, copy_route_statistics, ids.claimed));
   CHECK(action(fd, claim, ids.claimed, NULL, 0) == 0);
   CHECK(action(fd, claim, ids.claimed, NULL, 0) == 0);  // again: it is still this process's
   size_t n = parameters(want, self);
   CHECK(action(fd, copy_parameters, ids.claimed, buf, sizeof buf) == (int)n && !memcmp(buf, want, n));
+  // A statistics query follows the client to its new owner. The count
+  // record ends at offset 72, even when a larger buffer was supplied.
+  memset(buf, 0xa5, sizeof buf);
+  CHECK(action(fd, copy_route_statistics, ids.claimed, buf, 71) == -1 && errno == EINVAL);
+  CHECK(action(fd, copy_route_statistics, ids.claimed, buf, sizeof buf) == 0 && buf[72] == 0xa5);
   CHECK(action(fd, copy_result, ids.claimed, buf, sizeof buf) > 0);
   // A result its creator has not read is unread on the descriptor that claims it.
   int fresh = syscall(sys_necp_open, 0);
@@ -147,6 +154,7 @@ int main(void) {
   CHECK(gone(handing, copy_updated, any));
   // Claimed: it has left here. The others have not.
   CHECK(gone(fd, copy_result, ids.claimed));
+  CHECK(gone(fd, copy_route_statistics, ids.claimed));
   CHECK(gone(fd, copy_parameters, ids.claimed));
   CHECK(gone(fd, remove_, ids.claimed));
   CHECK(action(fd, copy_result, ids.late, buf, sizeof buf) > 0);

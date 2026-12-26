@@ -1506,6 +1506,23 @@ static void necp_monitor() {
   auto a = call(B_necp_open, {}), b = call(B_necp_open, {});
   int first = int(a.v0), second = int(b.v0);
   check("NECP clients on two descriptors", !a.err && !b.err && add(first) && add(first) && add(second));
+  // kAddr names the last client, on the second descriptor. The current
+  // route has no per-route accounting. A query must not consume changes.
+  auto route_stats = [](int fd, size_t key, size_t bytes) {
+    return call(B_necp_client_action, {uint64_t(fd), 11, G(key), 16, G(2048), bytes});
+  };
+  check("NECP route counts require a full record", route_stats(second, kAddr, 71).err == darwin::EINVAL_);
+  check("NECP route counts are scoped to the owner", route_stats(first, kAddr, 72).err == darwin::ENOENT_);
+  memset(gmem + 2048, 0x5a, 80);
+  auto stats = route_stats(second, kAddr, 80);
+  check("NECP route counts zero exactly one 72-byte record and return zero",
+        !stats.err && !stats.v0 && std::all_of(gmem + 2048, gmem + 2120, [](auto v) { return v == 0; }) &&
+        gmem[2120] == 0x5a && readable(second));
+  memset(gmem + 2304, 0, 36);
+  auto flow = call(B_necp_client_action, {uint64_t(second), 17, G(kAddr), 16, G(2304), 36});
+  check("NECP route counts accept a live flow", !flow.err && !route_stats(second, 2320, 72).err);
+  auto gone = call(B_necp_client_action, {uint64_t(second), 18, G(2320), 16, 0, 0});
+  check("NECP route counts reject a removed flow", !gone.err && route_stats(second, 2320, 72).err == darwin::ENOENT_);
   check("NECP initial results drained", consume(first, false) && readable(first) &&
         consume(first, false) && consume(second, false) && !readable(first) && !readable(second));
   check("NECP offline en0 has no routed or DNS flags", details(first, 0, 0));
@@ -1518,6 +1535,7 @@ static void necp_monitor() {
           copy_agent(first, dns_uuid, 2048, nullptr, nullptr).err == darwin::ENOENT_);
   }
   check("NECP idle monitors wake on reconnect", publish_route(true) && readable(first) && readable(second));
+  check("NECP route counts preserve a pending online result", !route_stats(second, kAddr, 72).err && readable(second));
   check("NECP legacy record has a route but no transport", details(first, 0, 0x1400));
   uint8_t dns_uuid[16] = {};
   uint32_t dns_gen = 0;
@@ -2175,6 +2193,9 @@ static void socket_buffer_sizes() {
     return;
   }
   int peer = get(pair[1], kSndBuf);
+  constexpr uint64_t kIdle = 0x1137;
+  check("SO_CONNECTION_IDLE rejects local IPC", set(pair[0], kIdle, 1) == darwin::EINVAL_ &&
+        get(pair[1], kIdle) == -int64_t(darwin::EINVAL_));
   check("IPC buffer sizes start positive", peer > 0 && get(pair[0], kRcvBuf) > 0);
   check("IPC buffer negotiation affects just one endpoint",
         !set(pair[0], kSndBuf, 50000) && get(pair[0], kSndBuf) == 50000 &&
@@ -2195,6 +2216,18 @@ static void socket_buffer_sizes() {
   int alias = dup(u);
   trap::necp_duplicated(u, alias);
   check("a duplicate reads the sizes", get(alias, kRcvBuf) == kSbMax && get(alias, kSndBuf) == 50000);
+  check("SO_CONNECTION_IDLE starts clear and accepts a nonzero int on UDP",
+        !get(u, kIdle) && !set(u, kIdle, -1) && get(alias, kIdle) == 1);
+  check("SO_CONNECTION_IDLE rejects a short int without changing the flag",
+        call(B_setsockopt, {uint64_t(u), 0xffff, kIdle, G(kData), 3}).err == darwin::EINVAL_ && get(u, kIdle) == 1);
+  check("SO_CONNECTION_IDLE can clear through dup", !set(alias, kIdle, 0) && !get(u, kIdle));
+  auto v6 = call(B_socket, {30, SOCK_STREAM, 0});
+  check("SO_CONNECTION_IDLE is per socket and accepts TCPv6", !v6.err && !set(u, kIdle, 1) &&
+        !get(v6.v0, kIdle) && !set(v6.v0, kIdle, 1) && get(v6.v0, kIdle) == 1);
+  if (!v6.err) {
+    close(v6.v0);
+    trap::net_fd_closed(v6.v0);
+  }
   check("a size set through the duplicate reads back on the original",
         set(alias, kRcvBuf, 70000) == 0 && get(u, kRcvBuf) == 70000);
   for (int i = 0; i < 300; ++i) {
@@ -2219,6 +2252,7 @@ static void socket_buffer_sizes() {
   int fresh = static_cast<int>(call(B_socket, {2, SOCK_DGRAM, 0}).v0);
   check("a new socket on the same descriptor number starts with the host's size",
         (fresh == u || fresh == alias) && get(fresh, kRcvBuf) != 22000 && get(fresh, kRcvBuf) > 0);
+  check("SO_CONNECTION_IDLE does not survive fd reuse", !get(fresh, kIdle));
   close(fresh);
   trap::net_fd_closed(fresh);
 
@@ -4175,11 +4209,15 @@ int main() {
               call(B_getsockopt, {uint64_t(fd), 0xffff, 0x1006, kRo, G(kLen)}).err == darwin::EFAULT_);
         check("setsockopt SO_REUSEADDR PROT_NONE returns EFAULT",
               call(B_setsockopt, {uint64_t(fd), 0xffff, 0x0004, kNoAcc, 4}).err == darwin::EFAULT_);
+        check("setsockopt SO_CONNECTION_IDLE PROT_NONE returns EFAULT",
+              call(B_setsockopt, {uint64_t(fd), 0xffff, 0x1137, kNoAcc, 4}).err == darwin::EFAULT_);
         check("getsockopt SO_REUSEADDR PROT_READ len returns EFAULT",
               call(B_getsockopt, {uint64_t(fd), 0xffff, 0x0004, G(kData), kRo}).err == darwin::EFAULT_);
         *P<uint32_t>(kLen) = 4;
         check("getsockopt SO_REUSEADDR PROT_READ val returns EFAULT",
               call(B_getsockopt, {uint64_t(fd), 0xffff, 0x0004, kRo, G(kLen)}).err == darwin::EFAULT_);
+        check("getsockopt SO_CONNECTION_IDLE PROT_READ val returns EFAULT",
+              call(B_getsockopt, {uint64_t(fd), 0xffff, 0x1137, kRo, G(kLen)}).err == darwin::EFAULT_);
         *P<uint32_t>(kLen) = 16;
         check("getsockopt SO_NOSIGPIPE PROT_READ val returns EFAULT",
               call(B_getsockopt, {uint64_t(fd), 0xffff, 0x1022, kRo, G(kLen)}).err == darwin::EFAULT_);
@@ -4306,6 +4344,8 @@ int main() {
         if (!call(B_necp_client_action, {uint64_t(nfd), 1, G(kAddr), 16, G(kData), 9}).err) {
           check("necp COPY_RESULT PROT_READ buf returns EFAULT",
                 call(B_necp_client_action, {uint64_t(nfd), 4, G(kAddr), 16, kRo, 256}).err == darwin::EFAULT_);
+          check("necp route counts PROT_READ buf returns EFAULT",
+                call(B_necp_client_action, {uint64_t(nfd), 11, G(kAddr), 16, kRo, 72}).err == darwin::EFAULT_);
           auto ok_res = call(B_necp_client_action, {uint64_t(nfd), 16, G(kAddr), 16, G(2048), 256});
           check("necp COPY_RESULT EFAULT preserves unread result", !ok_res.err && ok_res.v0 > 0);
         }

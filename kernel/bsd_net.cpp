@@ -328,6 +328,7 @@ struct IcmpState {
 struct SocketMeta {
   std::atomic<uint8_t> recv_cmsg_mask{0};
   std::atomic<uint8_t> reuse_mask{0};
+  std::atomic<bool> connection_idle{false};
   std::atomic<bool> is_icmp_v4{false};
   std::atomic<bool> is_icmp_v6{false};
   std::atomic<bool> hdrincl{false};
@@ -3962,10 +3963,13 @@ Sys reuse_socket_option(int fd, const uint64_t* a, bool get, bool is_reuseport) 
 
 Sys socket_option(int fd, const uint64_t* a, bool get) {
   int level = a[1], opt = a[2];
+  constexpr int kSoConnectionIdle = 0x1137;  // XNU bsd/sys/socket_private.h
+  const bool connection_idle = level == 0xffff && opt == kSoConnectionIdle;
   int domain;
   socklen_t domain_len = sizeof domain;
   if (getsockopt(fd, SOL_SOCKET, SO_DOMAIN, &domain, &domain_len) < 0) {
     if (errno == EBADF) return Sys::fail(d::EBADF_);
+    if (connection_idle) return Sys::fail(d::err(errno));
     // Non-socket descriptors (e.g. eventfd for PF_SYSTEM): advisory options.
     if (get && a[3] && a[4]) {
       uint32_t n = 0;
@@ -3973,6 +3977,25 @@ Sys socket_option(int fd, const uint64_t* a, bool get) {
       n = std::min(n, 4096u);
       if (n && !zero_guest(a[3], n)) return Sys::fail(d::EFAULT_);
     }
+    return Sys::ok();
+  }
+  if (connection_idle) {
+    // The client marks an Internet connection as idle or in use. Keep
+    // the bit on the socket, independent of the TCP keepalive setting.
+    // A converted IPv4 loopback datagram uses AF_UNIX on the host.
+    if (domain != AF_INET && domain != AF_INET6 && !(domain == AF_UNIX && lo_bound_port(fd) >= 0))
+      return Sys::fail(d::EINVAL_);
+    auto m = socket_meta(fd, !get);
+    if (m && m->multipath.load(std::memory_order_acquire)) return Sys::fail(d::EINVAL_);
+    if (get) {
+      const int value = m && m->connection_idle.load(std::memory_order_relaxed);
+      return option_result(a, value);
+    }
+    int value;
+    if (a[4] < sizeof value) return Sys::fail(d::EINVAL_);
+    if (!copy_in(&value, a[3], sizeof value)) return Sys::fail(d::EFAULT_);
+    if (!m) return Sys::fail(d::ENOMEM_);
+    m->connection_idle.store(value != 0, std::memory_order_relaxed);
     return Sys::ok();
   }
   // Local (AF_UNIX) peer PID: Darwin SOL_LOCAL (0), LOCAL_PEERPID (2) returns the peer's
@@ -5162,6 +5185,11 @@ Sys necp_action(const uint64_t* a) {
   if (!owner) return Sys::fail(fcntl(fd, F_GETFD) < 0 ? d::EBADF_ : d::err(ENODEV));
   const uint64_t id_addr = a[2], id_len = a[3], buf_addr = a[4];
   size_t size = a[5];
+  // XNU bsd/net/necp.h, necp_stat_counts: four 64-bit and nine
+  // 32-bit fields followed by four bytes of alignment padding.
+  constexpr size_t kRouteStatsSize = 72;
+  if (a[1] == 11 && (!id_addr || id_len != 16 || !buf_addr || size < kRouteStatsSize))
+    return Sys::fail(d::EINVAL_);
   if (id_addr && id_len && !vm::range_in_guest(id_addr, id_len)) return Sys::fail(d::EFAULT_);
   if (size && !vm::range_in_guest(buf_addr, size)) return Sys::fail(d::EFAULT_);
   if (a[1] == 8) {  // COPY_AGENT (struct netagent, XNU bsd/net/network_agent.h)
@@ -5303,6 +5331,13 @@ Sys necp_action(const uint64_t* a) {
       result = Sys::ok(c->nparams);
       break;
     }
+    case 11:  // COPY_ROUTE_STATISTICS
+      if (!state.find(req_id)) return Sys::fail(d::ENOENT_);
+      // Like a Darwin route without rt_stats, NetworkRoute has no
+      // per-route counters. Per-process socket totals would include
+      // unrelated paths. Reading statistics does not consume a result.
+      if (!zero_guest(buf_addr, kRouteStatsSize)) return Sys::fail(d::EFAULT_);
+      break;
     case 18:  // REMOVE_FLOW
       state.nflows = std::remove_if(flows.begin(), flows.end(),
           [&](const auto& f) { return !memcmp(f.id, req_id, 16); }) - flows.begin();

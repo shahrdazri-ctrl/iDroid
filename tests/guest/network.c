@@ -584,6 +584,15 @@ static int datagram(struct sockaddr* addr) {
     }
   }
   if (!bad) {
+    // Network.framework marks an Internet connection idle between
+    // requests. Verify the flag survives a real connectx on each family.
+    const int connection_idle = 0x1137;
+    int idle = 1;
+    if (setsockopt(fd, SOL_SOCKET, connection_idle, &idle, sizeof idle)) {
+      puts("could not set SO_CONNECTION_IDLE");
+      close(fd);
+      return 1;
+    }
     // Exercise the SDK call on both loopback families. The vector must
     // arrive as one datagram and the count describes the bytes queued.
     sa_endpoints_t ep = {.sae_dstaddr = addr, .sae_dstaddrlen = size};
@@ -593,6 +602,12 @@ static int datagram(struct sockaddr* addr) {
         poll(&p, 1, 2000) != 1 || recv(fd, buf, sizeof buf, MSG_DONTWAIT) != 6 ||
         memcmp(buf, "update", 6) || poll(&p, 1, 0)) {
       printf("connectx initial UDP data failed, queued %zu bytes\n", written);
+      bad = 1;
+    }
+    socklen_t idle_len = sizeof idle;
+    idle = 0;
+    if (getsockopt(fd, SOL_SOCKET, connection_idle, &idle, &idle_len) || idle_len != sizeof idle || idle != 1) {
+      puts("could not recover SO_CONNECTION_IDLE");
       bad = 1;
     }
   }
