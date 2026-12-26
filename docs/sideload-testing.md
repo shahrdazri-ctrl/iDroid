@@ -496,6 +496,13 @@ TestFlight subtitle and the Search tab in two readings. It never taps
 a result. A match counts separately from category browsing and the
 free app check, which still requires a verified product page.
 
+Use **store_product** for the same first launch through Apple's US
+TestFlight product link. Opening the URL alone does not count as a
+download. **store_iphone14** instead starts from the icon at 390 × 844
+points with 3× backing, matching the Android iPhone 14 display preset.
+This comparison takes precedence over **store_fhd**. Neither option
+changes the device model, the guest's account or its authorization.
+
 Use **store_quiet** with **store_compositor** to compare an ordinary
 first launch without syscall logging, developer activity output or
 GPU frame tracing. The guest still checks the network, observes the UI

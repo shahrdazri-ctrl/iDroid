@@ -298,6 +298,17 @@ two Cocoa 4097 errors mentioned a registered service. The same first
 screen problem persisted. Name resolution alone does not confirm an
 HTTP response, a working Apple Account or an install.
 
+The [first launch via TestFlight search](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/52012185392/job/160823297354)
+got past What's New and declined ads personalization. The App Store
+showed TestFlight in the header and five tabs. The next read showed
+a connection error, with no separate result confirmed. The direct
+product link and the US HTTPS listing also reached the connection
+error. The trace included five cancelled requests, three after the
+privacy page and one during each product link. These events do not
+identify a specific failed request or explain its cancellation.
+StoreKit 2 again returned a storefront in DevProbe. The product controller
+in a separate fixture showed welcome text and no confirmed listing.
+
 The [offline audio test](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/51980017682/job/160714989759)
 used AVAudioEngine to mix 16 stereo tracks at 48 kHz. DevProbe exported
 the audio, reopened it and checked the stereo samples on both boots.

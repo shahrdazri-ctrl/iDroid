@@ -103,16 +103,25 @@ class StoreTest(unittest.TestCase):
                 args = (None, kernel, None, self.frames, "AppStore", b"I")
                 for destination in (b"U", b"I"):
                     front = b"-"
-                    self.assertEqual(launch(*args, search=True), destination == b"I")
+                    self.assertEqual(launch(*args, first_link=True), destination == b"I")
                     self.assertFalse(marker.exists())
                 observe.assert_called_once()
+                front = b"-"
+                with mock.patch.dict(os.environ, IDROID_STORE_PRODUCT="1"):
+                    with self.assertRaises(RuntimeError):
+                        launch(*args, first_link=True)
+                    marker = marker.with_name("session-https-testflight")
+                    with mock.patch.dict(os.environ, IDROID_STORE_SEARCH="0"):
+                        self.assertTrue(launch(*args, first_link=True))
+                        self.assertFalse(marker.exists())
+                marker = marker.with_name("session-web-testflight")
                 for front in (b"I", b"U", b"P"):
                     with self.assertRaises(RuntimeError):
-                        launch(*args, search=True)
+                        launch(*args, first_link=True)
                 front = b"-"
                 for key in env:
                     with mock.patch.dict(os.environ, {key: "0"}), self.assertRaises(RuntimeError):
-                        launch(*args, search=True)
+                        launch(*args, first_link=True)
                 self.assertFalse(marker.exists())
                 command.assert_not_called()
 

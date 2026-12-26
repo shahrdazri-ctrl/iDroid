@@ -89,6 +89,8 @@ on:
           - store_after_storekit
           - store_quiet
           - store_search
+          - store_product
+          - store_iphone14
           - commcenter
           - adprivacyd
           - networkserviceproxy
@@ -159,7 +161,7 @@ jobs:
       - name: Validate the optional App Store comparisons
         if: >-
           (inputs.store_sheet ||
-          contains(fromJSON('["stock_store_job","commcenter","adprivacyd","networkserviceproxy","symptomsd","store_after_reboot","store_after_storekit","store_quiet","store_search"]'),
+          contains(fromJSON('["stock_store_job","commcenter","adprivacyd","networkserviceproxy","symptomsd","store_after_reboot","store_after_storekit","store_quiet","store_search","store_product","store_iphone14"]'),
           inputs.session_comparison)) && !inputs.store_compositor
         run: |
           echo "::error::Select store_compositor for store_sheet and the App Store comparisons."
@@ -931,6 +933,8 @@ jobs:
           IDROID_STORE_AFTER_STOREKIT: ${{ inputs.session_comparison == 'store_after_storekit' && '1' || '0' }}
           IDROID_STORE_QUIET: ${{ inputs.session_comparison == 'store_quiet' && '1' || '0' }}
           IDROID_STORE_SEARCH: ${{ inputs.session_comparison == 'store_search' && '1' || '0' }}
+          IDROID_STORE_PRODUCT: ${{ inputs.session_comparison == 'store_product' && '1' || '0' }}
+          IDROID_STORE_IPHONE14: ${{ inputs.session_comparison == 'store_iphone14' && '1' || '0' }}
           IDROID_PUBLISH_ROUTE: ${{ inputs.session_comparison == 'ethernet' && '1' || '0' }}
           IDROID_WEB_CATALOG: ${{ (inputs.session_comparison == 'web_catalog' || inputs.session_comparison == 'system_gpu') && '1' || '0' }}
           IDROID_CAMERA_PROBE: ${{ inputs.camera_probe && inputs.iphone_gpu && '1' || '0' }}

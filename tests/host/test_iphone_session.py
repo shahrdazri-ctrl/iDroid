@@ -211,6 +211,8 @@ class SessionTest(unittest.TestCase):
                 self.assertEqual(spec, expected)
                 pixels, scale = spec.split("@")
                 self.assertEqual([int(side) / int(scale) for side in pixels.split("x")], [360, 772])
+                with mock.patch.dict(os.environ, IDROID_STORE_IPHONE14="1"):
+                    self.assertEqual(check["store_display"](), "1170x2532@3")
 
     def test_full_display_mode_keeps_the_normal_session_and_no_store_verification(self):
         main = check["main"]
@@ -294,7 +296,8 @@ class SessionTest(unittest.TestCase):
                 with mock.patch.dict(os.environ, IDROID_STORE_QUIET="1"):
                     for key, value in (("IDROID_STORE_COMPOSITOR", "0"), ("IDROID_STOCK_STORE_JOB", "commcenter"),
                                        ("IDROID_STORE_AFTER_STOREKIT", "1"), ("IDROID_STORE_REBOOT", "1"),
-                                       ("IDROID_STORE_SEARCH", "1")):
+                                       ("IDROID_STORE_SEARCH", "1"), ("IDROID_STORE_PRODUCT", "1"),
+                                       ("IDROID_STORE_IPHONE14", "1")):
                         with mock.patch.dict(os.environ, {key: value}), self.assertRaises(SystemExit):
                             main()
                     boot.reset_mock()

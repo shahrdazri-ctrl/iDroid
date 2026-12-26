@@ -1263,26 +1263,29 @@ def disposable_store():
             ("RUNNER_OS", "Linux"), ("RUNNER_ARCH", "ARM64")))
 
 
-def first_search(kernel, frames):
-    """Use only the CI installer's fixed public TestFlight search URL."""
-    if not disposable_store() or os.getenv("IDROID_STORE_SEARCH") != "1":
-        raise RuntimeError("First search requires a disposable store compositor session")
-    marker = kernel.parent / "root/private/var/idroid/session-web-testflight"
+def first_store_link(kernel, frames):
+    """Start the signed-out comparison only through one fixed TestFlight link."""
+    search = os.getenv("IDROID_STORE_SEARCH") == "1"
+    product = os.getenv("IDROID_STORE_PRODUCT") == "1"
+    if not disposable_store() or search == product:
+        raise RuntimeError("Choose a single TestFlight link for a disposable store compositor session")
+    state = kernel.parent / "root/private/var/idroid"
+    marker = state / ("session-web-testflight" if search else "session-https-testflight")
     if frames.closed or not foreground(kernel, b"-") or "AppStore" in processes(kernel) or marker.exists():
-        raise RuntimeError("Expected Home before opening TestFlight search")
-    print("Store check  first launch through the public TestFlight search link")
+        raise RuntimeError("Expected Home before opening the TestFlight link")
+    print("Store check  first launch through the public TestFlight", "search" if search else "product", "link")
     marker.touch(exist_ok=False)
     return marker
 
 
-def launch(proc, kernel, sock, frames, name, action, registration=False, *, search=False):
+def launch(proc, kernel, sock, frames, name, action, registration=False, *, first_link=False):
     before = frames.count
     already = name in processes(kernel)
     marker = None
-    if search:
+    if first_link:
         if name != "AppStore" or action != b"I" or already:
-            raise RuntimeError("Expected a fresh App Store for TestFlight search")
-        marker = first_search(kernel, frames)
+            raise RuntimeError("Expected a fresh App Store for the TestFlight link")
+        marker = first_store_link(kernel, frames)
     else:
         command(kernel.parent, action)
     target = {b"T": b"I", b"M": b"I", b"G": b"I", b"H": b"U", b"O": b"U"}.get(action, action)
@@ -2775,6 +2778,8 @@ def web_catalog(proc, kernel, sock, frames):
 
 
 def store_display():
+    if os.getenv("IDROID_STORE_IPHONE14") == "1":
+        return "1170x2532@3"
     # Same usable width and aspect ratio in points as PhoneDisplay.
     return "1080x2316@3" if os.getenv("IDROID_STORE_FHD") == "1" else "720x1544@2"
 
@@ -2829,7 +2834,7 @@ def inspect(proc, kernel, sock, address, job, developer, camera=None, phase="sta
             if os.getenv("IDROID_STORE_AFTER_STOREKIT") == "1":
                 checkpoint("DevProbe storefront")
                 storekit_first(proc, kernel, sock, frames)
-            print("Requesting the App Store at 360 x 772 points", store_display())
+            print("Requesting the App Store with display", store_display())
         elif wide:
             print("Requesting the App Store at 520 x 1116 points with 2x backing")
         else:
@@ -2841,9 +2846,9 @@ def inspect(proc, kernel, sock, address, job, developer, camera=None, phase="sta
             launch(proc, kernel, sock, frames, "Preferences", b"P", registration=True)
             print("Requesting the App Store again at the stock iPhone 14 size")
         checkpoint("store launch")
-        if compositor and os.getenv("IDROID_STORE_SEARCH") == "1":
-            if not launch(proc, kernel, sock, frames, "AppStore", b"I", search=True):
-                raise RuntimeError("Search did not open a new native App Store view")
+        if compositor and (os.getenv("IDROID_STORE_SEARCH") == "1" or os.getenv("IDROID_STORE_PRODUCT") == "1"):
+            if not launch(proc, kernel, sock, frames, "AppStore", b"I", first_link=True):
+                raise RuntimeError("The TestFlight link did not open a new native App Store view")
         else:
             launch(proc, kernel, sock, frames, "AppStore", b"I")
         service_registration(home)
@@ -3375,9 +3380,11 @@ def main():
     first = os.getenv("IDROID_STORE_AFTER_STOREKIT") == "1"
     quiet = os.getenv("IDROID_STORE_QUIET") == "1"
     search = os.getenv("IDROID_STORE_SEARCH") == "1"
-    if sum((stock, warm, first, quiet, search)) > 1:
+    comparisons = (stock, warm, first, quiet, search, os.getenv("IDROID_STORE_PRODUCT") == "1",
+                   os.getenv("IDROID_STORE_IPHONE14") == "1")
+    if sum(comparisons) > 1:
         sys.exit("Choose only one store comparison.")
-    if ((stock or warm or first or quiet or search or os.getenv("IDROID_STORE_SHEET") == "1") and
+    if ((any(comparisons) or os.getenv("IDROID_STORE_SHEET") == "1") and
             os.getenv("IDROID_STORE_COMPOSITOR") != "1"):
         sys.exit("The App Store comparisons require the store compositor test.")
     if os.getenv("IDROID_STORE_COMPOSITOR") == "1":
