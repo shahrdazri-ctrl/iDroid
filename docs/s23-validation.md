@@ -178,6 +178,22 @@ What's New page persisted after Continue. The trace included ten Cocoa
 4099 errors, meaning an XPC connection was invalidated. That code alone
 does not identify the failed service. No Get was sent.
 
+The [two-boot Ethernet check](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/51988078232/job/160743918555)
+found an IPv4 route, DNS and the public TestFlight record on both boots.
+Settings opened manual sign-in. After a reboot the test navigated to
+**Don’t Have an Apple Account?** but could not identify the page that
+followed. Safari showed the registration form. The legacy StoreKit queue
+in LaunchProbe returned no storefront. A later StoreKit 2 query in
+DevProbe did return a storefront. Neither query authenticates an account.
+
+In the [HD+ compositor check](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/51990666307/job/160749289990)
+the introduction remained visible after Continue. The test withheld a
+second tap because it detected error text. All 11 Cocoa 4099 errors
+mentioned CommCenter. The firmware service table confirmed that the
+guest had omitted that job. Store clients also tried to contact the
+omitted ad privacy and FairPlay jobs. These observations identify missing
+connections without establishing which ones prevented browsing.
+
 The [offline audio test](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/51980017682/job/160714989759)
 used AVAudioEngine to mix 16 stereo tracks at 48 kHz. DevProbe exported
 the audio, reopened it and checked the stereo samples on both boots.
@@ -494,6 +510,14 @@ The [build with shader buffer reuse](https://github.com/shahrdazri-ctrl/iDroid/a
 passed the same Android checks at all three resolutions. The downloaded
 APK matched its checksum and signing certificate and passed ZIP and
 16 KiB load alignment checks for all 15 ARM64 libraries.
+
+With the shader writer paused, a synthetic burst of 48 one-MiB libraries
+retained 48 MiB of payload before `b1d6d0a0` and 15 MiB afterward. The
+16 MiB queue budget includes allocation capacity and message size. A
+single larger library can still be recorded when the writer is idle.
+Overflow leaves the entry eligible for caching the next time it appears.
+This test measures queued payload on Linux. Phone memory usage and frame
+timing need separate measurements.
 
 In a downloaded Actions artifact, verify the APK checksum using the included
 `.sha256` file and compare the signer digest with the installed build before
