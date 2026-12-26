@@ -118,6 +118,18 @@ static void render(NSURL *directory, NSURL *file, NSUInteger number) {
     NSInteger actual = session.outputNumberOfChannels;
     reportValue(directory, number, @"AudioChannels",
                 actual == 2 ? @"stereo" : actual == 1 ? @"mono" : actual > 2 ? @"multi" : @"none");
+    // Read the active session, not the preferred values. Never set
+    // device volume to compensate for processing on a particular route.
+    double rate = session.sampleRate;
+    double volume = session.outputVolume;
+    double frames = session.IOBufferDuration * rate;
+    double latency = session.outputLatency * 1000;
+    if (volume >= 0 && volume <= 1 && rate > 0 && rate <= 192000 &&
+        frames > 0 && frames <= 8192 && latency >= 0 && latency <= 1000) {
+      reportValue(directory, number, @"AudioTiming",
+                  [NSString stringWithFormat:@"%ld %ld %ld %ld", lround(volume * 100), lround(rate),
+                            lround(frames), lround(latency)]);
+    }
     dispatch_semaphore_t done = dispatch_semaphore_create(0);
     [player scheduleFile:audio atTime:nil completionCallbackType:AVAudioPlayerNodeCompletionDataPlayedBack
         completionHandler:^(AVAudioPlayerNodeCompletionCallbackType type) { dispatch_semaphore_signal(done); }];

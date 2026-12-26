@@ -1322,11 +1322,11 @@ def audio_signal(pcm, bits, *, threshold=.01):
             f"{breaks} gaps  stereo {stereo / loud:.1%}  {bits} bit")
 
 
-def stereo_layout(pcm, bits):
-    """Measure channel separation with the two independent, simultaneous test tones."""
+def tone_components(pcm, bits, *frequency):
+    """Complex amplitudes over the central second of a generated speaker test."""
     size = bits // 4
     if bits not in (16, 32) or len(pcm) % size or len(pcm) < 48000 * size:
-        return "unavailable"
+        return None
     # An exact one-second window excludes fades. Both tones have an integral
     # number of cycles in the window, so their Fourier components are orthogonal.
     middle = len(pcm) // size // 2
@@ -1340,13 +1340,35 @@ def stereo_layout(pcm, bits):
         a = b = 0j
         for i, (left, right) in enumerate(pairs):
             angle = (2 * math.pi * hz / 48000) * i
-            weight = complex(math.cos(angle), math.sin(angle))
+            weight = complex(math.cos(angle), -math.sin(angle))
             a += weight * left
             b += weight * right
-        return abs(a) / (scale * 24000), abs(b) / (scale * 24000)
+        return a / (scale * 24000), b / (scale * 24000)
 
-    ll, lr = levels(997)
-    rl, rr = levels(1499)
+    return tuple(levels(hz) for hz in frequency)
+
+
+def calibration_balance(pcm, bits):
+    """Distinguish unequal gain from a phase error. The expected right channel is -L/2."""
+    components = tone_components(pcm, bits, 997)
+    if not components or components == "invalid":
+        return "unavailable"
+    (left, right), = components
+    if min(abs(left), abs(right)) < .0001:
+        return "missing channel"
+    relative = right / (-.5 * left)
+    phase = abs(math.degrees(math.atan2(relative.imag, relative.real)))
+    gain = 20 * math.log10(abs(relative))
+    return f"R gain error {gain:+.1f} dB  phase error {phase:.1f} degrees"
+
+
+def stereo_layout(pcm, bits):
+    """Measure channel separation with the two independent, simultaneous test tones."""
+    components = tone_components(pcm, bits, 997, 1499)
+    if not components or components == "invalid":
+        return components or "unavailable"
+
+    (ll, lr), (rl, rr) = (map(abs, pair) for pair in components)
     if min(max(ll, lr), max(rl, rr)) < .001:
         return "missing tone"
     left = 20 * math.log10(max(ll, 1e-8) / max(lr, 1e-8))
@@ -1384,12 +1406,13 @@ def calibration_result(pcm, bits):
     # Place the cut in the 500 ms silent interval. Leave enough room for
     # the device's internal DSP to settle at both ends of the second tone.
     first = pcm[:(start + 108000) * size]
+    active = pcm[start * size:(start + 96000) * size]
     second = pcm[(start + 120000) * size:(start + 216000) * size]
     result = audio_signal(first, bits, threshold=.001 if quiet else .01)
     if quiet and result != "invalid":
         peak = max(abs(l) for l, _ in struct.iter_unpack(fmt, first)) / scale
         result = f"low level  L peak {20 * math.log10(peak):.1f} dBFS  " + result
-    return result + "  independent tones " + stereo_layout(second, bits)
+    return result + "  " + calibration_balance(active, bits) + "  independent tones " + stereo_layout(second, bits)
 
 
 def speaker(address):
@@ -1438,9 +1461,9 @@ def audio_route(mobile, number=1):
                         (b"speaker", b"headphones", b"usb", b"line", b"other", b"none", b"receiver"), number)
 
 
-def audio_status(mobile, name, allowed, number=1):
+def audio_records(mobile, name, number):
     if number not in (1, 2, 3):
-        return "unavailable"
+        return
     if number != 1:
         name = name.removesuffix(".txt") + f"-{number}.txt"
     for path in (mobile / "Containers/Data/Application").glob("*/Documents/" + name):
@@ -1448,11 +1471,26 @@ def audio_status(mobile, name, allowed, number=1):
             continue
         try:
             with path.open("rb") as stream:
-                stage = stream.read(12)
+                data = stream.read(24)
         except OSError:
             continue
+        yield data
+
+
+def audio_status(mobile, name, allowed, number=1):
+    for stage in audio_records(mobile, name, number):
         if stage in allowed:
             return stage.decode("ascii")
+    return "unavailable"
+
+
+def audio_timing(mobile, number):
+    for data in audio_records(mobile, "AudioTiming.txt", number):
+        if re.fullmatch(rb"[0-9]{1,3} [0-9]{1,6} [0-9]{1,4} [0-9]{1,4}", data):
+            volume, rate, frames, latency = map(int, data.split())
+            if volume <= 100 and 0 < rate <= 192000 and 0 < frames <= 8192 and latency <= 1000:
+                return (f"volume {volume}%  {rate} Hz  I/O {frames} frames  "
+                        f"reported latency {latency} ms")
     return "unavailable"
 
 
@@ -2059,6 +2097,7 @@ def sideload(proc, kernel, sock, frames, job, audio, number=1):
             print("LaunchProbe  audio file and engine stage", audio_stage(mobile, number=number))
             print("LaunchProbe  app mixer stereo", audio_stage(mobile, mixer=True, number=number))
             print("LaunchProbe  selected output", audio_route(mobile, number))
+            print("LaunchProbe  audio session", audio_timing(mobile, number))
             print("LaunchProbe  audio mode and output",
                   audio_status(mobile, "AudioMode.txt", (b"default", b"measurement", b"other"), number),
                   audio_status(mobile, "AudioRequest.txt",

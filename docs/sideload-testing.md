@@ -314,8 +314,12 @@ These three launches play the same test signal over the private audio
 socket. The first uses default playback, the second asks for Apple's
 [measurement mode](https://developer.apple.com/documentation/avfaudio/avaudiosession/mode-swift.struct/measurement)
 to reduce processing and the third also requests two output channels
-if supported. Each trial records its own active mode, channel count and
-request outcome. Check the independent tones on the host as well as
+if supported. Each trial records its own active mode, channel count,
+request outcome, volume, sample rate, buffer size and iOS output latency
+estimate. The latency estimate excludes the Android playback path.
+The calibration compares the right channel to an inverted copy of the
+left at half amplitude, reporting relative gain and phase errors at 997 Hz.
+Check the independent tones on the host as well as
 the channel count reported by iOS. A low-level report includes the
 left channel peak when the entire recording on that channel stayed at or
 below −40 dBFS. The test then uses a −60 dBFS threshold to measure

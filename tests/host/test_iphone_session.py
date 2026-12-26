@@ -614,6 +614,8 @@ class SessionTest(unittest.TestCase):
         pcm32 = b"".join(struct.pack("<ff", .18 * x, -.09 * x) for x in wave)
         for bits, pcm in ((16, pcm16), (32, pcm32)):
             self.assertTrue(signal(2 * pcm, bits).startswith("ok  2.000 s  997.0 Hz"))
+            balance = check["calibration_balance"](pcm, bits)
+            self.assertRegex(balance, r"^R gain error [+-]0.0 dB  phase error 0.0 degrees$")
             self.assertTrue(signal(pcm, bits).startswith("unexpected"))
             self.assertTrue(signal(pcm + bytes(4096) + pcm, bits).startswith("unexpected"))
             self.assertEqual(signal(pcm[1:], bits), "invalid")
@@ -621,6 +623,14 @@ class SessionTest(unittest.TestCase):
         self.assertEqual(signal(bytes(80000), 16), "silent or too short")
         self.assertEqual(signal(struct.pack("<ff", 0, math.nan), 32), "invalid")
         self.assertEqual(signal(bytes(6), 24), "invalid")
+        balance = check["calibration_balance"]
+        same = b"".join(struct.pack("<ff", x, x) for x in wave)
+        self.assertEqual(balance(same, 32), "R gain error +6.0 dB  phase error 180.0 degrees")
+        quiet = b"".join(struct.pack("<ff", x * .002, -x * .0005) for x in wave)
+        self.assertEqual(balance(quiet, 32), "R gain error -6.0 dB  phase error 0.0 degrees")
+        self.assertEqual(balance(quiet[1:], 32), "unavailable")
+        self.assertEqual(balance(bytes(len(quiet)), 32), "missing channel")
+        self.assertEqual(balance(struct.pack("<ff", 0, math.inf) + quiet[8:], 32), "unavailable")
         with tempfile.TemporaryDirectory() as temp:
             address = Path(temp) / "audio"
             with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as server:
@@ -692,6 +702,15 @@ class SessionTest(unittest.TestCase):
             (doc / "AudioRoute-3.txt").write_bytes(b"speaker")
             self.assertEqual(check["audio_route"](mobile, 3), "speaker")
             self.assertEqual(check["audio_route"](mobile, 2), "unavailable")
+            timing = check["audio_timing"]
+            metrics = doc / "AudioTiming-2.txt"
+            metrics.write_bytes(b"73 48000 512 8")
+            self.assertEqual(timing(mobile, 2), "volume 73%  48000 Hz  I/O 512 frames  reported latency 8 ms")
+            self.assertEqual(timing(mobile, 1), "unavailable")
+            for invalid in (b"73 48000 512 8\n", b"73 48000 512 8 private", b"101 48000 512 8",
+                            b"80 0 512 8", b"80 48000 0 8", b"80 48000 512 1001", b"private"):
+                metrics.write_bytes(invalid)
+                self.assertEqual(timing(mobile, 2), "unavailable")
             (doc / "AudioMix.txt").write_bytes(b"changed\nprivate")
             self.assertEqual(stage(mobile, mixer=True), "unavailable")
             route = check["audio_route"]
