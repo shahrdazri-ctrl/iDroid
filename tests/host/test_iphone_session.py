@@ -758,6 +758,24 @@ class SessionTest(unittest.TestCase):
             self.assertIsNone(row(heading + description + manual + question))
         self.assertIsNone(row(heading + nearby + question))
 
+    def test_another_device_mentioned_twice_and_manual_option_first(self):
+        def line(text, top):
+            return [(s, 180 + i * 90, top, 84, 30, 96) for i, s in enumerate(text.split())]
+        def choose(items):
+            flags = check["screen_flags"](b"P", " ".join(b[0] for b in items))
+            return check["settings_row"](flags, items, 800, 1600, True)
+        manual = line("sign in manually", 290) + line("enter your password", 340)
+        device = line("use another apple device", 642) + line("bring another device nearby", 714)
+        details = line("to sign in", 755) + line("verify your identity.", 811)
+        link = line("don't have an apple account?", 1240)
+        sheet = manual + device + details
+        self.assertEqual(choose(sheet + link), (.5025, 1255/1600))
+        self.assertIsNone(choose(sheet))
+        self.assertIsNone(choose(manual + device + line("verify your identity", 812) + link))
+        for obstacle in ("enter verification code", "resend", "payment", "confirmation code", "next",
+                         "verify", "submit", "type", "confirm", "passcode", "error", "allow"):
+            self.assertIsNone(choose(sheet + line(obstacle, 950) + link), obstacle)
+
     def test_registration_question_must_agree_with_isolated_line(self):
         target = check["registration_link"]
         frame = (360, 800, 0, b"\xff" * 360 * 800 * 4)

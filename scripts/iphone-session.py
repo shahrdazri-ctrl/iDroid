@@ -583,7 +583,13 @@ def registration_controls(boxes, width, height):
             labels.count("don't") == 1 and "another" in labels and
             not set(labels).intersection(("code", "verification", "confirm", "resend", "digit",
                                           "passcode", "sent", "one-time", "type", "submit"))):
-        i, j, k, m = (labels.index(word) for word in ("another", "verify", "manually", "don't"))
+        j, k, m = (labels.index(word) for word in ("verify", "manually", "don't"))
+        # "Another" also occurs in the prose. Identify the option by
+        # its full label rather than the first occurrence of that word.
+        devices = [n for n in range(len(labels)-2) if labels[n:n+3] == ["another", "apple", "device"]]
+        if not devices:
+            return boxes
+        i = min(devices, key=lambda n: boxes[n][2])
         a, b, c, d = (boxes[n][2] / height for n in (i, j, k, m))
         description = [item for item in boxes if a + .01 < item[2] / height < c - .01]
         words = intro_words(description)
@@ -594,6 +600,20 @@ def registration_controls(boxes, width, height):
                  " nearby " in words and " verify your identity " in words) and
                 labels[k-2:k] == ["sign", "in"] and labels[m:m+3] == ["don't", "have", "an"] and
                 all(boxes[v][2] / height > c for v, token in enumerate(labels) if token == "enter") and
+                min(boxes[n][5] for n in (i, j, k)) >= 80):
+            return boxes[:j] + boxes[j + 1:]
+        # Some layouts lead with the manual option, or describe how to
+        # verify identity before the other-device heading. An isolated
+        # Verify action is never explanatory. Require the full sentence
+        # and both navigation options, above an independent question.
+        copy = intro_words([box for box in boxes if .10 < box[2] / height < d - .04])
+        if (1 < labels.count("another") <= 3 and
+                all(.10 < p < d - .04 for p in (a, b, c)) and d < .95 and abs(c - a) > .04 and
+                labels[j:j+3] == ["verify", "your", "identity"] and
+                labels[k-2:k] == ["sign", "in"] and labels[m:m+3] == ["don't", "have", "an"] and
+                all(phrase in copy for phrase in (" bring ", " nearby ", " to sign in ", " verify your identity ",
+                                                   " another apple device ", " sign in manually ", " password ")) and
+                all(c < boxes[n][2] / height < d - .04 for n, word in enumerate(labels) if word == "enter") and
                 min(boxes[n][5] for n in (i, j, k)) >= 80):
             return boxes[:j] + boxes[j + 1:]
     if labels.count("code") != 1 or labels.count("qr") != 1:
@@ -1006,6 +1026,11 @@ def observe_screen(proc, kernel, sock, frames, name, action, target, registratio
                     if not row:
                         # Report only a fixed category, without row contents or positions.
                         if registration_barrier(registration_controls(boxes, *frame[:2])) == "verification-step":
+                            anchors = ("another", "verify", "manually", "don't", "nearby", "enter", "bring", "identity")
+                            # Fixed UI landmark order only. Never print positions or unknown words.
+                            print("Settings registration layout", *(name for name in (
+                                question_text(b[0]).strip(".,:") for b in sorted(boxes, key=lambda b: b[2]))
+                                if name in anchors))
                             for key in ("another", "verify", "manually", "don't"):
                                 matches = [b for b in boxes if question_text(b[0]).strip(".,:") == key]
                                 print("Settings registration landmark", key,
