@@ -482,24 +482,57 @@ class SessionTest(unittest.TestCase):
                       [words[0], ("account", 330, 250, 190, 40, 99)]):
             self.assertIsNone(row(options, other, 800, 1600))
 
-    def test_registration_only_opens_a_question_on_the_signed_out_choices(self):
+    def test_registration_only_opens_a_link_on_the_signed_out_choices(self):
         row, flags = check["settings_row"], check["screen_flags"]
-        heading = "Use another Apple device Sign in manually with a password"
+        heading = "Apple Account Use another Apple device Sign in manually with a password"
         words = [(s, 250, 390, 54, 35, 95) for s in heading.lower().split()]
         link = "Don’t have an Apple Account?"
         boxes = [(s, 180 + i * 90, 1240, 84, 34, 93) for i, s in enumerate(link.lower().split())]
         labels = flags(b"P", heading + " " + link)
         self.assertEqual(row(labels, words + boxes, 800, 1600, True), (.5025, 1257/1600))
-        for text in ("Continue", "Allow tracking", "Verification failed", "Agree", "Terms of Use"):
+        for text in ("Continue", "Allow tracking", "Verification failed", "Agree", "Terms of Use",
+                     "First name", "Birthday", "Submit", "Confirm", "Next", "Send"):
             self.assertIsNone(row(flags(b"P", heading + " " + link + " " + text),
                                   words + boxes + [(text.lower(), 200, 1100, 180, 30, 99)], 800, 1600, True))
         for bad in (boxes[1:], boxes * 2, [(*boxes[0][:-1], 45), *boxes[1:]],
-                    [("create", *boxes[0][1:]), *boxes[2:]]):
+                    [("create", *boxes[0][1:])], [("create", *boxes[0][1:]), *boxes[2:4]]):
             self.assertIsNone(row(labels, words + bad, 800, 1600, True))
+        for wording in ("don't have an account?", "create an apple account", "create a free apple account",
+                        "create new apple account", "create apple account"):
+            items = [(w, 210 + i * 80, 1200, 76, 38, 93) for i, w in enumerate(wording.split())]
+            self.assertIsNotNone(row(flags(b"P", heading + " " + wording), words + items, 800, 1600, True))
+            self.assertIsNone(row(labels, words + boxes + items, 800, 1600, True))
+            self.assertIsNone(row(labels, items, 800, 1600, True))
         self.assertIsNone(row(labels, boxes, 800, 1600, True))
         form = flags(b"P", "Create Apple Account Name and Birthday First Name Last Name")
         self.assertIn("account-name-form", form)
         self.assertIsNone(row(form, words + boxes, 800, 1600, True))
+
+    def test_registration_link_needs_two_confirmations_before_navigation(self):
+        observe = check["observe_screen"]
+        text = "Apple Account Use another Apple device Sign in manually Create Apple Account"
+        flags = check["screen_flags"](b"P", text)
+        labels = [(s, 100, 700, 62, 38, 93) for s in text.lower().split()[:-3]]
+        labels += [(s, 283 + i * 80, 1100, 76, 36, 97) for i, s in enumerate(("create", "apple", "account"))]
+        frames = mock.Mock(last=(800, 1600, 0, b"fixture"), closed=False)
+        mode = []
+        def recognize(*args):
+            mode.append(args[-1])
+            return flags, labels
+        with mock.patch("time.sleep"), mock.patch.object(check["panel"], "touch") as tap, \
+                mock.patch.dict(observe.__globals__, {"read_panel": recognize, "foreground": lambda *args: True,
+                                                       "processes": lambda *_: {"Preferences"}}), \
+                contextlib.redirect_stdout(io.StringIO()):
+            observe(None, None, None, frames, "Preferences", b"P", b"P", True)
+            self.assertEqual(mode[:2], ["11", "6"])
+            self.assertEqual([c.args[1] for c in tap.call_args_list], [0, 2])
+            tap.reset_mock()
+            def changed(*args):
+                frames.last = (*frames.last[:2], frames.last[2] + 1, b"other")
+                return flags, labels
+            observe.__globals__["read_panel"] = changed
+            observe(None, None, None, frames, "Preferences", b"P", b"P", True)
+            tap.assert_not_called()
 
     def test_store_scroll_needs_an_unchanged_informational_feature_list(self):
         scroll, observe = check["store_intro_scroll"], check["observe_screen"]
@@ -509,6 +542,10 @@ class SessionTest(unittest.TestCase):
         boxes = [(s, 50, 128, 38, 21, 96) for s in title.split()]
         bottom = ("features", 60, 625, 107, 26, 89)
         self.assertTrue(scroll(flags, boxes + [bottom], frame))
+        phrase = [(word, 60, 625, 107, 26, 89) for word in ("get", "notified")]
+        self.assertTrue(scroll(flags, boxes + phrase, frame))
+        self.assertFalse(scroll(flags, boxes + phrase[:1], frame))
+        self.assertFalse(check["informational_copy"](check["intro_words"](boxes + phrase)))
         self.assertFalse(scroll(flags, boxes, frame))
         self.assertFalse(scroll(flags + ("store-tabs",), boxes + [bottom], frame))
         self.assertFalse(scroll(flags, boxes + [bottom], (360, 800, 0, b"")))

@@ -207,7 +207,9 @@ checks request public product pages. They do not install either application.
 The test also starts a second session on the same root at the standard iPhone
 14 size, reopens DevProbe without installing it again and checks that the
 launch count and an app-local Keychain test item survived the restart. It
-also looks for the account registration question below the sign-in choices.
+also looks for the account registration link below the two sign-in choices.
+Two independent label checks must agree on the same unchanging page
+before the test opens the link. It never submits the form.
 Both boots check which IP families and DNS settings configd has received.
 They also test libc's getaddrinfo for account.apple.com, apps.apple.com,
 gsa.apple.com and testflight.apple.com separately from Network.framework.

@@ -189,8 +189,9 @@ def screen_flags(action, text):
             flags.append("account")
         if any(s in words for s in (" sign in ", " sign into ", " email or phone ", " another apple device ")):
             flags.append("sign-in")
-        if action == b"P" and any(s in words for s in (" don t have an apple account ", " create apple account ",
-                                                        " create an apple account ", " create a free apple account ")):
+        if action == b"P" and any(s in words for s in (" don t have an apple account ", " don t have an account ",
+                                                       " create apple account ", " create an apple account ",
+                                                       " create a free apple account ", " create new apple account ")):
             flags.append("account-creation-link")
         if action == b"P" and (" name and birthday " in words or " name and date of birth " in words or
                                " first name " in words and " last name " in words):
@@ -423,10 +424,13 @@ def store_regions(frame):
         yield label, coverage, *flags, *(s.replace(" ", "-") for s in extra)
 
 
-def registration_question(boxes, width, height):
-    """The question below the sign-in choices, never a Create or Submit button."""
+def registration_link(boxes, width, height):
+    """A navigation link on the two-method sheet, never an account form."""
     labels = [(b[0].replace("’", "'").removesuffix("?"), *b[1:]) for b in boxes]
-    hits = list(row_positions(labels, width, height, ("don't", "have", "an", "apple", "account"), .46, .95))
+    hits = []
+    for label in ("don't have an apple account", "don't have an account", "create a free apple account",
+                  "create apple account", "create an apple account", "create new apple account"):
+        hits.extend(row_positions(labels, width, height, tuple(label.split()), .46, .95))
     if len(hits) == 1 and .3 < hits[0][0] < .7:
         return hits[0]
     return None
@@ -450,7 +454,11 @@ def settings_row(flags, boxes, width, height, registration=False):
     if registration and "sign-in-choices" in flags:
         if set(flags) != {"account", "sign-in", "account-creation-link", "sign-in-choices"}:
             return None
-        return registration_question(boxes, width, height)
+        if any(" " + word + " " in words for word in (
+                "first name", "last name", "birthday", "birth", "confirm", "done", "accept", "continue",
+                "terms", "next", "submit", "agree", "already have", "payment", "verification", "send")):
+            return None
+        return registration_link(boxes, width, height)
     # A manual sign-in row may have explanatory text about entering
     # a password underneath. Never act on a password field or keyboard.
     if " password " in words and ("sign-in-choices" not in flags or " another apple device " not in words
@@ -525,6 +533,14 @@ def welcome_markers(frame, boxes):
                 break
     if boxes and all(len(box) == 6 for box in boxes) and not any(b[2] / height > .67 for b in boxes):
         yield "no-lower-text"
+    if any(t in words for t in INTRO_TITLES) and not spans:
+        for group, parts in (
+                ("permission", ("terms", "agree", "accept", "consent", "by continuing", "allow", "tracking",
+                                "personalized ads", "personalised ads", "share my", "enable", "opt in", "opt out")),
+                ("checkout", ("payment", "pay", "install", "buy", "subscribe", "authorize")),
+                ("action", ("turn on", "cancel", "decline", "sign in", "get"))):
+            if any(" " + part + " " in words for part in parts):
+                yield group + "-copy"
 
 
 def interactive_copy(words):
@@ -563,7 +579,10 @@ def store_intro_scroll(flags, boxes, frame):
     if not frame or not intro_flags(flags, False) or "whats-new-text" not in flags:
         return False
     words = intro_words(boxes)
-    if not informational_copy(words) or any(" " + t + " " in words for t in (
+    # "Get notified" in a description is not a Get button. This limited
+    # exception applies only to a scroll, never to the Continue action.
+    description = re.sub(r" get (?:notified|notifications|updates|reminders) ", " ", words)
+    if not informational_copy(description) or any(" " + t + " " in words for t in (
             "done", "next", "continue", "skip", "dismiss", "review", "privacy", "change settings")):
         return False
     width, height, _, rgba = frame
@@ -596,6 +615,7 @@ def observe_screen(proc, kernel, sock, frames, name, action, target, registratio
                 b"U": {"sign-up-form"}}[action]
     tapped = set()
     scroll_candidate = None
+    registration_candidate = None
     for attempt in range(4):
         if not foreground(kernel, target) or name not in processes(kernel) or frames.closed:
             return
@@ -626,6 +646,7 @@ def observe_screen(proc, kernel, sock, frames, name, action, target, registratio
                     scroll_sheet(sock)
                     time.sleep(2)
                     continue
+                print("AppStore  scroll candidate", "stable" if frame == frames.last else "changing")
                 scroll_candidate = frame
             else:
                 scroll_candidate = None
@@ -638,8 +659,22 @@ def observe_screen(proc, kernel, sock, frames, name, action, target, registratio
                                               ("continue", " continue ")) if text in labels))
             if action == b"P" and "sign-in-choices" in flags:
                 if registration:
-                    page = "registration-question"
-                print("Settings registration question" if registration else "Settings manual row",
+                    page = "registration-link"
+                    words = intro_words(boxes)
+                    print("Settings registration wording",
+                          "question" if " don t have " in words else "creation link" if " create " in words else "other")
+                    # Before navigating to the account setup screen, require
+                    # two independent OCR passes on the same settled frame.
+                    if row and frames.last == frame:
+                        confirmed = registration_candidate and registration_candidate[0] == frame and all(
+                            abs(a - b) < .02 for a, b in zip(row, registration_candidate[1]))
+                        registration_candidate = (frame, row)
+                        if not confirmed:
+                            time.sleep(1)
+                            continue
+                    else:
+                        registration_candidate = None
+                print("Settings registration link" if registration else "Settings manual row",
                       "unconfirmed" if not row else
                       "stable" if frames.last == frame else "changing")
             if not row and page not in tapped and attempt < 3 and (
@@ -1220,7 +1255,7 @@ def inspect(proc, kernel, sock, address, job, developer, offscreen=False):
     if job is None:
         reopen_developer(proc, kernel, frames)
         document_session(proc, kernel, frames, reboot=True)
-        print("Looking for the signed-out registration question in Settings after reboot")
+        print("Looking for the signed-out registration link in Settings after reboot")
         launch(proc, kernel, sock, frames, "Preferences", b"P", registration=True)
         print("Requesting the App Store again at the stock iPhone 14 size")
         launch(proc, kernel, sock, frames, "AppStore", b"I")
