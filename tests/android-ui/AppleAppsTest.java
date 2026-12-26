@@ -252,6 +252,11 @@ public class AppleAppsTest {
                 "text/plain", "https://apps.apple.com/app/id408709785");
     }
 
+    @Test public void reviewCatalogPageWithDirectionMarkOnce() throws IOException {
+        reviewOnce("\u200eTestFlight App - App Store\r\nhttps://apps.apple.com/us/app/testflight/id899247664?mt=8",
+                "text/plain", "https://apps.apple.com/app/id899247664");
+    }
+
     @Test public void reviewTitledInvitationOnce() throws IOException {
         reviewOnce("Sample App – TestFlight\r\nhttps://testflight.apple.com/join/ABcd0123?source=test",
                 "text/plain; charset=utf-8", "https://testflight.apple.com/join/ABcd0123");

@@ -23,6 +23,20 @@ final class AppleLink {
     // Some Android browsers include a page title on a separate line.
     // Accept one short plain label, never a second URI or arbitrary prose.
     private static final Pattern PAGE_TITLE = Pattern.compile("[\\p{L}\\p{M}\\p{N} ()'’&+,!·–—_-]{1,160}");
+    // The public catalog prefixes its page titles with a direction mark.
+    // Punctuation in an app's name (such as "UI/UX" or "Piano: Studio")
+    // is confined to that label, which never reaches review or iOS.
+    private static final Pattern STORE_TITLE = Pattern.compile(
+            "[\\p{L}\\p{M}\\p{N} ()'’&+,!·–—_\\[\\]！®™\u00a0:./?|\\-]+ App - App Store");
+
+    private static boolean pageTitle(String title, boolean invitation) {
+        if (title.length() > 160) return false;
+        if (title.startsWith("\u200e") || title.startsWith("\u200f")) title = title.substring(1);
+        if (title.trim().isEmpty()) return false;
+        if (PAGE_TITLE.matcher(title).matches()) return true;
+        return !invitation && !title.contains("//") && !title.contains(":/")
+                && STORE_TITLE.matcher(title).matches();
+    }
 
     private static AppleLink parse(String input) {
         if (input == null || input.length() > 2048) return null;
@@ -76,14 +90,15 @@ final class AppleLink {
             if (text == null || text.length() > 2048) return null;
             String input = text.toString().trim();
             int line = input.indexOf('\n');
+            String title = null;
             if (line >= 0) {
                 int end = line > 0 && input.charAt(line - 1) == '\r' ? line - 1 : line;
-                if (!PAGE_TITLE.matcher(input.substring(0, end)).matches()
-                        || input.indexOf('\n', line + 1) >= 0) return null;
+                if (input.indexOf('\n', line + 1) >= 0) return null;
+                title = input.substring(0, end);
                 input = input.substring(line + 1);
             }
             AppleLink link = parse(input);
-            if (link == null) return null;
+            if (link == null || (title != null && !pageTitle(title, link.invitation))) return null;
             pending = link;
             created = now;
             return token = UUID.randomUUID().toString();

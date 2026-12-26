@@ -46,6 +46,15 @@ public final class AppleLinkTest {
         if (!"https://apps.apple.com/app/id408709785".equals(share.take(labelled, 23)))
             throw new AssertionError("title leaked or listing lost");
         expect(product, null); // Raw commands still require a single URL.
+        for (String title : new String[]{"\u200eTestFlight App - App Store", "\u200fتطبيق",
+                "Studio: Audio/MIDI 2.0™ App - App Store", "\u200eStudio® | [音]！ App - App Store"}) {
+            String shareText = title + "\r\nhttps://apps.apple.com/us/app/testflight/id899247664?mt=8";
+            String token = share.offer(shareText, 23);
+            if (!"https://apps.apple.com/app/id899247664".equals(share.take(token, 23))
+                    || share.take(token, 24) != null || AppleLink.fromView(shareText) != null)
+                throw new AssertionError("catalog share with direction mark or title punctuation");
+            expect(shareText, null);
+        }
         if (AppleLink.fromView(product) != null || AppleLink.fromView(" https://apps.apple.com/app/id1") != null
                 || !"https://apps.apple.com/app/id408709785".equals(AppleLink.fromView(
                     "https://apps.apple.com/us/app/garageband/id408709785?mt=8#reviews"))
@@ -60,6 +69,15 @@ public final class AppleLinkTest {
                 "Title\n\nhttps://apps.apple.com/app/id1",
                 "apps.apple.com\nhttps://apps.apple.com/app/id1",
                 "Title\u202e\nhttps://apps.apple.com/app/id1",
+                "\u200e\u200eTitle\nhttps://apps.apple.com/app/id1",
+                "Test\u200fFlight App - App Store\nhttps://apps.apple.com/app/id1",
+                "\u200e\nhttps://apps.apple.com/app/id1",
+                "\u200e   \nhttps://apps.apple.com/app/id1",
+                "\u200eApp\n\u200ehttps://apps.apple.com/app/id1",
+                "\u200ehttps://apps.apple.com/app/id2 App - App Store\nhttps://apps.apple.com/app/id1",
+                "Shop: UI/UX App - App Store\nhttps://testflight.apple.com/join/ABcd1234",
+                "TestFlight App - App Store\nhttps://apps.apple.com.evil.example/app/id1",
+                "TestFlight App - App Store\nhttps://apps.apple.com/app/id1\nhttps://apps.apple.com/app/id2",
                 "Title\nhttps://testflight.apple.com/join/11112222\nhttps://apps.apple.com/app/id1",
                 "Title\nhttps://apps.apple.com.evil.example/app/id1",
                 "http://apps.apple.com/app/id1", "https://apps.apple.com.evil.example/app/id1",

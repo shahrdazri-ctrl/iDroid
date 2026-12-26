@@ -54,6 +54,13 @@ public final class AppleWireTest extends Instrumentation {
                 String listing = "https://apps.apple.com/us/app/garageband/id408709785?ignored=1";
                 check(Installer.openAppleLink(c, AppleLink.command(listing)), "store");
                 read(reader, "[s408709785]");
+                AppleLink.Share share = new AppleLink.Share();
+                String key = share.offer("\u200eStudio: UI/UX 2.0™ App - App Store\r\n" + listing, 1);
+                String reviewed = share.take(key, 2);
+                check("https://apps.apple.com/app/id408709785".equals(reviewed)
+                        && share.take(key, 3) == null, "only the product URL reaches review");
+                check(Installer.openAppleLink(c, AppleLink.command(reviewed)), "titled product");
+                read(reader, "[s408709785]");
                 String invitation = "https://testflight.apple.com/join/ABcd0123";
                 check(Installer.openAppleLink(c, AppleLink.command(invitation)), "invite");
                 read(reader, "[t4142636430313233]");

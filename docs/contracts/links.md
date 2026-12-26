@@ -108,6 +108,9 @@ product links on apps.apple.com and invitations on testflight.apple.com.
 It strips queries and fragments. The exported activity passes a one-use
 reference, valid in that process for two minutes, to the review dialog.
 Browser links mixed with streams or unrelated clip items are rejected.
+A text share may start with a single page title, including Apple's
+leading text-direction mark. The title is discarded. Only the second
+line is parsed as a URL. A browser VIEW or a pasted URL must stand alone.
 
 After user review, a product link sends `[s` followed by 1–12 decimal
 digits with no leading zero and `]`. A TestFlight invitation sends `[t`
