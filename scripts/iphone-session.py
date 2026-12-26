@@ -1328,6 +1328,22 @@ def camera_session(proc, kernel, frames, camera):
     return passed
 
 
+def app_platform(docs, reboot):
+    def read(name, length):
+        return developer_states(docs / ("DevProbe-" + name), length) if docs else "?" * length
+    flags = read("platform", 9)
+    for title, flag in zip(("iPhone 14 machine", "iOS", "iPhone model", "phone idiom",
+                            "outside Catalyst", "outside iOS on Mac", "3x scale"), flags):
+        print("DevProbe  platform", title, STATUS[flag])
+    print("DevProbe  platform expected points", STATUS[flags[8 if reboot else 7]])
+    request = read("request", 2)
+    print("DevProbe  Apple ID request created", STATUS[request[0]], "empty scopes", STATUS[request[1]])
+    if not reboot:
+        # The WebKit result can arrive after the other first-launch checks.
+        for title, flag in zip(("iPhone platform", "iPhone user agent", "touch", "JavaScript"), read("webkit", 4)):
+            print("DevProbe  local WebKit", title, STATUS[flag])
+
+
 def reopen_developer(proc, kernel, frames):
     # Launch what was registered before the reboot, without requesting
     # another install or passing any stored credentials through the host.
@@ -1342,6 +1358,7 @@ def reopen_developer(proc, kernel, frames):
     print("DevProbe  after reboot  registered app in foreground", opened)
     print("DevProbe  after reboot  app preferences", STATUS[flags[0]])
     print("DevProbe  after reboot  existing local Keychain marker", STATUS[flags[1]])
+    app_platform(developer_documents(var), True)
     if not opened or flags != "++":
         raise RuntimeError("application registration, preferences or local Keychain lost on reboot")
 
@@ -1360,6 +1377,9 @@ def developer_session(proc, kernel, sock, frames, job):
     flags = developer_results(mobile)
     print("DevProbe  SwiftUI foreground", active)
     docs = developer_documents(var)
+    if docs:
+        wait_for(proc, 12, lambda: developer_states(docs / "DevProbe-webkit", 4) != "????")
+    app_platform(docs, False)
     resources = developer_states(docs / "DevProbe-resources", 5) if docs else "?????"
     for title, result in zip(("asset catalog present", "catalog @3x", "catalog @2x", "loose PNG @3x",
                               "unavailable image returns nil"), resources):

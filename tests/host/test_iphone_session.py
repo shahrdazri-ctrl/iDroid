@@ -156,6 +156,26 @@ class SessionTest(unittest.TestCase):
             (doc / "DevProbe-view").write_text("-")
             self.assertEqual(results(mobile), "?" * 11)
 
+    def test_phone_profile_outputs_flags_only_and_checks_each_display(self):
+        report = check["app_platform"]
+        with tempfile.TemporaryDirectory() as temp:
+            docs = Path(temp)
+            (docs / "DevProbe-platform").write_text("++++++++-")
+            (docs / "DevProbe-request").write_text("++")
+            (docs / "DevProbe-webkit").write_text("private")
+            first, second = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(first):
+                report(docs, False)
+            self.assertIn("platform expected points ok", first.getvalue())
+            self.assertIn("Apple ID request created ok empty scopes ok", first.getvalue())
+            self.assertNotIn("private", first.getvalue())
+            self.assertEqual(first.getvalue().count("local WebKit"), 4)
+            (docs / "DevProbe-platform").write_text("+++++++-+")
+            with contextlib.redirect_stdout(second):
+                report(docs, True)
+            self.assertIn("platform expected points ok", second.getvalue())
+            self.assertNotIn("local WebKit", second.getvalue())
+
     def test_document_checks_use_only_one_known_fixture_and_a_fresh_reboot_result(self):
         with tempfile.TemporaryDirectory() as temp:
             home = Path(temp)

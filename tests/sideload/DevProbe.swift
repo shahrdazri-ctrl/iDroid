@@ -9,6 +9,8 @@ import WebKit
 import CoreData
 import Security
 #if IDROID_SESSION_TEST
+import AuthenticationServices
+import Darwin
 import StoreKit
 import AVFoundation
 import CoreMedia
@@ -42,6 +44,11 @@ private struct ProbeView: View {
     var body: some View {
         NavigationStack {
             List {
+                #if IDROID_SESSION_TEST
+                Section("Local web content") {
+                    LocalPage(result: $web).frame(height: 52)
+                }
+                #endif
                 Section("Interaction") {
                     Text("Launch \(launches) · Returns \(resumes)")
                     Button("Tap count  \(taps)") { taps += 1 }
@@ -140,6 +147,32 @@ func sessionResult(_ name: String, _ checks: [Bool]) {
 }
 
 @MainActor
+private func checkAppPlatform() {
+    // Use only public app APIs. Record comparisons, never host names,
+    // network identifiers, user agent strings or account data.
+    var system = utsname()
+    let named = uname(&system) == 0
+    let machine = withUnsafeBytes(of: &system.machine) { bytes in
+        bytes.prefix { $0 != 0 }.elementsEqual("iPhone14,7".utf8)
+    }
+    let device = UIDevice.current
+    let process = ProcessInfo.processInfo
+    let bounds = UIScreen.main.bounds.size
+    let portrait = CGSize(width: min(bounds.width, bounds.height), height: max(bounds.width, bounds.height))
+    sessionResult("platform", [
+        named && machine, device.systemName == "iOS", device.model == "iPhone",
+        device.userInterfaceIdiom == .phone, !process.isMacCatalystApp, !process.isiOSAppOnMac,
+        UIScreen.main.scale == 3, portrait == CGSize(width: 360, height: 772),
+        portrait == CGSize(width: 390, height: 844)
+    ])
+    // Construct an empty request like an app preparing a sign-in button.
+    // No controller is presented, no scopes requested and nothing is sent.
+    let request = ASAuthorizationAppleIDProvider().createRequest()
+    sessionResult("request", [request.provider is ASAuthorizationAppleIDProvider,
+                              request.requestedScopes?.isEmpty ?? true])
+}
+
+@MainActor
 private func sessionResources() {
     func matches(_ name: String, _ scale: CGFloat) -> Bool {
         let traits = UITraitCollection(displayScale: scale)
@@ -158,6 +191,7 @@ private func sessionResources() {
 @MainActor
 private func exerciseDeveloperSession(launches: Int) {
     sessionResult("view", [true])
+    checkAppPlatform()
     sessionResources()
     exerciseDocuments(firstLaunch: launches == 1)
     Task.detached {
@@ -383,6 +417,16 @@ private struct LocalPage: UIViewRepresentable {
         var active = true
         init(_ result: Binding<String>) { self.result = result }
         func webView(_ view: WKWebView, didFinish navigation: WKNavigation!) {
+            #if IDROID_SESSION_TEST
+            view.evaluateJavaScript("""
+                [navigator.platform === 'iPhone', navigator.userAgent.includes('iPhone'),
+                 navigator.maxTouchPoints > 0, 6 * 7 === 42]
+                """) { answer, _ in
+                if let flags = answer as? [Bool], flags.count == 4 {
+                    sessionResult("webkit", flags)
+                }
+            }
+            #endif
             view.evaluateJavaScript("document.body.textContent = 'Local page · ' + (6*7)") { [weak self] answer, _ in
                 guard let self = self, self.active else { return }
                 self.result.wrappedValue = (answer as? String) == "Local page · 42"
