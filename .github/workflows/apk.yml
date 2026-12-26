@@ -453,7 +453,8 @@ jobs:
             sudo setfacl -m "u:$(id -u):rw" /dev/kvm
           fi
           sdk="$ANDROID_HOME/cmdline-tools/latest/bin"
-          image='system-images;android-36;default;x86_64'
+          # Use an image with ARM64 translation for the unmodified APK.
+          image='system-images;android-36;google_apis;x86_64'
           "$sdk/sdkmanager" 'emulator' 'platform-tools' 'build-tools;37.0.0' "$image" >/dev/null
           export PATH="$ANDROID_HOME/platform-tools:$PATH"
           export ANDROID_AVD_HOME="$RUNNER_TEMP/s23-avd" ANDROID_SERIAL=emulator-5588
@@ -475,6 +476,7 @@ jobs:
           adb shell getprop ro.build.version.sdk
           scripts/test-ipa-art.sh
           scripts/test-android-panel.sh
+          python3 scripts/android-setup-check.py
 
   # Both publishing jobs say build's result themselves: the implicit success() looks at every job
   # before, and ios, skipped where its parts are kept, would skip them too.

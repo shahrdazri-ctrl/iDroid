@@ -226,6 +226,10 @@ has no network permission. It reads the guest commands back from a private
 pipe and stages the unencrypted fixtures through a local file, an asset
 slice and a streaming document provider. It also sends a short stream and
 a complete stream that ends with a provider error. Neither may publish an app.
+If the emulator advertises ARM64 translation, the workflow also launches
+the built APK, checks the iPhone 14 row and Start button at three display
+sizes and opens the processor and kernel report. The report describes
+the emulator. No firmware is downloaded or started by this step.
 
 To run just that package locally, prepare `build/apk` and the three
 fixtures in `build/sideload` or point `PROBE_DIR` at their directory.
