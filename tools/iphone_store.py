@@ -143,34 +143,58 @@ def matching_point(a, b):
     return a and b and all(abs(x - y) < .009 for x, y in zip(a, b))
 
 
-def read_twice(frames, active, read, action):
+def read_twice(frames, active, read, action, ready, tries):
+    """Wait for a complete page, never repeat a tap or retry a blocked screen."""
+    for attempt in range(tries):
+        if attempt:
+            time.sleep(4)
+        if frames.closed or not active():
+            break
+        screens = inspect_page(frames, active, read, action)
+        if screens is None:
+            break
+        if screens and ready(*screens):
+            return screens
+        if screens:
+            for flags, boxes, width, height in screens:
+                print("Store check  incomplete page", *(flags or ("no-markers",)),
+                      "tabs", *sorted(tab_geometry(boxes, width, height)),
+                      "category", catalog(flags, boxes, width, height) or "unconfirmed")
+    return None
+
+
+def inspect_page(frames, active, read, action):
     frame = frames.last
     if frames.closed or not frame or not active():
         return None
     records = []
     for mode in ("11", "6"):
         flags, boxes = read(action, frame, mode)
-        reason = barrier(flags, boxes)
+        reason = barrier((f for f in flags if f != "loading"), boxes)
         if reason:
             print("Store check  waiting at", reason)
             return None
+        if "loading" in flags:
+            print("Store check  page loading")
+            return []
         records.append((flags, boxes, *frame[:2]))
     if frames.closed or frames.last != frame or not active():
         print("Store check  page changed during inspection")
-        return None
+        return []
     return records
 
 
-def browse(frames, active, read, tap):
+def browse(frames, active, read, tap, *, tries=1):
     """Navigate one other category and verify that its heading and content loaded."""
-    screens = read_twice(frames, active, read, b"I")
+    def loaded(a, b):
+        return catalog(*a) and catalog(*a) == catalog(*b)
+
+    screens = read_twice(frames, active, read, b"I", loaded, tries)
     if not screens:
+        print("Store check  loaded category unconfirmed")
         return False
     a, b = screens
     source = catalog(*a)
-    if not source or source != catalog(*b):
-        print("Store check  loaded category unconfirmed")
-        return False
     print("Store check  loaded category", source)
     left, right = tabs(*a), tabs(*b)
     for dest in ("apps", "games", "today"):
@@ -180,8 +204,9 @@ def browse(frames, active, read, tap):
             before = frames.count
             tap(left[dest])
             time.sleep(5)
-            screens = read_twice(frames, active, read, b"I")
-            if screens and frames.count > before and all(catalog(*s) == dest for s in screens):
+            screens = read_twice(frames, active, read, b"I",
+                                 lambda a, b: frames.count > before and catalog(*a) == catalog(*b) == dest, tries)
+            if screens:
                 print("Store check  second category loaded", dest)
                 return True
             print("Store check  second category unconfirmed")
@@ -190,13 +215,14 @@ def browse(frames, active, read, tap):
     return False
 
 
-def request_get(frames, active, read, tap):
+def request_get(frames, active, read, tap, *, tries=1):
     """At most one user-authorized tap for Apple's free TestFlight app."""
     if not free_listing():
         print("Store check  TestFlight identity or zero price unverified")
         return False
     print("Store check  public US TestFlight price verified as zero")
-    screens = read_twice(frames, active, read, b"T")
+    screens = read_twice(frames, active, read, b"T",
+                         lambda a, b: matching_point(get_point(*a), get_point(*b)), tries)
     if not screens:
         return False
     a, b = (get_point(*s) for s in screens)

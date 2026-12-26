@@ -876,7 +876,10 @@ def observe_screen(proc, kernel, sock, frames, name, action, target, registratio
     button_candidate = None
     # The store can need two passes each for a scroll and for a button
     # that it revealed. Reserve a final read for the page after navigation.
-    last = 5 if action in (b"I", b"P") else 3
+    # The first Vulkan frame can be the launch screen for over 30 s.
+    # Leave room for a second independent read and the page after the tap.
+    slow_store = action in (b"I", b"M", b"T", b"G") and os.getenv("IDROID_STORE_COMPOSITOR") == "1"
+    last = 18 if slow_store else 5 if action in (b"I", b"P") else 3
     for attempt in range(last + 1):
         if not foreground(kernel, target) or name not in processes(kernel) or frames.closed:
             return
@@ -908,6 +911,9 @@ def observe_screen(proc, kernel, sock, frames, name, action, target, registratio
                     confirmed = (button_candidate and button_candidate[0] == frame and
                                  button_candidate[1] != mode and
                                  iphone_store.matching_point(button_candidate[2], row))
+                    print("AppStore  Continue confirmation", "confirmed" if confirmed else
+                          "candidate" if not button_candidate else
+                          "page changed" if button_candidate[0] != frame else "position unconfirmed")
                     button_candidate = (frame, mode, row)
                     if not confirmed:
                         continue
@@ -1020,7 +1026,8 @@ def observe_screen(proc, kernel, sock, frames, name, action, target, registratio
                 time.sleep(1)
                 continue
             # If content changed during OCR, wait for a settled page.
-            if row and page not in tapped and attempt < last and foreground(kernel, target):
+            if (row and page not in tapped and (attempt < last or action == b"I")
+                    and not frames.closed and foreground(kernel, target)):
                 if frames.last == frame:
                     print(f"{name}  navigation", page)
                     tapped.add(page)
@@ -1028,12 +1035,13 @@ def observe_screen(proc, kernel, sock, frames, name, action, target, registratio
                     time.sleep(0.08)
                     panel.touch(sock, 2, *row)
                     time.sleep(5)
+                    button_candidate = None
                 else:
                     time.sleep(1)
                 continue
         if expected.intersection(flags) or attempt == last:
             return
-        if not wait_for(proc, 7, lambda: not foreground(kernel, target)):
+        if not wait_for(proc, 4 if slow_store else 7, lambda: not foreground(kernel, target)):
             continue
         return
 
@@ -1858,7 +1866,8 @@ def verify_store(proc, kernel, sock, frames, outcome):
         panel.touch(sock, 2, *point)
 
     print("Store check  checking for two loaded App Store categories")
-    browsed = iphone_store.browse(frames, active, read_panel, tap)
+    tries = 9 if os.getenv("IDROID_STORE_COMPOSITOR") == "1" else 1
+    browsed = iphone_store.browse(frames, active, read_panel, tap, tries=tries)
     sent = registered = launched = False
     if outcome[1:3] != "+-" or outcome[7] != "+":
         print("Store check  expected App Store without TestFlight and a valid public listing")
@@ -1873,7 +1882,7 @@ def verify_store(proc, kernel, sock, frames, outcome):
             home_button(proc, kernel, sock)
         opened = launch(proc, kernel, sock, frames, "AppStore", b"T")
         if opened:
-            sent = iphone_store.request_get(frames, active, read_panel, tap)
+            sent = iphone_store.request_get(frames, active, read_panel, tap, tries=tries)
     if sent:
         request.touch(exist_ok=False)
         try:

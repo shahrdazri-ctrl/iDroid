@@ -124,6 +124,25 @@ class StoreTest(unittest.TestCase):
             self.assertFalse(store.browse(self.frames, self.active, self.read, self.tap))
             self.tap.assert_not_called()
 
+    @mock.patch("time.sleep")
+    def test_loading_retries_do_not_repeat_taps_or_skip_prompts(self, _):
+        def tap(point):
+            self.frames.count += 1
+        self.tap.side_effect = tap
+        first, second = category("today"), category("apps")
+        self.read.side_effect = [(("loading",), []), first, first, first, first, second, second]
+        self.assertTrue(store.browse(self.frames, self.active, self.read, self.tap, tries=3))
+        self.tap.assert_called_once()
+        self.tap.reset_mock()
+        with mock.patch.object(store, "free_listing", return_value=True):
+            self.read.side_effect = [((), []), ((), []), page(self.product), page(self.product)]
+            self.assertTrue(store.request_get(self.frames, self.active, self.read, self.tap, tries=3))
+            self.tap.assert_called_once()
+            self.tap.reset_mock()
+            self.read.side_effect = [(("loading", "sign-in"), []), page(self.product), page(self.product)]
+            self.assertFalse(store.request_get(self.frames, self.active, self.read, self.tap, tries=3))
+            self.tap.assert_not_called()
+
     def test_partial_store_controls_are_diagnostic_only(self):
         footer = session["feature_footer"]
         self.assertEqual(list(footer(self.frame)), [])

@@ -866,6 +866,26 @@ class SessionTest(unittest.TestCase):
             observe(None, None, None, frames, "AppStore", b"I", b"I")
             touch.assert_not_called()
 
+    @mock.patch("time.sleep")
+    def test_late_store_welcome_needs_two_stable_reads(self, _):
+        observe = check["observe_screen"]
+        frames = mock.Mock(closed=False, last=(800, 1600, 0, b"fixture"))
+        labels = "what's new on the app store continue"
+        flags = check["screen_flags"](b"I", labels)
+        boxes = [(w, 340, 150, 120, 35, 90) for w in labels.split()[:-1]]
+        welcome = flags, [*boxes, ("continue", 340, 1300, 120, 35, 90)]
+        with mock.patch.object(check["panel"], "touch") as tap, mock.patch.dict(observe.__globals__, {
+                "foreground": lambda *_: True, "processes": lambda *_: {"AppStore"},
+                "welcome_markers": lambda *_: (), "wait_for": lambda *_: False,
+                "read_panel": mock.Mock()}), contextlib.redirect_stdout(io.StringIO()):
+            for slow, count, reads in (("0", 4, 2), ("1", 11, 2), ("1", 18, 1)):
+                read = observe.__globals__["read_panel"]
+                read.side_effect = [((), [])] * count + [welcome] * reads + [(("store-tabs",), [])]
+                with mock.patch.dict(os.environ, IDROID_STORE_COMPOSITOR=slow):
+                    observe(None, None, None, frames, "AppStore", b"I", b"I")
+                self.assertEqual([c.args[1] for c in tap.call_args_list], [0, 2] if reads == 2 else [])
+                tap.reset_mock()
+
     def test_store_welcome_is_the_only_store_navigation(self):
         row = check["store_intro_row"]
         labels = "welcome to the app store continue"
