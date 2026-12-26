@@ -473,7 +473,7 @@ jobs:
           printf '%s\n' hw.lcd.width=1440 hw.lcd.height=3088 hw.lcd.density=640 >> "$config"
           "$ANDROID_HOME/emulator/emulator" -avd panel -port 5588 -no-window -no-audio -no-snapshot \
             -no-boot-anim -no-metrics -accel on -camera-back emulated -camera-front emulated \
-            -gpu swiftshader -memory 3072 -cores 2 >"$RUNNER_TEMP/emulator.log" 2>&1 &
+            -gpu swiftshader -memory 4096 -cores 4 >"$RUNNER_TEMP/emulator.log" 2>&1 &
           runner=$!
           trap 'kill "$runner" 2>/dev/null || true' EXIT
           for i in $(seq 1 100); do
@@ -482,12 +482,12 @@ jobs:
             sleep 3
           done
           test "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1
-          adb shell wm size 1080x2316
-          adb shell wm density 480
           adb shell getprop ro.build.version.sdk
+          # Leave the initial QHD+ configuration alone while System UI
+          # starts. The guide finishes at FHD+ before the camera tests.
           scripts/test-ipa-art.sh
-          IDROID_AVD_CAMERAS=1 scripts/test-android-panel.sh
           python3 scripts/android-setup-check.py
+          IDROID_AVD_CAMERAS=1 scripts/test-android-panel.sh
 
   # Both publishing jobs say build's result themselves: the implicit success() looks at every job
   # before, and ios, skipped where its parts are kept, would skip them too.

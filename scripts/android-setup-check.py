@@ -131,23 +131,31 @@ def wait(path, predicate, name, stable=False):
 
 
 def display_steps():
-    # Begin at the 1080 x 2316 / 480 dpi test panel used by the APK job.
+    # Begin at the 1440 x 3088 / 640 dpi physical panel of the test AVD.
     # Step through FHD+ between both extremes. Apply density first when
     # shrinking so no intermediate layout is a tablet or narrower than
     # 360 dp. Keep the final device check on the S23 Lab default.
-    previous = 480
+    previous = 640
     for w, h, dpi in ((1440, 3088, 640), (1080, 2316, 480), (720, 1544, 320), (1080, 2316, 480)):
         settings = (("size", f"{w}x{h}"), ("density", dpi))
         yield w, h, dpi, settings[::-1] if dpi < previous else settings
         previous = dpi
 
 
-def display_setting(key, target):
-    adb("shell", "wm", key, target)
+def effective_display_setting(key):
     result = adb("shell", "wm", key)
     values = re.findall(r"^(?:Physical|Override) " + key + r": (\d+(?:x\d+)?)\s*$", result, re.M)
-    if not values or values[-1] != str(target):
-        effective = values[-1] if values else "unknown"
+    return values[-1] if values else "unknown"
+
+
+def display_setting(key, target):
+    # Changing display size and density can restart System UI. Do not
+    # request a new display configuration to check an existing one.
+    if effective_display_setting(key) == str(target):
+        return
+    adb("shell", "wm", key, target)
+    effective = effective_display_setting(key)
+    if effective != str(target):
         raise RuntimeError(f"Emulator {key} is {effective}, requested {target}")
 
 
@@ -181,8 +189,7 @@ def main():
         raise SystemExit("Expected a disposable emulator")
     abis = adb("shell", "getprop", "ro.product.cpu.abilist64").split(",")
     if "arm64-v8a" not in abis:
-        print("ARM64 translation unavailable on this system image. Production launch untested.")
-        return
+        raise SystemExit("ARM64 translation unavailable on this system image. Production launch untested.")
     if adb("shell", "pm", "list", "packages", PACKAGE):
         raise SystemExit("Expected a clean test image")
     path = adb("shell", "mktemp", "/data/local/tmp/setup-XXXXXXXX")

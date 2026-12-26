@@ -40,10 +40,16 @@ class GuideTest(unittest.TestCase):
                 ("size", "1080x2316", "Physical size: 1440x3088\r\nOverride size: 1080x2316"),
                 ("density", 640, "Physical density: 640"),
                 ("density", 320, "Physical density: 640\nOverride density: 320")):
-            with mock.patch.dict(display.__globals__, adb=mock.Mock(side_effect=["", state])):
+            query = mock.Mock(return_value=state)
+            with mock.patch.dict(display.__globals__, adb=query):
                 display(key, value)
+            query.assert_called_once_with("shell", "wm", key)
+            change = mock.Mock(side_effect=["", "", state])
+            with mock.patch.dict(display.__globals__, adb=change):
+                display(key, value)
+            self.assertEqual(change.call_args_list[1], mock.call("shell", "wm", key, value))
         clamped = "Physical size: 1440x3088\nOverride size: 1440x1920"
-        with mock.patch.dict(display.__globals__, adb=mock.Mock(side_effect=["", clamped])):
+        with mock.patch.dict(display.__globals__, adb=mock.Mock(side_effect=[clamped, "", clamped])):
             with self.assertRaisesRegex(RuntimeError, "1440x1920"):
                 display("size", "1440x3088")
 
@@ -56,7 +62,7 @@ class GuideTest(unittest.TestCase):
             self.assertIsNone(self.point(self.row, {**self.button, **update}))
 
     def test_resize_has_no_tablet_or_undersized_intermediate_layout(self):
-        width, height, density = 1080, 2316, 480
+        width, height, density = 1440, 3088, 640
         visited = set()
         for w, h, dpi, steps in guide["display_steps"]():
             for key, value in steps:
@@ -71,6 +77,14 @@ class GuideTest(unittest.TestCase):
             visited.add((w, h, dpi))
         self.assertEqual({(1080, 2316, 480), (1440, 3088, 640), (720, 1544, 320)}, visited)
         self.assertEqual((1080, 2316, 480), (width, height, density))
+
+    def test_missing_abi_does_not_pass_an_untested_launch(self):
+        main = guide["main"]
+        with mock.patch.dict(main.__globals__["os"].environ,
+                             GITHUB_ACTIONS="true", ANDROID_SERIAL="emulator-5588"), \
+                mock.patch.dict(main.__globals__, adb=mock.Mock(side_effect=["1", "x86_64"])), \
+                self.assertRaisesRegex(SystemExit, "ARM64 translation unavailable"):
+            main()
 
     def test_system_dialog_reports_only_known_roles(self):
         value = guide["summary"]([
