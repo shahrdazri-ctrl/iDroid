@@ -1,0 +1,11 @@
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="dev.shahrdazri.s23lab.networkprobe">
+    <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="37" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.INTERNET" />
+    <application android:testOnly="true" android:label="S23 Lab network test" android:usesCleartextTraffic="false"
+        android:allowBackup="false" android:extractNativeLibs="true" />
+    <instrumentation android:name="dev.idroid.panel.NetworkSession"
+        android:targetPackage="dev.shahrdazri.s23lab.networkprobe" />
+</manifest>

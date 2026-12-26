@@ -1,7 +1,7 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Use the production APK's dex and compiled resources, in a separate app
-# with no Internet or guest permissions. Only install on an explicit AVD.
+# Use the production APK's dex and compiled resources on an explicit AVD.
+# Keep networking and the offline camera/installer checks in separate UIDs.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 case "${1:-}" in
@@ -28,25 +28,37 @@ jar="$sdk/platforms/android-37.0/android.jar"
 if [ ! -f "$jar" ]; then jar="$sdk/platforms/android-37/android.jar"; fi
 bt=${ANDROID_BUILD_TOOLS:-$sdk/build-tools/37.0.0}
 sources=tests/android-session
+network=${IDROID_AVD_NETWORK:-0}
+if [ "$network" = 1 ]; then
+  [[ ${IDROID_AVD_CAMERAS:-0} = 0 ]] || exit 1
+  sources=tests/android-network
+  package=dev.shahrdazri.s23lab.networkprobe
+fi
 manifest="$sources/AndroidManifest.xml"
 instrument=()
-if [ "${IDROID_AVD_CAMERAS:-0}" = 1 ]; then
-  # Only the disposable CI image configured with two software patterns.
-  # Never grant camera access to the production app or a local test.
+if [[ ${IDROID_AVD_CAMERAS:-0} = 1 || ( $network = 1 && -z ${1:-} ) ]]; then
+  # Only the workflow's disposable emulator. A local test can build the
+  # network package but cannot run it or grant camera access.
   [[ ${GITHUB_ACTIONS:-} = true && ${GITHUB_EVENT_NAME:-} = workflow_dispatch &&
      ${ANDROID_SERIAL:-} = emulator-5588 && -n ${RUNNER_TEMP:-} &&
      ${ANDROID_AVD_HOME:-} = "$RUNNER_TEMP/s23-avd" && -z ${1:-} ]] || exit 1
   test "$("${adb[@]}" shell getprop ro.kernel.qemu | tr -d '\r')" = 1
+fi
+if [ "${IDROID_AVD_CAMERAS:-0}" = 1 ]; then
   sed '/<application /i\    <uses-permission android:name="android.permission.CAMERA" />' "$manifest" > "$out/AndroidManifest.xml"
   manifest="$out/AndroidManifest.xml"
   instrument=(-e synthetic_camera 1)
 fi
 mkdir -p "$out"/{classes,dex,assets}
-cp "${PROBE_DIR:-build/sideload}"/{LaunchProbe-1,CameraProbe,DevProbe}.ipa "$out/assets"
+java=("$sources"/*.java)
+if [ "$network" != 1 ]; then
+  cp "${PROBE_DIR:-build/sideload}"/{LaunchProbe-1,CameraProbe,DevProbe}.ipa "$out/assets"
+  java+=(tests/android/{AudioEofTest,AudioVolumeReconnectTest}.java)
+fi
 "$bt/aapt2" link -I "$jar" --manifest "$manifest" \
     -o "$out/unsigned.apk" build/apk/res.zip
 javac --release 8 -encoding UTF-8 -Xlint:-options -cp "$jar:build/apk/classes" \
-    -d "$out/classes" "$sources"/*.java tests/android/{AudioEofTest,AudioVolumeReconnectTest}.java
+    -d "$out/classes" "${java[@]}"
 "$bt/d8" --min-api 26 --classpath build/apk/classes --lib "$jar" --output "$out/dex" \
     "$out/classes/dev/idroid/panel/"*.class
 # Preserve every production class even if a future build needs multidex.
@@ -57,17 +69,24 @@ for dex in build/apk/dex/classes*.dex; do
 done
 cp "$out/dex/classes.dex" "$out/classes$((n+1)).dex"
 zip -jq "$out/unsigned.apk" "$out/classes$((n+1)).dex"
-# Exercise the same ARM64 library as the signed APK, including its Android
-# dependencies. A plain x86 image still gets the portable IPA check.
-mkdir -p "$out/lib/arm64-v8a" "$out/lib/x86_64"
-unzip -p build/apk/idroid.apk lib/arm64-v8a/libidroidpanel.so > "$out/lib/arm64-v8a/libidroidpanel.so"
-test -s "$out/lib/arm64-v8a/libidroidpanel.so"
-cc="$ANDROID_NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/x86_64-linux-android26-clang"
-"$cc" -shared -O2 -fPIC -Wl,-z,max-page-size=16384 app/jni/ipa.c -o "$out/lib/x86_64/libidroidpanel.so"
 arm="$ANDROID_NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android29-clang"
-"$arm" -shared -O2 -fPIC -Wall -Werror -Wl,-z,defs -Wl,-z,max-page-size=16384 \
-    "$sources/display_feed.c" -landroid -o "$out/lib/arm64-v8a/libdisplayfeed.so"
-(cd "$out"; zip -q0 unsigned.apk lib/*/libidroidpanel.so lib/arm64-v8a/libdisplayfeed.so assets/*.ipa)
+if [ "$network" = 1 ]; then
+  mkdir -p "$out/lib/arm64-v8a"
+  "${arm}++" -std=c++20 -static-libstdc++ -shared -O2 -fPIC -Wall -Werror -Wl,-z,defs -Wl,-z,max-page-size=16384 \
+      "$sources/dns_probe.cpp" -o "$out/lib/arm64-v8a/libdnsprobe.so"
+  (cd "$out"; zip -q0 unsigned.apk lib/arm64-v8a/libdnsprobe.so)
+else
+  # Exercise the same ARM64 library as the signed APK, including its Android
+  # dependencies. A plain x86 image still gets the portable IPA check.
+  mkdir -p "$out/lib/arm64-v8a" "$out/lib/x86_64"
+  unzip -p build/apk/idroid.apk lib/arm64-v8a/libidroidpanel.so > "$out/lib/arm64-v8a/libidroidpanel.so"
+  test -s "$out/lib/arm64-v8a/libidroidpanel.so"
+  cc="$ANDROID_NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/x86_64-linux-android26-clang"
+  "$cc" -shared -O2 -fPIC -Wl,-z,max-page-size=16384 app/jni/ipa.c -o "$out/lib/x86_64/libidroidpanel.so"
+  "$arm" -shared -O2 -fPIC -Wall -Werror -Wl,-z,defs -Wl,-z,max-page-size=16384 \
+      "$sources/display_feed.c" -landroid -o "$out/lib/arm64-v8a/libdisplayfeed.so"
+  (cd "$out"; zip -q0 unsigned.apk lib/*/libidroidpanel.so lib/arm64-v8a/libdisplayfeed.so assets/*.ipa)
+fi
 "$bt/zipalign" -P 16 4 "$out/unsigned.apk" "$out/aligned.apk"
 # A throwaway test key, independent of all APK signing configuration.
 keytool -genkeypair -alias test -dname "CN=Android test" -keyalg RSA -validity 2 \
@@ -85,7 +104,14 @@ if "${adb[@]}" shell pm path "$package" | grep -q '^package:'; then
   exit 1
 fi
 abis=$("${adb[@]}" shell getprop ro.product.cpu.abilist64 | tr -d '\r')
-if [[ ,$abis, == *,arm64-v8a,* ]]; then
+if [ "$network" = 1 ]; then
+  [[ ,$abis, == *,arm64-v8a,* ]] || exit 1
+  "${adb[@]}" install -t --abi arm64-v8a "$out/test.apk"
+  installed=true
+  timeout 150 "${adb[@]}" shell am instrument -w "$package/dev.idroid.panel.NetworkSession" | tee "$out/report"
+  grep -q 'Passed Android resolver and six Apple TLS handshakes' "$out/report"
+  exit 0
+elif [[ ,$abis, == *,arm64-v8a,* ]]; then
   echo "Testing the signed build's ARM64 panel library"
   if [ ${#instrument[@]} -ne 0 ]; then instrument+=(-e synthetic_display 1); fi
   "${adb[@]}" install -t --abi arm64-v8a "$out/test.apk"

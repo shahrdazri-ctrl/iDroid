@@ -224,6 +224,17 @@ It removes its test files and leaves the installed APK and guest alone.
 The desktop JVM and Android handle the lifetime of an inflater passed to
 `InflaterInputStream` differently. Run both tests after changing extraction.
 
+The manual **APK** workflow's **apple_network** option uses its own
+test package on a fresh Android 16 emulator. It checks the panel's IPv4
+default route, generation and DNS file. The ARM64 kernel resolver reads
+Android's DNS replies. Android then checks the TLS certificate and
+hostname using the returned addresses. The destinations are
+account.apple.com, gsa.apple.com, apps.apple.com, itunes.apple.com,
+amp-api-edge.apps.apple.com and testflight.apple.com. There is no HTTP
+request, account session, camera permission or guest installation in
+this test. The report includes address families and handshake status.
+It cannot establish that the native store can load a page or sign in.
+
 For a full Android pass, select **android_session** when running **APK**
 manually. The optional step boots a clean Android 16 x86-64 emulator with
 a 1080 × 2316 display at 480 dpi. It runs the decoder check and a test-only

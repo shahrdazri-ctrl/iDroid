@@ -43,6 +43,10 @@ on:
         type: boolean
         description: Test the installer and Apple commands on a disposable Android 16 emulator
         default: false
+      apple_network:
+        type: boolean
+        description: Test Android route publication, DNS and TLS to six public Apple hosts in a separate emulator package
+        default: false
 
 # A pull request's newer push ends its older run. A run on main or a tag goes to its end: it is
 # the one whose kept builds (the caches below) every pull request reads, and ended early it keeps
@@ -448,8 +452,11 @@ jobs:
           if-no-files-found: error
 
       - name: Android runtime, private pipes and document providers
-        if: github.event_name == 'workflow_dispatch' && inputs.android_session
+        if: github.event_name == 'workflow_dispatch' && (inputs.android_session || inputs.apple_network)
         timeout-minutes: 18
+        env:
+          OFFLINE_CHECKS: ${{ inputs.android_session && '1' || '0' }}
+          APPLE_NETWORK: ${{ inputs.apple_network && '1' || '0' }}
         run: |
           # Hosted Linux runner only. Use a fresh emulator home and a
           # separate test package. No Apple firmware or accounts are used.
@@ -485,9 +492,14 @@ jobs:
           adb shell getprop ro.build.version.sdk
           # Leave the initial QHD+ configuration alone while System UI
           # starts. The guide finishes at FHD+ before the camera tests.
-          scripts/test-ipa-art.sh
-          python3 scripts/android-setup-check.py
-          IDROID_AVD_CAMERAS=1 scripts/test-android-panel.sh
+          if [ "$OFFLINE_CHECKS" = 1 ]; then
+            scripts/test-ipa-art.sh
+            python3 scripts/android-setup-check.py
+            IDROID_AVD_CAMERAS=1 scripts/test-android-panel.sh
+          fi
+          if [ "$APPLE_NETWORK" = 1 ]; then
+            IDROID_AVD_NETWORK=1 scripts/test-android-panel.sh
+          fi
 
   # Both publishing jobs say build's result themselves: the implicit success() looks at every job
   # before, and ios, skipped where its parts are kept, would skip them too.
