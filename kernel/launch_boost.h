@@ -56,8 +56,8 @@ inline Seams& seams() {
 // True for user-facing foreground .app bundles spawned as iOS apps, excluding
 // extensions (.appex), framework helpers, background UI/widget services, and
 // persistent system UI shells.
-inline bool should_boost(const char* path, bool app) {
-  if (!app || !path || !*path) return false;
+inline bool should_boost(const char* path, bool app, bool limited = false) {
+  if (limited || !app || !path || !*path) return false;
   const std::string_view gp(path);
   if (gp.find(".app/") == std::string_view::npos || gp.find(".appex/") != std::string_view::npos)
     return false;

@@ -279,6 +279,7 @@ struct Table {
   std::atomic<MemoryPressure> pressure;  // shared percentage and sample validity
   std::atomic<int64_t> panel_hidden_since_ns;  // steady_clock ns when last panel client disconnected (0 if visible)
   std::atomic<bool> panel_hidden;              // shared cancel flag for shell resume-warm threads
+  std::atomic<bool> panel_boost_limited;       // Android reduced the panel's performance budget
   std::atomic<uint32_t> panel_resume_gen;      // bumped and futex-woken on qualifying panel resume
   std::atomic<pid_t> panel_resume_skip_pid;    // host PID already warming locally (avoid double warm)
   std::atomic<uint32_t> sb_tweak_crashes;  // consecutive startup crashes of tweak-injected SpringBoard
@@ -1723,7 +1724,12 @@ static void publish_dyld(const loader::Image& dyld, bool notify_exec) {
   r.pc = dyld.entry;
   r.sp = sp;
   wait_task_hold();  // pid_suspend while this process was being made
-  if (launch_boost::should_boost(resolved, spawned_as_app())) {
+  // The panel connection lives in backboardd. Read its current budget
+  // after a possible pid_suspend, before requesting launch headroom or
+  // placing a new application's main thread on the fastest cores.
+  const bool limited = g->panel_hidden.load(std::memory_order_acquire) ||
+                       g->panel_boost_limited.load(std::memory_order_acquire);
+  if (launch_boost::should_boost(resolved, spawned_as_app(), limited)) {
     launch_boost::begin_with(cpu_topo::info());
     if (gpu::frame_thread(false, true)) g_frame_thread_sent = true;
   }
@@ -2346,6 +2352,10 @@ bool is_sheddable_suspended_app(const char* path, bool held, int64_t held_since_
   for (std::string_view k : kProtectedApps)
     if (base == k) return false;
   return true;
+}
+
+void set_panel_boost_limited(bool limited) {
+  if (g) g->panel_boost_limited.store(limited, std::memory_order_release);
 }
 
 void set_panel_visible(bool visible) {

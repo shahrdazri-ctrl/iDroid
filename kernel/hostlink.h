@@ -89,9 +89,11 @@
 //     f32 heading_deg ([0, 360)), f32 heading_accuracy_deg (-1 if invalid),
 //     u32 cal_flags (bits 0..7 calibration level 0..5; bit 8 / 0x100 gyro sample valid,
 //     setting gyroCalibration bit 9 in CompassMotionReport::status only when true);
-//   display policy: u32 'IDNP', u32 omit GPU pictures, u32 suppress touch boost, then
-//     u32 temporary frame pacing ceiling (30/60 or 0) and a zero word. The app sets the first flag when the display link delivers GPU
-//     pictures, the second under a refresh cap. Both flags default to zero per client;
+//   display policy: u32 'IDNP', u32 omit GPU pictures, u32 suppress boosts, then
+//     u32 temporary frame pacing ceiling (30/60 or 0) and a zero word. The app sets
+//     the first flag when the display link delivers GPU pictures, the second under
+//     a refresh cap. Touch policy is per connection. Only persistent display
+//     clients (IDCU/IDCO) vote on pacing and cold launch acceleration;
 //   hardware cursor layer opt-in: u32 'IDCU', u32 enable (1: send 'IDCB'/'IDCP' cursor
 //     packets to this client, 0: omit them), then zeros. Clients that never send 'IDCU'
 //     do not receive cursor packets;

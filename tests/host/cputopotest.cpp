@@ -505,6 +505,9 @@ int main() {
 
   // 10. Cold-launch main-thread fast-core placement (launch_boost.h)
   {
+    check(!launch_boost::should_boost("/Applications/Preferences.app/Preferences", true, true) &&
+              !launch_boost::should_boost("/var/containers/Bundle/Application/1234/Demo.app/Demo", true, true),
+          "a capped or hidden display leaves foreground launches to Android");
     check(launch_boost::should_boost("/Applications/Preferences.app/Preferences", true),
           "launch_boost accepts system UI app");
     check(launch_boost::should_boost("/var/containers/Bundle/Application/1234/Demo.app/Demo", true),

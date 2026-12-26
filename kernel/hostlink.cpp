@@ -25,6 +25,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <map>
 #include <mutex>
 #include <string>
 #ifdef __aarch64__
@@ -56,7 +57,6 @@ const char* g_audio_socket = nullptr;
 DeviceInfo boot_keyboards[kKeyboards], boot_mice[kMice], boot_gamepads[kGamepads];
 int g_refresh_hz = 60;
 static std::atomic<int> pacing_limit{0};
-static int policy_owner = -1;  // under g_lock
 int pacing_hz() {
   const int limit = pacing_limit.load(std::memory_order_relaxed);
   return limit ? std::min(limit, g_refresh_hz) : g_refresh_hz;
@@ -187,7 +187,32 @@ struct PanelClient {
   bool wants_cursor = false;  // opted into 'IDCB'/'IDCP' via 'IDCU' (under g_lock)
   bool wants_color = false;  // opted into 'IDCX' via 'IDCO' (under g_lock)
   bool counted_visible = false;  // persistent display panel registered via IDCU/IDCO (under g_lock)
+  int limit = -1;  // -1 unrestricted, 0 boosts off, 30/60 boosts off and frame pacing capped
 };
+
+// PanelLink sends IDNP just before IDCU and IDCO on reconnect. A health
+// probe or a short-lived companion can also send IDNP. It must not clear
+// the phone's cap when it connects or when its socket closes. Only update
+// these votes on a policy change or connection transition, never per frame.
+void panel_limits_locked(const PanelClient& client) {
+  if (!client.counted_visible) return;
+  static std::map<int, int> limits;
+  if (!client.gone && !client.host_shown && client.limit >= 0) {
+    limits[client.fd] = client.limit;
+  } else {
+    limits.erase(client.fd);
+  }
+  // Also publish the uncapped case on the first registration. The shared
+  // launch flag survives a killed and restarted backboardd, its clients don't.
+  int cap = 0;
+  for (const auto& entry : limits) {
+    const int hz = entry.second;
+    if (hz > 0 && (cap == 0 || hz < cap)) cap = hz;
+  }
+  proc::set_panel_boost_limited(!limits.empty());
+  pacing_limit.store(cap, std::memory_order_relaxed);
+}
+
 std::atomic<InputSink> g_sink{nullptr};
 std::atomic<bool> g_started{false};
 bool panel_client_enter_locked();
@@ -368,10 +393,9 @@ void* touch_main(void* arg) {
       limit_boost = w[1] != 0;
       pthread_mutex_lock(&g_lock);
       client->host_shown = w[0] == 0;
-      if (!client->host_shown) {
-        policy_owner = fd;
-        pacing_limit.store(limit_boost && (w[2] == 30 || w[2] == 60) ? w[2] : 0, std::memory_order_relaxed);
-      }
+      const int rate = (w[2] == 30 || w[2] == 60) ? static_cast<int>(w[2]) : 0;
+      client->limit = limit_boost ? rate : -1;
+      panel_limits_locked(*client);
       pthread_mutex_unlock(&g_lock);
       continue;
     } else if (magic == kCursorOptInMagic) {
@@ -380,6 +404,7 @@ void* touch_main(void* arg) {
       client->wants_cursor = w[0] != 0;
       if (w[0] != 0 && !client->counted_visible) {
         client->counted_visible = true;
+        panel_limits_locked(*client);
         should_warm = panel_client_enter_locked();
       }
       pthread_cond_broadcast(&g_cond);
@@ -392,6 +417,7 @@ void* touch_main(void* arg) {
       client->wants_color = w[0] != 0;
       if (w[0] != 0 && !client->counted_visible) {
         client->counted_visible = true;
+        panel_limits_locked(*client);
         should_warm = panel_client_enter_locked();
       }
       pthread_cond_broadcast(&g_cond);
@@ -426,11 +452,8 @@ void* touch_main(void* arg) {
     emit(ended);
   }
   pthread_mutex_lock(&g_lock);
-  if (policy_owner == fd) {
-    policy_owner = -1;
-    pacing_limit.store(0, std::memory_order_relaxed);
-  }
   client->gone = true;
+  panel_limits_locked(*client);
   pthread_cond_broadcast(&g_cond);
   pthread_mutex_unlock(&g_lock);
   return nullptr;
@@ -658,7 +681,8 @@ void* serve_client(void* arg) {
         continue;
       }
       const uint64_t now = now_us();
-      const int cap_fps = g_refresh_hz > 0 && g_refresh_hz < kMaxFps ? g_refresh_hz : kMaxFps;
+      const int hz = pacing_hz();
+      const int cap_fps = hz > 0 ? std::min(hz, kMaxFps) : kMaxFps;
       const uint64_t rem_us = pacer.wait_us(now, cap_fps);
       if (rem_us > 0) {
         struct timespec until;

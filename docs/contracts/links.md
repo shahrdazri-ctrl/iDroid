@@ -35,6 +35,18 @@ The default remains the built-in speaker. Both routes have the same stereo
 `IDAU` record, sample rate and interleaved Float32 samples. The file has no
 effect on microphone access, haptics, the iPad speaker map or TV audio.
 
+### Panel limits on S23 Lab
+
+The 20-byte `IDNP` request carries four little-endian words after the tag.
+They select omission of GPU pictures, suppression of boosts, a temporary
+frame ceiling in Hz (30, 60, or 0 for none), and a reserved zero. Each
+connection controls its own touch boosts. A display client that omits GPU
+pictures and opts into cursor or colour updates also controls cold app launch
+boosts and frame pacing. It can send `IDNP` before the opt-in. The lowest
+active ceiling wins across reconnects. Removing the last limit restores the
+boot rate. A health probe or a companion sending only `IDNP` cannot change
+this shared budget.
+
 ### S23 Lab network snapshots
 
 The optional `network-v6` file beside the root contains one 44-byte `IXN6` record per
