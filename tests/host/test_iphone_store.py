@@ -229,11 +229,13 @@ class StoreTest(unittest.TestCase):
             path.write_bytes(b"ikernel:   write fd 2: private@example.com NSURLErrorDomain Code=-1003 \n"
                              b"ikernel: [pid 8 fd 2] AMSErrorDomain Code=-1202 http://example.invalid\n"
                              b"ikernel:   write fd 1: ASDErrorDomain\n"
+                             b"ikernel:   writev fd 1: ASDErrorDomain\n"
+                             b"ikernel:   writev fd 2: private AMSErrorDomain\n"
                              b"private payload ASDErrorDomain\n"
                              b"ikernel:   write fd 2: NSURLErrorDomain Code=-12020\n")
             self.assertEqual(session["store_error_signals"](path),
-                             [("AMSErrorDomain", 1), ("ASDErrorDomain", 1), ("NSURLErrorDomain", 2),
-                              ("host not found", 1), ("stderr records", 3)])
+                             [("AMSErrorDomain", 2), ("ASDErrorDomain", 1), ("NSURLErrorDomain", 2),
+                              ("host not found", 1), ("stderr records", 4)])
 
     def test_store_lookup_counts_exclude_unrelated_apps_and_unknown_names(self):
         with tempfile.TemporaryDirectory() as work:

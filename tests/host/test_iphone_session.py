@@ -203,11 +203,11 @@ class SessionTest(unittest.TestCase):
 
     def test_store_compositor_requires_separate_consent_and_never_stages_a_probe(self):
         main = check["main"]
-        with tempfile.TemporaryDirectory() as work, mock.patch("subprocess.run"), \
+        with tempfile.TemporaryDirectory() as work, mock.patch("subprocess.run") as run, \
                 mock.patch.dict(os.environ, GITHUB_EVENT_NAME="workflow_dispatch", IDROID_TARGET="local",
                                 RUNNER_OS="Linux", RUNNER_ARCH="ARM64", IDROID_LOCAL_DIR=work,
                                 IDROID_STORE_COMPOSITOR="1", IDROID_SESSION_GPU="1", IDROID_VERIFY_STORE="1",
-                                IDROID_IPA_LIFECYCLE="0", IDROID_CAMERA_PROBE="0"):
+                                IDROID_IPA_LIFECYCLE="0", IDROID_CAMERA_PROBE="0", IDROID_STOCK_STORE_JOB="0"):
             boot, stage = mock.Mock(return_value=([], False)), mock.Mock()
             with mock.patch.dict(main.__globals__, processes=lambda kernel: set(), boot=boot, stage_probe=stage):
                 for key, value in (("IDROID_VERIFY_STORE", "0"), ("IDROID_SESSION_GPU", "0"),
@@ -217,6 +217,16 @@ class SessionTest(unittest.TestCase):
                 boot.assert_not_called()
                 main()
                 boot.assert_called_once_with(Path(work).resolve(), None, None, True, phase="store-gpu")
+                self.assertEqual([c.args[0][0] for c in run.call_args_list], ["build/host/fwprep"])
+                with mock.patch.dict(os.environ, IDROID_STOCK_STORE_JOB="1"):
+                    with mock.patch.dict(os.environ, IDROID_STORE_COMPOSITOR="0"), self.assertRaises(SystemExit):
+                        main()
+                    with mock.patch.dict(main.__globals__, processes=lambda kernel: {"launchd"}), self.assertRaises(SystemExit):
+                        main()
+                    self.assertEqual(run.call_count, 1)
+                    main()
+                    self.assertEqual(run.call_args.args[0][-2], "^TestDisposableStoreJob$")
+                    self.assertTrue(run.call_args.kwargs["check"])
                 boot.return_value = (["category browsing"], False)
                 with self.assertRaisesRegex(RuntimeError, "category browsing"):
                     main()
@@ -409,12 +419,13 @@ class SessionTest(unittest.TestCase):
                      "host 5) ended by pid 1 (launchd): signal 9\n")
             path.write_text(event * 3 + event.replace("PhotosFileProvider", "private") +
                             event.replace("launchd", "user") + "x" * 1600 + event +
+                            event.replace("PhotosFileProvider", "fairplayd.H2") +
                             "ikernel: jetsam: pid 3 (/usr/libexec/accountsd, host 15) idle-exit after 240 s clean\n" +
                             event.replace("PhotosFileProvider", "com.apple.DocumentManager.Service")
                             .replace("launchd", "runningboardd"))
             self.assertEqual(check["service_exits"](path), [
                 (("PhotosFileProvider", "launchd kill"), 3), (("accountsd", "idle"), 1),
-                (("com.apple.DocumentManager.Service", "runningboardd kill"), 1)])
+                (("com.apple.DocumentManager.Service", "runningboardd kill"), 1), (("fairplayd.H2", "launchd kill"), 1)])
 
     def test_browser_exit_reasons_never_include_addresses(self):
         with tempfile.TemporaryDirectory() as temp:

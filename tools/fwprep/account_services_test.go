@@ -70,6 +70,112 @@ func TestAccountClientPolicies(t *testing.T) {
 
 // The guest CI job already prepares this iPhone image. Check the actual service
 // registrations there without reading account databases or starting a session.
+func sessionPlist(t *testing.T, root, name string) map[string]any {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join(root, name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc map[string]any
+	if _, err := plist.Unmarshal(raw, &doc); err != nil {
+		t.Fatal(err)
+	}
+	return doc
+}
+
+// A controlled comparison, only in a fresh, stopped ARM64 test guest.
+// Launch the original Apple service on demand with its own hardware
+// requirements and permissions. On devices without SEP this can hang
+// locationd. Do not apply this to an APK or to an existing iPhone.
+func TestDisposableStoreJob(t *testing.T) {
+	if os.Getenv("IDROID_STOCK_STORE_JOB") != "1" {
+		t.Skip("only for the manual native store comparison")
+	}
+	workspace := os.Getenv("GITHUB_WORKSPACE")
+	dir := os.Getenv("IDROID_LOCAL_DIR")
+	if os.Getenv("GITHUB_EVENT_NAME") != "workflow_dispatch" || os.Getenv("GITHUB_ACTIONS") != "true" ||
+		os.Getenv("RUNNER_OS") != "Linux" || os.Getenv("RUNNER_ARCH") != "ARM64" ||
+		os.Getenv("IDROID_STORE_COMPOSITOR") != "1" || !filepath.IsAbs(workspace) ||
+		dir != filepath.Join(workspace, "work/local") {
+		t.Fatal("expected the manual iPhone compositor job")
+	}
+	root := filepath.Join(dir, "root")
+	if real, err := filepath.EvalSymlinks(root); err != nil || real != root || !phoneRoot(root) {
+		t.Fatal("expected a fresh iPhone root")
+	}
+	if _, err := os.Lstat(filepath.Join(root, "private/var/idroid/home-ready")); !os.IsNotExist(err) {
+		t.Fatal("the guest must not have been booted")
+	}
+	compareStoreService(t, root)
+}
+
+func compareStoreService(t *testing.T, root string) {
+	t.Helper()
+	const label = "com.apple.fairplayd.H2"
+	const cache = "System/Library/xpc/launchd.plist"
+	const db = "private/var/db/com.apple.xpc.launchd"
+	original := sessionPlist(t, root, cache+".orig")["LaunchDaemons"].(map[string]any)
+	before := sessionPlist(t, root, cache)["LaunchDaemons"].(map[string]any)
+	disabled := sessionPlist(t, root, db+"/disabled.plist")
+	key := ""
+	for name, raw := range original {
+		job, _ := raw.(map[string]any)
+		if job["Label"] == label {
+			if key != "" || before[name] != nil || disabled[label] != true || job["MachServices"] == nil {
+				t.Fatal("expected a single omitted firmware service")
+			}
+			key = name
+			restoredOnDemand(job)
+			before[name] = job
+		}
+	}
+	if key == "" {
+		t.Fatal("this firmware does not supply the service")
+	}
+	restored := map[string]bool{label: true}
+	if err := syncRestoredJobs(root, restored); err != nil {
+		t.Fatal(err)
+	}
+	if err := disableDaemonsBut(filepath.Join(root, db), false, false, restored); err != nil {
+		t.Fatal(err)
+	}
+	delete(disabled, label)
+	if !reflect.DeepEqual(before, sessionPlist(t, root, cache)["LaunchDaemons"]) ||
+		!reflect.DeepEqual(disabled, sessionPlist(t, root, db+"/disabled.plist")) {
+		t.Fatal("the only change should be the original service restored on demand")
+	}
+	t.Log("registered the original store service on demand in the disposable guest")
+}
+
+func TestStoreServiceComparisonPreservesRequirements(t *testing.T) {
+	root := t.TempDir()
+	cache := filepath.Join(root, "System/Library/xpc/launchd.plist")
+	if err := os.MkdirAll(filepath.Dir(cache), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	other := map[string]any{"Label": "other"}
+	job := map[string]any{"Label": "com.apple.fairplayd.H2", "Program": "/fixture",
+		"MachServices": map[string]any{"example": true}, "RunAtLoad": true,
+		"_LimitLoadToDeviceTree": []any{"required-hardware"}, "UserName": "example"}
+	for file, data := range map[string]map[string]any{
+		cache + ".orig": {"other": other, "fixture": job},
+		cache:           {"other": other},
+	} {
+		if err := writePlist(file, map[string]any{"LaunchDaemons": data}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := disableDaemonsBut(filepath.Join(root, "private/var/db/com.apple.xpc.launchd"), false, false, nil); err != nil {
+		t.Fatal(err)
+	}
+	compareStoreService(t, root)
+	delete(job, "RunAtLoad")
+	after := sessionPlist(t, root, "System/Library/xpc/launchd.plist")["LaunchDaemons"].(map[string]any)
+	if !reflect.DeepEqual(after["fixture"], job) {
+		t.Fatal("on-demand comparison changed service requirements")
+	}
+}
+
 func TestInstalledAccountServices(t *testing.T) {
 	root := os.Getenv("IDROID_ACCOUNT_TEST_ROOT")
 	if root == "" {
@@ -78,22 +184,10 @@ func TestInstalledAccountServices(t *testing.T) {
 	if !phoneRoot(root) || !hasAppCryptex(root) {
 		t.Fatal("expected an iPhone root with AuthenticationServicesAgent")
 	}
-	load := func(name string) map[string]any {
-		t.Helper()
-		raw, err := os.ReadFile(filepath.Join(root, name))
-		if err != nil {
-			t.Fatal(err)
-		}
-		var doc map[string]any
-		if _, err := plist.Unmarshal(raw, &doc); err != nil {
-			t.Fatal(err)
-		}
-		return doc
-	}
 	const cache = "System/Library/xpc/launchd.plist"
-	before := load(cache + ".orig")["LaunchDaemons"].(map[string]any)
-	after := load(cache)["LaunchDaemons"].(map[string]any)
-	overrides := load("private/var/db/com.apple.xpc.launchd/disabled.plist")
+	before := sessionPlist(t, root, cache+".orig")["LaunchDaemons"].(map[string]any)
+	after := sessionPlist(t, root, cache)["LaunchDaemons"].(map[string]any)
+	overrides := sessionPlist(t, root, "private/var/db/com.apple.xpc.launchd/disabled.plist")
 	expected := map[string]bool{}
 	for _, group := range [][]string{accountServiceLabels, iosAccountClients,
 		{"com.apple.accountsd", "com.apple.amsaccountsd", "com.apple.appstored", "com.apple.itunesstored", "com.apple.jetpackassetd"}} {

@@ -39,6 +39,7 @@ WATCH = frozenset(("launchd", "SpringBoard", "backboardd", "configd", "idroid-dn
                    "idroid-installd", "lsd", "Preferences", "AppStore", "accountsd",
                    "akd", "appleaccountd", "amsaccountsd", "appstored", "itunesstored", "devicecheckd",
                    "jetpackassetd", "amsengagementd", "apsd", "storekitd", "trustd", "nsurlsessiond",
+                   "fairplayd", "fairplayd.H2", "locationd",
                    "MobileSafari", "Runner", "DevRunner", "cameracaptured", "Camera", "Files", "TestFlight",
                    "DocumentsApp", "fileproviderd", "PhotosFileProvi", "com.apple.Docum"))
 STATUS = {"+": "ok", "-": "unavailable", "?": "unknown", "H": "HTTP error",
@@ -2414,9 +2415,9 @@ def store_error_signals(events):
     for line in event_lines(events):
         # stderr can pass straight through to the file, or be mirrored
         # by the guest's trap log. Ignore the separate stdout mirror.
-        if b"write fd 1:" in line or b" fd 1]" in line:
+        if b"write fd 1:" in line or b"writev fd 1:" in line or b" fd 1]" in line:
             continue
-        if b"write fd 2:" in line or b" fd 2]" in line:
+        if b"write fd 2:" in line or b"writev fd 2:" in line or b" fd 2]" in line:
             totals["stderr records"] += 1
         if b"Error" not in line and b"error" not in line and b"fail" not in line and b"connect" not in line \
                 and b"invalid" not in line and b"no " not in line and b"unavailable" not in line:
@@ -2459,6 +2460,7 @@ def service_exits(events):
              b"bird", b"cloudd", b"filecoordinationd", b"accountsd", b"appleaccountd", b"akd",
              b"AuthenticationServicesAgent", b"AKAppSSOExtension", b"amsaccountsd", b"appstored",
              b"itunesstored", b"devicecheckd", b"AppStore", b"cameracaptured", b"Camera",
+             b"fairplayd", b"fairplayd.H2", b"locationd",
              b"MobileSafari", b"com.apple.WebKit.WebContent", b"com.apple.WebKit.Networking",
              b"com.apple.WebKit.GPU", b"SafariViewService")
     binary = b"(" + b"|".join(re.escape(name) for name in names) + b")"
@@ -2678,14 +2680,18 @@ def main():
     if ready.exists() or processes(home / "ikernel"):
         sys.exit("Expected a fresh, stopped CI root.")
     offscreen = os.getenv("IDROID_SESSION_GPU") == "1"
-    if os.getenv("IDROID_STORE_SHEET") == "1" and os.getenv("IDROID_STORE_COMPOSITOR") != "1":
-        sys.exit("The StoreKit comparison requires the store compositor test.")
+    stock = os.getenv("IDROID_STOCK_STORE_JOB") == "1"
+    if (stock or os.getenv("IDROID_STORE_SHEET") == "1") and os.getenv("IDROID_STORE_COMPOSITOR") != "1":
+        sys.exit("The App Store comparisons require the store compositor test.")
     if os.getenv("IDROID_STORE_COMPOSITOR") == "1":
         if (not offscreen or os.getenv("IDROID_VERIFY_STORE") != "1" or
                 os.getenv("IDROID_CAMERA_PROBE") == "1" or os.getenv("IDROID_IPA_LIFECYCLE") == "1"):
             sys.exit("The store compositor test requires iphone_gpu and verify_store without other probes.")
         subprocess.run(["build/host/fwprep", "locale", "-root", str(home / "root"),
                         "-reducetransparency", "no"], check=True)
+        if stock:
+            subprocess.run(["./with-apfs.sh", "test", "-v", "-count=1", "-run", "^TestDisposableStoreJob$", "."],
+                           cwd="tools/fwprep", check=True)
         missing, _ = boot(home, None, None, True, phase="store-gpu")
         if missing:
             raise RuntimeError("unverified App Store compositor checks " + ", ".join(missing))

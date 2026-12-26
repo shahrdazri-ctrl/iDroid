@@ -361,10 +361,17 @@ the offline catalog. It observes the TestFlight product controller
 without touching its controls. This preserves the native App Store
 browsing and installation results even when the sheet loads.
 
-The log counts swap, present and
-error events in the first 16 MiB
-of the temporary graphics log. This run omits the sideload and additional
-boot tests. Linux software Vulkan can help diagnose a missing button but
+Selecting **stock_store_job** with **store_compositor** runs a separate
+comparison on a fresh, stopped iPhone. It restores the original Apple
+FairPlay service for on-demand requests, leaving its hardware requirements
+and permissions in place. The test verifies the change against the
+firmware before booting. Without the Apple Secure Enclave, synchronous
+requests may stall locationd and other apps. The comparison runs only
+in the manual guest test. No production firmware policy changes.
+
+The log counts swap, present and error events in the first 16 MiB
+of the temporary graphics log. This run omits the regular sideload and
+additional boot tests. Linux software Vulkan can help diagnose a missing button but
 does not measure Adreno performance.
 
 The SwiftUI probe also checks UIKit resolution of synthetic images at
