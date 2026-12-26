@@ -40,6 +40,20 @@ run exposed no cameras, as expected when the guest lacks a GPU. The
 separate host test for Android presentation failed on that revision and
 passed after the [follow-up fix](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/51936997757).
 
+The [second GPU session](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/51937808661)
+repeated the Metal tests and camera discovery. The speaker played the
+997 Hz signal without a detected gap. It mixed the two independent
+channels even though the app mixer preserved them. Replacing the built-in
+iPhone speaker with an analog headphone endpoint produced no usable
+signal. [Advertising a USB output](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/51940425045)
+delivered zero frames to the host. The driver keeps the built-in speaker.
+
+In that same USB experiment the second developer fixture wrote an
+app-owned project and read all 16 stereo CAF files under NSFileCoordinator.
+It read the same project after reboot and retained preferences and a local
+Keychain marker. The system document picker opened and Files showed Recents.
+These checks did not select a file or import a project into another app.
+
 ## Display and startup checks
 
 - The [S23 Ultra](https://news.samsung.com/global/take-your-passions-further-with-the-new-samsung-galaxy-s23-series-designed-for-a-premium-experience-today-and-beyond)

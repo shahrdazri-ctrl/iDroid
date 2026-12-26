@@ -27,14 +27,6 @@ headers are the normative text; this table is the index. All integers are little
 | GPU | `--gpu SOCKET` | the GPU host | the Metal driver's calls, memory grants, swaps | `kernel/gpu_link.h`, [gpu.md](gpu.md) |
 | Display | none (abstract socket `idroid-display`) | the host backend | GPU frames as buffer handles, with fences and timing | `kernel/display_link.h`, [gpu.md](gpu.md) |
 
-### S23 Lab audio route
-
-The optional empty file `/private/var/idroid/audio-headphones` in an iPhone
-test root requests a USB headphone output at audio driver startup.
-The default remains the built-in speaker. Both routes have the same stereo
-`IDAU` record, sample rate and interleaved Float32 samples. The file has no
-effect on microphone access, haptics, the iPad speaker map or TV audio.
-
 ### Panel limits on S23 Lab
 
 The 20-byte `IDNP` request carries four little-endian words after the tag.

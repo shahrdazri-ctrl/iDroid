@@ -58,7 +58,6 @@ enum { kSpeaker, kActuator, kInput, kDeviceCount };  // the devices, as the arra
 #define kDeviceUID CFSTR("Speaker")
 #if !IDROID_AUDIO_MAC
 #define kHDMIUID CFSTR("HDMI")
-#define kHeadphoneUID CFSTR("iDroid USB Headphones")
 #define kActuatorUID CFSTR("Actuator")
 #define kMicUID CFSTR("DigitalMic")
 #endif
@@ -129,7 +128,6 @@ static const AudioStreamBasicDescription kStereoFormat = {
 
 static AudioStreamBasicDescription gSpeakerFormat;
 static bool gIsAppleTV;
-static bool gHeadphones;
 static pthread_once_t gSpeakerFormatOnce = PTHREAD_ONCE_INIT;
 
 static void init_speaker_format(void) {
@@ -145,11 +143,6 @@ static void init_speaker_format(void) {
       gSpeakerFormat.mBytesPerPacket = 4 * 2;
     } else if (strncmp(machine, "AppleTV", 7) == 0) {
       gIsAppleTV = true;
-    } else if (strncmp(machine, "iPhone", 6) == 0) {
-      // The iPhone's speaker DSP deliberately mixes the two channels.
-      // The iPhone 14 has no analog headphone jack. A host can opt into
-      // a digital stereo endpoint at boot. No change to sample format.
-      gHeadphones = access("/private/var/idroid/audio-headphones", F_OK) == 0;
     }
   }
 }
@@ -162,11 +155,6 @@ static const AudioStreamBasicDescription* speaker_format(void) {
 static bool is_apple_tv(void) {
   pthread_once(&gSpeakerFormatOnce, init_speaker_format);
   return gIsAppleTV;
-}
-
-static CFStringRef output_device_uid(void) {
-  if (is_apple_tv()) return kHDMIUID;
-  return gHeadphones ? kHeadphoneUID : kDeviceUID;
 }
 
 // Publish the input only if the host prepared both endpoints for this boot.
@@ -282,7 +270,7 @@ static void* volume_reader(void* arg) {
 }
 #else
 #define kVolumeDomain CFSTR("com.apple.mediaexperience")
-#define kVolumeDeviceKey (gHeadphones ? CFSTR("iDroid USB Headphones~iDroid USB Headphones") : CFSTR("Speaker~Speaker"))
+#define kVolumeDeviceKey CFSTR("Speaker~Speaker")
 #define kVolumeValueKey CFSTR("Audio/Video")
 
 static float system_volume(void) {
@@ -427,7 +415,7 @@ static OSStatus property(AudioObjectID object, const AudioObjectPropertyAddress*
   const AudioObjectID stream[1] = {kObjStream};
 #else
   const bool tv = is_apple_tv();
-  const CFStringRef output_uid = output_device_uid();
+  const CFStringRef output_uid = tv ? kHDMIUID : kDeviceUID;
   static const AudioObjectID kAllDevices[kDeviceCount] = {kObjDevice, kObjActuator, kObjInput};
   AudioObjectID devices[kDeviceCount];
   UInt32 count = 0;
@@ -525,7 +513,6 @@ static OSStatus property(AudioObjectID object, const AudioObjectPropertyAddress*
         case kAudioDevicePropertyTransportType: PUT(UInt32, kAudioDeviceTransportTypeBuiltIn);
 #else
         case kAudioDevicePropertyTransportType:
-          if (gHeadphones && index == kSpeaker) PUT(UInt32, kAudioDeviceTransportTypeUSB);
           PUT(UInt32, tv && index == kSpeaker ? kAudioDeviceTransportTypeHDMI : kAudioDeviceTransportTypeBuiltIn);
 #endif
         case kAudioDevicePropertyRelatedDevices: return put_array(device, 1, sizeof(AudioObjectID), inSize, outSize, out);
@@ -641,8 +628,7 @@ static OSStatus property(AudioObjectID object, const AudioObjectPropertyAddress*
 #else
           PUT(UInt32, input ? kAudioStreamTerminalTypeMicrophone :
                       index == kActuator ? kAudioStreamTerminalTypeUnknown :
-                      tv ? kAudioStreamTerminalTypeHDMI :
-                      gHeadphones ? kAudioStreamTerminalTypeHeadphones : kAudioStreamTerminalTypeSpeaker);
+                      tv ? kAudioStreamTerminalTypeHDMI : kAudioStreamTerminalTypeSpeaker);
 #endif
         case kAudioStreamPropertyStartingChannel: PUT(UInt32, 1);
         case kAudioStreamPropertyLatency: PUT(UInt32, 0);
@@ -925,7 +911,7 @@ static OSStatus Initialize(AudioServerPlugInDriverRef driver, AudioServerPlugInH
          gSpeaker >= 0 ? "ready" : "no /dev/idroid-audio, the sound goes nowhere");
 #else
   os_log(gLog, "device '%{public}@', %.0f Hz, %u channels (-> %d ch out), %u-bit: %{public}s",
-         output_device_uid(), kSampleRate,
+         is_apple_tv() ? kHDMIUID : kDeviceUID, kSampleRate,
          gSpeakerChannels, kChannels, bits, gSpeaker >= 0 ? "ready" : "no /dev/idroid-audio, the sound goes nowhere");
 #endif
   return kAudioHardwareNoError;

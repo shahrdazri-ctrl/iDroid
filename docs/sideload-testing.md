@@ -237,11 +237,9 @@ This isolates the guest graphics and camera services from Android's native
 window, physical Camera2 sensors and Adreno driver. Measure frame pacing,
 thermals and capture latency on the phone separately.
 
-**iphone_headphones** selects an experimental USB headphone output for the
-disposable iPhone session. The default session uses the built-in speaker.
-Compare the output selected by AVAudioSession, the app mixer tap and the
-two test tones measured at the audio socket. This test uses no microphone.
-It does not measure latency through Android or a USB adapter.
+The disposable session compares the output selected by AVAudioSession,
+the app mixer tap and two test tones at the speaker socket. It uses no
+microphone. It cannot measure latency through Android or a USB adapter.
 
 ## Comparing real applications
 

@@ -59,10 +59,6 @@ on:
         type: boolean
         description: In the iPhone session, test Settings, App Store, Metal drawing and camera discovery with Linux Vulkan
         default: false
-      iphone_headphones:
-        type: boolean
-        description: In the iPhone session, test a stereo headphone route instead of the phone speaker
-        default: false
 
 # A newer push to a pull request or a ci/** branch ends its older run. A run on main goes to its
 # end: it is the one whose kept guest programs (guest-kept) every pull request reads, and ended
@@ -820,9 +816,6 @@ jobs:
           # for recognizing navigation labels on this disposable root.
           build/host/fwprep locale -root "$D/root" -locale en_US -languages en-US \
             -dark no -keyboards en_US -reducetransparency yes
-          if [ "${{ inputs.iphone_headphones }}" = true ]; then
-            touch "$D/root/private/var/idroid/audio-headphones"
-          fi
           # Synthetic Camera2 inventory only. No Android camera or microphone
           # is present on the CI host. Test AVFoundation discovery in iOS.
           cat > "$D/cameras.json" <<'JSON'
