@@ -46,7 +46,8 @@ public final class SendActivity extends Activity {
         ArrayList<Uri> files = SharedFiles.files(intent);
         if (files.isEmpty()) {
             if (intent != null && Intent.ACTION_SEND.equals(intent.getAction())
-                    && "text/plain".equalsIgnoreCase(intent.getType()) && !intent.hasExtra(Intent.EXTRA_STREAM)
+                    && "text/plain".equals(Intent.normalizeMimeType(intent.getType()))
+                    && !intent.hasExtra(Intent.EXTRA_STREAM)
                     && Device.current(this) == Device.PHONE && Device.PHONE.installed(this)) {
                 // Files always win over accompanying text. Do not read the clipboard,
                 // HTML, the subject or any arbitrary URI supplied by the sender.

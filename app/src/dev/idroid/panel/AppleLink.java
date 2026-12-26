@@ -20,6 +20,9 @@ final class AppleLink {
     private static final Pattern STORE = Pattern.compile(
             "/(?:[a-zA-Z]{2}/)?app/(?:[^/]+/)?id([1-9][0-9]{0,11})/?");
     private static final Pattern TEST = Pattern.compile("/join/([A-Za-z0-9]{8})/?");
+    // Some Android browsers include a page title on a separate line.
+    // Accept one short plain label, never a second URI or arbitrary prose.
+    private static final Pattern PAGE_TITLE = Pattern.compile("[\\p{L}\\p{M}\\p{N} ()'’&+,!·–—_-]{1,160}");
 
     private static AppleLink parse(String input) {
         if (input == null || input.length() > 2048) return null;
@@ -60,7 +63,15 @@ final class AppleLink {
 
         synchronized String offer(CharSequence text, long now) {
             if (text == null || text.length() > 2048) return null;
-            AppleLink link = parse(text.toString());
+            String input = text.toString().trim();
+            int line = input.indexOf('\n');
+            if (line >= 0) {
+                int end = line > 0 && input.charAt(line - 1) == '\r' ? line - 1 : line;
+                if (!PAGE_TITLE.matcher(input.substring(0, end)).matches()
+                        || input.indexOf('\n', line + 1) >= 0) return null;
+                input = input.substring(line + 1);
+            }
+            AppleLink link = parse(input);
             if (link == null) return null;
             pending = link;
             created = now;

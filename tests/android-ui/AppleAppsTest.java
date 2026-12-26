@@ -142,9 +142,18 @@ public class AppleAppsTest {
     }
 
     @Test public void reviewSharedProductOnce() throws IOException {
+        reviewOnce("https://apps.apple.com/us/app/garageband/id408709785?ignored=1",
+                "text/plain", "https://apps.apple.com/app/id408709785");
+    }
+
+    @Test public void reviewTitledInvitationOnce() throws IOException {
+        reviewOnce("Sample App – TestFlight\r\nhttps://testflight.apple.com/join/ABcd0123?source=test",
+                "text/plain; charset=utf-8", "https://testflight.apple.com/join/ABcd0123");
+    }
+
+    private void reviewOnce(String address, String type, String expected) throws IOException {
         prepare();
-        String address = "https://apps.apple.com/us/app/garageband/id408709785?ignored=1";
-        Intent intent = new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, address);
+        Intent intent = new Intent(Intent.ACTION_SEND).setType(type).putExtra(Intent.EXTRA_TEXT, address);
         SendActivity share = Robolectric.buildActivity(SendActivity.class, intent).create().get();
         assertTrue(share.isFinishing());
         Intent launch = shadowOf(share).getNextStartedActivity();
@@ -152,16 +161,18 @@ public class AppleAppsTest {
         assertEquals(GuestQuickActions.APPS, launch.getAction());
         assertNull(launch.getData());
         assertFalse(launch.hasExtra(Intent.EXTRA_TEXT));
+        assertFalse(launch.hasExtra(Intent.EXTRA_SUBJECT));
         String key = launch.getStringExtra(GuestQuickActions.APP_REFERENCE);
         assertNotNull(key);
         assertFalse(key.contains("apple"));
+        assertFalse(key.contains("ABcd0123"));
         MainActivity main = Robolectric.buildActivity(MainActivity.class).get();
         PanelView panel = new PanelView(main);
         ReflectionHelpers.setField(panel, "ready", true);
         GuestQuickActions actions = new GuestQuickActions(main, panel);
         actions.setActive(true);
         actions.showApps(key);
-        row("https://apps.apple.com/app/id408709785");
+        row(expected);
         latest().cancel();
         idle();
         actions.showApps(key);

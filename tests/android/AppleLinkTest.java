@@ -41,7 +41,21 @@ public final class AppleLinkTest {
         String cancelled = share.offer("https://apps.apple.com/app/id2", 21);
         share.discard(cancelled);
         if (share.available(cancelled, 22)) throw new AssertionError("cancelled delivery");
+        String product = "GarageBand on the App Store\r\nhttps://apps.apple.com/us/app/garageband/id408709785?mt=8";
+        String labelled = share.offer(product, 23);
+        if (!"https://apps.apple.com/app/id408709785".equals(share.take(labelled, 23)))
+            throw new AssertionError("title leaked or listing lost");
+        expect(product, null); // Raw commands still require a single URL.
+        String invite = share.offer("테스트 앱 – TestFlight\nhttps://testflight.apple.com/join/XYZabc34", 24);
+        if (!"https://testflight.apple.com/join/XYZabc34".equals(share.take(invite, 24)))
+            throw new AssertionError("titled invitation");
         for (String link : new String[]{null, "", "id899247664", "https:apps.apple.com/app/id1",
+                "Title\nAnother title\nhttps://apps.apple.com/app/id1",
+                "Title\n\nhttps://apps.apple.com/app/id1",
+                "apps.apple.com\nhttps://apps.apple.com/app/id1",
+                "Title\u202e\nhttps://apps.apple.com/app/id1",
+                "Title\nhttps://testflight.apple.com/join/11112222\nhttps://apps.apple.com/app/id1",
+                "Title\nhttps://apps.apple.com.evil.example/app/id1",
                 "http://apps.apple.com/app/id1", "https://apps.apple.com.evil.example/app/id1",
                 "https://apps.apple.com@evil.example/app/id1", "https://x@apps.apple.com/app/id1",
                 "https://apps.apple.com:8443/app/id1", "https://apps.apple.com/app/id0",
