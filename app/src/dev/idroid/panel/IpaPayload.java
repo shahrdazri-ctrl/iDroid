@@ -354,13 +354,18 @@ final class IpaPayload {
         // the second pass. Only shuffled directories need random access.
         private static final class Location {
             final long at, local;
-            Location(long at, long local) { this.at = at; this.local = local; }
+            final int readSize;
+            Location(long at, long local, int readSize) {
+                this.at = at;
+                this.local = local;
+                this.readSize = readSize;
+            }
         }
         private final long[] offsets;
         private final Location[] sorted;
         private final long base, length, cdOffset, cdEnd;
         final long payloadBytes;
-        private final byte[] window = new byte[65536];
+        private byte[] window = new byte[65536];
         private long windowStart = -1;
         private int windowSize;
         private final byte[] local = new byte[65536];
@@ -433,9 +438,9 @@ final class IpaPayload {
             nextRecord = cdOffset;
             for (int i = 0; i < locals.length; i++) {
                 long pos = nextRecord;
-                CdEntry entry = record(pos);
-                if ((nameBytes += nameLength) > (64L << 20)) throw new IOException("bad central directory entry");
-                bytes = IpaSpace.addPayloadBytes(bytes, entry);
+                DirectoryRecord entry = record(pos, 46);
+                if ((nameBytes += entry.nameLength) > (64L << 20)) throw new IOException("bad central directory entry");
+                bytes = IpaSpace.addPayloadBytes(bytes, entry.name, entry.size);
                 locals[i] = entry.localOffset;
                 if (i > 0 && entry.localOffset < locals[i-1]) sequential = false;
             }
@@ -452,39 +457,64 @@ final class IpaPayload {
                 sorted = new Location[locals.length];
                 for (int i = 0; i < locals.length; i++) {
                     long pos = nextRecord;
-                    if (record(pos).localOffset != locals[i]) throw new IOException("IPA changed during extraction");
-                    sorted[i] = new Location(pos, locals[i]);
+                    DirectoryRecord entry = record(pos, 46);
+                    if (entry.localOffset != locals[i]) throw new IOException("IPA changed during extraction");
+                    sorted[i] = new Location(pos, locals[i], entry.readSize);
                 }
+                windowStart = -1;
                 // Stable local-header order keeps the later duplicate authoritative.
                 java.util.Arrays.sort(sorted, (a, b) -> Long.compare(a.local, b.local));
             }
         }
 
         private long nextRecord;
-        private int nameLength;
+        // Reuse one decoded record during preflight. Only next() exposes
+        // entries, which must stay independent of subsequent reads.
+        private static final class DirectoryRecord {
+            String name;
+            int nameLength, method, readSize;
+            long crc, size, compressed, localOffset;
+            boolean link;
 
-        private CdEntry record(long pos) throws IOException {
+            CdEntry toEntry() {
+                CdEntry e = new CdEntry(name, method, crc, size, compressed, localOffset, link);
+                e.setSize(size);
+                e.setCompressedSize(compressed);
+                e.setCrc(crc);
+                return e;
+            }
+        }
+        private final DirectoryRecord scratch = new DirectoryRecord();
+
+        private DirectoryRecord record(long pos, int readSize) throws IOException {
             if (pos > cdEnd - 46) throw new IOException("bad central directory entry");
-            byte[] cd = directoryBytes(pos, 46);
-            if (le32(cd, 0) != 0x02014b50L)
+            // One read for a shuffled entry. Revalidate every length against
+            // this header even if the archive changed since indexing.
+            int h = directoryOffset(pos, readSize);
+            if (le32(window, h) != 0x02014b50L)
                 throw new IOException("bad central directory entry");
-            int flags = le16(cd, 8);
-            if ((flags & 1) != 0 || le16(cd, 34) != 0)
+            int flags = le16(window, h + 8);
+            if ((flags & 1) != 0 || le16(window, h + 34) != 0)
                 throw new IOException("encrypted or multi-disk entry");
-            int method = le16(cd, 10);
-            long crc = le32(cd, 16);
-            long compressed = le32(cd, 20);
-            long size = le32(cd, 24);
-            int nameLen = le16(cd, 28);
-            int extraLen = le16(cd, 30);
-            int commentLen = le16(cd, 32);
-            long localOffset = le32(cd, 42);
+            scratch.method = le16(window, h + 10);
+            scratch.crc = le32(window, h + 16);
+            long compressed = le32(window, h + 20);
+            long size = le32(window, h + 24);
+            int nameLen = le16(window, h + 28);
+            int extraLen = le16(window, h + 30);
+            int commentLen = le16(window, h + 32);
+            long localOffset = le32(window, h + 42);
             if (nameLen == 0 || pos > cdEnd - 46L - nameLen - extraLen - commentLen)
                 throw new IOException("bad central directory entry");
-            byte[] rest = directoryBytes(pos + 46, nameLen + extraLen);
+            // UNIX and macOS store the POSIX mode only in this occurrence's
+            // header. Reading the name below may refill the entire window.
+            int creator = window[h + 5] & 255;
+            scratch.link = (creator == 3 || creator == 19) && (le16(window, h + 40) & 0170000) == 0120000;
+            int body = directoryOffset(pos + 46, nameLen + extraLen);
+            byte[] rest = window;
             // ZIP64 extra field carries the real values, in order, for
             // whichever of size/compressed/offset are 0xffffffff.
-            int extraAt = nameLen;
+            int extraAt = body + nameLen;
             int extraEnd = extraAt + extraLen;
             for (int x = extraAt; x + 4 <= extraEnd; ) {
                 int tag = le16(rest, x);
@@ -512,40 +542,43 @@ final class IpaPayload {
             if (size < 0 || compressed < 0 || localOffset < 0
                     || localOffset > cdOffset - 30)
                 throw new IOException("entry out of range");
-            String name = new String(rest, 0, nameLen, StandardCharsets.UTF_8);
-            // Unix mode lives only in the central directory. Keep it with this occurrence,
-            // even if the provider forbids reopening the descriptor or names repeat.
-            // ZIP creator 19 (macOS) also stores the POSIX mode in the high word.
-            int creator = cd[5] & 255;
-            boolean link = (creator == 3 || creator == 19) && (le16(cd, 40) & 0170000) == 0120000;
-            CdEntry e = new CdEntry(name, method, crc, size, compressed, localOffset, link);
+            scratch.name = new String(rest, body, nameLen, StandardCharsets.UTF_8);
+            scratch.nameLength = nameLen;
+            scratch.readSize = 46 + nameLen + extraLen;
+            scratch.size = size;
+            scratch.compressed = compressed;
+            scratch.localOffset = localOffset;
             nextRecord = pos + 46L + nameLen + extraLen + commentLen;
-            nameLength = nameLen;
-            e.setSize(size);
-            e.setCompressedSize(compressed);
-            e.setCrc(crc);
-            return e;
+            return scratch;
         }
 
-        private byte[] directoryBytes(long pos, int size) throws IOException {
-            // For a shuffled directory each access may jump to another window.
-            if (size > window.length || (sorted != null && at > 0)) return readAt(pos, size);
+        // The slice is valid until the next call. The two variable-length
+        // fields are each at most 65535 bytes, including on ZIP64.
+        private int directoryOffset(long pos, int size) throws IOException {
+            if (size > window.length) {
+                window = new byte[46 + 2 * 65535];
+                windowStart = -1;
+            }
             if (windowStart < 0 || pos < windowStart || pos - windowStart > windowSize - size) {
-                windowSize = (int)Math.min(window.length, cdEnd - pos);
-                readFully(pos, window, windowSize);
+                // Shuffled directories can jump across the archive on every
+                // access. Read only the requested fields on a random miss.
+                int count = sorted != null && at > 0 ? size : (int)Math.min(window.length, cdEnd - pos);
+                windowStart = -1;
+                readFully(pos, window, count);
+                windowSize = count;
                 windowStart = pos;
             }
-            int offset = (int)(pos - windowStart);
-            return java.util.Arrays.copyOfRange(window, offset, offset + size);
+            return (int)(pos - windowStart);
         }
 
         CdEntry next() throws IOException {
             if (at == (sorted == null ? offsets.length : sorted.length)) return null;
             long expected = sorted == null ? offsets[at] : sorted[at].local;
-            CdEntry entry = record(sorted == null ? nextRecord : sorted[at].at);
+            DirectoryRecord entry = sorted == null ? record(nextRecord, 46)
+                    : record(sorted[at].at, sorted[at].readSize);
             if (entry.localOffset != expected) throw new IOException("IPA changed during extraction");
             at++;
-            return entry;
+            return entry.toEntry();
         }
 
         // A directory full of tiny assets otherwise needs at least two

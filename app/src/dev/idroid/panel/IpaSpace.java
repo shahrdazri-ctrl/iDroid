@@ -3,7 +3,6 @@ package dev.idroid.panel;
 
 import java.io.IOException;
 import java.util.function.LongSupplier;
-import java.util.zip.ZipEntry;
 
 /** The inbox only receives Payload/. The source may be a one-shot stream with no known size. */
 final class IpaSpace {
@@ -29,12 +28,11 @@ final class IpaSpace {
         }
     }
 
-    static long addPayloadBytes(long bytes, ZipEntry e) {
-        if (IpaPayload.sidecar(e.getName())) return bytes;
+    static long addPayloadBytes(long bytes, String name, long size) {
+        if (IpaPayload.sidecar(name)) return bytes;
         int start = 0;
-        while (e.getName().startsWith("./", start)) start += 2;
-        if (e.isDirectory() || !e.getName().startsWith("Payload/", start)) return bytes;
-        long size = e.getSize();
+        while (name.startsWith("./", start)) start += 2;
+        if (name.endsWith("/") || !name.startsWith("Payload/", start)) return bytes;
         return size > Long.MAX_VALUE - bytes ? Long.MAX_VALUE : bytes + size;
     }
 

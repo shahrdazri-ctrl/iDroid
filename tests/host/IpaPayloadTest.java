@@ -302,6 +302,7 @@ public final class IpaPayloadTest {
             checkDirectoryOrder(home);
             checkDecoderReuse(home);
             checkDirectoryWindows(home);
+            checkDirectoryBoundaries(home);
             checkProviderSlices(home);
             checkExtraction(home);
             checkClassicLimit(home);
@@ -747,6 +748,50 @@ public final class IpaPayloadTest {
         }
     }
 
+    private static void checkDirectoryBoundaries(File home) throws IOException {
+        File file = new File(home, "boundaries.ipa");
+        // Leave exactly one header in the first window. Its macOS mode is
+        // needed after a refill for the UTF-8 name.
+        String pad = new String(new char[65536 - 2 * 46]).replace('\0', 'x');
+        String link = "Payload/Reader.app/音";
+        String target = "Payload/Reader.app/data";
+        String last = "Payload/Reader.app/end";
+        byte[] z64 = new byte[12];
+        java.nio.ByteBuffer.wrap(z64).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+                .putShort((short)1).putShort((short)8).putLong(3);
+        byte[] extra = new byte[65535];
+        java.nio.ByteBuffer.wrap(extra).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+                .putShort((short)0xcafe).putShort((short)(extra.length - 4));
+        byte[] zip = zipWithEntries(new Object[][]{
+                {pad, 3, 0100644, ""}, {link, 19, 0120777, "data"},
+                {target, 3, 0100644, "abc", z64}, {last, 3, 0100644, "d", extra}}, false);
+        int endHeader = zip.length - 22 - extra.length - last.length() - 46;
+        int targetHeader = endHeader - 46 - target.length() - z64.length;
+        java.nio.ByteBuffer.wrap(zip).putInt(targetHeader + 24, -1);
+        write(file, zip);
+        try (RandomAccessFile input = new RandomAccessFile(file, "r")) {
+            IpaPayload.CdEntries cd = new IpaPayload.CdEntries(input.getChannel());
+            IpaPayload.CdEntries.CdEntry a = cd.next(), b = cd.next(), c = cd.next(), d = cd.next();
+            check(cd.next() == null && cd.payloadBytes == 8);
+            check(a.getName().equals(pad) && !a.symlink);
+            check(b.getName().equals(link) && b.symlink && b.getSize() == 4);
+            check(c.getName().equals(target) && !c.symlink && c.getSize() == 3);
+            check(d.getName().equals(last) && !d.symlink && d.getSize() == 1);
+            try (InputStream in = cd.open(c)) {
+                check(in.read() == 'a' && in.read() == 'b' && in.read() == 'c' && in.read() == -1);
+            }
+        }
+        // A large refill must still enforce the exact extra-field boundary.
+        zip[endHeader + 46 + last.length() + 2]++;
+        write(file, zip);
+        try (RandomAccessFile input = new RandomAccessFile(file, "r")) {
+            new IpaPayload.CdEntries(input.getChannel());
+            throw new AssertionError("oversized extra field");
+        } catch (IOException expected) {
+            check("bad extra field".equals(expected.getMessage()));
+        }
+    }
+
     /** Builds a stored ZIP (or ZIP64 EOCD) central directory with configurable creator OS and mode. */
     static byte[] zipWithEntries(Object[][] entries, boolean zip64) throws IOException {
         ByteArrayOutputStream out = new ByteArrayOutputStream();
@@ -777,7 +822,8 @@ public final class IpaPayloadTest {
             out.write(nameBytes);
             out.write(data);
 
-            // Central directory header (46 bytes) + name
+            // Central directory header (46 bytes) + name + optional extra
+            byte[] extra = spec.length > 4 ? (byte[]) spec[4] : new byte[0];
             put32(cd, 0x02014b50L);
             put16(cd, (os << 8) | 20);
             put16(cd, 20);
@@ -789,13 +835,14 @@ public final class IpaPayloadTest {
             put32(cd, data.length);
             put32(cd, data.length);
             put16(cd, nameBytes.length);
-            put16(cd, 0);
+            put16(cd, extra.length);
             put16(cd, 0);
             put16(cd, 0);
             put16(cd, 0);
             put32(cd, ((long) mode) << 16);
             put32(cd, localOffset);
             cd.write(nameBytes);
+            cd.write(extra);
         }
 
         int cdOffset = out.size();
