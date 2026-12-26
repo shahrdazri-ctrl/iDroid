@@ -165,6 +165,32 @@ public class TransportReplay {
                 throw new AssertionError("lost DNS after callback failure");
             return;
         }
+        Path route = home.resolve("network-v4"), hold = home.resolve("previous-v4");
+        Files.createLink(hold, route);
+        // One radio can send many capability callbacks with identical routing.
+        for (int i = 0; i < 128; i++) cm.primary.onCapabilitiesChanged(a,wifi);
+        if (!Files.isSameFile(hold,route)) throw new AssertionError("duplicate route woke the guest");
+        p.setUsePrivateDns(true);
+        cm.primary.onLinkPropertiesChanged(a,p);
+        if (!Files.isSameFile(hold,route) || Files.size(home.resolve("network-dns")) != 0)
+            throw new AssertionError("DNS policy or route changed incorrectly");
+        p.setUsePrivateDns(false);
+        cm.primary.onLinkPropertiesChanged(a,p);
+        expectLink(0x0727, "192.0.2.1", "192.0.2.53");
+        p.mtu=1380;
+        cm.primary.onLinkPropertiesChanged(a,p);
+        if (Files.isSameFile(hold,route)) throw new AssertionError("MTU change was lost");
+        Files.delete(hold);
+        Files.delete(route);
+        cm.primary.onLinkPropertiesChanged(a,p);
+        expect(0x0727);
+        Files.write(route, new byte[16]);
+        cm.primary.onLinkPropertiesChanged(a,p);
+        expect(0x0727);
+        Files.createDirectory(home.resolve("network-v4.tmp"));
+        cm.primary.onCapabilitiesChanged(a,wifi);
+        expect(0x0727);
+        Files.delete(home.resolve("network-v4.tmp"));
         NetworkCapabilities cell=new NetworkCapabilities(1); cell.metered=true; cm.caps.put(a,cell);
         cm.caps.put(a,wifi); // Deliberately stale synchronous service reply.
         cm.primary.onCapabilitiesChanged(a,cell); expect(0x076d);

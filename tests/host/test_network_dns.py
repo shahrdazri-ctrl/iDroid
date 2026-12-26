@@ -65,6 +65,8 @@ STUBS = {
         public java.net.InetAddress getGateway() { return null; }
     """,
     "android.net.LinkProperties": """
+        public int mtu = 1500;
+        public int getMtu() { return mtu; }
         private java.util.List<java.net.InetAddress> dns = java.util.Collections.emptyList();
         private String name;
         private boolean active;

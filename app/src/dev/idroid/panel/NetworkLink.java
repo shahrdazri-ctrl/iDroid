@@ -50,6 +50,7 @@ final class NetworkLink extends ConnectivityManager.NetworkCallback {
     private final LinkedHashSet<Network> vpnNetworks = new LinkedHashSet<>();
     private final HashMap<Network, NetworkCapabilities> capabilities = new HashMap<>();
     private final HashMap<Network, LinkProperties> vpnLinks = new HashMap<>();
+    private List<LinkSnapshot> publishedLinks;
 
     // The default and VPN subscriptions can refer to the same Network.
     // Drop the old snapshot only when neither subscription still owns it.
@@ -272,11 +273,14 @@ final class NetworkLink extends ConnectivityManager.NetworkCallback {
     }
 
     private static final class LinkSnapshot {
+        final Network network;
         final LinkProperties properties;
-        final int flags;
-        LinkSnapshot(LinkProperties properties, int flags) {
+        final int flags, mtu;
+        LinkSnapshot(Network network, LinkProperties properties, int flags) {
+            this.network = network;
             this.properties = properties;
             this.flags = flags;
+            mtu = Build.VERSION.SDK_INT >= 29 ? properties.getMtu() : 0;
         }
     }
 
@@ -287,7 +291,24 @@ final class NetworkLink extends ConnectivityManager.NetworkCallback {
         try { value |= flags(capabilities.containsKey(network)
                 ? capabilities.get(network) : cm.getNetworkCapabilities(network)); }
         catch (RuntimeException ignored) { }
-        return new LinkSnapshot(properties, value);
+        return new LinkSnapshot(network, properties, value);
+    }
+
+    // Every replacement wakes all listening guest processes. The route file
+    // does not encode Android network identity or MTU, so compare those too.
+    // A missing, invalid or first publication always gets a fresh inode.
+    private boolean unchangedRoutes(List<LinkSnapshot> next, byte[] bytes) {
+        if (publishedLinks == null || publishedLinks.size() != next.size()) return false;
+        for (int i = 0; i < next.size(); i++) {
+            LinkSnapshot a = publishedLinks.get(i), b = next.get(i);
+            if (!a.network.equals(b.network) || a.mtu != b.mtu || a.flags != b.flags) return false;
+        }
+        try {
+            return Files.isRegularFile(file.toPath(), LinkOption.NOFOLLOW_LINKS) && file.length() == bytes.length
+                    && Arrays.equals(bytes, Files.readAllBytes(file.toPath()));
+        } catch (IOException ignored) {
+            return false;
+        }
     }
 
     // network-v4 uses the transport bits and host index from tiann/iDroid #1685.
@@ -353,7 +374,8 @@ final class NetworkLink extends ConnectivityManager.NetworkCallback {
         File tmp = new File(file.getParentFile(), "network-v4.tmp");
         try {
             LinkedHashSet<Integer> writtenAddrs = new LinkedHashSet<>();
-            try (DataOutputStream out = new DataOutputStream(new FileOutputStream(tmp))) {
+            ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+            try (DataOutputStream out = new DataOutputStream(bytes)) {
                 for (LinkSnapshot snapshot : snapshots) {
                     LinkProperties properties = snapshot.properties;
                     boolean hasDefault = hasFullV4Default(properties);
@@ -373,10 +395,20 @@ final class NetworkLink extends ConnectivityManager.NetworkCallback {
                     }
                 }
             }
+            byte[] next = bytes.toByteArray();
+            boolean changed = !unchangedRoutes(snapshots, next);
+            if (changed) {
+                try (FileOutputStream out = new FileOutputStream(tmp)) {
+                    out.write(next);
+                }
+            }
+            // DNS policy can change independently, including enabling Private DNS.
             writeDns(allProps);
-            if (!tmp.renameTo(file)) throw new IOException("Cannot publish IPv4 routes");
+            if (changed && !tmp.renameTo(file)) throw new IOException("Cannot publish IPv4 routes");
+            publishedLinks = snapshots;
             WifiLink.refresh();
         } catch (IOException e) {
+            publishedLinks = null;
             tmp.delete();
             file.delete();
             // No routes were published, so no DNS servers of this network either:
