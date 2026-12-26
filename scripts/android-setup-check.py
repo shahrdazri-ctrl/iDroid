@@ -75,14 +75,19 @@ def start_point(nodes, width, height):
         if not (0 <= x1 < x2 <= width and 0 <= y1 < y2 <= height):
             return None
         bounds.append((x1, y1, x2, y2))
-    if bounds[0][3] > bounds[1][1] or y2 - y1 < height * .04:
+    # Size and density generate separate layout passes. A complete older
+    # frame can fit *inside* a larger target, but Start belongs at the end
+    # of the bottom bar at the current scale.
+    if (bounds[0][3] > bounds[1][1] or x2 < width * .8 or y2 < height * .8 or
+            not height * .04 <= y2 - y1 <= height * .12):
         return None
     return (x1 + x2) // 2, (y1 + y2) // 2
 
 
-def wait(path, predicate, name):
+def wait(path, predicate, name, stable=False):
     state = "no frame"
-    for _ in range(6):
+    previous = None
+    for _ in range(9):
         try:
             frame = fields(path)
             state = summary(frame)
@@ -90,8 +95,9 @@ def wait(path, predicate, name):
         except (ET.ParseError, subprocess.SubprocessError) as exc:
             state = type(exc).__name__
             found = None
-        if found:
+        if found and (not stable or found == previous):
             return found
+        previous = found
         time.sleep(1)
     raise RuntimeError(f"Missing {name} in the first-run guide ({state})")
 
@@ -125,12 +131,10 @@ def main():
         for w, h, dpi in ((720, 1544, 320), (1440, 3088, 640), (1080, 2316, 480)):
             adb("shell", "wm", "size", f"{w}x{h}")
             adb("shell", "wm", "density", dpi)
-            point = wait(path, lambda nodes: start_point(nodes, w, h), "iPhone 14 and Start button")
+            point = wait(path, lambda nodes: start_point(nodes, w, h), "iPhone 14 and Start button", stable=True)
             print(f"Welcome screen  {w} x {h} at {dpi} dpi  iPhone 14 visible  Start enabled")
         # Proceed only to the local compatibility report. Do not choose a
         # download, accept a permission or change any device restrictions.
-        if point != start_point(panel(fields(path)), w, h):
-            raise RuntimeError("Welcome screen changed before Start")
         adb("shell", "input", "tap", *point)
         wait(path, lambda nodes: {"This device", "Processor", "Linux kernel"} <=
              {node.get("text") for node in nodes}, "processor and kernel checks")

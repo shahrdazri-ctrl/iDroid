@@ -2,6 +2,7 @@
 import pathlib
 import runpy
 import unittest
+from unittest import mock
 
 guide = runpy.run_path(str(pathlib.Path(__file__).with_name("android-setup-check.py")))
 
@@ -21,6 +22,17 @@ class GuideTest(unittest.TestCase):
     def test_grouped_and_separate_labels(self):
         for nodes in ([self.row], [self.detail], [self.row, self.detail]):
             self.assertEqual((545, 1450), self.point(*nodes, self.button))
+
+    def test_discard_older_size_and_wait_for_repeat(self):
+        self.assertIsNone(guide["start_point"]([self.row, self.button], 1440, 3088))
+        frames = [[self.row, b] for b in (
+            self.button, {**self.button, "bounds": "[412,1402][680,1500]"},
+            self.button, {**self.button, "enabled": "false"}, self.button, self.button)]
+        get_frame = mock.Mock(side_effect=frames)
+        wait = guide["wait"]
+        with mock.patch.dict(wait.__globals__, fields=get_frame, time=mock.Mock()):
+            self.assertEqual((545, 1450), wait("test", lambda nodes: self.point(*nodes), "start", stable=True))
+            self.assertEqual(6, get_frame.call_count)
 
     def test_no_guessing_from_unselected_or_covered_devices(self):
         self.assertIsNone(self.point({**self.row, "selected": "false"}, self.detail, self.button))
