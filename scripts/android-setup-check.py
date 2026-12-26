@@ -102,6 +102,15 @@ def wait(path, predicate, name, stable=False):
     raise RuntimeError(f"Missing {name} in the first-run guide ({state})")
 
 
+def display_setting(key, target):
+    adb("shell", "wm", key, target)
+    result = adb("shell", "wm", key)
+    values = re.findall(r"^(?:Physical|Override) " + key + r": (\d+(?:x\d+)?)\s*$", result, re.M)
+    if not values or values[-1] != str(target):
+        effective = values[-1] if values else "unknown"
+        raise RuntimeError(f"Emulator {key} is {effective}, requested {target}")
+
+
 def main():
     if os.environ.get("GITHUB_ACTIONS") != "true" or os.environ.get("ANDROID_SERIAL") != "emulator-5588":
         raise SystemExit("Run this check in the manual APK workflow on a fresh emulator")
@@ -124,13 +133,16 @@ def main():
         adb("shell", "svc", "power", "stayon", "true")
         adb("install", "-t", "build/apk/idroid.apk", timeout=120)
         installed = True
-        launch = adb("shell", "am", "start", "-W", "-n", ACTIVITY)
-        if "Status: ok" not in launch.splitlines():
-            raise RuntimeError("Android did not start MainActivity")
         print("Production APK installed on x86-64 Android with ARM64 translation")
         for w, h, dpi in ((720, 1544, 320), (1440, 3088, 640), (1080, 2316, 480)):
-            adb("shell", "wm", "size", f"{w}x{h}")
-            adb("shell", "wm", "density", dpi)
+            # Don't launch in the transitory tablet configuration between
+            # applying the display size and its density.
+            adb("shell", "am", "force-stop", PACKAGE)
+            display_setting("size", f"{w}x{h}")
+            display_setting("density", dpi)
+            launch = adb("shell", "am", "start", "-W", "-n", ACTIVITY)
+            if "Status: ok" not in launch.splitlines():
+                raise RuntimeError("Android did not start MainActivity")
             point = wait(path, lambda nodes: start_point(nodes, w, h), "iPhone 14 and Start button", stable=True)
             print(f"Welcome screen  {w} x {h} at {dpi} dpi  iPhone 14 visible  Start enabled")
         # Proceed only to the local compatibility report. Do not choose a

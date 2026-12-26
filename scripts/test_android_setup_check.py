@@ -34,6 +34,19 @@ class GuideTest(unittest.TestCase):
             self.assertEqual((545, 1450), wait("test", lambda nodes: self.point(*nodes), "start", stable=True))
             self.assertEqual(6, get_frame.call_count)
 
+    def test_check_effective_size_and_density_including_clamping(self):
+        display = guide["display_setting"]
+        for key, value, state in (
+                ("size", "1080x2316", "Physical size: 1440x3088\r\nOverride size: 1080x2316"),
+                ("density", 640, "Physical density: 640"),
+                ("density", 320, "Physical density: 640\nOverride density: 320")):
+            with mock.patch.dict(display.__globals__, adb=mock.Mock(side_effect=["", state])):
+                display(key, value)
+        clamped = "Physical size: 1440x3088\nOverride size: 1440x1920"
+        with mock.patch.dict(display.__globals__, adb=mock.Mock(side_effect=["", clamped])):
+            with self.assertRaisesRegex(RuntimeError, "1440x1920"):
+                display("size", "1440x3088")
+
     def test_no_guessing_from_unselected_or_covered_devices(self):
         self.assertIsNone(self.point({**self.row, "selected": "false"}, self.detail, self.button))
         self.assertIsNone(self.point(self.row, self.button, self.button))

@@ -460,6 +460,11 @@ jobs:
           export ANDROID_AVD_HOME="$RUNNER_TEMP/s23-avd" ANDROID_SERIAL=emulator-5588
           mkdir -p "$ANDROID_AVD_HOME"
           echo no | "$sdk/avdmanager" create avd -n panel -k "$image" >/dev/null
+          # Android clamps forced sizes relative to its physical panel. The
+          # SDK's generic AVD can stop well short of 3088 pixels in height.
+          config="$ANDROID_AVD_HOME/panel.avd/config.ini"
+          sed -i -E '/^hw\.lcd\.(width|height|density)[[:space:]]*=/d' "$config"
+          printf '%s\n' hw.lcd.width=1440 hw.lcd.height=3088 hw.lcd.density=640 >> "$config"
           "$ANDROID_HOME/emulator/emulator" -avd panel -port 5588 -no-window -no-audio -no-snapshot \
             -no-boot-anim -no-metrics -accel on -camera-back none -camera-front none \
             -gpu swiftshader -memory 3072 -cores 2 >"$RUNNER_TEMP/emulator.log" 2>&1 &
