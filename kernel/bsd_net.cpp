@@ -52,6 +52,7 @@
 #include "memobj.h"
 #include "network_route.h"
 #include "host_resolution.h"
+#include "dns_packet.h"
 #include "route_message.h"
 #include "device_id.h"
 #include "path.h"
@@ -5291,41 +5292,35 @@ Sys necp_action(const uint64_t* a) {
   state.sync(fd);
   return result;
 }
-// Minimal RFC 1035 IPv4 A-record fallback for an unreachable Android resolver socket
-// or a plain Linux host without that socket and without static glibc NSS.
-void resolve4_linux_dns(const char* name, size_t name_len, uint8_t* out, size_t cap, size_t* len) {
-  // A fully qualified name can have a final dot after its 253 characters.
-  if (name_len && name[name_len - 1] == '.') --name_len;
-  if (cap < 4 || name_len == 0 || name_len > 253) return;
-  char host[256];
-  memcpy(host, name, name_len);
-  host[name_len] = 0;
-  in_addr literal{};
-  if (inet_pton(AF_INET, host, &literal) == 1) {
-    memcpy(out, &literal, 4);
-    *len = 4;
-    return;
-  }
+// Fallback only for an unreachable resolver socket, including on a
+// standalone static Linux build with no NSS. Never retry a connected
+// Android resolver's negative answer via plaintext DNS.
+void resolve_linux_dns(std::string_view name, uint8_t* out, size_t cap, size_t* len, IdroidDnsAddresses* dual) {
+  if (cap < 4) return;
+  dns::Lookup lookup{};
+  lookup.buffers[0] = {out, cap};
+  if (dual) lookup.buffers[1] = {reinterpret_cast<uint8_t*>(dual->v6), sizeof dual->v6};
+  uint16_t ids[2];
+  if (!fill_random(reinterpret_cast<uint8_t*>(ids), sizeof ids) || !lookup.prepare(name, ids)) return;
 
   struct Nameserver {
     sockaddr_storage addr{};
     socklen_t len = 0;
-    int family = AF_UNSPEC;
   };
   Nameserver servers[4];
   int nservers = 0;
+  DnsSources allowed{true, true};
   auto add_server = [&](const char* ip_in) {
     if (nservers >= 4) return;
     char ip[96];
     snprintf(ip, sizeof ip, "%s", ip_in);
     in_addr v4{};
-    if (inet_pton(AF_INET, ip, &v4) == 1) {
+    if (allowed.v4 && inet_pton(AF_INET, ip, &v4) == 1) {
       auto* sa = reinterpret_cast<sockaddr_in*>(&servers[nservers].addr);
       sa->sin_family = AF_INET;
       sa->sin_port = htons(53);
       sa->sin_addr = v4;
       servers[nservers].len = sizeof(sockaddr_in);
-      servers[nservers].family = AF_INET;
       ++nservers;
       return;
     }
@@ -5336,14 +5331,13 @@ void resolve4_linux_dns(const char* name, size_t name_len, uint8_t* out, size_t 
       if (!scope) return;
     }
     in6_addr v6{};
-    if (inet_pton(AF_INET6, ip, &v6) == 1) {
+    if (allowed.v6 && inet_pton(AF_INET6, ip, &v6) == 1) {
       auto* sa6 = reinterpret_cast<sockaddr_in6*>(&servers[nservers].addr);
       sa6->sin6_family = AF_INET6;
       sa6->sin6_port = htons(53);
       sa6->sin6_addr = v6;
       sa6->sin6_scope_id = scope;
       servers[nservers].len = sizeof(sockaddr_in6);
-      servers[nservers].family = AF_INET6;
       ++nservers;
     }
   };
@@ -5353,124 +5347,54 @@ void resolve4_linux_dns(const char* name, size_t name_len, uint8_t* out, size_t 
   char dns_path[path::kMax + 32];
   int dlen = snprintf(dns_path, sizeof dns_path, "%s/../network-dns", path::root());
   if (dlen < 0 || static_cast<size_t>(dlen) >= sizeof dns_path) return;
-  if (access(dns_path, F_OK) == 0) {
-    if (dns4_source_current()) {
-      if (FILE* f = fopen(dns_path, "r")) {
-        char line[128];
-        while (nservers < 4 && fgets(line, sizeof line, f)) {
-          char ip[96];
-          if (sscanf(line, " %95s", ip) == 1) add_server(ip);
-        }
-        fclose(f);
+  struct stat published{};
+  bool panel = stat(dns_path, &published) == 0;
+  if (panel) {
+    allowed = sample_route().current_dns;
+    if (!allowed.v4 && !allowed.v6) return;
+    if (FILE* f = fopen(dns_path, "r")) {
+      char line[128];
+      while (nservers < 4 && fgets(line, sizeof line, f)) {
+        line[strcspn(line, "\r\n")] = 0;
+        add_server(line);
       }
+      fclose(f);
     }
   } else if (errno == ENOENT) {
+    // A failed update can withdraw the app's file. A stopped or
+    // reconnecting panel does not turn that root into a standalone host.
+    if (access((std::string(dns_path) + ".lock").c_str(), F_OK) == 0 || errno != ENOENT) return;
     if (FILE* f = fopen("/etc/resolv.conf", "r")) {
       char line[256];
       while (nservers < 4 && fgets(line, sizeof line, f)) {
         char ip[96];
-        if (sscanf(line, " nameserver %95s", ip) != 1) continue;
-        add_server(ip);
+        if (sscanf(line, " nameserver %95s", ip) == 1) add_server(ip);
       }
       fclose(f);
     }
   }
-  if (nservers == 0) return;
-
-  uint8_t pkt[512];
-  uint16_t txid = 0;
-  if (!fill_random(reinterpret_cast<uint8_t*>(&txid), sizeof txid)) return;
-  memset(pkt, 0, 12);
-  pkt[0] = static_cast<uint8_t>(txid >> 8);
-  pkt[1] = static_cast<uint8_t>(txid & 0xff);
-  pkt[2] = 0x01;  // RD = 1
-  pkt[5] = 0x01;  // QDCOUNT = 1
-  size_t qlen = 12;
-  const char* p = host;
-  while (*p) {
-    const char* dot = strchr(p, '.');
-    size_t l = dot ? static_cast<size_t>(dot - p) : strlen(p);
-    if (l == 0) { if (!dot) break; p = dot + 1; continue; }
-    if (l > 63 || qlen + 1 + l + 5 > sizeof pkt) return;
-    pkt[qlen++] = static_cast<uint8_t>(l);
-    memcpy(pkt + qlen, p, l);
-    qlen += l;
-    if (!dot) break;
-    p = dot + 1;
-  }
-  pkt[qlen++] = 0;
-  pkt[qlen++] = 0; pkt[qlen++] = 1;  // QTYPE = A
-  pkt[qlen++] = 0; pkt[qlen++] = 1;  // QCLASS = IN
-
-  auto skip_name = [](const uint8_t* buf, size_t blen, size_t off) -> size_t {
-    for (int hops = 0; hops < 64 && off < blen; ++hops) {
-      uint8_t b = buf[off];
-      if (b == 0) return off + 1;
-      if ((b & 0xc0) == 0xc0) return (off + 2 <= blen) ? off + 2 : blen + 1;
-      off += 1 + b;
-    }
-    return blen + 1;
-  };
-
-  auto question_matches = [&](const uint8_t* resp, size_t rlen) -> bool {
-    if (rlen < qlen) return false;
-    // Compare QNAME labels case-insensitively and QTYPE/QCLASS exactly.
-    size_t off = 12;
-    while (off < qlen - 4) {
-      uint8_t lbl = pkt[off];
-      if (resp[off] != lbl) return false;
-      ++off;
-      if (lbl == 0) break;
-      if (off + lbl > qlen - 4) return false;
-      for (uint8_t k = 0; k < lbl; ++k) {
-        if (tolower(static_cast<unsigned char>(resp[off + k])) !=
-            tolower(static_cast<unsigned char>(pkt[off + k])))
-          return false;
+  if (!nservers) return;
+  const int64_t deadline = dns::now_ms() + 4500;
+  for (int i = 0; i < nservers && !lookup.complete(); ++i) {
+    if (panel) {
+      // Do not send another request to the old server after a VPN or
+      // Private DNS change, even if the source address did not change.
+      struct stat current{};
+      if (stat(dns_path, &current) || current.st_dev != published.st_dev ||
+          current.st_ino != published.st_ino) return;
+      if (i) {
+        auto live = sample_route().current_dns;
+        if (allowed.v4 != live.v4 || allowed.v6 != live.v6) return;
       }
-      off += lbl;
     }
-    return off == qlen - 4 && memcmp(resp + off, pkt + off, 4) == 0;
-  };
-
-  for (int s = 0; s < nservers && *len == 0; ++s) {
-    int fd = socket(servers[s].family, SOCK_DGRAM | SOCK_CLOEXEC, 0);
-    if (fd < 0) continue;
-    timeval tv{3, 0};
-    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
-    setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv);
-    uint8_t resp[512];
-    ssize_t r = -1;
-    if (connect(fd, reinterpret_cast<const sockaddr*>(&servers[s].addr), servers[s].len) == 0 &&
-        send(fd, pkt, qlen, MSG_NOSIGNAL) == static_cast<ssize_t>(qlen)) {
-      r = recv(fd, resp, sizeof resp, 0);
-    }
-    close(fd);
-    if (r < 12) continue;
-    size_t rlen = static_cast<size_t>(r);
-    if (resp[0] != pkt[0] || resp[1] != pkt[1]) continue;
-    if ((resp[2] & 0x80) == 0) continue;  // QR must be response (1)
-    if ((resp[2] & 0x78) != 0) continue;  // OPCODE must be QUERY (0)
-    if ((resp[2] & 0x02) != 0) continue;  // TC truncated
-    if ((resp[3] & 0x0f) != 0) continue;  // RCODE != NOERROR
-    uint16_t qd = static_cast<uint16_t>((resp[4] << 8) | resp[5]);
-    uint16_t an = static_cast<uint16_t>((resp[6] << 8) | resp[7]);
-    if (qd != 1 || !question_matches(resp, rlen)) continue;
-    size_t off = qlen;
-    for (uint16_t i = 0; i < an && off < rlen && *len + 4 <= cap; ++i) {
-      off = skip_name(resp, rlen, off);
-      if (off + 10 > rlen) break;
-      uint16_t rtype = static_cast<uint16_t>((resp[off] << 8) | resp[off + 1]);
-      uint16_t rclass = static_cast<uint16_t>((resp[off + 2] << 8) | resp[off + 3]);
-      uint16_t rdlen = static_cast<uint16_t>((resp[off + 8] << 8) | resp[off + 9]);
-      off += 10;
-      if (off + rdlen > rlen) break;
-      if (rtype == 1 && rclass == 1 && rdlen == 4) {
-        memcpy(out + *len, resp + off, 4);
-        *len += 4;
-      }
-      off += rdlen;
-    }
+    int64_t start = dns::now_ms();
+    if (start >= deadline) break;
+    int64_t slice = (deadline - start) / (nservers - i);
+    lookup.query(reinterpret_cast<const sockaddr*>(&servers[i].addr), servers[i].len, start + slice, allowed.v4);
+    if ((lookup.lengths[0] && allowed.v4) || lookup.lengths[1]) break;
   }
+  *len = lookup.lengths[0];
+  if (dual) dual->n6 = static_cast<uint32_t>(lookup.lengths[1] / 16);
 }
 }  // namespace
 
@@ -5931,7 +5855,8 @@ static Sys resolve_name(const uint64_t* a, bool dual) {
     // answers nothing (a negative answer, or strict Private DNS refusing plain
     // queries) is Android's answer to respect, not a cue to retry over UDP.
     if (!used_android_dns) {
-      resolve4_linux_dns(name, a[5], stage, stage_cap, &out_len);
+      resolve_linux_dns({name, static_cast<size_t>(a[5])}, stage, stage_cap, &out_len,
+                        dual ? &addresses : nullptr);
     }
   }
   return finish();

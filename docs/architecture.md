@@ -823,7 +823,12 @@ the app's network access:
   satisfied IPv6-capable NECP path enables A and AAAA results from a single Android
   `getaddrinfo(AF_UNSPEC)` request for each DNS-SD lookup. This uses the app's
   network, including Private DNS. The older IPv4-only operation stays available.
-  A negative Android response never falls through to plaintext DNS. The daemon answers
+  A negative Android response never falls through to plaintext DNS. If the Android
+  resolver socket is unreachable, the optional UDP fallback checks for a matching
+  live route and a host-published server list. An empty list disables the fallback.
+  On a dual-family request it sends A and AAAA on separate sockets with a single
+  deadline. Only a standalone host without the panel files uses `/etc/resolv.conf`.
+  The daemon answers
   `Network.framework` on `com.apple.dnssd.service`. For libc's `getaddrinfo`, it answers
   `mDNSResponder` on the guest's private UDP port `127.0.0.1:53`. It starts at boot so a
   libc lookup can be the first request. If the private UDP listener fails to start,

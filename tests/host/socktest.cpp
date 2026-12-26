@@ -12,6 +12,7 @@
 #endif
 #include <arpa/inet.h>
 #include "../../kernel/host_resolution.h"
+#include "../../kernel/dns_packet.h"
 #include <fcntl.h>
 #include <ifaddrs.h>
 #include <net/if.h>
@@ -37,7 +38,7 @@
 #include <cstring>
 #include <initializer_list>
 #include <string>
-#include <thread>
+#include <vector>
 
 #include "../../kernel/gen/trap_names.inc"
 #include "../../kernel/bluetooth_audio.h"
@@ -2175,9 +2176,112 @@ static void route_fallback() {
   check("route table fallback outside the Android app sandbox", route_opens > 0);
 }
 
+// Local DNS server, no public resolver, Internet or privileged port.
+static void dns_fallback() {
+  using namespace idroid::dns;
+  const uint16_t ids[2]{0x1276, 0x8491};
+  uint8_t ip4[4]{}, ip6[16]{};
+  Lookup lookup{};
+  lookup.buffers[0] = ip4;
+  lookup.buffers[1] = ip6;
+  check("dual fallback prepares two independent absolute questions", lookup.prepare("a.test.", ids) &&
+        lookup.question[0].size == 24 && lookup.question[1].size == 24 &&
+        lookup.question[0].bytes[21] == 1 && lookup.question[1].bytes[21] == 28);
+  Question bad{};
+  check("DNS rejects empty and oversized labels", !bad.build("a..test", 7, 1) &&
+        !bad.build("..", 7, 1) && !bad.build(".a", 7, 1) && !bad.build("a..", 7, 1) &&
+        !bad.build(std::string(64, 'b') + ".test", 7, 1));
+  const std::string suffix = std::string(63, 'a') + ".";
+  const std::string limit = suffix + suffix + suffix + std::string(61, 'd');
+  check("DNS question allows exactly 255 wire bytes", bad.build(limit + ".", 7, 28) &&
+        bad.size == sizeof bad.bytes && !bad.build(limit + "e", 7, 28));
+
+  const uint8_t addr4[] = {192, 0, 2, 9};
+  const uint8_t addr6[] = {0x00, 0x64, 0xff, 0x9b, 0, 0, 0, 0, 0, 0, 0, 0, 192, 0, 2, 9};
+  auto response = [&](int which) {
+    const auto& q = lookup.question[which];
+    std::vector<uint8_t> p(q.bytes, q.bytes + q.size);
+    p[2] |= 128;
+    p[7] = 2;
+    p[13] = 'A';  // the case in the echoed question can differ
+    // a.test CNAME cdn.test followed by a compressed owner and A or AAAA.
+    p.insert(p.end(), {0xc0, 12, 0, 5, 0, 1, 0, 0, 0, 30, 0, 6, 3, 'c', 'd', 'n', 0xc0, 14,
+                       0xc0, 36, 0, q.bytes[21], 0, 1, 0, 0, 0, 30, 0, static_cast<uint8_t>(which ? 16 : 4)});
+    if (which) p.insert(p.end(), addr6, addr6 + 16);
+    else p.insert(p.end(), addr4, addr4 + 4);
+    return p;
+  };
+  auto p = response(1);
+  const auto& q = lookup.question[1];
+  uint8_t data[32]{};
+  size_t length = 0;
+  bool truncated = true;
+  for (size_t i = 0; i < p.size(); ++i)
+    truncated &= !q.answer({p.data(), i}, data, length) && !length;
+  check("DNS rejects every truncated CNAME and address response", truncated);
+  check("DNS decodes a compressed CNAME and a synthesized AAAA answer",
+        q.answer(p, data, length) && length == 16 && !memcmp(data, addr6, 16));
+  auto rejects = [&](size_t i, uint8_t value) {
+    auto invalid = p;
+    invalid[i] = value;
+    memset(data, 0xd7, sizeof data);
+    return !q.answer(invalid, data, length) && data[0] == 0xd7;
+  };
+  check("DNS rejects mismatched and malformed answers without writing partial results",
+        rejects(0, 1) && rejects(2, 0x83) && rejects(5, 2) && rejects(7, 3) && rejects(13, 'x') &&
+        rejects(21, 1) && rejects(23, 2) && rejects(25, 24) && rejects(41, 36) && rejects(43, 43));
+  p[43] = 14;
+  check("DNS ignores an address unrelated to the question and alias",
+        q.answer(p, data, length) && !length);
+  p[3] = 3;
+  p[7] = 0;
+  check("a negative DNS response is conclusive", q.answer({p.data(), q.size}, data, length) && !length);
+
+  sockaddr_in sa{.sin_family = AF_INET, .sin_addr = {htonl(INADDR_LOOPBACK)}};
+  int fd = socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0);
+  socklen_t size = sizeof sa;
+  if (fd < 0 || bind(fd, reinterpret_cast<sockaddr*>(&sa), size) ||
+      getsockname(fd, reinterpret_cast<sockaddr*>(&sa), &size)) {
+    if (fd >= 0) close(fd);
+    check("bind DNS loopback fixture", false);
+    return;
+  }
+  std::thread server([&] {
+    sockaddr_in peer[2]{};
+    bool seen[2]{};
+    for (int i = 0; i < 2; ++i) {
+      pollfd ready{fd, POLLIN, 0};
+      if (poll(&ready, 1, 3000) != 1) return;
+      uint8_t packet[256];
+      sockaddr_in from{};
+      socklen_t n = sizeof from;
+      if (recvfrom(fd, packet, sizeof packet, 0, reinterpret_cast<sockaddr*>(&from), &n) != 24) return;
+      int which = packet[21] == 28;
+      if (seen[which] || memcmp(packet, lookup.question[which].bytes, 24)) return;
+      peer[which] = from;
+      seen[which] = true;
+    }
+    for (int which : {1, 0}) {
+      auto out = response(which);
+      auto to = reinterpret_cast<const sockaddr*>(&peer[which]);
+      sendto(fd, out.data(), out.size(), 0, to, sizeof sa);
+    }
+  });
+  lookup.query(reinterpret_cast<const sockaddr*>(&sa), size, now_ms() + 3000, true);
+  server.join();
+  check("dual DNS receives AAAA before A on independent sockets",
+        lookup.complete() && lookup.lengths[0] == 4 && lookup.lengths[1] == 16 &&
+        !memcmp(ip4, addr4, 4) && !memcmp(ip6, addr6, 16));
+  lookup.query(reinterpret_cast<const sockaddr*>(&sa), size, now_ms() + 100, true);
+  pollfd extra{fd, POLLIN, 0};
+  check("a completed DNS answer is never reissued", !poll(&extra, 1, 0));
+  close(fd);
+}
+
 int main() {
   setvbuf(stdout, nullptr, _IONBF, 0);
   if (!guest_map()) return 1;
+  dns_fallback();
   route_fallback();
   loopback_handoff();
   check("numeric IPv6 DNS scope", trap::dns_scope_id("7") == 7 && trap::dns_scope_id("012") == 12);
@@ -3620,7 +3724,7 @@ int main() {
     }
 
     // Verify resolve4 releases constrained workqueue concurrency via BlockingGuard.
-    // Use a private temporary root with an empty network-dns file so resolve4_linux_dns
+    // Use a private temporary root with an empty network-dns file so resolve_linux_dns
     // never queries /etc/resolv.conf on hosts without dnsproxyd.
     {
       const char* tmp = getenv("TMPDIR");
