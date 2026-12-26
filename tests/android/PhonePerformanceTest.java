@@ -19,6 +19,15 @@ public class PhonePerformanceTest {
     }
 
     public static void main(String[] args) {
+        for (String model : new String[]{"SC-52D", "SCG20", "SM-S9180", "SM-S918B", "SM-S918N",
+                "SM-S918Q", "SM-S918U", "SM-S918U1", "SM-S918W", "SM-S918B/DS"}) {
+            check(PhonePerformance.isS23Ultra("samsung", model, null), model);
+            check(!PhonePerformance.isS23Ultra("other", model, model), "manufacturer " + model);
+        }
+        for (String device : new String[]{"dm3q", "sc-52d", "scg20"})
+            check(PhonePerformance.isS23Ultra("Samsung", null, device), "device " + device);
+        for (String other : new String[]{"SC-51D", "SCG19", "SC-52E", "SCG200", "dm2q", "SM-S928B", null})
+            check(!PhonePerformance.isS23Ultra("samsung", other, other), "unrelated " + other);
         check(flags("120", 33, false).equals(Arrays.asList("--adaptive-phase", "--home-cores")), "120 Hz");
         check(flags("120", 36, true).equals(Collections.singletonList("--adaptive-phase")), "power saver");
         check(flags("120", 32, false).isEmpty() && flags("60", 33, false).isEmpty(), "fallback");

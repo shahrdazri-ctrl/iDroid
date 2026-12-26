@@ -8,7 +8,7 @@ public final class CameraSelectionTest {
     private static void compactPhotos() {
         long mib = 1L << 20;
         long total = 7470 * mib, free = 2048 * mib, reserve = 1024 * mib;
-        for (String model : new String[]{"SM-S918B", "SM-S918U1", "SM-S918N", "SM-S9180"}) {
+        for (String model : new String[]{"SM-S918B", "SM-S918U1", "SM-S918N", "SM-S9180", "SC-52D", "SCG20"}) {
             if (!CameraSelection.compactPhotoAllowed("samsung", model, "", total, free, reserve, false))
                 throw new AssertionError("8 GB high-resolution photo opt-in");
         }

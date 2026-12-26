@@ -139,7 +139,8 @@ public class GpuDriverTest {
         if (Gpu.prefersTurnipSoc("SM8650") || Gpu.prefersTurnipSoc(null))
             throw new AssertionError("unexpected Turnip preference");
         for (String soc : Arrays.asList(null, "", "unknown", "kalama", " Snapdragon 8 Gen 2 for Galaxy ")) {
-            for (String model : Arrays.asList("SM-S918B/DS", "SM-S918U1", "SM-S918W", "sm-s918n", "SM-S9180"))
+            for (String model : Arrays.asList("SM-S918B/DS", "SM-S918U1", "SM-S918W", "sm-s918n", "SM-S9180",
+                                              "SC-52D", "SCG20"))
                 if (!Gpu.prefersTurnipSoc(soc, "Samsung", model, null))
                     throw new AssertionError("S23 Ultra first probe " + model);
             if (!Gpu.prefersTurnipSoc(soc, "samsung", "regional", "dm3q") ||

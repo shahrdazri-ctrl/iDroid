@@ -367,7 +367,21 @@ for each pair. A separate replay used 581 names from catalog tiles with
 the same page-title format. All passed. These checks supply text directly
 to the share parser and do not exercise a Samsung browser.
 
+The [Android 16 emulator run](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/52013047505/job/160819707315)
+upgraded the APK with its UID and private test file intact. **Find iPhone
+apps** received 25 free and 25 paid US chart entries from Apple and ten
+results each for TestFlight and GarageBand. Both products matched Apple's
+listing and the iPhone command. A separate local replay of public US, UK and
+Japanese responses checked all 129 returned rows. These tests did not
+install an iOS app or sign in.
+
 ## Android menu and installer
+
+The model tests cover all nine Galaxy S23 Ultra model strings in the
+[Google Play device list](https://storage.googleapis.com/play_public/supported_devices.csv)
+at the time of testing. SC-52D and SCG20 both missed the S23 Ultra detection,
+GPU and compact camera tests before adding the Japanese names. All three
+tests pass with those names, with unrelated models and manufacturers excluded.
 
 The [Android upgrade test](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/52009340075/job/160807849820)
 installed two version codes built from the same revision in order on a

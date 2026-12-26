@@ -46,6 +46,9 @@ probing a known incompatible vendor driver first on affected Adreno 740 devices.
 On the [Galaxy S23 Ultra](https://news.samsung.com/global/infographic-galaxy-s23-ultra-ultimate-power-epic-camera),
 Auto also recognizes Samsung's [SM-S918 family](https://www.samsung.com/uk/support/model/SM-S918BZKHEUB/)
 and dm3q when the SoC field is missing, unknown or uses the platform or chip name.
+The [Google Play device list](https://storage.googleapis.com/play_public/supported_devices.csv)
+also lists the Japanese Galaxy S23 Ultra as SC-52D and SCG20 in both the
+model and device columns. The same rule covers those two exact names.
 The system driver remains available if Turnip fails. The last successful driver is
 remembered in `files/gpu-driver` until the package, driver mode or Android build changes.
 Explicit driver settings take precedence. See the [Galaxy S23 Ultra test plan](../sideload-testing.md#galaxy-s23-ultra-release-plan).

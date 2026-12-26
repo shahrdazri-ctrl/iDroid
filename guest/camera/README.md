@@ -49,8 +49,10 @@ contain no images. Review the rest of the archive privately before sharing.
 
 Phones default to one Camera2 stream for preview and stills. This uses less
 memory and limits still photos to the preview resolution. A 12 GB phone can
-try a separate high-resolution stream when enabled. An 8 GB device or a phone
-under memory pressure keeps the single stream. The bridge sends NV12 through
+try a separate high-resolution stream when enabled. On an 8 GB Galaxy S23 Ultra,
+the same opt-in allows a smaller JPEG stream with at least 2 GiB available
+and at least 1 GiB above Android's low-memory threshold. The phone keeps a
+single stream under memory pressure. The bridge sends NV12 through
 a local socket, keeps only the newest waiting preview and delivers stills in
 order. It commits dimensions with the first valid preview. After a restart,
 it scales smaller frames to the negotiated dimensions.

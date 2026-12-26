@@ -5,8 +5,15 @@ import java.util.List;
 
 /** Policy for hardware-rendered phones. Android owns the physical mode and CPU masks. */
 final class PhonePerformance {
+    // Google Play's supported_devices.csv lists the Galaxy S23 Ultra
+    // under the carrier model in both Device and Model in Japan.
+    private static boolean carrierUltra(String name) {
+        return "SC-52D".equalsIgnoreCase(name) || "SCG20".equalsIgnoreCase(name);
+    }
+
     static boolean isS23Ultra(String maker, String model, String device) {
         return "samsung".equalsIgnoreCase(maker) && ("dm3q".equalsIgnoreCase(device)
+                || carrierUltra(model) || carrierUltra(device)
                 || (model != null && model.regionMatches(true, 0, "SM-S918", 0, 7)));
     }
 
