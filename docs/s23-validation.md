@@ -40,6 +40,10 @@ run exposed no cameras, as expected when the guest lacks a GPU. The
 separate host test for Android presentation failed on that revision and
 passed after the [follow-up fix](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/51936997757).
 
+In the [first viewfinder test](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/51944229445),
+Camera reached the foreground, but the synthetic camera sent no complete
+frames. The source in that run started after camera discovery.
+
 The [second GPU session](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/51937808661)
 repeated the Metal tests and camera discovery. The speaker played the
 997 Hz signal without a detected gap. It mixed the two independent

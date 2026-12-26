@@ -242,6 +242,11 @@ def screen_flags(action, text):
         if any(s in words for s in (" editors choice ", " app of the day ", " game of the day ",
                                     " new apps ", " top charts ", " try it free ", " in app purchases ")):
             flags.append("catalog-text")
+    if action == b"C":
+        for label in ("camera", "photo", "video", "portrait", "location", "allow", "access",
+                      "microphone", "not available", "unable", "controls", "swipe", "styles"):
+            if " " + label + " " in words:
+                flags.append(label.replace(" ", "-"))
     if action == b"F":
         for label in ("browse", "recents", "on my iphone", "icloud drive", "locations", "shared",
                       "audio files", "studio session", "no items", "not available", "content unavailable",
@@ -1098,28 +1103,35 @@ def document_session(proc, kernel, frames, reboot=False):
     print("Files  registration", STATUS[registered], " launch request", STATUS[opened])
 
 
-def camera_session(proc, kernel, frames):
+def camera_session(proc, kernel, frames, camera):
     # Only the offscreen test runs this. A foreground app and a working
     # stream do not imply the preview layer actually showed the pixels.
     home = kernel.parent
     state = home / "root/private/var/idroid"
     seen = set()
-    with iphone_camera.Camera(home / "camera.sock") as camera:
-        before = frames.count
-        (state / "session-camera").touch(exist_ok=False)
-        active = wait_for(proc, 30, lambda: foreground(kernel, b"C") and frames.count > before)
-        registered, requested = developer_states(state / "session-camera-launch", 2)
-        print("Camera  registration", STATUS[registered], " launch request", STATUS[requested],
-              " foreground", active)
-        if active:
-            def changed():
-                if frames.closed or not foreground(kernel, b"C"):
-                    return True
-                phase = iphone_camera.viewfinder_phase(frames.last)
-                if phase is not None and camera.sent:
-                    seen.add(phase)
-                return len(seen) == 2 and len(camera.sent) == 2
-            wait_for(proc, 35, changed)
+    before = frames.count
+    (state / "session-camera").touch(exist_ok=False)
+    active = wait_for(proc, 30, lambda: foreground(kernel, b"C") and frames.count > before)
+    registered, requested = developer_states(state / "session-camera-launch", 2)
+    print("Camera  registration", STATUS[registered], " launch request", STATUS[requested],
+          " foreground", active)
+    if active:
+        def changed():
+            if frames.closed or not foreground(kernel, b"C"):
+                return True
+            phase = iphone_camera.viewfinder_phase(frames.last)
+            if phase is not None and camera.sent:
+                seen.add(phase)
+            return len(seen) == 2 and len(camera.sent) == 2
+        wait_for(proc, 35, changed)
+        front = not frames.closed and foreground(kernel, b"C")
+        print("Camera  still foreground", front, " panel updates", frames.count - before)
+        if front and len(seen) < 2:
+            # Detect first-launch prompts. Do not grant any permissions.
+            flags = panel_flags(b"C", frames.last)
+            print("Camera  visible markers", *(flags or ("none-recognized",)))
+    for lens in ("back", "ultra-wide", "front", "zoom", "other"):
+        print("Camera  connections", lens, camera.connections[lens])
     for lens in ("back", "ultra-wide", "front"):
         print("Camera  simulated preview frames", lens, camera.frames[lens])
     passed = active and len(seen) == len(camera.sent) == 2
@@ -1234,7 +1246,7 @@ def request_service_report(proc, home):
     return data
 
 
-def inspect(proc, kernel, sock, address, job, developer, offscreen=False):
+def inspect(proc, kernel, sock, address, job, developer, camera=None):
     home = kernel.parent
     ready = home / "root/private/var/idroid/home-ready"
     if not wait_for(proc, 30, address.is_socket):
@@ -1284,8 +1296,8 @@ def inspect(proc, kernel, sock, address, job, developer, offscreen=False):
     sideload(proc, kernel, sock, frames, job, address.with_name("audio"))
     camera_and_metal = developer_session(proc, kernel, sock, frames, developer)
     document_session(proc, kernel, frames)
-    if offscreen:
-        camera_session(proc, kernel, frames)
+    if camera is not None:
+        camera_session(proc, kernel, frames, camera)
     # TestFlight is a separate download and should be absent from a clean root.
     # A response from a public page is not an authorization check.
     if not account or not store or not signup or not listing or outcome[:2] != "++":
@@ -1294,7 +1306,7 @@ def inspect(proc, kernel, sock, address, job, developer, offscreen=False):
         raise RuntimeError("account or store HTTPS unavailable from this guest")
     if not reachable:
         raise RuntimeError("guest reachability or public TestFlight lookup failed")
-    if offscreen and not camera_and_metal:
+    if camera is not None and not camera_and_metal:
         raise RuntimeError("the guest could not enumerate all three cameras or render and read back both Metal frames")
 
 
@@ -1407,8 +1419,11 @@ def gpu_session(work, enabled):
 def boot(home, job, developer, offscreen):
     kernel = home / "ikernel"
     root = home / "root"
+    # Android starts CameraLink before the guest. Let the provider
+    # negotiate its socket during boot and AVFoundation discovery too.
+    bridge = iphone_camera.Camera(home / "camera.sock") if offscreen else contextlib.nullcontext()
     with tempfile.TemporaryDirectory() as work, socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock, \
-            gpu_session(work, offscreen) as gpu_args:
+            gpu_session(work, offscreen) as gpu_args, bridge as camera:
         address = Path(work) / "panel"
         args = [str(kernel), "--root", str(root), "--panel-port", "0", "--panel-socket",
                 str(address), "--audio-socket", str(address.with_name("audio")),
@@ -1419,7 +1434,7 @@ def boot(home, job, developer, offscreen):
                                     env={"PATH": os.defpath, "HOME": work, "TMPDIR": work, "LC_ALL": "C"},
                                     stdout=subprocess.DEVNULL, stderr=log)
         try:
-            inspect(proc, kernel, sock, address, job, developer, offscreen)
+            inspect(proc, kernel, sock, address, job, developer, camera)
         finally:
             print("Guest processes observed at exit", *sorted(processes(kernel)))
             print("Settings exit evidence", *(settings_events(events) or ("none",)))

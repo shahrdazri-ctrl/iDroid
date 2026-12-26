@@ -57,6 +57,7 @@ class Camera:
     def __init__(self, path):
         self.path = path
         self.frames = Counter()
+        self.connections = Counter()
         self.sent = set()
         self.stop = threading.Event()
         self.workers = []
@@ -106,6 +107,10 @@ class Camera:
                 if uid != os.getuid():
                     return
                 mode = peer.recv(1)
+                lens = {b"\x05": "back", b"\x06": "ultra-wide", b"\x07": "front"}.get(mode)
+                # Distinguish no request, probing zoom and a preview that
+                # disconnects before it reads the first full frame.
+                self.connections[lens or ("zoom" if mode == b"\x0a" else "other")] += 1
                 if mode == b"\x0a":  # optional zoom handshake, fixed lens
                     peer.sendall(struct.pack("<f", 1.0))
                     peer.settimeout(.25)
@@ -116,7 +121,6 @@ class Camera:
                         except TimeoutError:
                             pass
                     return
-                lens = {b"\x05": "back", b"\x06": "ultra-wide", b"\x07": "front"}.get(mode)
                 if not lens:
                     return
                 pictures = chart(0), chart(1)

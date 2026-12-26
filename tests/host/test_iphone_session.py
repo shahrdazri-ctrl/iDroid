@@ -698,6 +698,11 @@ class SessionTest(unittest.TestCase):
             observe(None, kernel, None, frames, "Preferences", b"P", b"P")
             tap.assert_not_called()
 
+    def test_camera_prompt_has_only_fixed_markers(self):
+        flags = check["screen_flags"](b"C", "Allow Camera to access your location? private@example.org")
+        self.assertEqual(set(flags), {"allow", "camera", "access", "location"})
+        self.assertEqual(check["screen_flags"](b"C", "Video Photo"), ("photo", "video"))
+
     def test_camera_chart_and_viewfinder_detector(self):
         camera = check["iphone_camera"]
         w, h = camera.WIDTH, camera.HEIGHT
@@ -746,6 +751,7 @@ class SessionTest(unittest.TestCase):
                             previous = ts
                             self.assertEqual(receive(peer, 640 * 480 * 3 // 2), camera.chart(n // 10))
             self.assertFalse(path.exists())
+            self.assertEqual(server.connections, {"back": 1, "ultra-wide": 1, "front": 1, "other": 1, "zoom": 1})
             self.assertEqual(set(server.frames), {"back", "ultra-wide", "front"})
             self.assertEqual(server.sent, {0, 1})
             self.assertFalse(any(t.is_alive() for t in server.workers))

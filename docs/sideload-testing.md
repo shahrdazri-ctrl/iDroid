@@ -249,10 +249,11 @@ The rest of the session keeps the CPU compositor. The Metal check requires
 two complete 64 × 64 pixel readbacks,
 one after a clear and one after compiling a shader and drawing a triangle.
 AVFoundation must find all three simulated cameras without capturing media.
-The disposable guest then opens Camera with a synthetic NV12 feed on the
-same socket used by CameraLink. The test checks for a changing four-tile
-pattern in the viewfinder. A stream that accepts frames without displaying
-them is reported separately. It never taps the shutter or a permission prompt.
+The synthetic NV12 source listens on CameraLink's socket from boot. The
+session opens Camera and counts lens connections, complete frame writes
+and the two phases of a changing four-tile pattern in the viewfinder
+separately. If the pattern is missing, check the first-launch and permission
+markers. The test never taps the shutter or a permission prompt.
 This isolates the guest graphics and camera services from Android's native
 window, physical Camera2 sensors and Adreno driver. Measure frame pacing,
 thermals and capture latency on the phone separately.
