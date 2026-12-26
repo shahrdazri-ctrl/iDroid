@@ -65,7 +65,11 @@ on:
         default: false
       store_compositor:
         type: boolean
-        description: Store-only run at HD+ with Vulkan composition. Select iphone_session, iphone_gpu and verify_store. Leave camera_probe and ipa_lifecycle off.
+        description: Fresh Vulkan store test, opting out of personalization. Select iphone_session, iphone_gpu and verify_store. Leave camera_probe and ipa_lifecycle off.
+        default: false
+      store_fhd:
+        type: boolean
+        description: With store_compositor, use the Galaxy S23 Ultra FHD+ profile (1080 × 2316 at 3×). Otherwise use HD+ (720 × 1544 at 2×).
         default: false
       camera_probe:
         type: boolean
@@ -841,6 +845,7 @@ jobs:
         env:
           IDROID_VERIFY_STORE: ${{ inputs.verify_store && '1' || '0' }}
           IDROID_STORE_COMPOSITOR: ${{ inputs.store_compositor && '1' || '0' }}
+          IDROID_STORE_FHD: ${{ inputs.store_compositor && inputs.store_fhd && '1' || '0' }}
           IDROID_CAMERA_PROBE: ${{ inputs.camera_probe && inputs.iphone_gpu && '1' || '0' }}
           IDROID_IPA_LIFECYCLE: ${{ inputs.ipa_lifecycle && '1' || '0' }}
         run: |

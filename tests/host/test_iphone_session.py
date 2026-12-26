@@ -174,6 +174,14 @@ class SessionTest(unittest.TestCase):
             self.assertNotIn("123456", output.getvalue())
             launch.return_value.terminate.assert_called_once()
 
+    def test_store_compositor_uses_the_same_logical_layout_at_both_s23_scales(self):
+        for flag, expected in (("1", "1080x2316@3"), ("0", "720x1544@2"), ("other", "720x1544@2")):
+            with mock.patch.dict(os.environ, IDROID_STORE_FHD=flag):
+                spec = check["store_display"]()
+                self.assertEqual(spec, expected)
+                pixels, scale = spec.split("@")
+                self.assertEqual([int(side) / int(scale) for side in pixels.split("x")], [360, 772])
+
     def test_store_compositor_requires_separate_consent_and_never_stages_a_probe(self):
         main = check["main"]
         with tempfile.TemporaryDirectory() as work, mock.patch("subprocess.run"), \

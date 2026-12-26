@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Optional end-to-end checks for a disposable signed-out iPhone.
 
-Only navigate an App Store tab or the single free TestFlight listing. Never
-touch a prompt. All output consists of fixed labels or counts.
+Only navigate an App Store tab or the single free TestFlight listing here.
+First-run handling lives in iphone-session.py. All output consists of
+fixed labels or counts.
 """
 import http.client
 import json

@@ -321,11 +321,19 @@ download is exported from the runner.
 
 For a separate test of first launch at 720 × 1544, enable
 **store_compositor** along with **iphone_session**, **iphone_gpu** and
-**verify_store**. Leave **camera_probe** and **ipa_lifecycle** off. This
-mode opens the native App Store first on a fresh root. It requests Vulkan
+**verify_store**. Leave **camera_probe** and **ipa_lifecycle** off. Select
+**store_fhd** for 1080 × 2316 instead. Both run at 360 × 772 points and
+open the native App Store first on a fresh root. On this disposable guest
+alone, the test can choose **Turn Off Personalized Ads** or **Turn Off
+Personalized Recommendations** once. Two independent reads of the
+unchanged page must agree on the complete, separate opt-out label.
+It stops on an unrecognized choice. The test requests Vulkan
 composition with the APK's vibrancy clamp and reads the resulting frames
 back through the panel link. It uses the same browsing and free TestFlight
-checks. The log counts swap, present and error events in the first 16 MiB
+checks. The observer waits through slow launch and category transitions.
+It can repeat screen reads while a page loads, but sends at most one
+category selection and one Get tap. The log counts swap, present and
+error events in the first 16 MiB
 of the temporary graphics log. This run omits the sideload and additional
 boot tests. Linux software Vulkan can help diagnose a missing button but
 does not measure Adreno performance.

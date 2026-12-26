@@ -143,6 +143,45 @@ class StoreTest(unittest.TestCase):
             self.assertFalse(store.request_get(self.frames, self.active, self.read, self.tap, tries=3))
             self.tap.assert_not_called()
 
+    @mock.patch("time.sleep")
+    def test_disposable_store_declines_only_an_explicit_personalization_option_once(self, _):
+        check = session["store_first_run"]
+        frame = (800, 1600, 0, b"\xff" * (800 * 1600 * 4))
+        self.frames.last = frame
+        env = dict(IDROID_STORE_COMPOSITOR="1", IDROID_VERIFY_STORE="1",
+                   GITHUB_EVENT_NAME="workflow_dispatch", IDROID_TARGET="local",
+                   RUNNER_OS="Linux", RUNNER_ARCH="ARM64")
+        def line(label, y):
+            return [box(t, 400 + (i - len(label.split()) / 2) * 115, y, 110, 35)
+                    for i, t in enumerate(label.split())]
+        prompt = line("personalized ads", 200) + line("app store", 450)
+        on = line("turn on personalized ads", 1230)
+        off = line("turn off personalized ads", 1360)
+        full = page(prompt + on + off)
+        begin = page(line("what's new on the app store", 200) + line("continue", 1330))
+        with mock.patch.dict(check.__globals__, recognize=lambda *_: ((), [])), \
+                mock.patch.dict(os.environ, env, clear=True):
+            for key in env:
+                with mock.patch.dict(os.environ, {key: "0"}):
+                    self.assertFalse(check(self.frames, self.active, self.read, self.tap))
+            self.read.assert_not_called()
+            self.read.side_effect = [begin, full, full, full, category("today")]
+            self.assertTrue(check(self.frames, self.active, self.read, self.tap))
+            self.tap.assert_called_once_with(((170 + 625) / 1600, 1377.5 / 1600))
+            self.tap.reset_mock()
+            for other in (prompt + on, prompt + off + off, prompt + line("turn off personalized ads", 480),
+                          prompt + line("turn off personalized ads now", 1360), prompt + off + line("agree", 800),
+                          prompt + off + line("sign in", 660), prompt + off + line("allow tracking", 650),
+                          prompt + off + line("accept terms", 600), prompt + off + line("payment", 500)):
+                self.read.side_effect = [full, page(other)]
+                self.assertFalse(check(self.frames, self.active, self.read, self.tap))
+            def changed(*args):
+                self.frames.last = (*frame[:2], self.frames.last[2] + 1, frame[3])
+                return full
+            self.read.side_effect = changed
+            self.assertFalse(check(self.frames, self.active, self.read, self.tap))
+            self.tap.assert_not_called()
+
     def test_partial_store_controls_are_diagnostic_only(self):
         footer = session["feature_footer"]
         self.assertEqual(list(footer(self.frame)), [])

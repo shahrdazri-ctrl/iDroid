@@ -1865,6 +1865,98 @@ def request_service_report(proc, home):
     return data
 
 
+def personalization_choice(flags, boxes, frame, mode):
+    """Only an explicit Turn Off label on the disposable first-run store sheet."""
+    width, height, _, rgba = frame
+    words = intro_words(boxes)
+    subjects = ("personalized ads", "personalised ads", "personalized recommendations")
+    known = [s for s in subjects if " " + s + " " in words]
+    print("Store check  privacy page", *(s.replace(" ", "-") for s in (*subjects,
+          "turn off", "turn on", "not now", "later", "continue", "allow notifications", "allow tracking",
+          "don t allow", "ask app not to track", "disable", "enable", "no thanks", "skip")
+          if " " + s + " " in words))
+    if (set(flags) != {"privacy-prompt", "store-text"} or len(known) != 1 or
+            any(" " + s + " " in words for s in (
+                "agree", "accept", "terms", "sign in", "password", "verify", "install", "authorize",
+                "payment", "pay", "buy", "subscribe", "confirm", "cancel", "allow tracking",
+                "allow notifications", "don t allow", "face id", "touch id", "error", "submit"))
+            or width < 320 or height < 600 or len(rgba) != 4 * width * height or len(rgba) > panel.MAX_FRAME_BYTES):
+        return None
+    label = tuple(("turn off " + known[0]).split())
+    # Only the complete, isolated opt-out row is eligible. Text explaining
+    # a settings switch in a paragraph is never a control.
+    def find_row(items):
+        rows = list(row_positions(items, width, height, label, .68, .96, minimum=85))
+        if len(rows) != 1:
+            return None
+        x, y = rows[0]
+        line = [b for b in items if abs((b[2] + b[4]/2) / height - y) < .018]
+        if (not .445 < x < .555 or tuple(b[0] for b in line) != label or
+                not all(.009 < b[4] / height < .042 for b in line) or
+                not .28 < (line[-1][1] + line[-1][3] - line[0][1]) / width < .94):
+            return None
+        return x, y
+
+    point = find_row(boxes)
+    if not point:
+        side, top = width // 16, int(height * .66)
+        channel = 0 if mode == "11" else 1
+        gray = b"".join(rgba[4 * (width * y + side) + channel:4 * (width * (y + 1) - side):4]
+                        for y in range(top, int(height * .98)))
+        _, parts = recognize(b"I", width - 2 * side, int(height * .98) - top, gray, mode)
+        labels = [(s, x + side, y + top, w, h, c) for s, x, y, w, h, c in parts]
+        text = intro_words(labels)
+        print("Store check  privacy footer", *(s.replace(" ", "-") for s in (
+              *subjects, "turn off", "turn on", "not now", "later", "no thanks", "continue", "disable", "enable")
+              if " " + s + " " in text))
+        point = find_row(labels)
+    print("Store check  opt-out", "identified" if point else "unconfirmed")
+    return (known[0], point) if point else None
+
+
+def store_first_run(frames, active, read, tap):
+    """Wait for the introductory animation. Decline personalization once on a fresh test root."""
+    if any(os.getenv(k) != value for k, value in (
+            ("IDROID_STORE_COMPOSITOR", "1"), ("IDROID_VERIFY_STORE", "1"),
+            ("GITHUB_EVENT_NAME", "workflow_dispatch"), ("IDROID_TARGET", "local"),
+            ("RUNNER_OS", "Linux"), ("RUNNER_ARCH", "ARM64"))):
+        return False
+    declined = False
+    for attempt in range(16):
+        if attempt:
+            time.sleep(3)
+        if frames.closed or not frames.last or not active():
+            return False
+        frame = frames.last
+        flags, boxes = read(b"I", frame, "11")
+        print("Store check  first launch", *(flags or ("no-markers",)))
+        if "privacy-prompt" in flags:
+            if declined or frames.last != frame:
+                continue
+            first = personalization_choice(flags, boxes, frame, "11")
+            second = personalization_choice(*read(b"I", frame, "6"), frame, "6")
+            if frame != frames.last:
+                continue
+            if (not first or not second or first[0] != second[0] or
+                    not iphone_store.matching_point(first[1], second[1]) or frames.closed or not active()
+                    or frame != frames.last):
+                print("Store check  no input on unresolved privacy page")
+                return False
+            print("Store check  declining", first[0].replace(" ", "-"), "on disposable guest")
+            tap(first[1])
+            declined = True
+            continue
+        if (not flags or intro_flags(flags, True) or intro_flags(flags, False)
+                or "loading" in flags and not iphone_store.barrier((f for f in flags if f != "loading"), boxes)):
+            continue
+        reason = iphone_store.barrier(flags, boxes)
+        if reason:
+            print("Store check  no further input", reason)
+            return False
+        return True
+    return False
+
+
 def verify_store(proc, kernel, sock, frames, outcome):
     """Manual check, only on the workflow's disposable signed-out guest."""
     home = kernel.parent
@@ -1885,12 +1977,14 @@ def verify_store(proc, kernel, sock, frames, outcome):
         panel.touch(sock, 2, *point)
 
     print("Store check  checking for two loaded App Store categories")
-    tries = 9 if os.getenv("IDROID_STORE_COMPOSITOR") == "1" else 1
-    browsed = iphone_store.browse(frames, active, read_panel, tap, tries=tries)
+    compositor = os.getenv("IDROID_STORE_COMPOSITOR") == "1"
+    tries = 9 if compositor else 1
+    ready = not compositor or store_first_run(frames, active, read_panel, tap)
+    browsed = ready and iphone_store.browse(frames, active, read_panel, tap, tries=tries)
     sent = registered = launched = False
     if outcome[1:3] != "+-" or outcome[7] != "+":
         print("Store check  expected App Store without TestFlight and a valid public listing")
-    else:
+    elif ready:
         # A product can still open directly if the category navigation did
         # not load. Require an actual product page before deciding to tap.
         if not browsed and active() and confirmed_feature_list(kernel, frames):
@@ -1956,6 +2050,11 @@ def confirmed_feature_list(kernel, frames):
     return not frames.closed and frames.last == frame and foreground(kernel, b"I")
 
 
+def store_display():
+    # Same usable width and aspect ratio in points as PhoneDisplay.
+    return "1080x2316@3" if os.getenv("IDROID_STORE_FHD") == "1" else "720x1544@2"
+
+
 def inspect(proc, kernel, sock, address, job, developer, camera=None, phase="standard"):
     home = kernel.parent
     ready = home / "root/private/var/idroid/home-ready"
@@ -1982,7 +2081,7 @@ def inspect(proc, kernel, sock, address, job, developer, camera=None, phase="sta
         compositor = phase == "store-gpu"
         failed = []
         if compositor:
-            print("Requesting the App Store first at 360 x 772 points with 2x backing")
+            print("Requesting the App Store first at 360 x 772 points", store_display())
         elif wide:
             print("Requesting the App Store at 520 x 1116 points with 2x backing")
         else:
@@ -2251,7 +2350,7 @@ def boot(home, job, developer, offscreen, phase="standard"):
         # The optional wide boot is the Android 520 pt width at the
         # S23 Ultra screen ratio and 2x quality. Keep iPhone identity.
         if compositor:
-            display = "720x1544@2"
+            display = store_display()
         elif phase == "wide":
             display = "1040x2232@2"
         else:
