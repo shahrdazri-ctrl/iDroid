@@ -1260,6 +1260,7 @@ class SessionTest(unittest.TestCase):
                 recognize.return_value = flags, boxes + items + [(label, 20, 523, 89, 22, 96)]
                 self.assertFalse(defer(None, frames))
             for invalid in (items[:-1], items * 2, [(*items[0][:5], 82), *items[1:]],
+                            items + [(s, x, 400, w, h, v) for s, x, _, w, h, v in items],
                             [(s, x, 400, w, h, v) for s, x, _, w, h, v in items]):
                 recognize.return_value = flags, boxes + invalid
                 self.assertFalse(defer(None, frames))

@@ -183,6 +183,35 @@ class StoreTest(unittest.TestCase):
             self.tap.assert_not_called()
 
     @mock.patch("time.sleep")
+    def test_one_retry_after_persistent_informational_sheet_only(self, _):
+        check = session["store_first_run"]
+        env = dict(IDROID_STORE_COMPOSITOR="1", IDROID_VERIFY_STORE="1",
+                   GITHUB_EVENT_NAME="workflow_dispatch", IDROID_TARGET="local",
+                   RUNNER_OS="Linux", RUNNER_ARCH="ARM64")
+        title = [box(t, 80 + 98*i, 166) for i, t in enumerate("what's new on the app store".split())]
+        welcome = page(title + [box("continue", 352, 1416, 96, 38)])
+        with mock.patch.dict(os.environ, env, clear=True):
+            # A tap in this step is a single recovery attempt. Do not
+            # repeat it if a busy compositor still shows the same sheet.
+            self.read.return_value = welcome
+            with mock.patch("time.monotonic", side_effect=[1, 10, 15, 16]):
+                self.assertFalse(check(self.frames, self.active, self.read, self.tap))
+                self.tap.assert_called_once_with((.5, 1435/1600))
+            self.tap.reset_mock()
+            for extra in ("terms", "purchase", "install", "payment", "privacy", "continue", "allow",
+                          "sign in", "get", "agree", "verification", "apple account", "buy", "$1.99", "2,99"):
+                unsafe = page(welcome[1] + [box(s, 370, 961) for s in extra.split()])
+                self.read.side_effect = [welcome, welcome, unsafe, category("apps")]
+                with mock.patch("time.monotonic", side_effect=[1, 18]):
+                    check(self.frames, self.active, self.read, self.tap)
+                self.assertEqual(0, self.tap.call_count, extra)
+            self.read.side_effect = [welcome, welcome, page(title + [box("continue", 352, 1190, 96, 38)]),
+                                     category("apps")]
+            with mock.patch("time.monotonic", side_effect=[1, 16]):
+                check(self.frames, self.active, self.read, self.tap)
+            self.tap.assert_not_called()
+
+    @mock.patch("time.sleep")
     def test_retry_once_only_on_a_confirmed_empty_catalog(self, _):
         check = session["store_first_run"]
         env = dict(IDROID_STORE_COMPOSITOR="1", IDROID_VERIFY_STORE="1",

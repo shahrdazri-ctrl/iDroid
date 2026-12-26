@@ -340,6 +340,10 @@ It stops on an unrecognized choice. The test requests Vulkan
 composition with the APK's vibrancy clamp and reads the resulting frames
 back through the panel link. It uses the same browsing and free TestFlight
 checks. The observer waits through slow launch and category transitions.
+If the introductory Continue button stays in place for at least 15
+seconds, the test can try that informational step once more. The same
+title and button must still be present in two readings on an unchanged
+frame, with no other prompts, prices or interactive text.
 It can tap Retry once on an otherwise empty catalog with a connection
 error, after two matching screen reads. If the error persists, it can
 try another public tab once before checking for two loaded categories.

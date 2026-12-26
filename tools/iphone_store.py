@@ -163,6 +163,10 @@ def catalog(flags, boxes, width, height):
     return labels[0] if len(body) >= 5 else None
 
 
+def has_price(boxes):
+    return any(re.search(r"[$£€¥₹]|\d[.,]\d\d\b", b[0]) for b in boxes)
+
+
 def get_point(flags, boxes, width, height):
     if barrier(flags, boxes) or not {"testflight-title", "get-button-text", "product-details"} <= set(flags):
         return None
@@ -170,7 +174,7 @@ def get_point(flags, boxes, width, height):
         return None
     # Restrict to an individual product page, never an editorial link,
     # a search result, an ad, another app, a price or a confirmation.
-    if any(re.search(r"[$£€¥₹]|\d[.,]\d\d\b", b[0]) or b[0] in ("ad", "sponsored") for b in boxes):
+    if has_price(boxes) or any(b[0] in ("ad", "sponsored") for b in boxes):
         return None
     title = [b for b in boxes if b[0] == "testflight"]
     offers = [b for b in boxes if b[0] == "get"]

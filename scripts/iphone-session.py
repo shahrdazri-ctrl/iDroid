@@ -801,7 +801,7 @@ def store_intro_target(flags, boxes, width, height):
     if not intro_flags(flags, True):
         return None, "no-button" if intro_flags(flags, False) else "other-screen"
     words = intro_words(boxes)
-    if not any(t in words for t in INTRO_TITLES) or words.count(" continue ") != 1:
+    if not any(t in words for t in INTRO_TITLES) or words.split().count("continue") != 1:
         return None, "title-or-label"
     if interactive_copy(words):
         return None, "interactive-text"
@@ -1535,7 +1535,7 @@ def camera_style_row(flags, boxes, width, height):
     if set(flags) - {"choose", "look", "photographic", "styles", "set-up-later", "photo", "camera"}:
         return None
     words = intro_words(boxes)
-    if words.count(" set up later ") != 1 or any(" " + part + " " in words for part in (
+    if len(re.findall(r"\bset up later\b", words)) != 1 or any(" " + part + " " in words for part in (
             "allow", "permission", "access", "location", "microphone", "agree", "accept", "terms",
             "tracking", "consent", "settings", "share", "sign in", "account", "password", "continue")):
         return None
@@ -2056,6 +2056,8 @@ def store_first_run(frames, active, read, tap):
             ("RUNNER_OS", "Linux"), ("RUNNER_ARCH", "ARM64"))):
         return False
     declined = retried = switched = False
+    intro_retry = False
+    previous = None
     for attempt in range(22):
         if attempt:
             time.sleep(3)
@@ -2064,6 +2066,32 @@ def store_first_run(frames, active, read, tap):
         frame = frames.last
         flags, boxes = read(b"I", frame, "11")
         print("Store check  first launch", *(flags or ("no-markers",)))
+        if intro_flags(flags, True) and not (intro_retry or declined or retried or switched):
+            # A cold first launch can ignore a tap during the animation.
+            # Require at least 15 seconds of the same informational title
+            # and button position, then reconfirm on the current frame.
+            point = store_intro_row(flags, boxes, *frame[:2])
+            if not point or iphone_store.barrier((), boxes) or iphone_store.has_price(boxes):
+                previous = None
+                continue
+            title = frozenset(flags)
+            if not previous or title != previous[0] or not iphone_store.matching_point(point, previous[1]):
+                previous = (title, point, time.monotonic())
+                continue
+            if time.monotonic() - previous[2] < 15 or frames.last != frame:
+                continue
+            other, labels = read(b"I", frame, "6")
+            second = store_intro_row(other, labels, *frame[:2])
+            if (frozenset(other) != title or iphone_store.barrier((), labels) or iphone_store.has_price(labels) or not second or
+                    not iphone_store.matching_point(point, second) or frames.closed or not active() or
+                    frames.last != frame):
+                previous = None
+                continue
+            print("Store check  confirmed informational Continue after a stalled first launch")
+            tap(point)
+            intro_retry = True
+            continue
+        previous = None
         if "privacy-prompt" in flags:
             if declined or frames.last != frame:
                 continue
