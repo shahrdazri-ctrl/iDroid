@@ -583,14 +583,34 @@ final class IpaPayload {
 
         // A directory full of tiny assets otherwise needs at least two
         // positional reads per file. Keep this window separate from the CD.
-        // Streams have independent positions, even when open concurrently.
-        private void localRead(long pos, byte[] dst, int off, int size) throws IOException {
+        // Streams have independent positions. Hold the window lock through
+        // the copy or header decode so another stream cannot refill it.
+        private int localOffset(long pos, int size, boolean prefetch) throws IOException {
+            if (pos < 0 || pos > cdOffset - size) throw new IOException("truncated entry");
             if (localStart < 0 || pos < localStart || pos - localStart > localSize - size) {
-                localSize = (int)Math.min(local.length, cdOffset - pos);
-                readFully(pos, local, localSize);
+                localStart = -1;
+                int count = prefetch ? (int)Math.min(local.length, cdOffset - pos) : size;
+                readFully(pos, local, count);
+                localSize = count;
                 localStart = pos;
             }
-            System.arraycopy(local, (int)(pos - localStart), dst, off, size);
+            return (int)(pos - localStart);
+        }
+
+        private void localRead(long pos, byte[] dst, int off, int size) throws IOException {
+            synchronized (local) {
+                System.arraycopy(local, localOffset(pos, size, true), dst, off, size);
+            }
+        }
+
+        private long dataOffset(CdEntry e, boolean small) throws IOException {
+            synchronized (local) {
+                int h = localOffset(e.localOffset, 30, small);
+                if (le32(local, h) != 0x04034b50L || le16(local, h + 8) != e.method
+                        || (le16(local, h + 6) & 1) != 0)
+                    throw new IOException("bad local header");
+                return e.localOffset + 30 + le16(local, h + 26) + le16(local, h + 28);
+            }
         }
 
         // Extraction consumes one entry at a time. Keep a native zlib
@@ -662,13 +682,7 @@ final class IpaPayload {
 
         InputStream open(CdEntry e, Decoder decoder) throws IOException {
             boolean small = e.compressedSize <= 8192;
-            byte[] hdr = new byte[30];
-            if (small) localRead(e.localOffset, hdr, 0, hdr.length);
-            else readFully(e.localOffset, hdr, hdr.length);
-            if (le32(hdr, 0) != 0x04034b50L || le16(hdr, 8) != e.method
-                    || (le16(hdr, 6) & 1) != 0)
-                throw new IOException("bad local header");
-            long dataAt = e.localOffset + 30 + le16(hdr, 26) + le16(hdr, 28);
+            long dataAt = dataOffset(e, small);
             if (dataAt > cdOffset || e.compressedSize > cdOffset - dataAt)
                 throw new IOException("truncated entry");
             InputStream bounded = new InputStream() {

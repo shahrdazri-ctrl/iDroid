@@ -114,6 +114,9 @@ public final class IpaPayloadTest {
                 // Also run the shared-inflater cases on Android's own libcore.
                 // No JNI, app installation, symlink or guest image required.
                 checkDecoderReuse(home);
+                checkConcurrentAssets(home);
+                checkDirectoryBoundaries(home);
+                System.out.println("IPA concurrent asset and directory boundary checks passed");
                 System.out.println("IPA decoder reuse and CRC checks passed");
                 return;
             }
@@ -301,6 +304,7 @@ public final class IpaPayloadTest {
 
             checkDirectoryOrder(home);
             checkDecoderReuse(home);
+            checkConcurrentAssets(home);
             checkDirectoryWindows(home);
             checkDirectoryBoundaries(home);
             checkProviderSlices(home);
@@ -721,6 +725,53 @@ public final class IpaPayloadTest {
             cd.open(entry, decoder).close();
             throw new AssertionError("reopened disposed decoder");
         } catch (IOException expected) { }
+    }
+
+    private static void checkConcurrentAssets(File home) throws Exception {
+        // Each local header and its data live in a different 64 KiB
+        // window. Refill while other streams are open on the same archive.
+        File file = new File(home, "concurrent.ipa");
+        int count = 4;
+        Object[][] specs = new Object[count * 2][];
+        String padding = new String(new char[65536]);
+        for (int i = 0; i < count; ++i) {
+            specs[2*i] = new Object[]{"Payload/Studio.app/Track" + i, 3, 0100644,
+                    new String(new char[8192]).replace('\0', (char) ('A' + i))};
+            specs[2*i + 1] = new Object[]{"Payload/Studio.app/Pad" + i, 3, 0100644, padding};
+        }
+        write(file, zipWithEntries(specs, false));
+        try (RandomAccessFile input = new RandomAccessFile(file, "r")) {
+            IpaPayload.CdEntries cd = new IpaPayload.CdEntries(input.getChannel());
+            java.util.concurrent.ExecutorService readers = java.util.concurrent.Executors.newFixedThreadPool(count);
+            java.util.concurrent.CountDownLatch start = new java.util.concurrent.CountDownLatch(1);
+            java.util.List<java.util.concurrent.Future<Void>> jobs = new java.util.ArrayList<>();
+            try {
+                for (int i = 0; i < count; ++i) {
+                    int expected = 'A' + i;
+                    IpaPayload.CdEntries.CdEntry entry = cd.next();
+                    cd.next();
+                    jobs.add(readers.submit(() -> {
+                        byte[] chunk = new byte[257];
+                        start.await();
+                        for (int j = 0; j < 16; ++j) {
+                            try (InputStream in = cd.open(entry)) {
+                                int total = 0;
+                                for (int n; (n = in.read(chunk)) > 0; ) {
+                                    for (int k = 0; k < n; k++) check(chunk[k] == expected);
+                                    total += n;
+                                }
+                                check(total == 8192);
+                            }
+                        }
+                        return null;
+                    }));
+                }
+                start.countDown();
+                for (java.util.concurrent.Future<Void> job : jobs) job.get(30, java.util.concurrent.TimeUnit.SECONDS);
+            } finally {
+                readers.shutdownNow();
+            }
+        }
     }
 
     private static void checkDirectoryWindows(File home) throws IOException {
