@@ -1909,6 +1909,13 @@ func TestPrepareMacOSDataUmaskAndLaunchAgents(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// Match the source directory modes from the firmware. MkdirAll
+	// applies the host's mask to intermediate directories as well.
+	for _, d := range []string{"private", "private/etc", "private/var", "private/var/db"} {
+		if err := os.Chmod(filepath.Join(root, "System/Library/Templates/Data", d), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if err := os.WriteFile(filepath.Join(root, "usr/bin/ruby"), []byte("x"), 0o755); err != nil {
 		t.Fatal(err)
 	}

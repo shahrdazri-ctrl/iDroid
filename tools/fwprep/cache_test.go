@@ -968,6 +968,10 @@ func TestMacCodePatchesAppliedAndNotRestored(t *testing.T) {
 	if err := os.WriteFile(cachePath, b, 0o555); err != nil {
 		t.Fatal(err)
 	}
+	// Model a sealed firmware file even on a host with a private umask.
+	if err := os.Chmod(cachePath, 0o555); err != nil {
+		t.Fatal(err)
+	}
 
 	// Patch a sealed (0555) cache twice: word is patched, mode stays 0555, no restore files.
 	for i := 0; i < 2; i++ {
