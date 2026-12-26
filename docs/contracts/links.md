@@ -77,6 +77,30 @@ only to the guest's loopback relay to the host resolver. An IPv6-only configd
 service also uses the local relay so the host can perform DNS64. A scoped
 host address is never copied into the guest's DNSAgent configuration.
 
+### S23 Lab account and store shortcuts
+
+The phone panel writes one complete action to `quick-actions.fifo` after
+the Home Screen is ready. The installer reads `/dev/idroid-quick-actions`.
+The following commands only request navigation. The iOS apps handle all
+sign-in, setup, authorization and installation prompts.
+
+| Byte | Destination |
+| --- | --- |
+| `P` | Apple Account in Settings, falling back to Settings |
+| `I` | App Store |
+| `M` | The account page in the App Store |
+| `T` | TestFlight or, when absent, its App Store listing |
+| `U` | Account creation on account.apple.com |
+| `H` | Account management on account.apple.com |
+| `O` | iCloud.com |
+
+After user review, a product link sends `[s` followed by 1–12 decimal
+digits with no leading zero and `]`. A TestFlight invitation sends `[t`
+followed by the 16 lowercase hexadecimal digits of an eight-character
+ASCII alphanumeric code and `]`. Use a single atomic write for each
+frame. The reader can receive partial or multiple frames and constructs
+the destination with a fixed scheme and host. Never log these messages.
+
 ### S23 Lab service diagnostics
 
 An explicit `Y` on the guest quick-actions FIFO requests an Apple service

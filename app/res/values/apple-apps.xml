@@ -7,6 +7,7 @@
     <string name="apple_web">Apple Account and iCloud on the web</string>
     <string name="apple_web_help">Manage your account or access iCloud in iOS Safari. Web sign-in does not sign you in to Settings or the App Store.</string>
     <string name="apple_store">Open App Store</string>
+    <string name="apple_store_account">App Store account</string>
     <string name="apple_testflight">Open TestFlight or its App Store page</string>
     <string name="apple_create">Create an account at account.apple.com</string>
     <string name="apple_wait">Waiting for the iOS Home Screen. Cancel to keep the current app open.</string>

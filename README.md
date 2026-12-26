@@ -45,6 +45,10 @@ tests helper files, registrations and connectivity from inside the guest,
 including TLS to the four [Apple Account hosts](https://support.apple.com/en-gb/101555).
 It cannot establish whether Apple will authorize a sign-in.
 
+**App Store account** asks iOS to open the store's account page. If you
+see the welcome screen first, review it in iOS and then try the shortcut
+again. You can also tap your profile in the App Store.
+
 For an App Store listing or a public TestFlight invitation, share the link
 to **Send to iOS**, review it and choose **Open in iOS**. The TestFlight
 shortcut opens its store page when TestFlight is absent. Initial setup,

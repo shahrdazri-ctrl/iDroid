@@ -102,6 +102,18 @@ final class GuestQuickActions {
         updateButton();
     }
 
+    // Keep each translated row and its action together. In particular
+    // the App Store account is separate from the iCloud sign-in page.
+    private static final class AppRow {
+        final int title;
+        final Runnable action;
+
+        AppRow(int title, Runnable action) {
+            this.title = title;
+            this.action = action;
+        }
+    }
+
     // A tap in Android can open the guest UI, never enter credentials,
     // accept an invitation, buy an app or change the account.
     void showApps(String key) {
@@ -110,28 +122,23 @@ final class GuestQuickActions {
             whenReady(() -> showAppleLink(incoming.take(key, SystemClock.elapsedRealtime())));
             return;
         }
-        String[] choices = {
-            activity.getString(R.string.apple_settings),
-            activity.getString(R.string.apple_store),
-            activity.getString(R.string.apple_testflight),
-            activity.getString(R.string.apple_create),
-            activity.getString(R.string.apple_link),
-            activity.getString(R.string.apple_web),
-            activity.getString(R.string.apple_check)
+        AppRow[] rows = {
+            new AppRow(R.string.apple_settings, () -> openWhenReady('P')),
+            new AppRow(R.string.apple_store, () -> openWhenReady('I')),
+            new AppRow(R.string.apple_store_account, () -> openWhenReady('M')),
+            new AppRow(R.string.apple_testflight, () -> openWhenReady('T')),
+            new AppRow(R.string.apple_create, () -> openWhenReady('U')),
+            new AppRow(R.string.apple_link, () -> whenReady(() -> showAppleLink(null))),
+            new AppRow(R.string.apple_web, this::webAccounts),
+            new AppRow(R.string.apple_check, () -> whenReady(() -> NetworkCheck.showApple(activity)))
         };
+        String[] choices = new String[rows.length];
+        for (int i = 0; i < rows.length; i++) choices[i] = activity.getString(rows[i].title);
         track(Dialogs.builder(activity).setTitle(R.string.apple_apps)
                 .setMessage(R.string.apple_apps_help)
                 .setItems(choices, (d, which) -> {
                     close();
-                    switch (which) {
-                        case 0: openWhenReady('P'); break;
-                        case 1: openWhenReady('I'); break;
-                        case 2: openWhenReady('T'); break;
-                        case 3: openWhenReady('U'); break;
-                        case 4: openWhenReady('J'); break;
-                        case 5: webAccounts(); break;
-                        case 6: openWhenReady('K'); break;
-                    }
+                    rows[which].action.run();
                 }).setNegativeButton(android.R.string.cancel, null).show());
     }
 
@@ -146,7 +153,7 @@ final class GuestQuickActions {
     }
 
     private void openWhenReady(char command) {
-        whenReady(() -> launch(command));
+        whenReady(() -> guest(command));
     }
 
     private void whenReady(Runnable action) {
@@ -170,12 +177,6 @@ final class GuestQuickActions {
         close();
         updateButton();
         action.run();
-    }
-
-    private void launch(char command) {
-        if (command == 'K') NetworkCheck.showApple(activity);
-        else if (command == 'J') showAppleLink(null);
-        else guest(command);
     }
 
     // Show the canonical link only after SpringBoard is ready. Always require

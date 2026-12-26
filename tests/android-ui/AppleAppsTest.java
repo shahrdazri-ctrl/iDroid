@@ -93,8 +93,9 @@ public class AppleAppsTest {
             PanelView panel = new PanelView(activity);
             GuestQuickActions actions = new GuestQuickActions(activity, panel);
             actions.setActive(true);
-            for (int id : new int[]{R.string.apple_settings, R.string.apple_store, R.string.apple_testflight,
-                                    R.string.apple_create, R.string.apple_link, R.string.apple_check}) {
+            for (int id : new int[]{R.string.apple_settings, R.string.apple_store, R.string.apple_store_account,
+                                    R.string.apple_testflight, R.string.apple_create, R.string.apple_link,
+                                    R.string.apple_check}) {
                 actions.showApps(null);
                 Dialog choices = latest();
                 tap(id);

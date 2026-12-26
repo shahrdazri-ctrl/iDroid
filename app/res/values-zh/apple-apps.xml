@@ -7,6 +7,7 @@
     <string name="apple_web">网页版 Apple 账户和 iCloud</string>
     <string name="apple_web_help">在 iOS 的 Safari 中管理账户或访问 iCloud。网页登录不会自动登录“设置”或 App Store。</string>
     <string name="apple_store">打开 App Store</string>
+    <string name="apple_store_account">App Store 账户</string>
     <string name="apple_testflight">打开 TestFlight 或其 App Store 页面</string>
     <string name="apple_create">在 account.apple.com 创建账户</string>
     <string name="apple_wait">正在等待 iOS 主屏幕。取消可保留当前打开的应用。</string>

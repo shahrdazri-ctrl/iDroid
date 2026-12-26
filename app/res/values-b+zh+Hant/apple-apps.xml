@@ -7,6 +7,7 @@
     <string name="apple_web">網頁版 Apple 帳號和 iCloud</string>
     <string name="apple_web_help">在 iOS 的 Safari 中管理帳號或存取 iCloud。網頁登入不會自動登入「設定」或 App Store。</string>
     <string name="apple_store">打開 App Store</string>
+    <string name="apple_store_account">App Store 帳號</string>
     <string name="apple_testflight">打開 TestFlight 或其 App Store 頁面</string>
     <string name="apple_create">在 account.apple.com 建立帳號</string>
     <string name="apple_wait">正在等待 iOS 主畫面。取消可讓目前的 App 保持開啟。</string>
