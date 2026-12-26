@@ -12,13 +12,17 @@ import android.system.OsConstants;
 import android.system.StructPollfd;
 
 import java.io.File;
+import java.io.DataInputStream;
 import java.io.OutputStream;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.TimeUnit;
 
 /** Disposable AVD only. Exercise AudioTrack with silence and no recording permission. */
 final class AudioSession {
     static void verify(Context context) throws Exception {
+        volume(context);
         AudioVolumeReconnectTest.main(new String[0]);
         AudioEofTest.main(new String[0]);
         File path = new File(context.getCacheDir(), "music.sock");
@@ -73,6 +77,70 @@ final class AudioSession {
             link.stop();
             path.delete();
             settings.edit().remove(AudioLink.MUSIC).remove(MainActivity.AUDIO_EFFECTS).apply();
+        }
+    }
+
+    // Only exchange synthetic levels on the private socket. Do not
+    // read or set any volume on the user's speakers or headphones.
+    private static void volume(Context context) throws Exception {
+        File path = new File(context.getCacheDir(), "levels.sock");
+        if (path.exists()) throw new AssertionError("Expected a fresh volume socket");
+        int current = 0x4C564449, replay = 0x52564449;
+        LinkedBlockingQueue<Runnable> work = new LinkedBlockingQueue<>();
+        LinkedBlockingQueue<Float> levels = new LinkedBlockingQueue<>();
+        LinkedBlockingQueue<Integer> readings = new LinkedBlockingQueue<>();
+        VolumePoll poll = new VolumePoll(work::add, Runnable::run, () -> 4, readings::add);
+        VolumeLink link = new VolumeLink(path.getPath(),
+                (level, old) -> levels.add(old ? -level : level), null, poll);
+        try (LocalSocket listener = new LocalSocket(LocalSocket.SOCKET_STREAM)) {
+            listener.bind(new LocalSocketAddress(path.getPath(), LocalSocketAddress.Namespace.FILESYSTEM));
+            LocalServerSocket server = new LocalServerSocket(listener.getFileDescriptor());
+            link.start();
+            for (int pass = 0; pass < 2; pass++) {
+                StructPollfd wait = new StructPollfd();
+                wait.fd = listener.getFileDescriptor();
+                wait.events = (short) OsConstants.POLLIN;
+                if (Os.poll(new StructPollfd[]{wait}, 6000) == 0)
+                    throw new AssertionError("Missing volume connection " + pass);
+                try (LocalSocket peer = server.accept()) {
+                    peer.setSoTimeout(3000);
+                    OutputStream out = peer.getOutputStream();
+                    ByteBuffer records = ByteBuffer.allocate(48).order(ByteOrder.LITTLE_ENDIAN);
+                    records.putInt(replay).putFloat(.25f).putInt(current).putFloat(Float.NaN)
+                            .putInt(current).putFloat(2f).putInt(0).putFloat(1f)
+                            .putInt(current).putFloat(-1f).putInt(current).putFloat(.75f);
+                    out.write(records.array(), 0, 3);
+                    out.write(records.array(), 3, 45);
+                    if (!Float.valueOf(-.25f).equals(levels.poll(3, TimeUnit.SECONDS)) ||
+                            !Float.valueOf(.75f).equals(levels.poll(3, TimeUnit.SECONDS)))
+                        throw new AssertionError("Invalid volume or replay on pass " + pass);
+                    poll.request();
+                    if (work.size() != 1) throw new AssertionError("No connected volume read");
+                    work.remove().run();
+                    if (!Integer.valueOf(4).equals(readings.poll())) throw new AssertionError("No current level");
+                    poll.request();  // hold across disconnect or stop
+                    if (work.size() != 1) throw new AssertionError("Missing pending volume read");
+                    DataInputStream in = new DataInputStream(new LocalSocketInput(peer.getInputStream()));
+                    byte[] packet = new byte[8];
+                    for (float value : new float[]{0f, .5f, 1f}) {
+                        link.set(value);
+                        in.readFully(packet);
+                        ByteBuffer answer = ByteBuffer.wrap(packet).order(ByteOrder.LITTLE_ENDIAN);
+                        if (answer.getInt() != current || answer.getFloat() != value)
+                            throw new AssertionError("Stale volume write");
+                    }
+                    if (pass == 1) link.stop();
+                }
+                if (pass == 0) {
+                    // Wait for a new connection before completing the old read.
+                    if (Os.poll(new StructPollfd[]{wait}, 6000) == 0) throw new AssertionError("No reconnect");
+                }
+                work.remove().run();
+                if (!readings.isEmpty()) throw new AssertionError("Old volume survived reconnect or stop");
+            }
+        } finally {
+            link.stop();
+            path.delete();
         }
     }
 

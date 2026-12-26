@@ -138,6 +138,7 @@ public final class AppleWireTest extends Instrumentation {
             report.putString("stream", "Passed " + passes + " Android pipe and IPA checks\n"
                     + "Passed " + frames + " Android camera orientation checks"
                     + (cameras ? "\nPassed Android synthetic camera streams and resume"
+                            + "\nPassed Android volume socket replay, reconnect and stale read checks"
                             + "\nPassed silent AudioTrack drain and music mode reconnect" : ""));
             finish(Activity.RESULT_OK, report);
         } catch (Throwable ex) {

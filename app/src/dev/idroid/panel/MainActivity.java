@@ -37,6 +37,7 @@ public class MainActivity extends Activity {
     private CameraLink camera;
     private HapticLink haptics;         // iOS's haptics, for this device's motor
     private VolumeLink volume;          // iOS's volume, for the phone's media volume
+    private VolumePoll phoneVolume;
     private android.media.AudioManager audio;
     private int maxVolume;
     private float guestVolume = -1;  // iOS's, the last said
@@ -1755,8 +1756,10 @@ public class MainActivity extends Activity {
         }, "boot").start();
         if (!isInPictureInPictureMode()) openCameraLink();
         haptics = HapticLink.open(this, startSound::outputLatencyMs);
+        phoneVolume = phone ? new VolumePoll(PanelSamples.worker, volumeHandler::post,
+                () -> audio.getStreamVolume(android.media.AudioManager.STREAM_MUSIC), this::reportVolume) : null;
         volume = new VolumeLink(new java.io.File(Kernel.home(this), "volume.sock").getPath(),
-                this::onGuestVolume, mac ? this::syncMacVolume : this::decideReturn);
+                this::onGuestVolume, mac ? this::syncMacVolume : this::decideReturn, phoneVolume);
         linkDecided = false;  // the answer comes with this connection, before one of its records
         volume.start();
         // Android remembers each output's volume. On iOS, let volumePoll report
@@ -1851,29 +1854,36 @@ public class MainActivity extends Activity {
             sampleMemory();
             syncDisplayRefreshRate();
             if (bootHelp != null && resumed && !isInPictureInPictureMode()) bootHelp.update();
-            float v = audio.getStreamVolume(android.media.AudioManager.STREAM_MUSIC) / (float) maxVolume;
-            boolean landing = android.os.SystemClock.uptimeMillis() - guestAt < 1500;
-            // Not before the answer to whose volume is newer: until then the phone's step is
-            // not the one iOS is to get.
-            if (linkDecided && volumeAtHide < 0 && !landing
-                    && (sentVolume < 0 || Math.abs(v - sentVolume) > 0.5f / maxVolume)) {
-                sentVolume = v;
-                saveSentVolume(v);
-                // What the Mac's volume now is: a route change reapplying the level from before
-                // would restore it, not this one.
-                if (mac) guestVolume = v;
-                VolumeLink l = volume;
-                if (l != null) l.set(v);
+            if (canReportVolume()) {
+                if (phoneVolume != null) phoneVolume.request();
+                else reportVolume(audio.getStreamVolume(android.media.AudioManager.STREAM_MUSIC));
             }
             volumeHandler.postDelayed(this, 1000);
         }
     };
+
+    private boolean canReportVolume() {
+        return linkDecided && volumeAtHide < 0 && android.os.SystemClock.uptimeMillis() - guestAt >= 1500;
+    }
+
+    private void reportVolume(int step) {
+        if (!canReportVolume() || step < 0 || step > maxVolume) return;
+        float v = step / (float) maxVolume;
+        if (sentVolume >= 0 && Math.abs(v - sentVolume) <= 0.5f / maxVolume) return;
+        sentVolume = v;
+        saveSentVolume(v);
+        // On the Mac the next route change must restore this level.
+        if (mac) guestVolume = v;
+        VolumeLink l = volume;
+        if (l != null) l.set(v);
+    }
 
     /** Retain the existing route-change policy on macOS and watchOS. */
     private final android.media.AudioDeviceCallback deviceCallback = new android.media.AudioDeviceCallback() {
         @Override public void onAudioDevicesAdded(android.media.AudioDeviceInfo[] added) { update(); }
         @Override public void onAudioDevicesRemoved(android.media.AudioDeviceInfo[] removed) { update(); }
         private void update() {
+            if (phoneVolume != null) phoneVolume.changed();
             if (!watch && !mac && sound != null) sound.devicesChanged(MainActivity.this);
             if (mac || watch) applyGuestVolume();
         }
@@ -2055,6 +2065,8 @@ public class MainActivity extends Activity {
         if (camera != null) camera.pause();
         if (haptics != null) { haptics.close(); haptics = null; }
         volumeHandler.removeCallbacks(volumePoll);
+        if (phoneVolume != null) phoneVolume.connected(false);
+        phoneVolume = null;
         memorySamplePending = null;
         nextMemorySample = 0;
         volumeAtHide = audio.getStreamVolume(android.media.AudioManager.STREAM_MUSIC);

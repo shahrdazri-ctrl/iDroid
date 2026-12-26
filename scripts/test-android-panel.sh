@@ -98,5 +98,6 @@ grep -Eq 'Passed [0-9]+ Android pipe and IPA checks' "$out/report"
 grep -q 'Passed 32 Android camera orientation checks' "$out/report"
 if [ ${#instrument[@]} -ne 0 ]; then
   grep -q 'Passed Android synthetic camera streams and resume' "$out/report"
+  grep -q 'Passed Android volume socket replay, reconnect and stale read checks' "$out/report"
   grep -q 'Passed silent AudioTrack drain and music mode reconnect' "$out/report"
 fi
