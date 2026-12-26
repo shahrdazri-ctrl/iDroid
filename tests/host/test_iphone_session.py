@@ -118,6 +118,18 @@ class SessionTest(unittest.TestCase):
             self.assertNotIn("private", output.getvalue())
             self.assertNotIn("nope", output.getvalue())
 
+    def test_cpu_compositor_uses_panel_options_even_with_metal_apps(self):
+        render = check["rendering_args"]
+        self.assertEqual(render(False), ["--system-env", "CA_DISABLE_ASYNCHRONOUS=1"])
+        args = render(True)
+        self.assertEqual(args[::2], ["--system-env"] * 8)
+        self.assertEqual(set(args[1::2]), {
+            "CA_DISABLE_ASYNCHRONOUS=1", "CA_DISABLE_PRECOMPILED_PIPELINES=1",
+            "CA_DISABLE_COMPRESSED_CG_IMAGES=1", "RB_DISABLE_GPU=1", "CA_DISABLE_COMPUTE_BLUR=1",
+            "CA_DISABLE_BACKDROP_COMPUTE=1", "CA_DISABLE_COMPUTE_COPY_BASE_MIP=1",
+            "CA_DISABLE_COMPUTE_DOWNSAMPLE_BLUR=1",
+        })
+
     def test_offscreen_session_is_explicit_and_confined_to_tested_programs(self):
         session = check["gpu_session"]
         with tempfile.TemporaryDirectory() as work, mock.patch("subprocess.Popen") as launch, \

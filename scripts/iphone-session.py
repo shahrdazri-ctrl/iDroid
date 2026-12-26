@@ -1957,6 +1957,19 @@ def settings_events(events):
     return sorted(observed)[:8]
 
 
+def rendering_args(accelerated_apps):
+    """Match the panel's CPU compositor and apps-only rendering options."""
+    # Kernel.java disables asynchronous layers when backboardd draws on
+    # the CPU. In Gpu.addRenderingEnvironment the apps-only mode still
+    # disables GPU RenderBox and compressed Core Animation image uploads.
+    args = ["CA_DISABLE_ASYNCHRONOUS=1"]
+    if accelerated_apps:
+        args += ["CA_DISABLE_PRECOMPILED_PIPELINES=1", "CA_DISABLE_COMPRESSED_CG_IMAGES=1",
+                 "RB_DISABLE_GPU=1", "CA_DISABLE_COMPUTE_BLUR=1", "CA_DISABLE_BACKDROP_COMPUTE=1",
+                 "CA_DISABLE_COMPUTE_COPY_BASE_MIP=1", "CA_DISABLE_COMPUTE_DOWNSAMPLE_BLUR=1"]
+    return [arg for entry in args for arg in ("--system-env", entry)]
+
+
 @contextlib.contextmanager
 def gpu_session(work, enabled):
     """Expose Vulkan to the apps under test and the camera service."""
@@ -2020,7 +2033,7 @@ def boot(home, job, developer, offscreen, wide=False):
         display = "1040x2232@2" if wide else "1080x2316@3" if job else "1170x2532@3"
         args = [str(kernel), "--root", str(root), "--panel-port", "0", "--panel-socket",
                 str(address), "--audio-socket", str(address.with_name("audio")),
-                "--phone-display", display, *gpu_args, "/sbin/launchd"]
+                "--phone-display", display, *gpu_args, *rendering_args(offscreen), "/sbin/launchd"]
         events = Path(work) / "events"
         with events.open("xb") as log:
             proc = subprocess.Popen(args, cwd=home, start_new_session=True, stdin=subprocess.DEVNULL,

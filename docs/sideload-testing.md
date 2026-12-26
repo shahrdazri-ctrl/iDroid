@@ -329,7 +329,10 @@ account data, microphone input or selected user documents.
 Selecting **iphone_gpu** as well builds the phone's Metal bundle and a native
 Linux GPU host using the pinned patch series. Mesa's software Vulkan driver
 serves `cameracaptured`, `DevRunner`, `Preferences`, `AppStore` and `Camera`.
-The rest of the session keeps the CPU compositor. The Metal check requires
+The rest of the session keeps the CPU compositor. The session uses the
+panel's settings for Core Animation on the CPU and RenderBox in apps-only
+mode. Home transitions therefore use synchronous layers. This does not
+test full Adreno compositor acceleration. The Metal check requires
 two complete 64 × 64 pixel readbacks,
 one after a clear and one after compiling a shader and drawing a triangle.
 AVFoundation must find all three simulated cameras without capturing media.
