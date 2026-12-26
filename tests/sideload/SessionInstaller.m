@@ -63,6 +63,16 @@ static void observeSession(void) {
             }
           });
         });
+        // Observe TestFlight registration only after a free-install test
+        // has requested it. Never perform the installation in the helper.
+        if (access("/private/var/idroid/session-check-testflight", F_OK) == 0) {
+          LSApplicationWorkspace *ws = [NSClassFromString(@"LSApplicationWorkspace") defaultWorkspace];
+          if (registeredApp(ws, kTestFlightApp) == '+') {
+            [@"+" writeToFile:@"/private/var/idroid/session-testflight-registered" atomically:YES
+                     encoding:NSUTF8StringEncoding error:nil];
+            unlink("/private/var/idroid/session-check-testflight");
+          }
+        }
         BOOL camera = unlink("/private/var/idroid/session-camera") == 0;
         BOOL files = !camera && unlink("/private/var/idroid/session-files") == 0;
         BOOL developer = !camera && !files && unlink("/private/var/idroid/session-dev") == 0;
@@ -83,6 +93,7 @@ static void observeSession(void) {
         NSString *app = frontmostApplication();
         NSString *code = [app isEqual:@"com.apple.Preferences"] ? @"P" :
                          [app isEqual:kAppleStoreApp] ? @"I" :
+                         [app isEqual:kTestFlightApp] ? @"T" :
                          [app isEqual:@"com.apple.mobilesafari"] ? @"U" :
                          [app isEqual:@"com.apple.DocumentsApp"] ? @"F" :
                          [app isEqual:@"com.apple.camera"] ? @"C" :

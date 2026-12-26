@@ -258,9 +258,21 @@ from signed-out Settings to manual sign-in, scroll an identified feature list
 and continue past a recognized informational welcome page. If the store tabs
 load underneath the What's New sheet, two readings must agree on its
 informational title before the test tries dragging it down. It never enters
-text, accepts terms or starts a purchase. The screen check reports only
-known markers. The TestFlight and GarageBand
-checks request public product pages. They do not install either application.
+text, accepts terms or makes a payment. The screen check reports only
+known markers. By default the TestFlight and GarageBand checks request
+public product pages only.
+
+Select **verify_store** together with **iphone_session** to test storefront
+browsing and explicitly request Apple's free TestFlight app in the disposable
+guest. This manual option never runs on a push. The test requires two
+different category pages with loaded content. On the product page it checks
+the US catalog for Apple Inc., the TestFlight bundle, item 899247664 and a
+zero price. Two screen reads must agree on the Get button before one tap.
+The test stops at sign-in, approval or payment. For a successful installation
+it requires iOS registration followed by a TestFlight foreground launch.
+An unverified step fails this optional check. No App Store account or
+download is exported from the runner.
+
 The SwiftUI probe also checks UIKit resolution of synthetic images at
 two scales from a compiled asset catalog. It loads a separate loose PNG
 and checks that a missing resource returns nil. These results only cover

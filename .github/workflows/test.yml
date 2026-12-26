@@ -59,6 +59,10 @@ on:
         type: boolean
         description: In the iPhone session, test Settings, App Store, Metal drawing and camera discovery with Linux Vulkan
         default: false
+      verify_store:
+        type: boolean
+        description: In the disposable iPhone session, verify category browsing and request only free TestFlight. Stop at any approval or login.
+        default: false
 
 # A newer push to a pull request or a ci/** branch ends its older run. A run on main goes to its
 # end: it is the one whose kept guest programs (guest-kept) every pull request reads, and ended
@@ -796,7 +800,9 @@ jobs:
           scripts/build-offscreen.sh
       - name: Boot a disposable iPhone and check Apple apps and a sideload
         if: inputs.iphone_session
-        timeout-minutes: 21
+        timeout-minutes: 25
+        env:
+          IDROID_VERIFY_STORE: ${{ inputs.verify_store && '1' || '0' }}
         run: |
           set -euo pipefail
           if ! command -v tesseract >/dev/null || ! tesseract --list-langs 2>/dev/null | grep -qx eng; then

@@ -1,0 +1,203 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Optional end-to-end checks for a disposable signed-out iPhone.
+
+Only navigate an App Store tab or the single free TestFlight listing. Never
+touch a prompt. All output consists of fixed labels or counts.
+"""
+import http.client
+import json
+import re
+import time
+from urllib.request import HTTPRedirectHandler, Request, build_opener
+
+TABS = ("today", "games", "apps", "arcade", "search")
+BLOCK = frozenset(("connection-error", "retry", "sign-in-error", "loading", "update-text", "privacy-prompt",
+                   "terms-text", "continue-text", "welcome-text", "whats-new-text", "sign-in", "store-account",
+                   "store-intro", "ocr-error", "ocr-unavailable", "no-frame", "invalid-frame"))
+BARRIERS = (
+    ("account-required", ("sign in", "sign into", "apple account", "apple id", "password", "use existing",
+                          "email or phone", "verification", "authentication")),
+    ("confirmation", ("double click", "touch id", "face id", "confirm", "install", "authorize", "permission",
+                      "family sharing", "ask to buy", "allow", "cancel", "not now")),
+    ("terms-or-privacy", ("accept", "agree", "terms", "privacy policy", "turn on", "tracking", "decline")),
+    ("payment", ("payment", "subscribe", "pay", "billing", "purchase", "free trial", "buy")),
+    ("error", ("unable to", "failed", "error", "cannot", "could not", "try again")),
+)
+
+
+def is_free_testflight(data):
+    if not isinstance(data, dict) or data.get("resultCount") != 1:
+        return False
+    items = data.get("results")
+    if not isinstance(items, list) or len(items) != 1 or not isinstance(items[0], dict):
+        return False
+    item = items[0]
+    return (item.get("trackId") == 899247664 and item.get("bundleId") == "com.apple.TestFlight"
+            and item.get("trackName") == "TestFlight" and item.get("sellerName") == "Apple Inc."
+            and item.get("artistName") == "Apple" and item.get("currency") == "USD"
+            and type(item.get("price")) in (int, float) and item["price"] == 0)
+
+
+class NoRedirects(HTTPRedirectHandler):
+    def redirect_request(self, *args):
+        return None
+
+
+def free_listing():
+    """One public, certificate-checked US catalog request. No redirects, cookies or Apple Account."""
+    request = Request("https://itunes.apple.com/lookup?entity=software&id=899247664&country=us",
+                      headers={"Accept": "application/json"})
+    try:
+        with build_opener(NoRedirects()).open(request, timeout=10) as response:
+            if response.status != 200:
+                return False
+            raw = response.read(65537)
+            return len(raw) <= 65536 and is_free_testflight(json.loads(raw))
+    except (OSError, ValueError, RecursionError, http.client.HTTPException):
+        return False
+
+
+def barrier(flags, boxes):
+    for flag in flags:
+        if flag in BLOCK:
+            return flag
+    words = " " + " ".join(re.findall(r"[a-z0-9]+", " ".join(b[0] for b in boxes))) + " "
+    for marker, phrases in BARRIERS:
+        if any(" " + phrase + " " in words for phrase in phrases):
+            return marker
+    return None
+
+
+def center(box, width, height):
+    return ((box[1] + box[3] / 2) / width, (box[2] + box[4] / 2) / height)
+
+
+def tabs(flags, boxes, width, height):
+    """Feature copy that happens to mention the tabs is not a navigation bar."""
+    if "store-tabs" not in flags or barrier(flags, boxes):
+        return {}
+    row = {}
+    for box in boxes:
+        label = box[0]
+        if label not in TABS or box[5] < 81:
+            continue
+        x, y = center(box, width, height)
+        if .845 < y < .979 and .028 < x < .972 and .006 < box[4] / height < .03:
+            if label in row:
+                return {}
+            row[label] = (x, y)
+    if len(row) < 3:
+        return {}
+    points = sorted(row.values())
+    if any(b[0] - a[0] < .09 for a, b in zip(points, points[1:])):
+        return {}
+    ys = [p[1] for p in points]
+    return row if max(ys) - min(ys) < .016 else {}
+
+
+def catalog(flags, boxes, width, height):
+    """Require a visible header and page content in addition to the bottom bar."""
+    bar = tabs(flags, boxes, width, height)
+    if not bar:
+        return None
+    labels = [b[0] for b in boxes if b[0] in bar and b[5] >= 85 and
+              .047 < center(b, width, height)[1] < .27 and b[4] / height > .021]
+    if len(labels) != 1 or labels[0] == "search":
+        return None
+    body = [b for b in boxes if b[5] > 74 and .25 < center(b, width, height)[1] < .82 and len(b[0]) > 1]
+    return labels[0] if len(body) >= 5 else None
+
+
+def get_point(flags, boxes, width, height):
+    if barrier(flags, boxes) or not {"testflight-title", "get-button-text", "product-details"} <= set(flags):
+        return None
+    if {"garageband-title", "store-account", "catalog-text"} & set(flags):
+        return None
+    # Restrict to an individual product page, never an editorial link,
+    # a search result, an ad, another app, a price or a confirmation.
+    if any(re.search(r"[$£€¥₹]|\d[.,]\d\d\b", b[0]) or b[0] in ("ad", "sponsored") for b in boxes):
+        return None
+    title = [b for b in boxes if b[0] == "testflight"]
+    offers = [b for b in boxes if b[0] == "get"]
+    if len(title) != 1 or len(offers) != 1 or min(title[0][5], offers[0][5]) < 90:
+        return None
+    if not any(b[0] == "apple" and b[5] >= 85 and .05 < center(b, width, height)[1] < .6 for b in boxes):
+        return None
+    tx, ty = center(title[0], width, height)
+    x, y = center(offers[0], width, height)
+    if not (.22 < tx < .83 and .06 < ty < .32 and .19 < x < .77 and .035 < y - ty < .17 and
+            y < .4 and abs(tx - x) < .26 and .036 < offers[0][3] / width < .21):
+        return None
+    if any(b[0] != "get" and abs(center(b, width, height)[1] - y) < .015 and
+           abs(center(b, width, height)[0] - x) < .18 for b in boxes):
+        return None
+    return x, y
+
+
+def matching_point(a, b):
+    return a and b and all(abs(x - y) < .009 for x, y in zip(a, b))
+
+
+def read_twice(frames, active, read, action):
+    frame = frames.last
+    if frames.closed or not frame or not active():
+        return None
+    records = []
+    for mode in ("11", "6"):
+        flags, boxes = read(action, frame, mode)
+        reason = barrier(flags, boxes)
+        if reason:
+            print("Store check  waiting at", reason)
+            return None
+        records.append((flags, boxes, *frame[:2]))
+    if frames.closed or frames.last != frame or not active():
+        print("Store check  page changed during inspection")
+        return None
+    return records
+
+
+def browse(frames, active, read, tap):
+    """Navigate one other category and verify that its heading and content loaded."""
+    screens = read_twice(frames, active, read, b"I")
+    if not screens:
+        return False
+    a, b = screens
+    source = catalog(*a)
+    if not source or source != catalog(*b):
+        print("Store check  loaded category unconfirmed")
+        return False
+    print("Store check  loaded category", source)
+    left, right = tabs(*a), tabs(*b)
+    for dest in ("apps", "games", "today"):
+        if dest != source and matching_point(left.get(dest), right.get(dest)):
+            if not active() or frames.closed:
+                return False
+            before = frames.count
+            tap(left[dest])
+            time.sleep(5)
+            screens = read_twice(frames, active, read, b"I")
+            if screens and frames.count > before and all(catalog(*s) == dest for s in screens):
+                print("Store check  second category loaded", dest)
+                return True
+            print("Store check  second category unconfirmed")
+            return False
+    print("Store check  no second navigation target")
+    return False
+
+
+def request_get(frames, active, read, tap):
+    """At most one user-authorized tap for Apple's free TestFlight app."""
+    if not free_listing():
+        print("Store check  TestFlight identity or zero price unverified")
+        return False
+    print("Store check  public US TestFlight price verified as zero")
+    screens = read_twice(frames, active, read, b"T")
+    if not screens:
+        return False
+    a, b = (get_point(*s) for s in screens)
+    if not matching_point(a, b) or not active() or frames.closed:
+        print("Store check  no unique free TestFlight Get button")
+        return False
+    print("Store check  requesting TestFlight with Get")
+    tap(a)
+    return True

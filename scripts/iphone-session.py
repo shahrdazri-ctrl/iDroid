@@ -2,12 +2,13 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Exercise the iPhone launch services on a fresh, disposable ARM64 CI root.
 
-No account, purchases, downloads from the store or screenshots. Exercise the
+No account, purchases or screenshots. Exercise the
 panel's public HTTPS checks, Settings, App Store, account creation page and
 public TestFlight and GarageBand listings. Touch only known navigation rows in
 signed-out Settings, an informational store welcome page and the local LaunchProbe.
-Never enter text or act on permissions, terms, products or purchases. Report named
-processes, frame counts and fixed results, never screen contents.
+The optional manual store check may select one other category and Apple's
+free TestFlight Get button. Never enter text or act on permissions, terms,
+confirmation prompts or purchases. Report fixed results, never screen contents.
 """
 import contextlib
 from collections import Counter
@@ -27,11 +28,12 @@ import time
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 import panel
 import iphone_camera
+import iphone_store
 
 WATCH = frozenset(("launchd", "SpringBoard", "backboardd", "configd", "idroid-dns",
                    "idroid-installd", "lsd", "Preferences", "AppStore", "accountsd",
                    "akd", "appleaccountd", "amsaccountsd", "appstored", "itunesstored", "devicecheckd",
-                   "MobileSafari", "Runner", "DevRunner", "cameracaptured", "Camera", "Files",
+                   "MobileSafari", "Runner", "DevRunner", "cameracaptured", "Camera", "Files", "TestFlight",
                    "DocumentsApp", "fileproviderd", "PhotosFileProvi", "com.apple.Docum"))
 STATUS = {"+": "ok", "-": "unavailable", "?": "unknown", "H": "HTTP error",
           "R": "redirect", "D": "DNS error", "N": "offline", "T": "timeout", "S": "TLS error"}
@@ -1496,6 +1498,64 @@ def request_service_report(proc, home):
     return data
 
 
+def verify_store(proc, kernel, sock, frames, outcome):
+    """Manual check, only on the workflow's fresh unsigned-in second boot."""
+    home = kernel.parent
+    state = home / "root/private/var/idroid"
+    request = state / "session-check-testflight"
+    installed = state / "session-testflight-registered"
+    if (os.environ.get("GITHUB_EVENT_NAME") != "workflow_dispatch" or
+            os.environ.get("IDROID_VERIFY_STORE") != "1" or os.environ.get("IDROID_TARGET") != "local" or
+            request.exists() or installed.exists()):
+        raise RuntimeError("Free TestFlight check requires a fresh manual session")
+
+    def active():
+        return foreground(kernel, b"I") and "AppStore" in processes(kernel)
+
+    def tap(point):
+        panel.touch(sock, 0, *point)
+        time.sleep(.08)
+        panel.touch(sock, 2, *point)
+
+    print("Store check  checking for two loaded App Store categories")
+    browsed = iphone_store.browse(frames, active, read_panel, tap)
+    sent = registered = launched = False
+    if outcome[1:3] != "+-" or outcome[7] != "+":
+        print("Store check  expected App Store without TestFlight and a valid public listing")
+    else:
+        # A product can still open directly if the category navigation did
+        # not load. Require an actual product page before deciding to tap.
+        opened = launch(proc, kernel, sock, frames, "AppStore", b"T")
+        if opened:
+            sent = iphone_store.request_get(frames, active, read_panel, tap)
+    if sent:
+        request.touch(exist_ok=False)
+        try:
+            for _ in range(10):
+                if wait_for(proc, 6, lambda: developer_states(installed, 1) == "+"):
+                    registered = True
+                    break
+                flags, boxes = read_panel(b"T", frames.last)
+                reason = iphone_store.barrier(flags, boxes)
+                if reason or frames.closed or not active():
+                    print("Store check  no further input", reason or "store no longer active")
+                    break
+        finally:
+            request.unlink(missing_ok=True)
+    if registered:
+        before = frames.count
+        command(home, b"T")
+        launched = wait_for(proc, 45, lambda: foreground(kernel, b"T") and frames.count > before)
+        if launched:
+            time.sleep(5)
+            launched = not frames.closed and foreground(kernel, b"T")
+    results = {"category browsing": browsed, "TestFlight Get": sent,
+               "TestFlight registration": registered, "TestFlight launch": launched}
+    for label, ok in results.items():
+        print("Store result ", label, "verified" if ok else "unverified")
+    return [label for label, ok in results.items() if not ok]
+
+
 def inspect(proc, kernel, sock, address, job, developer, camera=None):
     home = kernel.parent
     ready = home / "root/private/var/idroid/home-ready"
@@ -1522,9 +1582,12 @@ def inspect(proc, kernel, sock, address, job, developer, camera=None):
         print("Requesting the App Store again at the stock iPhone 14 size")
         launch(proc, kernel, sock, frames, "AppStore", b"I")
         service_registration(home)
-        network_evidence(report(request_service_report(proc, home)))
+        outcome = report(request_service_report(proc, home))
+        network_evidence(outcome)
         system_resolver(home)
-        return
+        if os.environ.get("IDROID_VERIFY_STORE") == "1":
+            return verify_store(proc, kernel, sock, frames, outcome)
+        return []
     data = request_service_report(proc, home)
     account = launch(proc, kernel, sock, frames, "Preferences", b"P")
     store = launch(proc, kernel, sock, frames, "AppStore", b"I")
@@ -1769,7 +1832,9 @@ def main():
     (var / "idroid/session-service").unlink(missing_ok=True)
     (var / "idroid/session-resolver").unlink(missing_ok=True)
     print("Rebooting the same iPhone root to verify application state")
-    boot(home, None, None, offscreen)
+    missing = boot(home, None, None, offscreen)
+    if missing:
+        raise RuntimeError("unverified store checks " + ", ".join(missing))
     if problems:
         raise RuntimeError("failed first boot checks " + ", ".join(problems))
 

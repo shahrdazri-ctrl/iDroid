@@ -1,0 +1,145 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Synthetic store screens and fake public results. Never open a store here."""
+import contextlib
+import io
+import os
+from pathlib import Path
+import runpy
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+with mock.patch.object(sys, "path", list(sys.path)):
+    session = runpy.run_path(str(Path(__file__).resolve().parents[2] / "scripts/iphone-session.py"))
+store = session["iphone_store"]
+
+
+def box(text, x, y, width=70, h=24, confidence=98):
+    return (text, x, y, width, h, confidence)
+
+
+def page(boxes):
+    return session["screen_flags"](b"T", " ".join(b[0] for b in boxes)), boxes
+
+
+def category(name):
+    return page([box(label, 45 + 145 * i, 1450) for i, label in enumerate(store.TABS)] +
+                [box(name, 70, 144, 200, 57)] +
+                [box(word, 55, 425 + 48 * i) for i, word in enumerate("a list of current featured apps".split())])
+
+
+class StoreTest(unittest.TestCase):
+    def setUp(self):
+        self.frame = (800, 1600, 0, b"fixture")
+        self.frames = mock.Mock(last=self.frame, closed=False, count=1)
+        self.active = mock.Mock(return_value=True)
+        self.tap = mock.Mock()
+        self.title = box("testflight", 290, 145, 210, 46)
+        self.get = box("get", 288, 307)
+        self.product = [self.title, self.get, box("apple", 225, 214), box("ratings", 25, 560),
+                        box("developer", 425, 560)]
+        self.read = mock.Mock(return_value=page(self.product))
+        self.output = io.StringIO()
+        manager = contextlib.redirect_stdout(self.output)
+        manager.__enter__()
+        self.addCleanup(manager.__exit__, None, None, None)
+
+    def test_official_free_listing_only(self):
+        app = dict(trackId=899247664, bundleId="com.apple.TestFlight", trackName="TestFlight",
+                   artistName="Apple", sellerName="Apple Inc.", currency="USD", price=0.0)
+        self.assertTrue(store.is_free_testflight({"resultCount": 1, "results": [app]}))
+        for patch in ({"price": False}, {"price": "0.00"}, {"price": 1}, {"price": None},
+                      {"trackId": 123}, {"sellerName": "Unknown"}, {"artistName": "apple"},
+                      {"currency": "EUR"}, {"trackName": "Other"}, {"bundleId": "example.app"}):
+            self.assertFalse(store.is_free_testflight({"resultCount": 1, "results": [{**app, **patch}]}))
+        for result in (None, [], {"results": [app]}, {"resultCount": 1, "results": [app, app]},
+                       {"resultCount": 1, "results": [None]}):
+            self.assertFalse(store.is_free_testflight(result))
+
+    def test_no_tap_on_prompt_ambiguity_or_price(self):
+        for extra in ("subscribe", "pay", "install", "terms", "sign in", "apple account",
+                      "double click", "allow", "confirm", "cancel", "free trial", "verification",
+                      "welcome", "get", "testflight", "sponsored", "$2.99", "€0,99", "unable to connect",
+                      "private@example.com sign in", "what's new on the app store"):
+            boxes = self.product + [box(w, 375, 618) for w in extra.split()]
+            self.assertIsNone(store.get_point(*page(boxes), 800, 1600), extra)
+        for bad in (box("get", 300, 1200), box("get", 287, 309, confidence=81), box("open", 290, 304)):
+            self.assertIsNone(store.get_point(*page([self.title, bad, *self.product[2:]]), 800, 1600))
+        self.assertIsNone(store.get_point(*page(self.product[:2] + self.product[3:]), 800, 1600))
+        self.assertIsNone(store.get_point(*page(self.product + [box("label", 370, 307)]), 800, 1600))
+
+    def test_one_tap_requires_free_official_data_and_stable_product(self):
+        def check():
+            return store.request_get(self.frames, self.active, self.read, self.tap)
+        with mock.patch.object(store, "free_listing", return_value=False):
+            self.assertFalse(check())
+            self.read.assert_not_called()
+        with mock.patch.object(store, "free_listing", return_value=True):
+            self.assertTrue(check())
+            self.tap.assert_called_once_with((323 / 800, 319 / 1600))
+            self.tap.reset_mock()
+            self.read.side_effect = [page(self.product), page(self.product + [box("payment", 40, 64)])]
+            self.assertFalse(check())
+            self.read.side_effect = [page(self.product), page([self.title, box("get", 338, 307), *self.product[2:]])]
+            self.assertFalse(check())
+            def changing(*args):
+                self.frames.last = (800, 1600, 1, b"changed")
+                return page(self.product)
+            self.read.side_effect = changing
+            self.assertFalse(check())
+            self.active.return_value = False
+            self.assertFalse(check())
+            self.tap.assert_not_called()
+
+    @mock.patch("time.sleep")
+    def test_browsing_requires_two_different_loaded_categories(self, _):
+        def tap(point):
+            self.frames.count += 1
+        self.tap.side_effect = tap
+        first, second = category("today"), category("apps")
+        self.read.side_effect = [first, first, second, second]
+        self.assertTrue(store.browse(self.frames, self.active, self.read, self.tap))
+        self.tap.assert_called_once()
+        self.read.side_effect = [first] * 4
+        self.assertFalse(store.browse(self.frames, self.active, self.read, self.tap))
+        self.tap.reset_mock()
+        for bad in (page(first[1] + [box("welcome", 35, 400)]),
+                    page(first[1][:5]), page(first[1][:-2]),
+                    page([box(w, 80, 200) for w in store.TABS]),
+                    page(first[1] + [box("apps", 80, 1470)])):
+            self.read.side_effect = [bad, bad]
+            self.assertFalse(store.browse(self.frames, self.active, self.read, self.tap))
+            self.tap.assert_not_called()
+
+    def test_no_implicit_install_and_no_action_on_sign_in(self):
+        verify = session["verify_store"]
+        with tempfile.TemporaryDirectory() as work:
+            kernel = Path(work) / "ikernel"
+            state = Path(work) / "root/private/var/idroid"
+            state.mkdir(parents=True)
+            with mock.patch.dict(os.environ, {"GITHUB_EVENT_NAME": "push", "IDROID_TARGET": "local",
+                                              "IDROID_VERIFY_STORE": "1"}, clear=True):
+                with self.assertRaises(RuntimeError):
+                    verify(None, kernel, None, self.frames, "++-+++++")
+                os.environ["GITHUB_EVENT_NAME"] = "workflow_dispatch"
+                read = lambda *_: page([box(t, 20, 35) for t in ("private@example.com", "sign", "in")])
+                command = mock.Mock()
+                with mock.patch.dict(verify.__globals__, read_panel=read, command=command, launch=lambda *_: True,
+                                     wait_for=lambda *_: False), mock.patch.object(store, "browse", return_value=True), \
+                        mock.patch.object(store, "request_get", return_value=True) as get, \
+                        mock.patch.object(session["panel"], "touch") as touch:
+                    self.assertIn("TestFlight Get", verify(None, kernel, None, self.frames, "++++++++"))
+                    get.assert_not_called()
+                    missing = verify(None, kernel, None, self.frames, "++-+++++")
+                    get.assert_called_once()
+                    self.assertEqual(missing, ["TestFlight registration", "TestFlight launch"])
+                    command.assert_not_called()
+                    touch.assert_not_called()
+                self.assertIn("sign-in", self.output.getvalue())
+                self.assertNotIn("private@", self.output.getvalue())
+                self.assertFalse(any(state.iterdir()))
+
+
+if __name__ == "__main__":
+    unittest.main()
