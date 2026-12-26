@@ -1271,6 +1271,21 @@ static bool publish_route(bool up, uint32_t addr = 0x0a000001, uint32_t flags = 
   return true;
 }
 
+// Two independent Android networks can lease the same addresses, router and
+// resolvers. Reproduce an atomic network-path replacement without changing IP.
+static bool publish_handover(uint32_t value, size_t length = 8) {
+  std::string path = test_root + "/../network-path";
+  std::string tmp = path + ".tmp";
+  int fd = open(tmp.c_str(), O_CREAT | O_WRONLY | O_TRUNC, 0600);
+  if (fd < 0) return false;
+  const uint32_t words[] = {0x484e5849 /* IXNH */, value, 0};
+  bool ok = length <= sizeof words && write(fd, words, length) == static_cast<ssize_t>(length);
+  close(fd);
+  if (!ok || rename(tmp.c_str(), path.c_str()) || !readable(route_source, 1000)) return false;
+  trap::necp_route_event();
+  return true;
+}
+
 // Use the same inotify descriptor, temporary publisher and tick as the NECP
 // tests below. A configd-style subscriber opens no NECP descriptor of its own.
 static void route_monitor() {
@@ -1301,12 +1316,19 @@ static void route_monitor() {
   check("PF_ROUTE alone schedules updates without an initial event",
         first >= 0 && trap::necp_has_route_watch() && route_source >= 0 && !readable(first));
   if (first < 0) return;
+  check("PF_ROUTE a path token cannot bring up a missing network",
+        publish_handover(1) && !readable(first) && !trap::network_route().routed());
   check("PF_ROUTE offline subscription learns the new address and default route",
         publish_route(true, ip, 1, gw) && read_record(first, 0x0e) &&
         read_record(first, 0x0c, ip) && read_record(first, 1, gw) && !readable(first));
   int second = sock();
   check("PF_ROUTE stable publication and second subscription stay quiet",
         second >= 0 && publish_route(true, ip, 1, gw) && !readable(first) && !readable(second));
+  check("PF_ROUTE identical lease on a new Android network refreshes only the interface",
+        publish_handover(2) && read_record(first, 0x0e) && read_record(second, 0x0e) &&
+        !readable(first) && !readable(second));
+  check("PF_ROUTE repeated handover token stays quiet",
+        publish_handover(2) && !readable(first) && !readable(second));
   for (uint32_t mtu : {1380u, 1500u}) {
     route_mtu = mtu;
     check("PF_ROUTE MTU-only change updates the interface once",
@@ -1571,6 +1593,14 @@ static void necp_monitor() {
   uint32_t before = 0, after = 0;
   check("route medium follows Wi-Fi bridge when transport is unknown", trap::network_route().media(true) == 0x80);
   check("NECP Wi-Fi default", change(wifi, true, 0, &before) && before && details(first, 3, 0x1400, before));
+  check("NECP new Wi-Fi network with the same lease and DNS advances the generation once",
+        publish_handover(3) && consume(first, true, &after) && after != before && details(first, 3, 0x1400, after) &&
+        consume(first, true) && consume(second, true) && !readable(first) && !readable(second));
+  trap::necp_route_tick();
+  check("NECP repeat and malformed path tokens do not invalidate the route",
+        publish_handover(3) && publish_handover(4, 7) && publish_handover(4, 9) &&
+        !readable(first) && !readable(second));
+  before = after;
   check("NECP metered cellular replaces Wi-Fi at the same address and index",
         change(mobile, true, 0, &after) && after && after != before && details(first, 5, 0x1401, after));
   check("NECP repeat mobile snapshot stays quiet", publish_route(true, ip, mobile) &&
@@ -1782,6 +1812,7 @@ static void necp_monitor() {
   close(replacement);
   check("NECP last close removes watch", fcntl(route_source, F_GETFD) == -1 && errno == EBADF);
   std::string v4 = std::string(dir) + "/network-v4";
+  unlink((std::string(dir) + "/network-path").c_str());
   check("NECP failed snapshot withdrawn", unlink(v4.c_str()) == 0);
   std::string dns = std::string(dir) + "/network-dns";
   int policy = open(dns.c_str(), O_CREAT | O_EXCL | O_WRONLY, 0600);

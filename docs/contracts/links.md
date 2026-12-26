@@ -60,6 +60,15 @@ bit 6 metered and bit 7 an IPv6 route. Bits 8 through 31 hold the host index.
 `network-v4` keeps its original 16-byte format of four network-order words for address,
 mask, gateway and flags. A host can publish both files for a dual-stack link.
 
+On a change of the primary Android network, the panel atomically replaces
+the optional eight-byte `network-path` file after publishing the routes.
+It contains `IXNH` and a nonzero little-endian 32-bit generation. The value
+starts from a random seed and carries no Android network identity. A new
+generation lets listeners recheck an otherwise identical live path, even
+when they missed the gap between two Wi-Fi leases. It cannot supply a
+route, enable a resolver or override the publisher lock. Hosts without
+this file still report changes to route and DNS data.
+
 The kernel accepts only a complete IPv6 record with bits 0 and 7 set while the
 publisher holds `network-dns.lock` and a host IPv6 socket selects the same source.
 When both families are published, en0 advertises both addresses only for matching

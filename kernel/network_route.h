@@ -27,6 +27,9 @@ struct IPv6Route {
 struct NetworkRoute {
   uint32_t addr = 0, mask = 0, gateway = 0;  // network byte order
   uint32_t flags = 0;  // host byte order
+  // Only route listeners compare this opaque Android network generation.
+  // It does not participate in route selection or DNS source validation.
+  uint32_t path_generation = 0;
   bool published = false;
   // Bit 7 in the Android snapshot is only a hint. Set this after checking
   // the effective IPv6 path, including on stacked cellular links.

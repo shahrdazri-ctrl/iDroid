@@ -115,6 +115,7 @@ import android.net.*;
 import java.nio.*;
 import java.nio.file.*;
 import java.net.InetAddress;
+import java.util.Arrays;
 import java.util.Collections;
 public class TransportReplay {
     static Path home;
@@ -228,6 +229,11 @@ public class TransportReplay {
         // One radio can send many capability callbacks with identical routing.
         for (int i = 0; i < 128; i++) cm.primary.onCapabilitiesChanged(a,wifi);
         if (!Files.isSameFile(hold,route)) throw new AssertionError("duplicate route woke the guest");
+        Path path = home.resolve("network-path");
+        byte[] originalPath = Files.readAllBytes(path);
+        if (originalPath.length != 8 || originalPath[0]!='I' || originalPath[1]!='X'
+                || originalPath[2]!='N' || originalPath[3]!='H')
+            throw new AssertionError("missing Android network generation");
         p.setUsePrivateDns(true);
         cm.primary.onLinkPropertiesChanged(a,p);
         if (!Files.isSameFile(hold,route) || Files.size(home.resolve("network-dns")) != 0)
@@ -238,6 +244,8 @@ public class TransportReplay {
         p.mtu=1380;
         cm.primary.onLinkPropertiesChanged(a,p);
         if (Files.isSameFile(hold,route)) throw new AssertionError("MTU change was lost");
+        if (!Arrays.equals(originalPath, Files.readAllBytes(path)))
+            throw new AssertionError("DNS and MTU updates changed Android network identity");
         Files.delete(hold);
         Files.delete(route);
         cm.primary.onLinkPropertiesChanged(a,p);
@@ -367,6 +375,18 @@ public class TransportReplay {
         cm.primary.onCapabilitiesChanged(a, wifi);
         cm.primary.onLinkPropertiesChanged(a, p);
         expectLink(0x0727, "192.0.2.1", "192.0.2.53");
+        Network sameLease = new Network();
+        byte[] firstPath = Files.readAllBytes(path);
+        cm.primary.onAvailable(sameLease);
+        cm.primary.onCapabilitiesChanged(sameLease, wifi);
+        cm.primary.onLinkPropertiesChanged(sameLease, p);
+        expectLink(0x0727, "192.0.2.1", "192.0.2.53");
+        byte[] secondPath = Files.readAllBytes(path);
+        if (Arrays.equals(firstPath, secondPath)) throw new AssertionError("identical lease handover lost");
+        cm.primary.onLost(a);
+        cm.primary.onLinkPropertiesChanged(sameLease, p);
+        if (!Arrays.equals(secondPath, Files.readAllBytes(path)))
+            throw new AssertionError("duplicate or stale event produced another handover");
         // When a full-tunnel VPN is also the default network, the VPN loop must
         // publish defaultProperties rather than a stale synchronous lookup.
         Network defaultVpn = new Network();

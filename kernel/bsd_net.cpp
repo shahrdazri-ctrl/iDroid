@@ -4643,6 +4643,8 @@ std::atomic<bool> g_has_necp{false};
 int g_route_source = -1;
 bool g_retry_route_watch = false;  // optional: started without network-v4
 bool g_poll_route_reads = false;  // guarded by g_necp_lock
+bool g_path_stale = true;
+uint32_t g_path_generation = 0;
 
 NecpDescriptor* necp_descriptor(int fd) {
   for (auto& desc : g_necp)
@@ -4722,6 +4724,7 @@ HostDns read_host_dns(DnsSources sources) {
 // case the panel is absent or has stopped publishing.
 void start_route_watch() {
   if (g_route_source >= 0) return;
+  g_path_stale = true;
   std::string home = std::string(path::root()) + "/..";
   int fd = -1;
   // A retry watch can exist before a usable route snapshot. Keep the existing
@@ -4863,6 +4866,35 @@ void notify_routes(const NetworkRoute& route) {
   }
 }
 
+// A quick Wi-Fi handover can assign exactly the same lease, interface and
+// DNS again. NetworkLink signals these with a separate IXNH replacement.
+// Sample it on subscription and on change, without a new open per timer
+// tick when inotify is available. All access is under g_necp_lock.
+uint32_t path_generation() {
+  if (!g_path_stale && g_route_source >= 0) return g_path_generation;
+  char path_name[path::kMax + 32];
+  int n = snprintf(path_name, sizeof path_name, "%s/../network-path", path::root());
+  if (n < 0 || static_cast<size_t>(n) >= sizeof path_name) return 0;
+  int fd = open(path_name, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
+  if (fd < 0) {
+    if (errno == ENOENT) {
+      g_path_generation = 0;  // also supports old publishers
+      g_path_stale = false;
+    }
+    return g_path_generation;
+  }
+  uint8_t record[9];
+  auto count = read(fd, record, sizeof record);
+  close(fd);
+  if (count >= 0) g_path_stale = false;
+  if (count == 8 && !memcmp(record, "IXNH", 4)) {
+    uint32_t value;
+    memcpy(&value, record + 4, 4);  // little-endian on arm64
+    if (value) g_path_generation = value;
+  }
+  return g_path_generation;
+}
+
 void refresh_route() {
   auto sample = sample_route();
   auto& route = sample.route;
@@ -4876,6 +4908,7 @@ void refresh_route() {
   }
   const uint64_t now = commpage::absolute_time();
   if (route.routed()) {
+    if (route.published || route.native6) route.path_generation = path_generation();
     g_route_seen_up = true;
     g_route_last_up = now;
     g_route_last = route;
@@ -5464,16 +5497,20 @@ void necp_route_event() {
   if (g_route_source < 0) return;  // last client already closed
   alignas(inotify_event) char buf[4096];
   ssize_t n = read(g_route_source, buf, sizeof buf);
+  bool refresh = false;
   for (ssize_t pos = 0; pos < n;) {
     const auto* e = reinterpret_cast<const inotify_event*>(buf + pos);
-    if ((e->mask & IN_Q_OVERFLOW) ||
-        (e->len && (!strcmp(e->name, "network-v4") || !strcmp(e->name, "network-v6") ||
-                    !strcmp(e->name, "network-dns")))) {
-      refresh_route();
-      break;
+    // A path replacement can follow a DNS or route update in the same read.
+    if ((e->mask & IN_Q_OVERFLOW) || (e->len && !strcmp(e->name, "network-path"))) {
+      g_path_stale = true;
+      refresh = true;
+    } else if (e->len && (!strcmp(e->name, "network-v4") || !strcmp(e->name, "network-v6") ||
+                          !strcmp(e->name, "network-dns"))) {
+      refresh = true;
     }
     pos += sizeof(*e) + e->len;
   }
+  if (refresh) refresh_route();
 }
 
 bool net_ctl_fd(int fd) {

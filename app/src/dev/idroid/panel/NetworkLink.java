@@ -37,6 +37,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.TreeMap;
+import java.util.concurrent.ThreadLocalRandom;
 
 /**
  * Publishes active IP prefixes, next-hop gateways, and DNS servers across both the underlying
@@ -56,6 +57,8 @@ final class NetworkLink extends ConnectivityManager.NetworkCallback {
     private final HashMap<Network, NetworkCapabilities> capabilities = new HashMap<>();
     private final HashMap<Network, LinkProperties> vpnLinks = new HashMap<>();
     private List<LinkSnapshot> publishedLinks;
+    private Network publishedPrimary;
+    private int pathGeneration = ThreadLocalRandom.current().nextInt();
 
     // The default and VPN subscriptions can refer to the same Network.
     // Drop the old snapshot only when neither subscription still owns it.
@@ -465,6 +468,34 @@ final class NetworkLink extends ConnectivityManager.NetworkCallback {
         }
     }
 
+    // Android can replace a Network without changing the interface, addresses,
+    // gateway, cost or DNS. The guest can miss the short gap between callbacks.
+    // Signal a new path without exposing a network handle, SSID or access point.
+    private void publishPath(List<LinkSnapshot> links) {
+        if (links.isEmpty()) {
+            publishedPrimary = null;
+            return;
+        }
+        Network primary = links.get(0).network;
+        if (primary.equals(publishedPrimary)) return;
+        File dest = new File(file.getParentFile(), "network-path");
+        File tmp = new File(file.getParentFile(), "network-path.tmp");
+        if (++pathGeneration == 0) ++pathGeneration;
+        try {
+            try (DataOutputStream out = new DataOutputStream(new FileOutputStream(tmp))) {
+                out.writeBytes("IXNH");
+                out.writeInt(Integer.reverseBytes(pathGeneration));
+            }
+            if (!tmp.renameTo(dest)) throw new IOException("Cannot publish network generation");
+            publishedPrimary = primary;
+        } catch (IOException failure) {
+            // Retry on the next callback. The route and DNS files stand alone.
+            publishedPrimary = null;
+            tmp.delete();
+            Log.w("iDroid", "Cannot update network-path", failure);
+        }
+    }
+
     // 16-byte IPv4 records: address, mask, gateway, flags (bit 0: default), all network order.
     private void refreshAll() {
         List<LinkSnapshot> snapshots = collectOrderedLinkProperties();
@@ -511,6 +542,7 @@ final class NetworkLink extends ConnectivityManager.NetworkCallback {
             publishV6(snapshots);
             if (changed && !tmp.renameTo(file)) throw new IOException("Cannot publish IPv4 routes");
             publishedLinks = snapshots;
+            publishPath(snapshots);
             WifiLink.refresh();
         } catch (IOException e) {
             publishedLinks = null;
