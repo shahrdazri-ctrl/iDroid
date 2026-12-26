@@ -33,6 +33,7 @@ REAL = [
     "static void shown(",
     "private static boolean runsWithoutHandle(",
     "private static void reattach(",
+    "static boolean accountCaution(",
     "static synchronized void shutdown(",
     "private static void powerOff(",
     "private static void stopDevice(",
@@ -77,6 +78,7 @@ final class Kernel {
     static final int HALT_STATUS = 'H', RESTART_STATUS = 'R';
     static Process process;
     static volatile int generation;
+    static volatile int accountCautionBoot = -1;
     static final Object bootLock = new Object(), exitLock = new Object();
     static int analyzedBoot, phantomKilledBoot;
     static volatile BootStats stats;
@@ -155,6 +157,8 @@ final class Kernel {
             stats = null;
             check(runsWithoutHandle(new Context()), "a running system was not found");
             reattach(new Context(), marker);
+            check(accountCaution(generation) == (Device.now == Device.PHONE), "unknown phone boot warning");
+            check(!accountCaution(generation - 1), "obsolete phone boot warning");
         }
         between.run();
         launchd = false;
