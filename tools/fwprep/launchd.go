@@ -22,7 +22,7 @@ import (
 
 // Bump whenever the pruning rules change so existing roots automatically re-prune from
 // launchd.plist.orig on the next `fwprep data`.
-const launchdPruneVersion = "p1-2-v42-s23-2\n"
+const launchdPruneVersion = "p1-2-v42-s23-3\n"
 
 // Daemons backed by the App cryptex (141-08824-252.dmg). When a root lacks
 // private/preboot/Cryptexes/App (e.g. an older root booting offline before backfill, or a
@@ -191,7 +191,6 @@ var launchdDisabledLabels = []string{
 	"com.apple.backupd",
 	"com.apple.ind",
 	"com.apple.ndoagent",
-	"com.apple.devicecheckd",
 	"com.apple.watchlistd",
 	"com.apple.sportsd",
 	"com.apple.atc",
@@ -274,6 +273,10 @@ var accountServiceLabels = []string{
 // Restore their original Mach services on iOS and iPadOS, without scheduling
 // periodic work or starting them at boot. Keep the TV and watch policies.
 var iosAccountClients = []string{
+	// Let apps ask the original DeviceCheck service for support and
+	// receive the platform's result. Retain its device and entitlement
+	// requirements. Availability of a Mach endpoint implies no capability.
+	"com.apple.devicecheckd",
 	"com.apple.amsengagementd",
 	"com.apple.itunescloudd",
 	"com.apple.icloudmailagent",

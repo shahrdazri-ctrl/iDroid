@@ -11,7 +11,7 @@ import (
 )
 
 func TestRepairMissingAccountJobs(t *testing.T) {
-	for _, kind := range []string{"missing", "endpoints", "program", "unrelated"} {
+	for _, kind := range []string{"missing", "endpoints", "program", "missing-devicecheck", "unrelated"} {
 		t.Run(kind, func(t *testing.T) {
 			root := t.TempDir()
 			xpc := filepath.Join(root, "System/Library/xpc")
@@ -21,7 +21,10 @@ func TestRepairMissingAccountJobs(t *testing.T) {
 			cache := filepath.Join(xpc, "launchd.plist")
 			job := map[string]any{"Label": "com.apple.appstored",
 				"Program": "/usr/libexec/fixture", "MachServices": map[string]any{"fixture.store": true}}
-			jobs := map[string]any{"store": job, "other": map[string]any{"Label": "example.native"}}
+			device := map[string]any{"Label": "com.apple.devicecheckd", "Program": "/usr/libexec/fixture-dc",
+				"MachServices": map[string]any{"fixture.device": true}, "UserName": "mobile",
+				"_LimitLoadToDeviceTree": map[string]any{"fixture": true}}
+			jobs := map[string]any{"store": job, "device": device, "other": map[string]any{"Label": "example.native"}}
 			if err := writePlist(cache, map[string]any{"LaunchDaemons": jobs}); err != nil {
 				t.Fatal(err)
 			}
@@ -39,6 +42,8 @@ func TestRepairMissingAccountJobs(t *testing.T) {
 				delete(live["store"].(map[string]any), "MachServices")
 			case "program":
 				live["store"].(map[string]any)["Program"] = "/usr/libexec/wrong"
+			case "missing-devicecheck":
+				delete(live, "device")
 			case "unrelated":
 				live["added"] = map[string]any{"Label": "example.extra"}
 			}
@@ -55,6 +60,9 @@ func TestRepairMissingAccountJobs(t *testing.T) {
 				got, ok := binaryLaunchdJobs(cache)
 				if !ok || !reflect.DeepEqual(got["store"], job) {
 					t.Fatal("store service missing or changed")
+				}
+				if !reflect.DeepEqual(got["device"], device) {
+					t.Fatal("DeviceCheck service or its device restrictions changed")
 				}
 				if kind == "unrelated" && got["added"] == nil {
 					t.Fatal("lost unrelated job")

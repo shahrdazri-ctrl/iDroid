@@ -30,7 +30,7 @@ import iphone_camera
 
 WATCH = frozenset(("launchd", "SpringBoard", "backboardd", "configd", "idroid-dns",
                    "idroid-installd", "lsd", "Preferences", "AppStore", "accountsd",
-                   "akd", "appleaccountd", "amsaccountsd", "appstored", "itunesstored",
+                   "akd", "appleaccountd", "amsaccountsd", "appstored", "itunesstored", "devicecheckd",
                    "MobileSafari", "Runner", "DevRunner", "cameracaptured", "Camera", "Files",
                    "DocumentsApp", "fileproviderd", "PhotosFileProvi", "com.apple.Docum"))
 STATUS = {"+": "ok", "-": "unavailable", "?": "unknown", "H": "HTTP error",
@@ -1326,7 +1326,7 @@ def service_exits(events):
     names = (b"com.apple.DocumentManager.Service", b"PhotosFileProvider", b"fileproviderd",
              b"bird", b"cloudd", b"filecoordinationd", b"accountsd", b"appleaccountd", b"akd",
              b"AuthenticationServicesAgent", b"AKAppSSOExtension", b"amsaccountsd", b"appstored",
-             b"itunesstored", b"AppStore", b"cameracaptured", b"Camera")
+             b"itunesstored", b"devicecheckd", b"AppStore", b"cameracaptured", b"Camera")
     binary = b"(" + b"|".join(re.escape(name) for name in names) + b")"
     base = rb"ikernel: (?:jetsam: )?pid [0-9]+ \(/(?:System|usr|Applications)/[^\r\n]*/" + binary
     pattern = re.compile(base + rb", host [0-9]+\) (.*)\n")
