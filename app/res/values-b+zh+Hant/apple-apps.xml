@@ -4,6 +4,8 @@
     <string name="apple_apps_detail">在 iOS 中打開「設定」、App Store 或 TestFlight</string>
     <string name="apple_apps_help">在 iOS 的「設定」中點一下「Apple 帳號」即可登入或建立帳號。如果只想切換商店帳號，請選擇「媒體與購買項目」。\n\n登入和下載須經 Apple 驗證。部分服務和受保護的 App 需要此環境不具備的硬體。</string>
     <string name="apple_settings">「設定」中的 Apple 帳號</string>
+    <string name="apple_web">網頁版 Apple 帳號和 iCloud</string>
+    <string name="apple_web_help">在 iOS 的 Safari 中管理帳號或存取 iCloud。網頁登入不會自動登入「設定」或 App Store。</string>
     <string name="apple_store">打開 App Store</string>
     <string name="apple_testflight">打開 TestFlight 或其 App Store 頁面</string>
     <string name="apple_create">在 account.apple.com 建立帳號</string>

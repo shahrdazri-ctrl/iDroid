@@ -116,6 +116,7 @@ final class GuestQuickActions {
             activity.getString(R.string.apple_testflight),
             activity.getString(R.string.apple_create),
             activity.getString(R.string.apple_link),
+            activity.getString(R.string.apple_web),
             activity.getString(R.string.apple_check)
         };
         track(Dialogs.builder(activity).setTitle(R.string.apple_apps)
@@ -128,8 +129,19 @@ final class GuestQuickActions {
                         case 2: openWhenReady('T'); break;
                         case 3: openWhenReady('U'); break;
                         case 4: openWhenReady('J'); break;
-                        case 5: openWhenReady('K'); break;
+                        case 5: webAccounts(); break;
+                        case 6: openWhenReady('K'); break;
                     }
+                }).setNegativeButton(android.R.string.cancel, null).show());
+    }
+
+    private void webAccounts() {
+        String[] choices = {"account.apple.com", "iCloud.com"};
+        track(Dialogs.builder(activity).setTitle(R.string.apple_web)
+                .setMessage(R.string.apple_web_help)
+                .setItems(choices, (d, which) -> {
+                    close();
+                    openWhenReady(which == 0 ? 'H' : 'O');
                 }).setNegativeButton(android.R.string.cancel, null).show());
     }
 

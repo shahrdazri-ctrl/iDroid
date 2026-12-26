@@ -129,7 +129,7 @@ class SessionTest(unittest.TestCase):
             path.unlink()
             os.mkfifo(path, 0o600)
             with open(path, "rb", buffering=0, opener=lambda p, flags: os.open(p, flags | os.O_NONBLOCK)) as reader:
-                for value in (b"K", b"P", b"I", b"T", b"U", b"M"):
+                for value in (b"K", b"P", b"I", b"T", b"U", b"M", b"H", b"O"):
                     check["command"](path.parent, value)
                     self.assertEqual(reader.read(1), value)
                 check["command"](path.parent, b"G")
@@ -167,6 +167,9 @@ class SessionTest(unittest.TestCase):
         self.assertEqual(flags(b"P", "Settings\nApple Account\nSign In\nAirplane Mode\nWi-Fi"),
                          ("account", "sign-in", "settings-list"))
         self.assertEqual(flags(b"U", "Create your Apple Account\nFirst Name"), ("account", "sign-up-form"))
+        self.assertEqual(flags(b"H", "Apple Account\nSign In"), ("account", "sign-in", "account-web-sign-in"))
+        self.assertEqual(flags(b"O", "iCloud Sign In"), ("sign-in", "icloud-sign-in"))
+        self.assertEqual(flags(b"O", "Safari icloud.com"), ("safari-text",))
         self.assertEqual(flags(b"I", "Cannot Connect. Retry"), ("connection-error", "retry"))
         self.assertEqual(flags(b"T", "TestFlight\nGet\nRatings\nSecret info"),
                          ("testflight-title", "get-button-text", "product-details"))
@@ -268,7 +271,7 @@ class SessionTest(unittest.TestCase):
                 "processes": lambda *args: {"AppStore", "MobileSafari", "Preferences"},
                 "wait_for": lambda *args: False}), contextlib.redirect_stdout(io.StringIO()):
             for name, action in (("AppStore", b"I"), ("AppStore", b"T"), ("AppStore", b"M"), ("AppStore", b"G"),
-                                 ("MobileSafari", b"U")):
+                                 ("MobileSafari", b"U"), ("MobileSafari", b"O"), ("MobileSafari", b"H")):
                 observe(None, kernel, None, frames, name, action, action)
             observe.__globals__["read_panel"].side_effect = change
             observe(None, kernel, None, frames, "Preferences", b"P", b"P")

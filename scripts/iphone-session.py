@@ -50,7 +50,7 @@ def processes(kernel):
 
 
 def command(directory, value):
-    if value not in (b"P", b"I", b"K", b"U", b"T", b"M", b"G"):
+    if value not in (b"P", b"I", b"K", b"U", b"T", b"M", b"G", b"H", b"O"):
         raise ValueError("unexpected session action")
     # Exercise the Android share-link format using GarageBand's public
     # product number. The guest receives no user-supplied URL or receipt.
@@ -136,7 +136,7 @@ def screen_flags(action, text):
         flags.append("continue-text")
     if " welcome " in words or " what s new " in words:
         flags.append("welcome-text")
-    if action in (b"P", b"U"):
+    if action in (b"P", b"U", b"H", b"O"):
         if " apple account " in words or " apple id " in words:
             flags.append("account")
         if any(s in words for s in (" sign in ", " sign into ", " email or phone ", " another apple device ")):
@@ -152,8 +152,12 @@ def screen_flags(action, text):
         if action == b"P" and " settings " in words and sum(s in words for s in (
                 " airplane mode ", " wi fi ", " bluetooth ", " cellular ", " battery ", " general ")) >= 2:
             flags.append("settings-list")
-        if action == b"U" and " safari " in words:
+        if action != b"P" and " safari " in words:
             flags.append("safari-text")
+        if action == b"O" and (" icloud " in words or " i cloud " in words) and "sign-in" in flags:
+            flags.append("icloud-sign-in")
+        if action == b"H" and "account" in flags and "sign-in" in flags:
+            flags.append("account-web-sign-in")
     if action in (b"I", b"T", b"M", b"G"):
         if " app store " in words:
             flags.append("store-text")
@@ -333,6 +337,8 @@ def observe_screen(proc, kernel, sock, frames, name, action, target):
                 b"M": {"store-account", "sign-in", "store-intro"},
                 b"T": {"testflight-title"},
                 b"G": {"garageband-title"},
+                b"H": {"account-web-sign-in"},
+                b"O": {"icloud-sign-in"},
                 b"U": {"sign-up-form"}}[action]
     tapped = set()
     for attempt in range(4):
@@ -376,7 +382,7 @@ def launch(proc, kernel, sock, frames, name, action):
     before = frames.count
     already = name in processes(kernel)
     command(kernel.parent, action)
-    target = b"I" if action in (b"T", b"M", b"G") else action
+    target = {b"T": b"I", b"M": b"I", b"G": b"I", b"H": b"U", b"O": b"U"}.get(action, action)
     active = wait_for(proc, 45, lambda: foreground(kernel, target) and name in processes(kernel)
                       and frames.count > before)
     if active:
@@ -700,8 +706,12 @@ def inspect(proc, kernel, sock, address, job, developer):
     signup = launch(proc, kernel, sock, frames, "MobileSafari", b"U")
     print("Requesting the App Store account page on a fresh iPhone")
     launch(proc, kernel, sock, frames, "AppStore", b"M")
+    print("Requesting the Apple Account website in iOS")
+    launch(proc, kernel, sock, frames, "MobileSafari", b"H")
     print("Requesting the TestFlight listing on a fresh iPhone")
     listing = launch(proc, kernel, sock, frames, "AppStore", b"T")
+    print("Requesting the iCloud website in iOS")
+    launch(proc, kernel, sock, frames, "MobileSafari", b"O")
     print("Requesting the GarageBand listing via the shared product link")
     launch(proc, kernel, sock, frames, "AppStore", b"G")
     reachable = network_evidence(outcome)

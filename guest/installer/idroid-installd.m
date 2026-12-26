@@ -928,7 +928,8 @@ static void turnOffGuestBluetooth(void) {
 static void runAction(char command) {
   if (command == 'B') { turnOffGuestBluetooth(); return; }
   if (command == 'D' || command == 'K') { checkNetwork(command == 'K'); return; }
-  if (command == 'P' || command == 'I' || command == 'T' || command == 'U' || command == 'M') {
+  if (command == 'P' || command == 'I' || command == 'T' || command == 'U' || command == 'M' ||
+      command == 'H' || command == 'O') {
     dlopen("/System/Library/Frameworks/CoreServices.framework/CoreServices", RTLD_LAZY);
     LSApplicationWorkspace *ws = [NSClassFromString(@"LSApplicationWorkspace") defaultWorkspace];
     if (!openAppleApp(ws, command))

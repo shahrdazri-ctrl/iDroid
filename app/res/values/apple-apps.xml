@@ -4,6 +4,8 @@
     <string name="apple_apps_detail">Open Settings, App Store or TestFlight in iOS</string>
     <string name="apple_apps_help">In iOS Settings, tap Apple Account to sign in or create an account. To change only the store account, choose Media &amp; Purchases.\n\nApple verifies sign-ins and downloads. Some services and protected apps require hardware unavailable here.</string>
     <string name="apple_settings">Apple Account in Settings</string>
+    <string name="apple_web">Apple Account and iCloud on the web</string>
+    <string name="apple_web_help">Manage your account or access iCloud in iOS Safari. Web sign-in does not sign you in to Settings or the App Store.</string>
     <string name="apple_store">Open App Store</string>
     <string name="apple_testflight">Open TestFlight or its App Store page</string>
     <string name="apple_create">Create an account at account.apple.com</string>

@@ -23,6 +23,10 @@ static BOOL openAppleApp(LSApplicationWorkspace *ws, char command) {
              (canOpen && [ws openApplicationWithBundleID:@"com.apple.Preferences"]);
     case 'U':
       return openGuestPage(ws, @"https://account.apple.com/account");
+    case 'H':
+      return openGuestPage(ws, @"https://account.apple.com/");
+    case 'O':
+      return openGuestPage(ws, @"https://www.icloud.com/");
     case 'I':
       return canOpen && [ws openApplicationWithBundleID:kAppleStoreApp];
     case 'M':
