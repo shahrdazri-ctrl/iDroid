@@ -66,14 +66,58 @@ class SessionTest(unittest.TestCase):
 
     def test_labels_only(self):
         flags = check["screen_flags"]
-        self.assertEqual(flags(b"P", "Apple Account\nSign In Manually\nuser@example.org"), ("account", "sign-in"))
+        self.assertEqual(flags(b"P", "Apple Account\nSign In Manually\nuser@example.org"),
+                         ("account", "sign-in", "sign-in-choices"))
+        self.assertEqual(flags(b"P", "Apple Account\nEmail or Phone Number"), ("account", "sign-in", "identifier-form"))
+        self.assertEqual(flags(b"P", "Settings\nApple Account\nSign In\nAirplane Mode\nWi-Fi"),
+                         ("account", "sign-in", "settings-list"))
         self.assertEqual(flags(b"U", "Create your Apple Account\nFirst Name"), ("account", "sign-up-form"))
         self.assertEqual(flags(b"I", "Cannot Connect. Retry"), ("connection-error", "retry"))
         self.assertEqual(flags(b"T", "TestFlight\nGet\nRatings\nSecret info"),
                          ("testflight-title", "get-button-text", "product-details"))
         self.assertEqual(flags(b"T", "Today Games Apps Arcade Search"), ("store-tabs",))
         self.assertEqual(flags(b"I", "GETTING a game"), ())
+        self.assertEqual(flags(b"I", "Welcome to the App Store\nContinue"),
+                         ("continue-text", "welcome-text", "store-text", "store-intro"))
+        self.assertEqual(flags(b"I", "Personalized Ads"), ("privacy-prompt",))
         self.assertEqual(check["panel_flags"](b"I", (1, 1, 0, b"x")), ("invalid-frame",))
+
+    def test_signed_out_settings_navigation_only(self):
+        row = check["settings_row"]
+        choices = ("account", "sign-in", "sign-in-choices")
+        options = ("account", "sign-in", "settings-list")
+        words = [("apple", 200, 201, 123, 30, 90), ("account", 330, 205, 190, 40, 95)]
+        manual = [("sign", 220, 600, 80, 30, 95), ("in", 310, 600, 35, 30, 95),
+                  ("manually", 355, 600, 200, 30, 95)]
+        self.assertEqual(row(options, words, 800, 1600), (.45, .135))
+        self.assertEqual(row(choices, manual, 800, 1600), (387.5 / 800, 615 / 1600))
+        for unknown in (("account", "sign-in"), choices + ("settings-list",), options + ("privacy-prompt",),
+                        options + ("continue-text",), options + ("sign-in-error",), options + ("identifier-form",)):
+            self.assertIsNone(row(unknown, words + manual, 800, 1600))
+        for other in (manual, words * 2, words + [("password", 40, 30, 120, 50, 99)],
+                      [words[0], ("account", 330, 203, 190, 40, 79)],
+                      [words[0], ("account", 330, 250, 190, 40, 99)]):
+            self.assertIsNone(row(options, other, 800, 1600))
+
+    def test_no_touch_on_non_settings_screens_or_a_changed_screen(self):
+        observe = check["observe_screen"]
+        kernel, frames = mock.Mock(), mock.Mock()
+        frames.closed = False
+        frames.last = (800, 1600, 0, b"frame")
+        labels = ("account", "sign-in", "settings-list")
+        words = [("apple", 200, 201, 123, 30, 90), ("account", 330, 205, 190, 40, 95)]
+        def change(*args):
+            frames.last = (800, 1600, frames.last[2] + 1, b"changed")
+            return labels, words
+        with mock.patch.object(check["panel"], "touch") as tap, mock.patch.dict(observe.__globals__, {
+                "read_panel": mock.Mock(return_value=(labels, words)), "foreground": lambda *args: True,
+                "processes": lambda *args: {"AppStore", "MobileSafari", "Preferences"},
+                "wait_for": lambda *args: False}), contextlib.redirect_stdout(io.StringIO()):
+            for name, action in (("AppStore", b"I"), ("AppStore", b"T"), ("MobileSafari", b"U")):
+                observe(None, kernel, None, frames, name, action, action)
+            observe.__globals__["read_panel"].side_effect = change
+            observe(None, kernel, None, frames, "Preferences", b"P", b"P")
+            tap.assert_not_called()
 
     def test_no_network_pass_from_a_page_alone(self):
         out = io.StringIO()

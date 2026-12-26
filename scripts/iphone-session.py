@@ -4,8 +4,10 @@
 
 No account, purchases, downloads from the store or screenshots. Exercise the
 panel's public HTTPS checks, Settings, App Store, account creation page and
-public TestFlight listing. Only the locally built LaunchProbe gets touch input.
-Report named processes, frame counts and fixed results, never screen contents.
+public TestFlight listing. Touch only known navigation rows in the signed-out
+Settings app and the locally built LaunchProbe. Never enter text or interact
+with authentication fields, authorization requests or the store. Report named
+processes, frame counts and fixed results, never screen contents.
 """
 import json
 import os
@@ -117,12 +119,27 @@ def screen_flags(action, text):
     flags = []
     if any(s in words for s in (" cannot connect ", " unable to connect ", " not connected ",
                                 " connection failed ", " cannot load ", " no internet ", " offline ",
-                                " cannot open the page ", " could not connect ", " could not load ")):
+                                " cannot open the page ", " could not connect ", " could not load ",
+                                " internet connection appears ", " network connection was lost ",
+                                " an error occurred ", " cannot load page ", " failed to load ")):
         flags.append("connection-error")
     if " retry " in words or " try again " in words:
         flags.append("retry")
     if " unable to sign in " in words or " verification failed " in words:
         flags.append("sign-in-error")
+    if " loading " in words:
+        flags.append("loading")
+    if " update required " in words or " software update " in words:
+        flags.append("update-text")
+    if any(s in words for s in (" personalised ads ", " personalized ads ", " personalized recommendations ",
+                                " allow tracking ", " ask app not to track ", " allow notifications ")):
+        flags.append("privacy-prompt")
+    if " terms and conditions " in words or " terms of use " in words:
+        flags.append("terms-text")
+    if " continue " in words:
+        flags.append("continue-text")
+    if " welcome " in words or " what s new " in words:
+        flags.append("welcome-text")
     if action in (b"P", b"U"):
         if " apple account " in words or " apple id " in words:
             flags.append("account")
@@ -130,7 +147,21 @@ def screen_flags(action, text):
             flags.append("sign-in")
         if " create " in words and any(s in words for s in (" last name ", " first name ", " birthday ", " date of birth ")):
             flags.append("sign-up-form")
+        if any(s in words for s in (" email or phone ", " email address or phone ", " email or mobile ",
+                                    " enter your email ", " email address or mobile ")):
+            flags.append("identifier-form")
+        if " another apple device " in words or " sign in manually " in words or " sign in with email " in words:
+            flags.append("sign-in-choices")
+        if action == b"P" and " settings " in words and sum(s in words for s in (
+                " airplane mode ", " wi fi ", " bluetooth ", " cellular ", " battery ", " general ")) >= 2:
+            flags.append("settings-list")
+        if action == b"U" and " safari " in words:
+            flags.append("safari-text")
     if action in (b"I", b"T"):
+        if " app store " in words:
+            flags.append("store-text")
+        if " sign in " in words:
+            flags.append("sign-in")
         if " app store " in words and (" continue " in words or " welcome " in words):
             flags.append("store-intro")
         if sum(s in words for s in (" today ", " games ", " apps ", " arcade ", " search ")) >= 3:
@@ -141,6 +172,9 @@ def screen_flags(action, text):
             flags.append("get-button-text")
         if any(s in words for s in (" developer ", " age rating ", " reviews ", " ratings ", " preview ")):
             flags.append("product-details")
+        if any(s in words for s in (" editors choice ", " app of the day ", " game of the day ",
+                                    " new apps ", " top charts ", " try it free ", " in app purchases ")):
+            flags.append("catalog-text")
     if action == b"L":
         if " launchprobe " in words or " launch probe " in words:
             flags.append("probe-title")
@@ -153,27 +187,102 @@ def screen_flags(action, text):
     return tuple(flags)
 
 
-def panel_flags(action, frame):
+def read_panel(action, frame, mode="11"):
     if not frame:
-        return ("no-frame",)
+        return ("no-frame",), ()
     width, height, _, rgba = frame
     if width * height * 4 != len(rgba) or not 0 < len(rgba) <= panel.MAX_FRAME_BYTES:
-        return ("invalid-frame",)
+        return ("invalid-frame",), ()
     # The green channel preserves contrast for black, white and system blue.
     # PGM over stdin avoids creating a screenshot or an OCR output file.
     pixels = f"P5\n{width} {height}\n255\n".encode("ascii") + rgba[1::4]
     try:
-        task = subprocess.run(["tesseract", "stdin", "stdout", "-l", "eng", "--psm", "11", "--dpi", "240"],
+        task = subprocess.run(["tesseract", "stdin", "stdout", "-l", "eng", "--psm", mode, "--dpi", "240", "tsv"],
                               input=pixels, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=10,
                               env={"PATH": os.defpath, "OMP_THREAD_LIMIT": "1", "LC_ALL": "C"})
     except (OSError, subprocess.TimeoutExpired):
-        return ("ocr-unavailable",)
+        return ("ocr-unavailable",), ()
     if task.returncode:
-        return ("ocr-error",)
-    return screen_flags(action, task.stdout.decode("utf-8", errors="ignore"))
+        return ("ocr-error",), ()
+    boxes = []
+    for line in task.stdout.decode("utf-8", errors="ignore").splitlines():
+        fields = line.split("\t", 11)
+        if len(fields) != 12 or fields[0] != "5":
+            continue
+        try:
+            x, y, w, h = map(int, fields[6:10])
+            confidence = float(fields[10])
+        except ValueError:
+            continue
+        if 0 <= x < x + w <= width and 0 <= y < y + h <= height and 0 <= confidence <= 100:
+            boxes.append((fields[11].lower(), x, y, w, h, confidence))
+    return screen_flags(action, " ".join(box[0] for box in boxes)), boxes
 
 
-def launch(proc, kernel, frames, name, action):
+def panel_flags(action, frame):
+    return read_panel(action, frame)[0]
+
+
+def settings_row(flags, boxes, width, height):
+    """Only the two navigation rows of a fresh signed-out Preferences screen."""
+    if "account" not in flags or "sign-in" not in flags or set(flags) - {
+            "account", "sign-in", "settings-list", "sign-in-choices"}:
+        return None
+    if any(b[0] in ("ok", "agree", "allow", "cancel", "password", "verify", "error", "code") for b in boxes):
+        return None
+    if "settings-list" in flags and "sign-in-choices" not in flags:
+        label = ("apple", "account")
+        top, bottom = 0.1, 0.43
+    elif "sign-in-choices" in flags and "settings-list" not in flags:
+        label = ("sign", "in", "manually")
+        top, bottom = 0.25, 0.93
+    else:
+        return None
+    hits = []
+    for i in range(len(boxes) - len(label) + 1):
+        row = boxes[i:i + len(label)]
+        if tuple(b[0] for b in row) != label or min(b[5] for b in row) < 80:
+            continue
+        if any(not (0 <= b[1] - (a[1] + a[3]) <= width * .05 and
+                    abs(b[2] - a[2]) <= height * .012) for a, b in zip(row, row[1:])):
+            continue
+        x = (row[0][1] + row[-1][1] + row[-1][3]) / (2 * width)
+        y = (row[0][2] + row[0][4] / 2) / height
+        if .1 < x < .9 and top < y < bottom:
+            hits.append((x, y))
+    return hits[0] if len(hits) == 1 else None
+
+
+def observe_screen(proc, kernel, sock, frames, name, action, target):
+    # StoreKit and WebKit can launch a foreground process long before
+    # rendering their first page, particularly on the CI CPU renderer.
+    expected = {b"P": {"identifier-form", "sign-in-choices", "settings-list"},
+                b"I": {"store-tabs", "store-intro", "catalog-text"},
+                b"T": {"testflight-title", "product-details"},
+                b"U": {"sign-up-form"}}[action]
+    for attempt in range(3):
+        if not foreground(kernel, target) or name not in processes(kernel) or frames.closed:
+            return
+        frame = frames.last
+        flags, boxes = read_panel(action, frame, "6" if attempt == 2 else "11")
+        print(f"{name}  visible markers", *(flags or ("none-recognized",)))
+        if action == b"P" and frame:
+            row = settings_row(flags, boxes, *frame[:2])
+            # If content changed during OCR, wait for a settled page.
+            if row and attempt < 2 and foreground(kernel, b"P") and frames.last == frame:
+                panel.touch(sock, 0, *row)
+                time.sleep(0.08)
+                panel.touch(sock, 2, *row)
+                time.sleep(5)
+                continue
+        if expected.intersection(flags) or attempt == 2:
+            return
+        if not wait_for(proc, 7, lambda: not foreground(kernel, target)):
+            continue
+        return
+
+
+def launch(proc, kernel, sock, frames, name, action):
     before = frames.count
     already = name in processes(kernel)
     command(kernel.parent, action)
@@ -185,8 +294,8 @@ def launch(proc, kernel, frames, name, action):
     running = name in processes(kernel)
     front = foreground(kernel, target)
     print(f"{name}  pre-existing={already}  running={running}  foreground={front}  new panel frames={frames.count - before}")
-    flags = panel_flags(action, frames.last)
-    print(f"{name}  visible markers", *(flags or ("none-recognized",)))
+    if active and front and running:
+        observe_screen(proc, kernel, sock, frames, name, action, target)
     return active and running and front and not frames.closed
 
 
@@ -308,12 +417,12 @@ def inspect(proc, kernel, sock, address, job):
     finally:
         os.close(fd)
         check.unlink()
-    account = launch(proc, kernel, frames, "Preferences", b"P")
-    store = launch(proc, kernel, frames, "AppStore", b"I")
+    account = launch(proc, kernel, sock, frames, "Preferences", b"P")
+    store = launch(proc, kernel, sock, frames, "AppStore", b"I")
     outcome = report(data)
-    signup = launch(proc, kernel, frames, "MobileSafari", b"U")
+    signup = launch(proc, kernel, sock, frames, "MobileSafari", b"U")
     print("Requesting the TestFlight listing on a fresh iPhone")
-    listing = launch(proc, kernel, frames, "AppStore", b"T")
+    listing = launch(proc, kernel, sock, frames, "AppStore", b"T")
     reachable = network_evidence(ready.parent)
     sideload(proc, kernel, sock, frames, job)
     # TestFlight is a separate download and should be absent from a clean root.
