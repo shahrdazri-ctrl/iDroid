@@ -40,21 +40,22 @@ final class AppleCatalog {
     final String term;
 
     AppleCatalog(Page page, String region, String term) {
-        if (page == null || region == null || !REGION.matcher(region).matches())
+        if (page == null || !validRegion(region) || (page == Page.SEARCH && !validTerm(term)))
             throw new IllegalArgumentException();
         this.page = page;
         this.region = region.toLowerCase(Locale.ROOT);
-        this.term = page == Page.SEARCH && term != null ? term.trim() : "";
-        if (page == Page.SEARCH && !validTerm(this.term)) throw new IllegalArgumentException();
+        this.term = page == Page.SEARCH ? term.trim() : "";
     }
 
     static String initialRegion(Locale locale) {
         String region = locale.getCountry();
-        return REGION.matcher(region).matches() ? region.toUpperCase(Locale.ROOT) : "US";
+        return validRegion(region) ? region.toUpperCase(Locale.ROOT) : "US";
     }
 
     static boolean validRegion(String region) {
         if (region == null || !REGION.matcher(region).matches()) return false;
+        // Apple's Kosovo storefront uses the user-assigned ISO code XK.
+        if ("XK".equalsIgnoreCase(region)) return true;
         for (String country : Locale.getISOCountries())
             if (country.equalsIgnoreCase(region)) return true;
         return false;
@@ -158,6 +159,7 @@ final class AppleCatalog {
     }
 
     List<Item> fetch() throws IOException {
+        if (Thread.currentThread().isInterrupted()) throw new IOException();
         long start = System.nanoTime();
         if (page == Page.SEARCH) reserveSearch(start);
         HttpsURLConnection connection = (HttpsURLConnection) url().openConnection();
@@ -170,10 +172,13 @@ final class AppleCatalog {
             connection.setRequestProperty("Accept", "application/json");
             connection.setRequestProperty("User-Agent", "S23Lab");
             int status = connection.getResponseCode();
+            if (Thread.currentThread().isInterrupted()) throw new IOException();
             if (status == 429) throw new TooFrequent();
             if (status != 200 || connection.getContentLengthLong() > MAX_BYTES) throw new IOException();
             try (InputStream stream = connection.getInputStream()) {
-                return parse(read(stream, start));
+                String body = read(stream, start);
+                if (Thread.currentThread().isInterrupted()) throw new IOException();
+                return parse(body);
             }
         } finally {
             connection.disconnect();

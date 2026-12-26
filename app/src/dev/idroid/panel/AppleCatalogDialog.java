@@ -53,7 +53,9 @@ final class AppleCatalogDialog {
         input.setHint(hint);
         input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
                 | (code ? InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS : 0));
-        input.setFilters(new InputFilter[]{new InputFilter.LengthFilter(limit)});
+        // Keep one extra code point so pasting an overlong value (e.g. USA)
+        // cannot silently turn into a valid request for a different region.
+        input.setFilters(new InputFilter[]{new InputFilter.LengthFilter(limit + 2)});
         input.setImeOptions((code ? EditorInfo.IME_ACTION_DONE : EditorInfo.IME_ACTION_SEARCH)
                 | EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
         input.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
@@ -81,20 +83,23 @@ final class AppleCatalogDialog {
         CharSequence[] charts = {activity.getString(R.string.catalog_free), activity.getString(R.string.catalog_paid)};
         Dialogs.Modal modal = Dialogs.builder(activity).setTitle(R.string.catalog_title)
                 .setMessage(activity.getString(R.string.catalog_help, region)).setView(input)
-                .setItems(charts, (d, i) -> load(i == 0 ? AppleCatalog.Page.FREE : AppleCatalog.Page.PAID))
+                .setItems(charts, (d, i) -> {
+                    term = input.getText().toString();
+                    load(i == 0 ? AppleCatalog.Page.FREE : AppleCatalog.Page.PAID);
+                })
                 .setNeutralButton(activity.getString(R.string.catalog_region, region), (d, i) -> {
-                    term = input.getText().toString().trim();
+                    term = input.getText().toString();
                     chooseRegion();
                 })
                 .setNegativeButton(android.R.string.cancel, null)
                 .setPositiveButton(R.string.catalog_search, null).create();
         showInput(modal, input, () -> {
-            String text = input.getText().toString().trim();
+            String text = input.getText().toString();
             if (!AppleCatalog.validTerm(text)) {
                 input.setError(activity.getString(R.string.catalog_hint));
                 return;
             }
-            term = text;
+            term = text.trim();
             modal.dismiss();
             load(AppleCatalog.Page.SEARCH);
         });
@@ -133,11 +138,10 @@ final class AppleCatalogDialog {
                 main.post(() -> finish(busy, page, null, R.string.catalog_unavailable));
             }
         }, "apple-catalog");
-        busy.setOnCancelListener(d -> worker.interrupt());
-        busy.setOnShowListener(d -> busy.getButton(DialogInterface.BUTTON_NEGATIVE).setOnClickListener(v -> busy.cancel()));
+        busy.onClose(worker::interrupt);
         track.accept(busy);
         busy.show();
-        worker.start();
+        if (busy.isShowing()) worker.start();
     }
 
     private void finish(Dialogs.Modal busy, AppleCatalog.Page page, List<AppleCatalog.Item> items, int error) {

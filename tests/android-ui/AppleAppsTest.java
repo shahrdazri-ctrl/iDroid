@@ -263,13 +263,19 @@ public class AppleAppsTest {
                 + "&country=us&media=software&entity=software&limit=10", search.url().toString());
         assertEquals("US", AppleCatalog.initialRegion(Locale.ROOT));
         assertEquals("JP", AppleCatalog.initialRegion(Locale.JAPAN));
+        assertEquals("US", AppleCatalog.initialRegion(new Locale("en", "ZZ")));
+        assertEquals("XK", AppleCatalog.initialRegion(new Locale("sq", "XK")));
+        assertTrue(AppleCatalog.validRegion("xk"));
         assertTrue(AppleCatalog.validRegion("de"));
         assertFalse(AppleCatalog.validRegion("zz"));
-        for (String value : new String[]{"uS!", "üa", "u/s", "Kr", "UK?", "", null})
+        for (String value : new String[]{"uS!", "üa", "u/s", "Kr", "UK?", "zz", "", null})
             assertThrows(IllegalArgumentException.class, () -> new AppleCatalog(AppleCatalog.Page.FREE, value, ""));
         for (String value : new String[]{"testflight.apple.com/join/AbCd1234", "https://secret.invalid/",
-                "a\nb", "a\u202eb", "test".repeat(30), "", " ", null})
+                "a\nb", "\nkeyboard", "a\u202eb", "test".repeat(30), " ".repeat(100) + "a", "", " ", null}) {
             assertFalse(AppleCatalog.validTerm(value));
+            assertThrows(IllegalArgumentException.class,
+                    () -> new AppleCatalog(AppleCatalog.Page.SEARCH, "us", value));
+        }
         List<AppleCatalog.Item> items = search.parse(SEARCH);
         assertEquals(1, items.size());
         assertEquals("https://apps.apple.com/us/app/id899247664", items.get(0).url);
@@ -311,10 +317,16 @@ public class AppleAppsTest {
         input.setText("https://testflight.apple.com/join/AbCd1234");
         tap(R.string.catalog_search);
         assertNotNull(input.getError());
+        input.setText("music".repeat(21));
+        tap(R.string.catalog_search);
+        assertNotNull(input.getError());
         input.setText("piano");
         row(activity.getString(R.string.catalog_region, AppleCatalog.initialRegion(Locale.getDefault()))).performClick();
         EditText region = (EditText) row(AppleCatalog.initialRegion(Locale.getDefault()));
         region.setText("zz");
+        tap(android.R.string.ok);
+        assertNotNull(region.getError());
+        region.setText("USA");
         tap(android.R.string.ok);
         assertNotNull(region.getError());
         region.setText("jp");
@@ -333,14 +345,18 @@ public class AppleAppsTest {
         AtomicReference<String> opened = new AtomicReference<>();
         AtomicReference<Thread> worker = new AtomicReference<>();
         CountDownLatch started = new CountDownLatch(1);
+        CountDownLatch chartStarted = new CountDownLatch(1);
+        CountDownLatch chartInterrupted = new CountDownLatch(1);
         CountDownLatch release = new CountDownLatch(1);
         AppleCatalogDialog dialog = new AppleCatalogDialog(activity, modal -> {}, opened::set, query -> {
             worker.set(Thread.currentThread());
             started.countDown();
             if (query.page != AppleCatalog.Page.SEARCH) {
+                chartStarted.countDown();
                 try {
                     release.await(5, TimeUnit.SECONDS);
                 } catch (InterruptedException expected) {
+                    chartInterrupted.countDown();
                     // Simulate a non-cancellable read that completes after Cancel.
                 }
             }
@@ -364,15 +380,50 @@ public class AppleAppsTest {
         opened.set(null);
         dialog.show();
         tap(R.string.catalog_free);
+        assertTrue(chartStarted.await(5, TimeUnit.SECONDS));
         Dialog busy = latest();
         row(R.string.catalog_loading);
         tap(android.R.string.cancel);
+        idle();
+        assertTrue(chartInterrupted.await(1, TimeUnit.SECONDS));
         release.countDown();
         worker.get().join(5000);
+        assertFalse(worker.get().isAlive());
         idle();
         assertSame(busy, ShadowDialog.getLatestDialog());
         assertFalse(busy.isShowing());
         assertNull(opened.get());
+    }
+
+    @Test public void closingCatalogWhileLoadingInterruptsTheCurrentRequest() throws Exception {
+        prepare();
+        MainActivity activity = Robolectric.buildActivity(MainActivity.class).get();
+        CountDownLatch started = new CountDownLatch(1);
+        CountDownLatch stopped = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        AppleCatalogDialog dialog = new AppleCatalogDialog(activity, modal -> {}, url -> fail(), query -> {
+            started.countDown();
+            try {
+                release.await(5, TimeUnit.SECONDS);
+            } catch (InterruptedException expected) {
+                stopped.countDown();
+            }
+            throw new IOException();
+        });
+        dialog.show();
+        tap(R.string.catalog_paid);
+        assertTrue(started.await(5, TimeUnit.SECONDS));
+        Dialog busy = latest();
+        busy.dismiss();
+        idle();
+        try {
+            assertTrue(stopped.await(1, TimeUnit.SECONDS));
+        } finally {
+            release.countDown();
+        }
+        idle();
+        assertFalse(busy.isShowing());
+        assertSame(busy, ShadowDialog.getLatestDialog());
     }
 
     private static void inspectHelper(Application app, Path root) {

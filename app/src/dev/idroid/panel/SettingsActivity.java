@@ -903,6 +903,7 @@ public final class SettingsActivity extends Activity {
             summaryRes = Device.current(this) == Device.PAD
                     ? R.string.share_detail_pad : R.string.share_detail;
         else if (titleRes == R.string.ipa_history) summaryRes = R.string.ipa_history_detail;
+        else if (titleRes == R.string.apple_apps) summaryRes = R.string.apple_apps_detail;
         else if (titleRes == R.string.nav_title) summaryRes = R.string.nav_detail;
         else if (titleRes == R.string.nav_button) summaryRes = R.string.nav_button_detail;
         else if (titleRes == R.string.clip_title) summaryRes = R.string.clip_detail;
@@ -1290,7 +1291,9 @@ public final class SettingsActivity extends Activity {
                         R.drawable.ic_ui_home_apps, green);
                 if (phone) {
                     indexSetting(R.string.apple_apps,
-                            "apple id icloud account create login sign in purchases app store testflight 苹果 账户 商店 登录", Page.APPS,
+                            "apple id icloud account create login sign in purchases app store testflight catalog charts 苹果 账户 商店 登录"
+                                    + searchTranslations(R.string.catalog_title, R.string.catalog_free,
+                                            R.string.catalog_paid, R.string.catalog_search), Page.APPS,
                             R.drawable.ic_ui_home_apps, green);
                     indexSetting(R.string.clip_title,
                             "clipboard copy paste sync 剪贴板 复制 粘贴 同步", Page.APPS,

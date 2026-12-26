@@ -404,6 +404,13 @@ listing and the iPhone command. A separate local replay of public US, UK and
 Japanese responses checked all 129 returned rows. These tests did not
 install an iOS app or sign in.
 
+Apple also returned 25 top free apps and seven TestFlight search results
+for Kosovo (`XK`). The extended Android 16 and 17 replays checked all
+161 entries across the four regions. An unknown system region falls back
+to US. Entering an invalid or overlong code in the catalog keeps the
+dialog open. The tests also close the menu while a chart is loading
+and check that no result appears after dismissal.
+
 ## Android menu and installer
 
 The model tests cover all nine Galaxy S23 Ultra model strings in the

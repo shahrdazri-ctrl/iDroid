@@ -4,7 +4,7 @@
     <string name="apple_store_graphics">目前畫面由 CPU 合成。如果 App Store 中沒有「繼續」按鈕，請嘗試選擇 Turnip 圖形驅動程式，儲存工作後再重新啟動 iOS。</string>
     <string name="apple_tweaks_help">外掛模組可能讀取登入資訊或干擾 Apple 服務。如果已啟用外掛注入，請在 S23 Lab → 設定 → 裝置中關閉，然後重新啟動 iOS 再登入。</string>
     <string name="apple_apps">Apple 帳號與 App</string>
-    <string name="apple_apps_detail">在 iOS 中打開「設定」、App Store 或 TestFlight</string>
+    <string name="apple_apps_detail">尋找 iPhone App，或在 iOS 中打開「設定」、App Store 或 TestFlight</string>
     <string name="apple_apps_help">在 iOS 的「設定」中點一下「Apple 帳號」，然後選擇「手動登入」或「沒有 Apple 帳號？」。若要管理商店帳號，請選擇「媒體與購買項目」。\n\n登入和下載須經 Apple 驗證。部分服務和受保護的 App 需要此環境不具備的硬體。</string>
     <string name="apple_settings">「設定」中的 Apple 帳號</string>
     <string name="apple_web">網頁版 Apple 帳號和 iCloud</string>

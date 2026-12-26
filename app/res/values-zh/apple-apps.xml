@@ -4,7 +4,7 @@
     <string name="apple_store_graphics">当前屏幕由 CPU 合成。如果 App Store 中没有“继续”按钮，请尝试选择 Turnip 图形驱动，保存工作后重新启动 iOS。</string>
     <string name="apple_tweaks_help">插件可能读取登录信息，或影响 Apple 服务。如果启用了插件注入，请在 S23 Lab → 设置 → 设备中关闭，然后重新启动 iOS 再登录。</string>
     <string name="apple_apps">Apple 账户与应用</string>
-    <string name="apple_apps_detail">在 iOS 中打开“设置”、App Store 或 TestFlight</string>
+    <string name="apple_apps_detail">查找 iPhone 应用，或在 iOS 中打开“设置”、App Store 或 TestFlight</string>
     <string name="apple_apps_help">在 iOS 的“设置”中轻点“Apple 账户”，然后选择“手动登录”或“没有 Apple 账户？”。要管理商店账户，请选择“媒体与购买项目”。\n\n登录和下载需要经过 Apple 验证。部分服务和受保护的应用需要此环境不具备的硬件。</string>
     <string name="apple_settings">“设置”中的 Apple 账户</string>
     <string name="apple_web">网页版 Apple 账户和 iCloud</string>

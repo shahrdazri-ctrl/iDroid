@@ -138,6 +138,7 @@ final class Dialogs {
         private final MaxHeightScrollView bodyScroll;
         private final LinearLayout buttonBar;
         private final boolean hasButtonBar;
+        private Runnable closeAction;
 
         Modal(Context context, Builder b) {
             super(context, R.style.Idroid_Dialog_Transparent);
@@ -304,9 +305,18 @@ final class Dialogs {
             updateBodyLimit();
         }
 
+        // One-shot cleanup on explicit cancel and on owner dismissal. The
+        // owner keeps its own OnDismissListener to track the active dialog.
+        void onClose(Runnable action) {
+            closeAction = action;
+        }
+
         @Override
         protected void onStop() {
             super.onStop();
+            Runnable action = closeAction;
+            closeAction = null;
+            if (action != null) action.run();
         }
 
         private Button button(Builder.ButtonSpec spec, final int which, boolean primary) {
