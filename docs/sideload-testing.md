@@ -495,7 +495,9 @@ from [Apple's TestFlight search link](https://apps.apple.com/us/iphone/search?te
 on a fresh guest. The comparison requires the native app in front
 and a new frame. It checks for the query, a separate result with the
 TestFlight subtitle and the Search tab in two readings. It never taps
-a result. A match counts separately from category browsing and the
+a result. If a TestFlight heading remains above an empty connection
+error, two matching reads of all five tabs allow one visit to Today.
+A match counts separately from category browsing and the
 free app check, which still requires a verified product page.
 
 Use **store_apps** for the same first launch via Apple's

@@ -431,6 +431,45 @@ class StoreTest(unittest.TestCase):
             self.assertIsNone(store.search_tab(failed, other, 800, 1600))
             self.assertIsNone(store.search_tab(other, failed, 800, 1600))
 
+    @mock.patch("time.sleep")
+    def test_today_after_search_needs_only_an_empty_stable_search_error(self, _):
+        check = session["check_today_after_search"]
+        env = dict(IDROID_STORE_COMPOSITOR="1", IDROID_VERIFY_STORE="1", IDROID_STORE_SEARCH="1",
+                   GITHUB_EVENT_NAME="workflow_dispatch", IDROID_TARGET="local",
+                   RUNNER_OS="Linux", RUNNER_ARCH="ARM64")
+        tabs = category("today")[1][:5]
+        error = [box("cannot", 263, 600), box("connect", 342, 600), box("retry", 365, 799)]
+        query = box("testflight", 107, 153, 130)
+        failed = page([query] + error + tabs)
+        checkpoint = mock.Mock()
+        args = self.frames, self.active, self.read, self.tap, checkpoint
+        with mock.patch.dict(os.environ, env, clear=True):
+            self.read.return_value = failed
+            for key in env:
+                with mock.patch.dict(os.environ, {key: "0"}):
+                    self.assertFalse(check(*args))
+            self.read.assert_not_called()
+            self.assertTrue(check(*args))
+            self.tap.assert_called_once_with((80/800, 1462/1600))
+            checkpoint.assert_called_once_with("Today after search")
+            self.tap.reset_mock()
+            self.assertFalse(store.offline_catalog(*failed))
+            for labels in (error + tabs, [query] + error + tabs[1:], [query] + tabs, [query] + error + tabs +
+                           [box("ads", 43, 1441)], [query, query] + error + tabs,
+                           [box("testflight", 100, 550)] + error + tabs,
+                           [query] + error + [box(s, x+18, y) for s, x, y, *_ in tabs]):
+                self.read.side_effect = [failed, page(labels)]
+                self.assertFalse(check(*args))
+            for term in ("install", "get", "continue", "profile account", "agree", "terms", "sign in",
+                         "payment", "confirm", "developer", "apple account", "$0.99", "retry", "password"):
+                other = page(failed[1] + [box(t, 76, 630) for t in term.split()])
+                self.read.side_effect = [failed, other]
+                self.assertFalse(check(*args), term)
+            self.read.side_effect = [failed, failed]
+            checkpoint.side_effect = lambda *_: setattr(self.frames, "last", (*self.frame[:2], 1, b"other"))
+            self.assertFalse(check(*args))
+            self.tap.assert_not_called()
+
     def test_store_service_error_signals_never_export_guest_text(self):
         with tempfile.TemporaryDirectory() as work:
             path = Path(work) / "events"

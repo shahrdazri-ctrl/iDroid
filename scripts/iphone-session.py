@@ -2473,6 +2473,10 @@ def store_first_run(frames, active, read, tap, checkpoint=lambda _: None):
                 or store_launch_copy(flags, boxes, *frame[:2])
                 or "loading" in flags and not iphone_store.barrier((f for f in flags if f != "loading"), boxes)):
             continue
+        if (os.getenv("IDROID_STORE_SEARCH") == "1" and
+                iphone_store.offline_search(flags, boxes, *frame[:2])):
+            # Leave the result and any navigation to the independent checks below.
+            return True
         if iphone_store.offline_catalog(flags, boxes):
             # A first load can fail before the system resolver and store
             # services are ready. Retry only the public catalog once.
@@ -2529,6 +2533,28 @@ def store_first_run(frames, active, read, tap, checkpoint=lambda _: None):
             return False
         return True
     return False
+
+
+def check_today_after_search(frames, active, read, tap, checkpoint):
+    """Try the public Today tab once after an empty TestFlight search, before any Get."""
+    if (not disposable_store() or os.getenv("IDROID_STORE_SEARCH") != "1" or
+            not frames.last or frames.closed or not active()):
+        return False
+    frame = frames.last
+    a = read(b"I", frame, "11")
+    if not iphone_store.offline_search(*a, *frame[:2]):
+        return False
+    b = read(b"I", frame, "red")
+    point = iphone_store.today_from_search(a, b, *frame[:2])
+    if not point or frames.closed or not active() or frames.last != frame:
+        return False
+    checkpoint("Today after search")
+    if frames.closed or not active() or frames.last != frame:
+        return False
+    print("Store check  opening Today after the TestFlight search error")
+    tap(point)
+    time.sleep(12)
+    return True
 
 
 def confirmed_store_error(frames, active, read):
@@ -2761,6 +2787,8 @@ def verify_store(proc, kernel, sock, frames, outcome, audio=None, checkpoint=lam
 
         results = ready and iphone_store.read_twice(frames, active, read_panel, b"I", search_result, 5)
         print("Store search  native TestFlight result", "verified" if results else "unverified")
+        if ready and not results:
+            check_today_after_search(frames, active, read_panel, tap, checkpoint)
     browsed = ready and iphone_store.browse(frames, active, read_panel, tap, tries=tries)
     sent = registered = launched = False
     if outcome[1:3] != "+-" or outcome[7] != "+":

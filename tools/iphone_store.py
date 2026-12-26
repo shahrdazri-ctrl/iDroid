@@ -122,20 +122,57 @@ def other_public_tab(a, b, width, height):
     return None
 
 
-def search_tab(a, b, width, height):
-    """Search has its own feed. Require all five tabs on the same empty page."""
-    if not all(offline_catalog(*page) and not has_price(page[1]) for page in (a, b)):
-        return None
+def matching_bar(a, b, width, height):
+    """Both readings must show the same five tabs in the expected order."""
     left, right = (tab_geometry(boxes, width, height) for _, boxes in (a, b))
     for bar in (left, right):
         if tuple(sorted(bar, key=bar.get)) != TABS or bar["search"][0] < .8:
             return None
     if not all(matching_point(left[key], right[key]) for key in TABS):
         return None
+    return left
+
+
+def search_tab(a, b, width, height):
+    """Search has its own feed. Require all five tabs on the same empty page."""
+    if not all(offline_catalog(*page) and not has_price(page[1]) for page in (a, b)):
+        return None
+    bar = matching_bar(a, b, width, height)
+    if not bar:
+        return None
     if any(box[0] == "search" and center(box, width, height)[1] < .84
            for _, boxes in (a, b) for box in boxes):
         return None
-    return left["search"]
+    return bar["search"]
+
+
+def offline_search(flags, boxes, width, height):
+    """The known TestFlight search field above an otherwise empty connection error."""
+    if ("testflight-title" not in flags or has_price(boxes) or
+            not offline_catalog(set(flags) - {"testflight-title"}, boxes)):
+        return False
+    title = [b for b in boxes if b[0] == "testflight"]
+    retry = [b for b in boxes if b[0] == "retry"]
+    if len(title) != 1 or len(retry) != 1 or min(title[0][5], retry[0][5]) < 85:
+        return False
+    rx, ry = center(retry[0], width, height)
+    return (.025 < center(title[0], width, height)[1] < .3 and .43 < rx < .57 and .34 < ry < .82
+            and not any(b[0] in TABS[:-1] and center(b, width, height)[1] < .84 for b in boxes))
+
+
+def today_from_search(a, b, width, height):
+    if not all(offline_search(*page, width, height) for page in (a, b)):
+        return None
+    bar = matching_bar(a, b, width, height)
+    if not bar or bar["today"][0] >= .2:
+        return None
+    # Never send a touch if another label overlaps the tab on either reading.
+    x, y = bar["today"]
+    if any(label[0] != "today" and abs(center(label, width, height)[0] - x) < .08
+           and abs(center(label, width, height)[1] - y) < .038
+           for _, boxes in (a, b) for label in boxes):
+        return None
+    return bar["today"]
 
 
 def tabs(flags, boxes, width, height):
