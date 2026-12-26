@@ -1,0 +1,62 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Manual cross-build for the one display library in the GPU patch series.
+# A maintainer can test a source change before exporting the matching Linux
+# library. No checkout, repository credentials, or writes to the branch.
+name: Display shader
+
+on:
+  workflow_dispatch:
+    inputs:
+      source:
+        description: Base64 of reims-vgpu-vulkan/src/gpu/shaders.metal
+        required: true
+        type: string
+
+permissions: {}
+
+jobs:
+  metal:
+    runs-on: macos-26-intel
+    timeout-minutes: 15
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+    steps:
+      - name: Metal tools
+        run: |
+          if ! xcrun -sdk macosx metal --version; then
+            xcodebuild -downloadComponent MetalToolchain
+            xcrun -sdk macosx metal --version
+          fi
+      - name: Read the display source
+        env:
+          SOURCE: ${{ inputs.source }}
+        run: |
+          python3 - <<'PY'
+          import base64
+          import hashlib
+          import os
+          from pathlib import Path
+          raw = base64.b64decode(os.environ["SOURCE"], validate=True)
+          src = raw.decode("utf-8")
+          directives = [line.strip() for line in src.splitlines() if line.lstrip().startswith("#")]
+          if (directives != ["#include <metal_stdlib>"] or "displayPipeLutFragment(" not in src
+                  or "displayPresentVertex(" not in src or len(raw) > 48000 or "\x00" in src):
+              raise SystemExit("Expected the display shader with only the Metal standard library")
+          Path("shaders.metal").write_bytes(raw)
+          # Match reims-vgpu-vulkan/build.rs steps() and digest().
+          key = hashlib.sha256(b"metal -std=metal4.0 -c | metallib\0shaders.metal\0" + raw).hexdigest()
+          Path("shaders.source-key").write_text(key + "\n")
+          PY
+      - name: Compile and link
+        run: |
+          xcrun -sdk macosx metal -std=metal4.0 -c shaders.metal -o shaders.air
+          xcrun -sdk macosx metallib shaders.air -o shaders.metallib
+          shasum -a 256 shaders.metal shaders.metallib
+      - uses: actions/upload-artifact@v7
+        with:
+          name: display-shader
+          path: |
+            shaders.metallib
+            shaders.source-key
+          if-no-files-found: error
+          retention-days: 2

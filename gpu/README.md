@@ -921,6 +921,30 @@ diagnostic in pipeline creation. Upstream requires a single path selected by
 Vulkan capabilities. Keep the driver workarounds separate from changes submitted
 upstream. The device-specific reasons are recorded in [GPU notes](../docs/gpu/README.md).
 
+### Rebuilding the display shader from Linux
+
+The Linux and Android builds consume a compiled Metal library and check its source
+key. In this fork a maintainer without a Mac can use **Display shader** to compile
+only the display library before exporting a patch. It accepts the public project
+shader as a workflow input. Use it only for that file. The job has no repository
+permissions and returns a two-day build artifact.
+
+```sh
+crate=work/src/reims-vgpu/crates/reims-vgpu-vulkan
+mkdir -p build/display
+base64 < "$crate/src/gpu/shaders.metal" | tr -d '\n' > build/display/source.b64
+gh workflow run display-shader.yml --repo shahrdazri-ctrl/iDroid --ref main \
+    -F source=@build/display/source.b64
+```
+
+Download the `display-shader` artifact from that run and compare its source and
+library SHA-256 values with the build log. Copy the library into the crate's
+`metallibs/` directory and use the returned `shaders.source-key` for the
+`"shaders.metallib"` entry in `metallibs.toml`. The crate checks this value
+against the local source during the build. Test the color pass and lookup table
+on Vulkan, then include the source, library and manifest together in one patch.
+On macOS, `cargo xtask metallibs` in the reims-vgpu checkout rebuilds the full set.
+
 ## Licenses
 
 reims-vgpu and metal2vulkan are their authors', each under the GNU GPL version 2 or later
