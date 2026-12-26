@@ -28,6 +28,21 @@ static void checkPublishedService(void) {
       writeToFile:@"/private/var/idroid/session-service" atomically:YES];
 }
 
+// libinfo and Network.framework use different paths. A successful
+// NSURLSession request alone cannot prove that the system resolver is
+// usable. Query the same four public names, without an HTTP request.
+static void checkSystemResolver(void) {
+  const char *names[] = {"account.apple.com", "apps.apple.com", "gsa.apple.com", "testflight.apple.com"};
+  char codes[4];
+  for (unsigned i = 0; i < sizeof codes; ++i) {
+    const char *name = names[i];
+    codes[i] = diagnosticLookup(dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC),
+                                ^BOOL{ return resolvesName(name); });
+  }
+  [[NSData dataWithBytes:codes length:sizeof codes]
+      writeToFile:@"/private/var/idroid/session-resolver" atomically:YES];
+}
+
 // Exercise the real SpringBoard launch paths. Never record identifiers, text,
 // URLs or images from the screen. Only the known targets get a code.
 static void observeSession(void) {
@@ -41,7 +56,12 @@ static void observeSession(void) {
         dispatch_once(&once, ^{
           // Allow the first configd retry to complete after Home appears.
           dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 12 * NSEC_PER_SEC),
-                         dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{ checkPublishedService(); });
+                         dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+            @autoreleasepool {
+              checkPublishedService();
+              checkSystemResolver();
+            }
+          });
         });
         BOOL camera = unlink("/private/var/idroid/session-camera") == 0;
         BOOL files = !camera && unlink("/private/var/idroid/session-files") == 0;

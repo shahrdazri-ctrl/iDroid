@@ -117,6 +117,14 @@ def service_registration(home):
     return b"+" in result[:2] and result[2:3] == b"+"
 
 
+def system_resolver(home):
+    states = session_flags(home / "root/private/var/idroid/session-resolver", rb"[+DT]{4}")
+    for host, status in zip(("account.apple.com", "apps.apple.com", "gsa.apple.com", "testflight.apple.com"),
+                            states.decode("ascii")):
+        print(f"getaddrinfo  {host}  {STATUS[status]}")
+    return states == b"++++"
+
+
 def account_transport(result):
     """Emit only the four fixed TLS states from the normal app diagnostic."""
     if not re.fullmatch(rb"[+DST-]{4}", result):
@@ -1218,6 +1226,7 @@ def inspect(proc, kernel, sock, address, job, developer, offscreen=False):
         launch(proc, kernel, sock, frames, "AppStore", b"I")
         service_registration(home)
         network_evidence(report(request_service_report(proc, home)))
+        system_resolver(home)
         return
     data = request_service_report(proc, home)
     account = launch(proc, kernel, sock, frames, "Preferences", b"P")
@@ -1236,6 +1245,7 @@ def inspect(proc, kernel, sock, address, job, developer, offscreen=False):
     print("Requesting the GarageBand listing via the shared product link")
     launch(proc, kernel, sock, frames, "AppStore", b"G")
     reachable = network_evidence(outcome)
+    system_resolver(home)
     sideload(proc, kernel, sock, frames, job, address.with_name("audio"))
     camera_and_metal = developer_session(proc, kernel, sock, frames, developer)
     document_session(proc, kernel, frames)
@@ -1412,6 +1422,7 @@ def main():
     ready.unlink()
     (var / "idroid/session-front").unlink(missing_ok=True)
     (var / "idroid/session-service").unlink(missing_ok=True)
+    (var / "idroid/session-resolver").unlink(missing_ok=True)
     print("Rebooting the same iPhone root to verify application state")
     boot(home, None, None, offscreen)
 

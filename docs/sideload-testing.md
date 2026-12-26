@@ -209,6 +209,8 @@ The test also starts a second session on the same root at the standard iPhone
 launch count and an app-local Keychain test item survived the restart. It
 also looks for the account registration question below the sign-in choices.
 Both boots check which IP families and DNS settings configd has received.
+They also test libc's getaddrinfo for account.apple.com, apps.apple.com,
+gsa.apple.com and testflight.apple.com separately from Network.framework.
 No Apple Account credentials or user data are involved.
 
 The disposable DevProbe also creates a local test project with a property

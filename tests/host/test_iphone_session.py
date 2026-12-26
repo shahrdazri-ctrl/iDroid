@@ -73,6 +73,20 @@ class SessionTest(unittest.TestCase):
                 self.assertFalse(report(home))
             self.assertNotIn("192.0.2.1", log.getvalue())
 
+    def test_system_resolver_keeps_names_and_addresses_out_of_its_input(self):
+        with tempfile.TemporaryDirectory() as folder, contextlib.redirect_stdout(io.StringIO()) as log:
+            home = Path(folder)
+            report = check["system_resolver"]
+            path = home / "root/private/var/idroid/session-resolver"
+            path.parent.mkdir(parents=True)
+            self.assertFalse(report(home))
+            for raw in (b"++++", b"+D+T", b"---+", b"+++", b"+++++", b"192.0.2.1"):
+                path.write_bytes(raw)
+                self.assertEqual(report(home), raw == b"++++")
+            self.assertIn("apps.apple.com  DNS error", log.getvalue())
+            self.assertIn("testflight.apple.com  timeout", log.getvalue())
+            self.assertNotIn("192.0.2.1", log.getvalue())
+
     def test_account_transport_reports_only_validated_connection_states(self):
         with contextlib.redirect_stdout(io.StringIO()) as output:
             report = check["account_transport"]
