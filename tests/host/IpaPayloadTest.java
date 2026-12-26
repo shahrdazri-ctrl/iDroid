@@ -295,6 +295,7 @@ public final class IpaPayloadTest {
             checkDirectoryOrder(home);
             checkDirectoryWindows(home);
             checkProviderSlices(home);
+            checkExtraction(home);
             checkClassicLimit(home);
 
             // Mixed-type duplicate ZIP names track each occurrence in stream order.
@@ -473,6 +474,36 @@ public final class IpaPayloadTest {
         File[] children = f.listFiles();
         if (children != null) for (File child : children) delete(child);
         f.delete();
+    }
+
+    private static void checkExtraction(File home) throws IOException {
+        File part = new File(home, "assets.part");
+        check(part.mkdir());
+        InstallJobs jobs = new InstallJobs(home);
+        InstallJobs.Job job = new InstallJobs.Job(InstallJobs.newId(), "assets.ipa");
+        File zip = new File(home, "assets.ipa");
+        String resources = "Payload/Studio.app/Resources/";
+        write(zip, zipWithEntries(new Object[][]{
+                {resources + "Audio/One.caf", 3, 0100644, "one"},
+                {"./" + resources + "Audio/Two.caf", 3, 0100644, "two"},
+                {resources + "Audio/._Two.caf", 3, 0100644, "sidecar"},
+                {resources + "Audio/Selected.caf", 3, 0120777, "Two.caf"},
+                {resources + "Art/", 3, 0040755, ""},
+                {resources + "Art/Cover.png", 3, 0100644, "cover"},
+                {resources + "Audio/Three.caf", 3, 0100644, "three"},
+                {resources + "Audio/One.caf", 3, 0100644, "updated"},
+        }, true));
+        try (RandomAccessFile input = new RandomAccessFile(zip, "r")) {
+            IpaPayload.CdEntries entries = new IpaPayload.CdEntries(input.getChannel());
+            check(IpaExtraction.extract(part, jobs, job, entries, new IpaSpace(() -> Long.MAX_VALUE),
+                    () -> 0L, (file, target) -> Files.createSymbolicLink(file.toPath(), new File(target).toPath())) == 0);
+        }
+        check(job.bytes == 3 + 3 + 5 + 5 + 7);
+        Path dir = new File(part, resources).toPath();
+        check(new String(Files.readAllBytes(dir.resolve("Audio/One.caf")), StandardCharsets.UTF_8).equals("updated"));
+        check(Files.isSameFile(dir.resolve("Audio/Selected.caf"), dir.resolve("Audio/Two.caf")));
+        check(!Files.exists(dir.resolve("Audio/._Two.caf")));
+        check(Files.size(dir.resolve("Audio/Three.caf")) == 5 && Files.size(dir.resolve("Art/Cover.png")) == 5);
     }
 
     private static void checkDirectoryOrder(File home) throws IOException {

@@ -26,8 +26,9 @@ final class IpaExtraction {
                        IpaPayload.CdEntries entries0, IpaSpace space, LongSupplier clock, Symlink link) throws IOException {
         boolean any = false, payload = false;
         space.check(entries0.payloadBytes);
-        InstallJobs.Payload entries = new InstallJobs.Payload();
-        File payloadRoot = new File(to.getCanonicalFile(), "Payload");
+        InstallJobs.Payload entries = new InstallJobs.Payload(to);
+        File payloadRoot = entries.root;
+        File previousParent = null;
         Map<File, String> pendingSymlinks = new LinkedHashMap<>();
         final long progressMs = 350;
         long last = clock.getAsLong();
@@ -37,7 +38,7 @@ final class IpaExtraction {
             // macOS stores a file's extended attributes as ._NAME beside it, and the daemon counts
             // Payload/._Name.app as a second app: leave them out, as scripts/install-ipa.sh does.
             if (IpaPayload.sidecar(e.getName())) continue;
-            File f = entries.entry(to, e.getName());
+            File f = entries.entry(e.getName());
             if (f == null) continue;
             payload = true;
             if (e.isDirectory() && !e.symlink) {
@@ -58,7 +59,14 @@ final class IpaExtraction {
             }
             pendingSymlinks.remove(f);
             space.entry();
-            f.getParentFile().mkdirs();
+            // Resources are often adjacent in the same folder. No entry
+            // removes directories, and all links are deferred until the end.
+            File parent = f.getParentFile();
+            if (!parent.equals(previousParent)) {
+                if (!parent.mkdirs() && !parent.isDirectory())
+                    throw new IOException("Cannot create IPA payload directory");
+                previousParent = parent;
+            }
             try (InputStream in = entries0.open(e);
                  OutputStream out = new FileOutputStream(f)) {
                 for (int n; (n = in.read(buf)) > 0; ) {

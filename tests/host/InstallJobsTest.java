@@ -201,18 +201,33 @@ public final class InstallJobsTest {
 
     static void metadata(File staging) throws IOException {
         String info = "Payload/Reader.app/Info.plist";
-        check(InstallJobs.payloadFile(staging, "././" + info).equals(InstallJobs.payloadFile(staging, info)));
-        check(InstallJobs.payloadFile(staging, "./Payload/") == null);
-        check(InstallJobs.payloadFile(staging, "../" + info) == null);
-        check(InstallJobs.payloadFile(staging, "/" + info) == null);
+        InstallJobs.Payload first = new InstallJobs.Payload(staging);
+        check(first.entry("././" + info).equals(new InstallJobs.Payload(staging).entry(info)));
+        check(first.entry("./Payload/") == null);
+        check(first.entry("../" + info) == null);
+        check(first.entry("/" + info) == null);
         for (String second : new String[]{info, "./" + info, "Payload/Other.app/Info.plist"}) {
-            InstallJobs.Payload payload = new InstallJobs.Payload();
-            payload.entry(staging, info);
-            payload.entry(staging, "Payload/Reader.app/PlugIns/Share.appex/Info.plist");
+            InstallJobs.Payload payload = new InstallJobs.Payload(staging);
+            payload.entry(info);
+            payload.entry("Payload/Reader.app/PlugIns/Share.appex/Info.plist");
             try {
-                payload.entry(staging, second);
+                payload.entry(second);
                 throw new AssertionError("accepted a second application plist");
             } catch (IOException expected) { }
+        }
+        // The boundary is fixed for this job, but a directory appearing
+        // between entries must not invalidate the per-file check.
+        File folder = new File(first.root, "Reader.app/Media");
+        check(folder.getParentFile().mkdirs());
+        String song = "Payload/Reader.app/Media/test.caf";
+        check(first.entry(song).equals(new File(folder, "test.caf")));
+        Files.createSymbolicLink(folder.toPath(), staging.getCanonicalFile().toPath());
+        try {
+            first.entry(song);
+            throw new AssertionError("accepted a changed destination outside Payload");
+        } catch (IOException expected) {
+        } finally {
+            Files.delete(folder.toPath());
         }
     }
 
@@ -241,13 +256,14 @@ public final class InstallJobsTest {
             retryShare(new File(home, "resume"), false);
             InstallJobs store = new InstallJobs(home);
             File staged = new File(store.inbox, "malformed.part");
-            check(InstallJobs.payloadFile(staged, "iTunesMetadata.plist") == null);
-            check(InstallJobs.payloadFile(staged, "Payload/Reader.app/Info.plist")
+            InstallJobs.Payload payload = new InstallJobs.Payload(staged);
+            check(payload.entry("iTunesMetadata.plist") == null);
+            check(payload.entry("Payload/Reader.app/Info.plist")
                     .equals(new File(staged, "Payload/Reader.app/Info.plist").getCanonicalFile()));
             for (String name : new String[]{"Payload/../.phase", "Payload/../Payload2/data", "Payload/../../other",
                     "./Payload/../.phase"}) {
                 try {
-                    InstallJobs.payloadFile(staged, name);
+                    payload.entry(name);
                     throw new AssertionError(name);
                 } catch (IOException expected) { }
             }

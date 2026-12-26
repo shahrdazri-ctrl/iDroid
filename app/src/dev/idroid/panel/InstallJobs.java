@@ -200,31 +200,35 @@ final class InstallJobs {
 
     // Only the application's own Info.plist counts, never an embedded extension's.
     static final class Payload {
+        private final File staging;
+        final File root;
+        private final String prefix;
         private boolean metadata;
 
-        File entry(File staging, String name) throws IOException {
-            File file = payloadFile(staging, name);
-            if (file != null && file.getName().equals("Info.plist") && file.getParentFile().getName().endsWith(".app")
-                    && file.getParentFile().getParentFile().equals(new File(staging.getCanonicalFile(), "Payload"))) {
+        Payload(File staging) throws IOException {
+            this.staging = staging;
+            // Pin the boundary once for this job. Every destination still
+            // goes through the filesystem, including repeated filenames.
+            root = new File(staging.getCanonicalFile(), "Payload");
+            prefix = root.getPath() + File.separator;
+        }
+
+        File entry(String name) throws IOException {
+            // A repacked IPA can mix Payload/ and ./Payload/ entries. Strip only leading
+            // current-directory components, before the containment and duplicate checks.
+            int start = 0;
+            while (name.startsWith("./", start)) start += 2;
+            name = name.substring(start);
+            if (!name.startsWith("Payload/") || name.equals("Payload/")) return null;
+            File file = new File(staging, name).getCanonicalFile();
+            if (!file.getPath().startsWith(prefix)) throw new IOException("Invalid IPA payload path");
+            if (file.getName().equals("Info.plist") && file.getParentFile().getName().endsWith(".app")
+                    && file.getParentFile().getParentFile().equals(root)) {
                 if (metadata) throw new IOException("Multiple application Info.plist entries");
                 metadata = true;
             }
             return file;
         }
-    }
-
-    static File payloadFile(File staging, String name) throws IOException {
-        // A repacked IPA can mix Payload/ and ./Payload/ entries. Strip only leading
-        // current-directory components, before the containment and duplicate checks.
-        int start = 0;
-        while (name.startsWith("./", start)) start += 2;
-        name = name.substring(start);
-        if (!name.startsWith("Payload/") || name.equals("Payload/")) return null;
-        File root = new File(staging.getCanonicalFile(), "Payload");
-        File file = new File(staging, name).getCanonicalFile();
-        if (!file.getPath().startsWith(root.getPath() + File.separator))
-            throw new IOException("Invalid IPA payload path");
-        return file;
     }
 
     private static String read(File f) throws IOException {
