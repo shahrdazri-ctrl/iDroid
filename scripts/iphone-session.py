@@ -443,6 +443,44 @@ def store_regions(frame):
         yield label, coverage, *flags, *(s.replace(" ", "-") for s in extra)
 
 
+def feature_footer(frame):
+    """Diagnose clipped text or narrow controls. Never return screen content or action targets."""
+    if not frame:
+        return
+    width, height, _, rgba = frame
+    if width < 320 or height < 600 or len(rgba) != width * height * 4 or len(rgba) > panel.MAX_FRAME_BYTES:
+        return
+    # A pill may be narrower than the wide button recognized above.
+    # Only report broad coverage bands. Neither color nor a partial
+    # label on this crop permits the observer to press a control.
+    for name, start, stop in (("lower", .68, .87), ("bottom", .87, .988)):
+        top, bottom = round(height * start), round(height * stop)
+        side = width // 10
+        red = bytearray()
+        fill = blue = 0
+        for y in range(top, bottom):
+            line = rgba[(width * y + side) * 4:(width * (y + 1) - side) * 4]
+            red.extend(line[::4])
+            if y % 5:
+                continue
+            colors = sum(b > 168 and b - r > 86 and b - g > 28
+                         for r, g, b in zip(line[::32], line[1::32], line[2::32]))
+            fill += colors * 32 > len(line) * .28
+            blue += colors * 32 > len(line) * .04
+        level = ("solid-blue" if fill * 5 > .018 * height else
+                 "blue-details" if blue * 5 > .006 * height else "no-blue")
+        # Resolve white lettering independently of its surroundings.
+        gray = bytes(red).translate(bytes(255 if x < 174 else 0 for x in range(256)))
+        _, boxes = recognize(b"I", width - 2 * side, bottom - top, gray, "11")
+        words = intro_words(boxes)
+        labels = [s.replace(" ", "-") for s in ("continue", "next", "done", "not now", "learn more",
+                  "privacy", "data", "personalized", "notifications", "purchases", "settings", "app store",
+                  "allow", "turn on", "share", "terms", "accept", "decline", "ads", "get started")
+                  if " " + s + " " in words]
+        content = "empty" if not boxes else "brief" if len(boxes) < 6 else "paragraph"
+        yield name, level, content, *labels
+
+
 def question_text(token):
     return token.replace("’", "'").removesuffix("›").removesuffix("?")
 
@@ -1739,6 +1777,12 @@ def verify_store(proc, kernel, sock, frames, outcome):
         if launched:
             time.sleep(5)
             launched = not frames.closed and foreground(kernel, b"T")
+    if not sent and active() and not frames.closed:
+        frame = frames.last
+        flags, _ = read_panel(b"I", frame)
+        if "store-intro" in flags:
+            for markers in feature_footer(frame):
+                print("Store check  feature sheet footer", *markers)
     results = {"category browsing": browsed, "TestFlight Get": sent,
                "TestFlight registration": registered, "TestFlight launch": launched}
     for label, ok in results.items():

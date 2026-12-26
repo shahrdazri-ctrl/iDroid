@@ -124,6 +124,20 @@ class StoreTest(unittest.TestCase):
             self.assertFalse(store.browse(self.frames, self.active, self.read, self.tap))
             self.tap.assert_not_called()
 
+    def test_partial_store_controls_are_diagnostic_only(self):
+        footer = session["feature_footer"]
+        self.assertEqual(list(footer(self.frame)), [])
+        width, height = 360, 800
+        white = b"\xff" * 4
+        pill = white * 124 + b"\x00\x72\xfa\xff" * 112 + white * 124
+        image = white * width * 708 + pill * 46 + white * width * 46
+        read = mock.Mock(side_effect=[((), [("private@example.com",), ("settings",)]),
+                                      (("continue-text",), [("continue",)])])
+        with mock.patch.dict(footer.__globals__, recognize=read), mock.patch.object(session["panel"], "touch") as tap:
+            self.assertEqual(list(footer((width, height, 0, image))), [
+                ("lower", "no-blue", "brief", "settings"), ("bottom", "solid-blue", "brief", "continue")])
+            tap.assert_not_called()
+
     def test_wider_layout_only_for_unresolved_introduction_before_get(self):
         check = session["wide_intro_check"]
         intro = page([box(label, 65, 55 + i * 97) for i, label in enumerate(
