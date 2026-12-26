@@ -201,6 +201,23 @@ also check that a request arriving before focus, resume or expansion
 from picture-in-picture opens once. The simulated guest never receives
 a command. No Apple Account or guest files are needed.
 
+### Checking compressed IPAs on Android
+
+Run the decoder test with an Android emulator selected in ADB. Use JDK 21,
+Android SDK 37, Build Tools 37.0.0 and a 64-bit image with `dalvikvm64`.
+Set `ANDROID_HOME` to your SDK and use your emulator serial below.
+
+```sh
+ANDROID_SERIAL=emulator-5554 scripts/test-ipa-art.sh
+```
+
+The script builds a temporary DEX archive and runs it in the Android
+runtime. It checks compressed entries across short reads, repeated closes,
+corruption, an empty entry and reuse with an independent stream open.
+It removes its test files and leaves the installed APK and guest alone.
+The desktop JVM and Android handle the lifetime of an inflater passed to
+`InflaterInputStream` differently. Run both tests after changing extraction.
+
 ### Running an iPhone session on ARM64 Linux
 
 In **Actions → Test → Run workflow**, select **iphone_session**. The job

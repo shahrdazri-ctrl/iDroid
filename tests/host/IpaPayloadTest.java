@@ -110,6 +110,13 @@ public final class IpaPayloadTest {
     public static void main(String[] args) throws Exception {
         File home = Files.createTempDirectory("ipa-payload-test").toFile();
         try {
+            if (args.length == 1 && args[0].equals("--decoder")) {
+                // Also run the shared-inflater cases on Android's own libcore.
+                // No JNI, app installation, symlink or guest image required.
+                checkDecoderReuse(home);
+                System.out.println("IPA decoder reuse and CRC checks passed");
+                return;
+            }
             // Both property list formats name the same app: nothing to report.
             for (boolean binary : new boolean[]{false, true}) {
                 File staging = new File(home, binary ? "binary" : "xml");
@@ -662,6 +669,18 @@ public final class IpaPayloadTest {
             first.close();
             try (InputStream next = cd.open(e, decoder); InputStream independent = cd.open(e)) {
                 first.close();
+                try {
+                    first.read();
+                    throw new AssertionError("stale stream read a later entry");
+                } catch (IOException expected) { }
+                try {
+                    first.read(new byte[2]);
+                    throw new AssertionError("stale stream read the shared buffer");
+                } catch (IOException expected) { }
+                try {
+                    first.skip(2);
+                    throw new AssertionError("stale stream skipped into the next entry");
+                } catch (IOException expected) { }
                 for (int i = 0; i < 37; ++i) {
                     check(next.read() == (large[i] & 255));
                     check(independent.read() == (large[i] & 255));
@@ -685,7 +704,22 @@ public final class IpaPayloadTest {
                 e = cd.next();
             }
             check(e == null);
+            checkDecoderDisposal(cd, decoder, bad);
         }
+    }
+
+    private static void checkDecoderDisposal(IpaPayload.CdEntries cd, IpaPayload.CdEntries.Decoder decoder,
+                                             IpaPayload.CdEntries.CdEntry entry) throws IOException {
+        InputStream last = cd.open(entry, decoder);
+        decoder.close();
+        try (InputStream stale = last) {
+            stale.read();
+            throw new AssertionError("read a disposed inflater");
+        } catch (IOException expected) { }
+        try {
+            cd.open(entry, decoder).close();
+            throw new AssertionError("reopened disposed decoder");
+        } catch (IOException expected) { }
     }
 
     private static void checkDirectoryWindows(File home) throws IOException {

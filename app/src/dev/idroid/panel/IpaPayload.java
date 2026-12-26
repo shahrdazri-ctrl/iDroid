@@ -567,8 +567,10 @@ final class IpaPayload {
             private java.util.zip.Inflater inflater;
             private byte[] compressed;
             private boolean inUse;
+            private boolean closed;
 
             private InputStream open(InputStream source) throws IOException {
+                if (closed) throw new IOException("IPA decoder closed");
                 if (inUse) throw new IOException("Previous IPA entry still open");
                 if (inflater == null) {
                     inflater = new java.util.zip.Inflater(true);
@@ -582,16 +584,39 @@ final class IpaPayload {
                     // stream so EOF and close flags never span entries.
                     { buf = compressed; }
                     private boolean released;
+                    private void requireOpen() throws IOException {
+                        if (released || Decoder.this.closed) throw new IOException("IPA entry closed");
+                    }
+                    @Override public int read() throws IOException {
+                        requireOpen();
+                        return super.read();
+                    }
+                    @Override public int read(byte[] b, int off, int len) throws IOException {
+                        requireOpen();
+                        return super.read(b, off, len);
+                    }
+                    @Override public long skip(long count) throws IOException {
+                        requireOpen();
+                        return super.skip(count);
+                    }
+                    @Override public int available() throws IOException {
+                        requireOpen();
+                        return super.available();
+                    }
                     @Override public void close() throws IOException {
                         if (released) return;
                         released = true;
-                        try { super.close(); }
+                        // Android's InflaterInputStream.close() ends even an
+                        // externally supplied inflater. Close only the bounded
+                        // input here. The decoder owns the native zlib state.
+                        try { source.close(); }
                         finally { inUse = false; }
                     }
                 };
             }
 
             @Override public void close() {
+                closed = true;
                 if (inflater != null) inflater.end();
                 inflater = null;
                 compressed = null;
