@@ -82,12 +82,28 @@ private func coordinateSession(_ folder: URL, firstLaunch: Bool) {
 }
 
 @MainActor
-private func showFiles(_ folder: URL, firstLaunch: Bool) {
-    guard let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene })
-            .first(where: { $0.activationState == .foregroundActive }),
-          let window = scene.windows.first(where: { $0.isKeyWindow }),
-          let view = window.rootViewController,
-          view.presentedViewController == nil else {
+private func showFiles(_ folder: URL, firstLaunch: Bool) async {
+    // The host can observe a foreground PID before the SwiftUI scene is
+    // active. Wait for the app's own key window, without dismissing a
+    // sheet that may be protecting a system prompt.
+    var presenter: (UIWindow, UIViewController)?
+    for attempt in 0...40 {
+        let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+            .first(where: { $0.activationState == .foregroundActive })
+        let window = scene?.windows.first(where: { $0.isKeyWindow })
+        let view = window?.rootViewController
+        if let window, let view, view.presentedViewController == nil, view.viewIfLoaded?.window === window {
+            presenter = (window, view)
+            break
+        }
+        if attempt == 40 {
+            sessionResult(firstLaunch ? "picker-presenter" : "browser-presenter",
+                          [scene != nil, window != nil, view != nil, view?.presentedViewController == nil])
+            break
+        }
+        try? await Task.sleep(nanoseconds: 100_000_000)
+    }
+    guard let (window, view) = presenter else {
         sessionResult(firstLaunch ? "picker" : "browser", [false])
         return
     }
@@ -101,16 +117,19 @@ private func showFiles(_ folder: URL, firstLaunch: Bool) {
         browser.allowsPickingMultipleItems = false
         let track = audio.appendingPathComponent("Track 1.caf")
         window.rootViewController = browser
-        DispatchQueue.main.async {
-            let visible = browser.viewIfLoaded?.window === window
-            sessionResult("browser", [visible])
-            guard visible else { return }
-            browser.revealDocument(at: track, importIfNeeded: false) { url, error in
-                let success = error == nil && url?.isFileURL == true
-                let same = success && url?.resolvingSymlinksInPath().standardizedFileURL ==
-                    track.resolvingSymlinksInPath().standardizedFileURL
-                sessionResult("revealed", [success, same])
-            }
+        // A single main-queue turn need not complete a window transition.
+        for _ in 0..<30 {
+            if browser.viewIfLoaded?.window === window || window.rootViewController !== browser { break }
+            try? await Task.sleep(nanoseconds: 100_000_000)
+        }
+        let visible = window.rootViewController === browser && browser.viewIfLoaded?.window === window
+        sessionResult("browser", [visible])
+        guard visible else { return }
+        browser.revealDocument(at: track, importIfNeeded: false) { url, error in
+            let success = error == nil && url?.isFileURL == true
+            let same = success && url?.resolvingSymlinksInPath().standardizedFileURL ==
+                track.resolvingSymlinksInPath().standardizedFileURL
+            sessionResult("revealed", [success, same])
         }
         return
     }

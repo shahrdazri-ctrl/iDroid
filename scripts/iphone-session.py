@@ -429,19 +429,49 @@ def store_regions(frame):
         yield label, coverage, *flags, *(s.replace(" ", "-") for s in extra)
 
 
-def registration_link(boxes, width, height):
+def registration_link(boxes, width, height, frame=None):
     """A navigation link on the two-method sheet, never an account form."""
     labels = [(b[0].replace("’", "'").removesuffix("?"), *b[1:]) for b in boxes]
-    hits = []
+    lines = []
     for label in ("don't have an apple account", "don't have an account", "create a free apple account",
                   "create apple account", "create an apple account", "create new apple account"):
-        hits.extend(row_positions(labels, width, height, tuple(label.split()), .46, .95))
-    if len(hits) == 1 and .3 < hits[0][0] < .7:
-        return hits[0]
+        words = tuple(label.split())
+        for i in range(len(labels) - len(words) + 1):
+            row = labels[i:i + len(words)]
+            if tuple(b[0] for b in row) == words:
+                lines.append((words, row))
+    if len(lines) != 1:
+        return None
+    words, row = lines[0]
+    # The apostrophe in the first word can lower full-page OCR confidence.
+    # Never relax the final confidence requirement or act on the crop alone.
+    target = next(row_positions(row, width, height, words, .46, .95, minimum=40), None)
+    if not target or not .3 < target[0] < .7:
+        return None
+    if min(b[5] for b in row) >= 80:
+        return target
+    if not frame or frame[:2] != (width, height) or words[0] != "don't":
+        return None
+    rgba = frame[3]
+    if len(rgba) != 4 * width * height or len(rgba) > panel.MAX_FRAME_BYTES:
+        return None
+    margin = max(3, int(height * .004))
+    top = max(0, min(b[2] for b in row) - margin)
+    bottom = min(height, max(b[2] + b[4] for b in row) + margin)
+    if not .01 < (bottom - top) / height < .06:
+        return None
+    gray = b"".join(rgba[4 * width * y:4 * width * (y + 1):4] for y in range(top, bottom))
+    _, line = recognize(b"P", width, bottom - top, gray, "7")
+    check = [(b[0].replace("’", "'").removesuffix("?"), b[1], b[2] + top, *b[3:]) for b in line]
+    if tuple(b[0] for b in check) != words:
+        return None
+    second = next(row_positions(check, width, height, words, .46, .95, minimum=85), None)
+    if second and all(abs(a - b) < .01 for a, b in zip(second, target)):
+        return second
     return None
 
 
-def settings_row(flags, boxes, width, height, registration=False):
+def settings_row(flags, boxes, width, height, registration=False, frame=None):
     """Only navigation rows of a fresh signed-out Preferences screen."""
     # On first boot Settings sometimes shows only "Apple Account" while
     # loading its subtitle. Require the full Settings landmarks in that case.
@@ -463,7 +493,7 @@ def settings_row(flags, boxes, width, height, registration=False):
                 "first name", "last name", "birthday", "birth", "confirm", "done", "accept", "continue",
                 "terms", "next", "submit", "agree", "already have", "payment", "verification", "send")):
             return None
-        return registration_link(boxes, width, height)
+        return registration_link(boxes, width, height, frame)
     # A manual sign-in row may have explanatory text about entering
     # a password underneath. Never act on a password field or keyboard.
     if " password " in words and ("sign-in-choices" not in flags or " another apple device " not in words
@@ -486,10 +516,10 @@ def settings_row(flags, boxes, width, height, registration=False):
     return hits[0] if len(hits) == 1 else None
 
 
-def row_positions(boxes, width, height, label, top, bottom):
+def row_positions(boxes, width, height, label, top, bottom, minimum=80):
     for i in range(len(boxes) - len(label) + 1):
         row = boxes[i:i + len(label)]
-        if tuple(b[0] for b in row) != label or min(b[5] for b in row) < 80:
+        if tuple(b[0] for b in row) != label or min(b[5] for b in row) < minimum:
             continue
         if any(not (0 <= b[1] - (a[1] + a[3]) <= width * .05 and
                     abs(b[2] - a[2]) <= height * .012) for a, b in zip(row, row[1:])):
@@ -607,6 +637,38 @@ def scroll_sheet(sock):
     panel.touch(sock, 2, .82, .33)
 
 
+def store_sheet_heading(flags, boxes, frame):
+    """Identify the heading of a read-only What's New sheet above visible store tabs."""
+    if not frame or set(flags) != {"store-tabs", "store-text", "whats-new-text", "store-intro"}:
+        return None
+    # The loaded tabs behind a sheet disqualify every button. Only allow
+    # dragging the title of the familiar informational feature list.
+    if not store_intro_scroll(tuple(f for f in flags if f != "store-tabs"), boxes, frame):
+        return None
+    words = intro_words(boxes)
+    if any(" " + s + " " in words for s in ("account", "subscribe", "free trial", "purchase history",
+                                              "redeem", "pre order", "price", "offer", "settings")):
+        return None
+    width, height = frame[:2]
+    hits = []
+    for token, x, y, w, h, confidence in boxes:
+        if token == "new" and confidence >= 85 and .25 * width < x + w / 2 < .85 * width:
+            center = (y + h / 2) / height
+            if .115 < center < .31 and .016 < h / height < .064:
+                hits.append(((x + w / 2) / width, center))
+    return hits[0] if len(hits) == 1 else None
+
+
+def pull_sheet(sock, start):
+    """Drag down from the title. Never select a button or make a choice."""
+    x, y = start
+    panel.touch(sock, 0, x, y)
+    for step in range(1, 19):
+        time.sleep(.015)
+        panel.touch(sock, 1, x, y + (.84 - y) * step / 18)
+    panel.touch(sock, 2, x, .84)
+
+
 def observe_screen(proc, kernel, sock, frames, name, action, target, registration=False):
     # StoreKit and WebKit can launch a foreground process long before
     # rendering their first page, particularly on the CI CPU renderer.
@@ -620,6 +682,7 @@ def observe_screen(proc, kernel, sock, frames, name, action, target, registratio
                 b"U": {"sign-up-form"}}[action]
     tapped = set()
     scroll_candidate = None
+    heading_candidate = None
     registration_candidate = None
     for attempt in range(4):
         if not foreground(kernel, target) or name not in processes(kernel) or frames.closed:
@@ -632,7 +695,7 @@ def observe_screen(proc, kernel, sock, frames, name, action, target, registratio
                 print("AppStore  section", *markers)
         if action in (b"P", b"I") and frame:
             if action == b"P":
-                row = settings_row(flags, boxes, *frame[:2], registration)
+                row = settings_row(flags, boxes, *frame[:2], registration, frame)
             else:
                 row, reason = store_intro_target(flags, boxes, *frame[:2])
                 print("AppStore  navigation check", reason)
@@ -655,6 +718,24 @@ def observe_screen(proc, kernel, sock, frames, name, action, target, registratio
                 scroll_candidate = frame
             else:
                 scroll_candidate = None
+            if action == b"I" and tapped <= {"scroll"} and "store-tabs" in flags and "store-intro" in flags:
+                heading = store_sheet_heading(flags, boxes, frame)
+                print("AppStore  informational sheet title", "identified" if heading else "unconfirmed")
+                if heading and frames.last == frame:
+                    confirmed = heading_candidate and heading_candidate[0] == frame and all(
+                        abs(a - b) < .01 for a, b in zip(heading_candidate[1], heading))
+                    if confirmed and foreground(kernel, target):
+                        print("AppStore  drag down from informational title")
+                        pull_sheet(sock, heading)
+                        time.sleep(4)
+                        if not frames.closed and foreground(kernel, target):
+                            after = panel_flags(action, frames.last)
+                            print("AppStore  after drag", *(after or ("none-recognized",)))
+                        return
+                    heading_candidate = (frame, heading)
+                    time.sleep(1)
+                    continue
+                heading_candidate = None
             if attempt == 0 and action == b"P" and "sign-in-choices" in flags:
                 # Only fixed UI variants. Do not output the underlying text.
                 labels = " " + " ".join(b[0].strip(".,:?!") for b in boxes) + " "
@@ -668,6 +749,13 @@ def observe_screen(proc, kernel, sock, frames, name, action, target, registratio
                     words = intro_words(boxes)
                     print("Settings registration wording",
                           "question" if " don t have " in words else "creation link" if " create " in words else "other")
+                    if not row:
+                        # Report only a fixed category, without row contents or positions.
+                        first = [b for b in boxes if b[0].replace("’", "'") in ("don't", "create")]
+                        print("Settings registration label",
+                              "ambiguous" if len(first) != 1 else
+                              "outside link area" if not .46 < first[0][2] / frame[1] < .95 else
+                              "low confidence" if first[0][5] < 80 else "needs context")
                     # Before navigating to the account setup screen, require
                     # two independent OCR passes on the same settled frame.
                     if row and frames.last == frame:
@@ -1062,6 +1150,10 @@ def browse_project(proc, kernel, frames, docs):
     state = developer_states(status, 1)
     print("Browser  visible controller", STATUS[state])
     if state != "+":
+        progress = developer_states(docs / "DevProbe-browser-presenter", 4)
+        if "?" not in progress:
+            for name, flag in zip(("active scene", "key window", "root controller", "no modal"), progress):
+                print("Browser  " + name, STATUS[flag])
         return
     document_markers(proc, kernel, frames, "Browser", b"D", before)
     success, same = developer_states(result, 2)

@@ -214,16 +214,19 @@ Read the results in **Boot a disposable iPhone and check Apple apps and a
 sideload**. A foreground process, a visible page and a successful StoreKit
 lookup are separate results. The check uses no accounts. It can navigate
 from signed-out Settings to manual sign-in, scroll an identified feature list
-and continue past a recognized informational welcome page. It never enters
-text, accepts terms or starts a purchase. The
-screen check reports only known markers. The TestFlight and GarageBand
+and continue past a recognized informational welcome page. If the store tabs
+load underneath the What's New sheet, two readings must agree on its
+informational title before the test tries dragging it down. It never enters
+text, accepts terms or starts a purchase. The screen check reports only
+known markers. The TestFlight and GarageBand
 checks request public product pages. They do not install either application.
 The test also starts a second session on the same root at the standard iPhone
 14 size, reopens DevProbe without installing it again and checks that the
 launch count and an app-local Keychain test item survived the restart. It
 also looks for the account registration link below the two sign-in choices.
 Two independent label checks must agree on the same unchanging page
-before the test opens the link. It never submits the form.
+before the test opens the link. A low-confidence question also needs an
+exact, high-confidence match when read in isolation. It never submits the form.
 Both boots check which IP families and DNS settings configd has received.
 They also test libc's getaddrinfo for account.apple.com, apps.apple.com,
 gsa.apple.com and testflight.apple.com separately from Network.framework.

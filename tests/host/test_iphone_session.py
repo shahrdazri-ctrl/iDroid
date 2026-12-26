@@ -508,6 +508,27 @@ class SessionTest(unittest.TestCase):
         self.assertIn("account-name-form", form)
         self.assertIsNone(row(form, words + boxes, 800, 1600, True))
 
+    def test_registration_question_must_agree_with_isolated_line(self):
+        target = check["registration_link"]
+        frame = (360, 800, 0, b"\xff" * 360 * 800 * 4)
+        text = "don’t have an apple account?"
+        words = [(s, 55 + 52 * i, 604, 49, 21, 97) for i, s in enumerate(text.split())]
+        uncertain = [(*words[0][:5], 43), *words[1:]]
+        crop = [(s, x, 3, w, h, confidence) for s, x, _, w, h, confidence in words]
+        self.assertIsNone(target(uncertain, 360, 800))
+        recognize = mock.Mock(return_value=((), crop))
+        with mock.patch.dict(target.__globals__, {"recognize": recognize}):
+            self.assertEqual(target(uncertain, 360, 800, frame), target(words, 360, 800))
+            self.assertEqual(recognize.call_args.args[0:3], (b"P", 360, 27))
+            for other in (crop[:-1], [*crop, ("next", *crop[-1][1:])], [(*crop[0][:5], 76), *crop[1:]],
+                          [(s, x + 25, y, w, h, v) for s, x, y, w, h, v in crop]):
+                recognize.return_value = ((), other)
+                self.assertIsNone(target(uncertain, 360, 800, frame))
+            recognize.reset_mock()
+            for invalid in (uncertain * 2, uncertain[1:], [(*words[0][:5], 0), *words[1:]]):
+                self.assertIsNone(target(invalid, 360, 800, frame))
+            recognize.assert_not_called()
+
     def test_registration_link_needs_two_confirmations_before_navigation(self):
         observe = check["observe_screen"]
         text = "Apple Account Use another Apple device Sign in manually Create Apple Account"
@@ -566,6 +587,37 @@ class SessionTest(unittest.TestCase):
                 frames.last = (*frame[:2], frames.last[2] + 1, frame[3])
                 return read()
             observe.__globals__["read_panel"] = moving
+            observe(None, None, None, frames, "AppStore", b"I", b"I")
+            touch.assert_not_called()
+
+    def test_store_downward_drag_is_limited_to_an_informational_heading(self):
+        observe = check["observe_screen"]
+        title = check["store_sheet_heading"]
+        frame = (360, 800, 0, b"\xff" * 360 * 800 * 4)
+        text = "what's new on the app store purchases notifications today games apps search"
+        flags = check["screen_flags"](b"I", text)
+        boxes = [(s, 143, 129, 55, 27, 98) for s in text.split()]
+        boxes.append(("features", 120, 645, 92, 20, 86))
+        self.assertEqual(title(flags, boxes, frame), (170.5/360, 142.5/800))
+        for added in ("privacy", "settings", "sign in", "continue", "allow", "redeem", "get",
+                      "payment", "new", "buy", "agree", "next", "done", "offer"):
+            self.assertIsNone(title(flags, boxes + [(added, *boxes[1][1:])], frame))
+        for extra in ("catalog-text", "product-details", "sign-in", "privacy-prompt", "connection-error"):
+            self.assertIsNone(title(flags + (extra,), boxes, frame))
+        self.assertIsNone(title(flags, boxes[:1] + [(*boxes[1][:-1], 55)] + boxes[2:], frame))
+        frames = mock.Mock(last=frame, closed=False)
+        with mock.patch("time.sleep"), mock.patch.object(check["panel"], "touch") as touch, \
+                mock.patch.dict(observe.__globals__, {"read_panel": lambda *args: (flags, boxes),
+                    "foreground": lambda *args: True, "processes": lambda *_: {"AppStore"},
+                    "store_regions": lambda *_: []}), contextlib.redirect_stdout(io.StringIO()):
+            observe(None, None, None, frames, "AppStore", b"I", b"I")
+            self.assertEqual([c.args[1] for c in touch.call_args_list], [0] + [1] * 18 + [2])
+            self.assertGreater(touch.call_args.args[3], touch.call_args_list[0].args[3])
+            touch.reset_mock()
+            def changing(*args):
+                frames.last = (*frame[:2], frames.last[2] + 1, frame[3])
+                return flags, boxes
+            observe.__globals__["read_panel"] = changing
             observe(None, None, None, frames, "AppStore", b"I", b"I")
             touch.assert_not_called()
 

@@ -65,6 +65,13 @@ opened the identifier form and Safari displayed the sign-up form. On
 reboot the test saw registration text but did not locate the link reliably.
 The introductory page still covered the App Store. No account was created.
 
+In a [two-boot session](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/51946835521),
+the system resolver also found account.apple.com, apps.apple.com,
+gsa.apple.com and testflight.apple.com on both boots. The App Store
+tabs appeared along with the introductory text after scrolling. No account
+page was confirmed. DevProbe read all 16 stereo tracks after reboot but
+did not confirm a visible document browser.
+
 ## Android menu and installer
 
 - [The Android UI tests](sideload-testing.md#checking-the-android-apps-menu-without-a-phone)
