@@ -4,14 +4,24 @@
 #import "CameraColor.h"
 
 #if IDROID_SESSION_TEST
-// Only the disposable guest build reports fixed boolean results. Never
-// publish media, device identifiers, framework errors or paths.
+// Only the disposable guest build reports flags and known numeric codes.
+// Never publish media, device identifiers, error descriptions or paths.
 static NSString *stagePath(NSString *name) {
   NSString *file = [@"Documents/CameraProbe-" stringByAppendingString:name];
   return [NSHomeDirectory() stringByAppendingPathComponent:file];
 }
 static void cameraResult(NSString *stage, BOOL value) {
   [(value ? @"+" : @"-") writeToFile:stagePath(stage) atomically:YES encoding:NSUTF8StringEncoding error:nil];
+}
+// Never export localized descriptions, userInfo, paths or unknown domains.
+static void cameraIssue(NSString *stage, NSError *error) {
+  if (![error isKindOfClass:NSError.class]) return;
+  NSString *kind = [error.domain isEqual:AVFoundationErrorDomain] ? @"av" :
+                   [error.domain isEqual:NSOSStatusErrorDomain] ? @"os" :
+                   [error.domain isEqual:NSPOSIXErrorDomain] ? @"posix" : nil;
+  NSString *value = kind && error.code >= INT32_MIN && error.code <= INT32_MAX ?
+        [NSString stringWithFormat:@"%@ %ld", kind, (long)error.code] : @"other";
+  [value writeToFile:stagePath(stage) atomically:YES encoding:NSUTF8StringEncoding error:nil];
 }
 #else
 #define cameraResult(stage, value) ((void)0)
@@ -181,6 +191,20 @@ static NSString *discover(void) {
 }
 
 #if IDROID_SESSION_TEST
+- (void)sessionFailed:(NSNotification *)note {
+  NSError *error = note.userInfo[AVCaptureSessionErrorKey];
+  cameraIssue(@"error", error);
+  if ([error isKindOfClass:NSError.class]) cameraIssue(@"underlying", error.userInfo[NSUnderlyingErrorKey]);
+}
+- (void)sessionInterrupted:(NSNotification *)note {
+  NSNumber *reason = note.userInfo[AVCaptureSessionInterruptionReasonKey];
+  NSInteger code = [reason isKindOfClass:NSNumber.class] ? reason.integerValue : -1;
+  NSString *value = code >= 0 && code <= 99 ? @(code).stringValue : @"other";
+  [value writeToFile:stagePath(@"interrupted") atomically:YES encoding:NSUTF8StringEncoding error:nil];
+}
+- (void)sessionStarted:(NSNotification *)note {
+  cameraResult(@"started", YES);
+}
 - (void)waitForCaptureRequest:(NSUInteger)tries {
   if (!tries || self.generation || !self.view.window) return;
   if ([[NSFileManager defaultManager] removeItemAtPath:stagePath(@"start") error:nil]) {
@@ -227,6 +251,7 @@ static NSString *discover(void) {
 }
 
 - (void)background:(NSNotification *)note {
+  cameraResult(@"background", YES);
   if (self.active) [self stop:@"Stopped in background. Tap Start to resume."];
 }
 
@@ -355,9 +380,28 @@ static NSString *discover(void) {
       self.preview.videoGravity = AVLayerVideoGravityResizeAspect;
       [self.viewfinder.layer addSublayer:self.preview];
       self.status.text = [inventory stringByAppendingString:@"\nWaiting for frames…"];
+#if IDROID_SESSION_TEST
+      NSNotificationCenter *events = NSNotificationCenter.defaultCenter;
+      [events addObserver:self selector:@selector(sessionFailed:)
+                     name:AVCaptureSessionRuntimeErrorNotification object:session];
+      [events addObserver:self selector:@selector(sessionInterrupted:)
+                     name:AVCaptureSessionWasInterruptedNotification object:session];
+      [events addObserver:self selector:@selector(sessionStarted:)
+                     name:AVCaptureSessionDidStartRunningNotification object:session];
+      UIWindowScene *scene = self.view.window.windowScene;
+      cameraResult(@"foreground", scene && scene.activationState == UISceneActivationStateForegroundActive);
+#endif
       dispatch_async(self.queue, ^{
+#if IDROID_SESSION_TEST
+        AVCaptureConnection *connection = [out connectionWithMediaType:AVMediaTypeVideo];
+        cameraResult(@"enabled", connection.enabled);
+#endif
         [session startRunning];
         cameraResult(@"running", session.running);
+#if IDROID_SESSION_TEST
+        cameraResult(@"interruption", session.interrupted);
+        cameraResult(@"active", connection.active);
+#endif
         if (photo && session.running) {
           AVCapturePhotoSettings *settings = [AVCapturePhotoSettings photoSettings];
           if (largest.width) settings.maxPhotoDimensions = largest;

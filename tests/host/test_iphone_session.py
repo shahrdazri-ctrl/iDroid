@@ -368,6 +368,21 @@ class SessionTest(unittest.TestCase):
         self.assertIn("settled test-tracks", output.getvalue())
         self.assertNotIn("secret", output.getvalue())
 
+    def test_camera_issue_markers_discard_private_text_and_unknown_codes(self):
+        with tempfile.TemporaryDirectory() as folder:
+            doc = Path(folder)
+            report = check["capture_issues"]
+            (doc / "CameraProbe-error").write_bytes(b"av -11815")
+            (doc / "CameraProbe-underlying").write_bytes(b"os -12780")
+            (doc / "CameraProbe-interrupted").write_bytes(b"3")
+            self.assertEqual(list(report(doc)), [("error", "av -11815"), ("underlying", "os -12780"),
+                                                 ("interrupted", "3")])
+            for invalid in (b"private", b"av -2 trailing", b"posix -2147483649", b"unknown 3",
+                            b"os 2147483648", b"av 0\n", b"av " + b"5" * 200):
+                for path in doc.iterdir():
+                    path.write_bytes(invalid)
+                self.assertEqual(list(report(doc)), [])
+
     def test_camera_state_reports_never_include_event_data(self):
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp) / "events"

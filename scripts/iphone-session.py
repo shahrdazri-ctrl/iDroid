@@ -1592,6 +1592,27 @@ def pattern_prompt(frame, mode):
     return point
 
 
+def capture_issues(doc):
+    """Only allow the test fixture's numeric domain codes, never a localized description."""
+    for name in ("error", "underlying", "interrupted"):
+        path = doc / ("CameraProbe-" + name)
+        if not path.is_file() or path.is_symlink():
+            continue
+        try:
+            with path.open("rb") as stream:
+                value = stream.read(20)
+        except OSError:
+            continue
+        if value == b"other":
+            yield name, "other"
+        elif name == "interrupted":
+            if re.fullmatch(rb"[0-9]{1,2}", value):
+                yield name, str(int(value))
+        elif result := re.fullmatch(rb"(av|os|posix) (-?[0-9]{1,10})", value):
+            if -(1 << 31) <= int(result[2]) < (1 << 31):
+                yield name, result[1].decode("ascii") + " " + str(int(result[2]))
+
+
 def capture_probe(proc, kernel, frames, camera):
     """Check the production sideload path and AVFoundation with a private synthetic source."""
     home = kernel.parent
@@ -1648,8 +1669,10 @@ def capture_probe(proc, kernel, frames, camera):
     if result("allowed") == "+":
         wait_for(proc, 40, lambda: result("frames") != "?" or result("configuration") == "-" or not active())
     stages = ("ready", "requested", "allowed", "configuration", "running", "frames")
-    for stage in stages:
+    for stage in (*stages, "foreground", "enabled", "active", "started", "background", "interruption"):
         print("CameraProbe ", stage, STATUS[result(stage)])
+    for name, value in capture_issues(doc):
+        print("CameraProbe  session", name, value)
     delta = sum(camera.frames.values()) - before
     print("CameraProbe  simulated frames sent", delta)
     return active() and delta >= 5 and all(result(stage) == "+" for stage in stages)
@@ -1661,6 +1684,11 @@ def camera_session(proc, kernel, frames, camera):
     home = kernel.parent
     state = home / "root/private/var/idroid"
     seen = set()
+    # The separate third-party consumer may already have processed both
+    # phases. Count frames for the system app from its own launch only.
+    camera.sent.clear()
+    prior_frames = camera.frames.copy()
+    prior_connections = camera.connections.copy()
     before = frames.count
     (state / "session-camera").touch(exist_ok=False)
     active = wait_for(proc, 30, lambda: foreground(kernel, b"C") and frames.count > before)
@@ -1687,9 +1715,9 @@ def camera_session(proc, kernel, frames, camera):
             flags.update(read_panel(b"C", frame, "6")[0])
             print("Camera  visible markers", *(sorted(flags) or ("none-recognized",)))
     for lens in ("back", "ultra-wide", "front", "zoom", "other"):
-        print("Camera  connections", lens, camera.connections[lens])
+        print("Camera  new connections", lens, camera.connections[lens] - prior_connections[lens])
     for lens in ("back", "ultra-wide", "front"):
-        print("Camera  simulated preview frames", lens, camera.frames[lens])
+        print("Camera  simulated preview frames", lens, camera.frames[lens] - prior_frames[lens])
     passed = active and len(seen) == len(camera.sent) == 2
     print("Camera  changing viewfinder pattern", "verified" if passed else "unconfirmed")
     return passed
@@ -2235,14 +2263,15 @@ def inspect(proc, kernel, sock, address, job, developer, camera=None, phase="sta
     failed = lifecycle_checks(proc, kernel, sock, frames, 1) if lifecycle else []
     capture_ok = None
     if camera is not None:
-        camera_session(proc, kernel, frames, camera)
         if os.getenv("IDROID_CAMERA_PROBE") == "1":
             try:
                 capture_ok = capture_probe(proc, kernel, frames, camera)
+                home_button(proc, kernel, sock)
             except (OSError, subprocess.SubprocessError, RuntimeError) as problem:
                 print("CameraProbe  setup failed", type(problem).__name__)
                 capture_ok = False
             print("CameraProbe  end to end", "verified" if capture_ok else "unverified")
+        camera_session(proc, kernel, frames, camera)
     # TestFlight is a separate download and should be absent from a clean root.
     # A response from a public page is not an authorization check.
     problems = [label for label, ready in (

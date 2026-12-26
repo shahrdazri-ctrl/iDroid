@@ -413,11 +413,15 @@ independent readings must identify the fixture, its exact usage text and
 the same button. No audio, photo or physical camera is involved. The test
 reports the permission result, session state, a five-frame check of pixel
 dimensions and timestamps, and the number of synthetic frames sent.
+In this disposable build the fixture also observes capture errors,
+interruptions and start notifications. It records only status flags
+and numeric error codes. It starts before Apple's Camera app.
 The synthetic NV12 source listens on CameraLink's socket from boot. The
 session opens Camera and counts lens connections, complete frame writes
 and the two phases of a changing four-tile pattern in the viewfinder
 separately. If the pattern is missing, check the first-launch and permission
-markers. The test never taps the shutter or a permission prompt.
+markers. For Apple's Camera app the test never taps the shutter or
+a permission prompt.
 This isolates the guest graphics and camera services from Android's native
 window, physical Camera2 sensors and Adreno driver. Measure frame pacing,
 thermals and capture latency on the phone separately.
