@@ -4509,6 +4509,53 @@ func TestRefreshMacLaunchdKeepsBiometrickitd(t *testing.T) {
 	}
 }
 
+func TestAppCryptexLinkBoundaries(t *testing.T) {
+	root := t.TempDir()
+	outside := t.TempDir()
+	parent := filepath.Join(root, "System/Cryptexes")
+	link := filepath.Join(parent, "App")
+	if err := os.MkdirAll(filepath.Dir(parent), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, parent); err != nil {
+		t.Fatal(err)
+	}
+	if err := restoreAppCryptexLink(root); err == nil {
+		t.Fatal("followed link into unrelated directory")
+	}
+	if _, err := os.Lstat(filepath.Join(outside, "App")); !os.IsNotExist(err) {
+		t.Fatalf("unexpected write outside the guest root: %v", err)
+	}
+	if err := os.Remove(parent); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(parent, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	const target = "/private/preboot/Cryptexes/App"
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+	if err := restoreAppCryptexLink(root); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.Readlink(link); err != nil || got != target {
+		t.Fatalf("existing volume link changed to %q (%v)", got, err)
+	}
+	if err := os.Remove(link); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(link, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := restoreAppCryptexLink(root); err != nil {
+		t.Fatal(err)
+	}
+	if info, err := os.Lstat(link); err != nil || !info.IsDir() {
+		t.Fatalf("existing volume directory changed: %v", err)
+	}
+}
+
 func TestAppCryptexJobsPrunedWhenAbsentAndRestoredWhenPresent(t *testing.T) {
 	root := t.TempDir()
 	xpc := filepath.Join(root, "System/Library/xpc")
@@ -4603,6 +4650,14 @@ func TestAppCryptexJobsPrunedWhenAbsentAndRestoredWhenPresent(t *testing.T) {
 	if hasAppCryptex(root) {
 		t.Fatal("truncated agent enabled App cryptex jobs")
 	}
+	const mount = "System/Cryptexes/App"
+	link := filepath.Join(root, mount)
+	if err := pruneLaunchdCache(root); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(link); !os.IsNotExist(err) {
+		t.Fatalf("link supplied for truncated helper: %v", err)
+	}
 	header := make([]byte, 40)
 	binary.LittleEndian.PutUint32(header, 0xfeedfacf)
 	binary.LittleEndian.PutUint32(header[4:], 0x0100000c)
@@ -4615,6 +4670,25 @@ func TestAppCryptexJobsPrunedWhenAbsentAndRestoredWhenPresent(t *testing.T) {
 	if err := pruneLaunchdCache(root); err != nil {
 		t.Fatalf("pruneLaunchdCache (after App cryptex installed): %v", err)
 	}
+	checkLink := func() {
+		t.Helper()
+		expected, err := os.Stat(sentinel)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resolved, err := os.Stat(filepath.Join(link, "usr/libexec/AuthenticationServicesAgent"))
+		if err != nil || !os.SameFile(expected, resolved) {
+			t.Fatalf("launchd path does not reach the installed helper: %v", err)
+		}
+	}
+	checkLink()
+	if err := os.Remove(link); err != nil {
+		t.Fatal(err)
+	}
+	if err := pruneLaunchdCache(root); err != nil {
+		t.Fatalf("restore link on warm boot: %v", err)
+	}
+	checkLink()
 	jobs, ok = binaryLaunchdJobs(cachePath)
 	if !ok {
 		t.Fatal("launchd.plist unreadable after restoring App cryptex jobs")

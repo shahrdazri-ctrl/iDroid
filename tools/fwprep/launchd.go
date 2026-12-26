@@ -610,16 +610,20 @@ func decodeLaunchdJobs(raw []byte) (map[string]any, bool) {
 }
 
 func hasAppCryptex(root string) bool {
-	path := filepath.Join(root, appCryptexSentinel)
-	agent, err := os.Stat(path)
-	if err != nil || !agent.Mode().IsRegular() || agent.Size() < 40 {
+	r, err := os.OpenRoot(root)
+	if err != nil {
 		return false
 	}
-	f, err := os.Open(path)
+	defer r.Close()
+	f, err := r.OpenFile(appCryptexSentinel, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return false
 	}
 	defer f.Close()
+	agent, err := f.Stat()
+	if err != nil || !agent.Mode().IsRegular() || agent.Size() < 40 {
+		return false
+	}
 	var h [32]byte
 	if _, err := io.ReadFull(f, h[:]); err != nil {
 		return false
@@ -641,14 +645,47 @@ func hasAppCryptex(root string) bool {
 		le.Uint32(h[12:]) == 2 && n > 0 && n <= size/8 && int64(size) <= agent.Size()-32
 }
 
+// A migrated phone can have a good App image but lack the System volume
+// link. Backfilling the image again cannot fix launchd's path. Only supply
+// a missing link, never replace a volume entry (including an absolute link
+// that resolves inside iOS but not on the host). Called after hasAppCryptex.
+func restoreAppCryptexLink(root string) error {
+	const link = "System/Cryptexes/App"
+	r, err := os.OpenRoot(root)
+	if err != nil {
+		return err
+	}
+	defer r.Close()
+	if _, err := r.Lstat(link); !os.IsNotExist(err) {
+		return err
+	}
+	// The relative link assumes the normal physical directory layout.
+	for _, rel := range []string{link, appCryptexSentinel} {
+		if err := rejectSymlinkParents(root, rel); err != nil {
+			return err
+		}
+	}
+	if err := r.MkdirAll("System/Cryptexes", 0o755); err != nil {
+		return err
+	}
+	if err := r.Symlink("../../private/preboot/Cryptexes/App", link); !os.IsExist(err) {
+		return err
+	}
+	return nil
+}
+
 func launchdPruneStamp(root string) string {
-	if isTV(root) {
+	return launchdStampFor(isWatch(root), isTV(root), hasAppCryptex(root))
+}
+
+func launchdStampFor(watch, tv, appCryptex bool) string {
+	if tv {
 		return strings.TrimSpace(launchdPruneVersion) + "-tv1\n"
 	}
-	if isWatch(root) {
+	if watch {
 		return strings.TrimSpace(launchdPruneVersion) + "-watch1\n"
 	}
-	if !hasAppCryptex(root) {
+	if !appCryptex {
 		return strings.TrimSuffix(launchdPruneVersion, "\n") + "-noapp\n"
 	}
 	return launchdPruneVersion
@@ -735,9 +772,17 @@ func pruneLaunchdCache(root string) error {
 	if stampErr != nil && !os.IsNotExist(stampErr) {
 		return fmt.Errorf("read .launchd.pruned: %w", stampErr)
 	}
-	watch, tv := isWatch(root), isTV(root)
+	product := productName(root)
+	watch, tv := product == "Watch OS", product == "Apple TVOS"
 	appCryptex := watch || hasAppCryptex(root)
-	wantStamp := launchdPruneStamp(root)
+	// A warm cache says nothing about files restored separately since the
+	// previous boot. Do this even on a launchd checksum hit.
+	if appCryptex && (product == "" || product == "iPhone OS" || product == "iOS" || product == "iPadOS") {
+		if err := restoreAppCryptexLink(root); err != nil {
+			return fmt.Errorf("restore App cryptex link: %w", err)
+		}
+	}
+	wantStamp := launchdStampFor(watch, tv, appCryptex)
 	current := stampErr == nil && string(stamp) == wantStamp
 	checked := filepath.Join(xpcDir, ".launchd.checked")
 	if origErr == nil {
