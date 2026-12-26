@@ -11,6 +11,16 @@ import java.nio.file.Paths;
 /** Prepare our own LaunchProbe like the Android installer, without waking iOS yet. */
 public final class StageLaunchProbe {
     public static void main(String[] args) throws IOException {
+        if (args[0].equals("--events")) {
+            // The same bounded, path-free categories shown in Settings. Never
+            // echo arbitrary process names, exception payloads or guest text.
+            for (AppCrashes.Entry e : AppCrashes.read(new File(args[1]))) {
+                if (e.process.equals("LaunchProbe") || e.process.equals("AppStore")
+                        || e.process.equals("Preferences") || e.process.equals("MobileSafari"))
+                    System.out.println("Launch event  " + e.process + " " + e.signal + " x" + e.count);
+            }
+            return;
+        }
         System.loadLibrary("idroidpanel"); // require the same native preflight as the APK
         File home = new File(args[0]), ipa = new File(args[1]);
         if (!"LaunchProbe-1.ipa".equals(ipa.getName())) throw new IOException("Expected LaunchProbe");

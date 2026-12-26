@@ -141,6 +141,15 @@ def screen_flags(action, text):
             flags.append("get-button-text")
         if any(s in words for s in (" developer ", " age rating ", " reviews ", " ratings ", " preview ")):
             flags.append("product-details")
+    if action == b"L":
+        if " launchprobe " in words or " launch probe " in words:
+            flags.append("probe-title")
+        if " tap to verify " in words or " late tap " in words or " taps " in words:
+            flags.append("probe-view")
+        if any(s in words for s in (" developer mode ", " untrusted ", " integrity ", " unable to verify ")):
+            flags.append("verification-alert")
+        if any(s in words for s in (" could not be opened ", " unable to open ", " unable to install ")):
+            flags.append("open-error")
     return tuple(flags)
 
 
@@ -223,11 +232,38 @@ def sideload(proc, kernel, sock, frames, job):
     if not wait_for(proc, 60, installed):
         raise RuntimeError("no LaunchProbe installation receipt")
     print("LaunchProbe  installed through the iOS inbox")
+    apps = list((var / "containers/Bundle/Application").glob("*/LaunchProbe.app"))
+    if len(apps) != 1:
+        raise RuntimeError("expected one installed LaunchProbe")
+    framework = apps[0] / "Frameworks/Current.dylib"
+    print(f"LaunchProbe  executable={(apps[0] / 'Runner').is_file()}  "
+          f"framework={framework.is_file()}  relative link={framework.is_symlink()}")
+    # Give SpringBoard its normal Home transition after a store product sheet.
+    for down in (1, 0):
+        sock.sendall(struct.pack("<5I", panel.KEY, 0x0C, 0x40, down, 0))
+        time.sleep(0.08)
+    wait_for(proc, 6, lambda: foreground(kernel, b"-"))
+    time.sleep(1)
     before = frames.count
-    (var / "idroid/session-probe").touch(exist_ok=False)
+    request = var / "idroid/session-probe"
+    request.touch(exist_ok=False)
     mobile = var / "mobile"
-    if not wait_for(proc, 45, lambda: foreground(kernel, b"L") and frames.count > before
-                    and probe_record(mobile)):
+    seen = set()
+    def shown():
+        if "Runner" in processes(kernel):
+            seen.add("process")
+        if foreground(kernel, b"L"):
+            seen.add("foreground")
+        if probe_record(mobile):
+            seen.add("view")
+        return len(seen) == 3 and frames.count > before
+    displayed = wait_for(proc, 45, shown)
+    status = var / "idroid/session-launch"
+    response = status.read_bytes() if status.is_file() and status.stat().st_size == 2 else b"??"
+    print(f"LaunchProbe  consumed={not request.exists()}  registered={response[:1] == b'+'}  "
+          f"launch accepted={response[1:] == b'+'}  frames={frames.count - before}", *sorted(seen))
+    print("LaunchProbe  visible markers", *(panel_flags(b"L", frames.last) or ("none-recognized",)))
+    if not displayed:
         raise RuntimeError("LaunchProbe did not display its first view")
     for late in (False, True):
         if late and not wait_for(proc, 45, lambda: probe_record(mobile).get("seconds", 0) >= 30):
@@ -304,13 +340,17 @@ def main():
         address = Path(work) / "panel"
         args = [str(kernel), "--root", str(root), "--panel-port", "0", "--panel-socket",
                 str(address), "--phone-display", "1080x2316@3", "/sbin/launchd"]
-        proc = subprocess.Popen(args, cwd=home, start_new_session=True, stdin=subprocess.DEVNULL,
-                                env={"PATH": os.defpath, "HOME": work, "TMPDIR": work, "LC_ALL": "C"},
-                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        events = Path(work) / "events"
+        with events.open("xb") as log:
+            proc = subprocess.Popen(args, cwd=home, start_new_session=True, stdin=subprocess.DEVNULL,
+                                    env={"PATH": os.defpath, "HOME": work, "TMPDIR": work, "LC_ALL": "C"},
+                                    stdout=subprocess.DEVNULL, stderr=log)
         try:
             inspect(proc, kernel, sock, address, job)
         finally:
             print("Guest processes observed at exit", *sorted(processes(kernel)))
+            subprocess.run(["java", "-cp", "build/session-tools", "dev.idroid.panel.StageLaunchProbe",
+                            "--events", str(events)], check=False)
             if proc.poll() is None:
                 proc.terminate()
                 try:

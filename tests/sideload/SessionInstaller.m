@@ -87,8 +87,11 @@ static void observeSession(void) {
           dlopen("/System/Library/Frameworks/CoreServices.framework/CoreServices", RTLD_LAZY);
           LSApplicationWorkspace *ws = [NSClassFromString(@"LSApplicationWorkspace") defaultWorkspace];
           NSString *probe = @"dev.idroid.tests.launch";
-          if (registeredApp(ws, probe) == '+' && [ws respondsToSelector:@selector(openApplicationWithBundleID:)])
-            [ws openApplicationWithBundleID:probe];
+          char registration = registeredApp(ws, probe);
+          BOOL requested = registration == '+' && [ws respondsToSelector:@selector(openApplicationWithBundleID:)] &&
+                           [ws openApplicationWithBundleID:probe];
+          [[NSString stringWithFormat:@"%c%c", registration, requested ? '+' : '-']
+              writeToFile:@"/private/var/idroid/session-launch" atomically:YES encoding:NSUTF8StringEncoding error:nil];
         }
         NSString *app = frontmostApplication();
         NSString *code = [app isEqual:@"com.apple.Preferences"] ? @"P" :
