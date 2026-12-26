@@ -234,7 +234,9 @@ class SessionTest(unittest.TestCase):
                         sink.sendall(header[13:] + pcm32 + pcm32)
                 sender = threading.Thread(target=play, daemon=True)
                 sender.start()
-                self.assertTrue(check["speaker"](address).startswith("ok  2.000 s"))
+                audio = check["speaker"](address)
+                self.assertTrue(audio.startswith("ok  2.000 s"))
+                self.assertTrue(audio.endswith("96000 frames"))
                 sender.join(2)
                 self.assertFalse(sender.is_alive())
 
@@ -279,7 +281,7 @@ class SessionTest(unittest.TestCase):
             (doc / "AudioMix.txt").write_bytes(b"changed\nprivate")
             self.assertEqual(stage(mobile, mixer=True), "unavailable")
             route = check["audio_route"]
-            for value in ("speaker", "headphones", "line", "usb"):
+            for value in ("speaker", "headphones", "line", "usb", "none", "receiver"):
                 (doc / "AudioRoute.txt").write_text(value)
                 self.assertEqual(route(mobile), value)
             (doc / "AudioRoute.txt").write_bytes(b"headphones\nprivate")

@@ -794,16 +794,18 @@ def speaker(address):
         pcm = bytearray()
         limit = 7 * rate * channels * (bits // 8)
         while len(pcm) < limit and time.monotonic() < deadline:
-            client.settimeout(.8 if pcm else 5)
+            client.settimeout(min(3, max(.1, deadline - time.monotonic())))
             try:
                 chunk = client.recv(min(65536, limit - len(pcm)))
             except socket.timeout:
-                break
+                # The route can go idle before the app starts playback.
+                # Keep listening until the bounded capture window expires.
+                continue
             if not chunk:
                 break
             pcm.extend(chunk)
         frame = bits // 4
-        return calibration_result(pcm[:len(pcm) // frame * frame], bits)
+        return calibration_result(pcm[:len(pcm) // frame * frame], bits) + f"  {len(pcm) // frame} frames"
 
 
 def audio_stage(mobile, mixer=False):
@@ -814,7 +816,8 @@ def audio_stage(mobile, mixer=False):
 
 
 def audio_route(mobile):
-    return audio_status(mobile, "AudioRoute.txt", (b"speaker", b"headphones", b"usb", b"line", b"other"))
+    return audio_status(mobile, "AudioRoute.txt",
+                        (b"speaker", b"headphones", b"usb", b"line", b"other", b"none", b"receiver"))
 
 
 def audio_status(mobile, name, allowed):

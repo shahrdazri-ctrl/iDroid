@@ -58,7 +58,7 @@ enum { kSpeaker, kActuator, kInput, kDeviceCount };  // the devices, as the arra
 #define kDeviceUID CFSTR("Speaker")
 #if !IDROID_AUDIO_MAC
 #define kHDMIUID CFSTR("HDMI")
-#define kHeadphoneUID CFSTR("Headphone")
+#define kHeadphoneUID CFSTR("iDroid USB Headphones")
 #define kActuatorUID CFSTR("Actuator")
 #define kMicUID CFSTR("DigitalMic")
 #endif
@@ -147,8 +147,8 @@ static void init_speaker_format(void) {
       gIsAppleTV = true;
     } else if (strncmp(machine, "iPhone", 6) == 0) {
       // The iPhone's speaker DSP deliberately mixes the two channels.
-      // A host testing a stereo monitoring route can opt into a connected
-      // headphone jack at boot. There is still only one 2-channel sink.
+      // The iPhone 14 has no analog headphone jack. A host can opt into
+      // a digital stereo endpoint at boot. No change to sample format.
       gHeadphones = access("/private/var/idroid/audio-headphones", F_OK) == 0;
     }
   }
@@ -282,7 +282,7 @@ static void* volume_reader(void* arg) {
 }
 #else
 #define kVolumeDomain CFSTR("com.apple.mediaexperience")
-#define kVolumeDeviceKey (gHeadphones ? CFSTR("Headphone~Headphone") : CFSTR("Speaker~Speaker"))
+#define kVolumeDeviceKey (gHeadphones ? CFSTR("iDroid USB Headphones~iDroid USB Headphones") : CFSTR("Speaker~Speaker"))
 #define kVolumeValueKey CFSTR("Audio/Video")
 
 static float system_volume(void) {
@@ -427,7 +427,6 @@ static OSStatus property(AudioObjectID object, const AudioObjectPropertyAddress*
   const AudioObjectID stream[1] = {kObjStream};
 #else
   const bool tv = is_apple_tv();
-  const bool jack_output = tv || gHeadphones;
   const CFStringRef output_uid = output_device_uid();
   static const AudioObjectID kAllDevices[kDeviceCount] = {kObjDevice, kObjActuator, kObjInput};
   AudioObjectID devices[kDeviceCount];
@@ -481,7 +480,7 @@ static OSStatus property(AudioObjectID object, const AudioObjectPropertyAddress*
       break;
 #if !IDROID_AUDIO_MAC
     case kObjJack:
-      if (!jack_output) return kAudioHardwareBadObjectError;
+      if (!tv) return kAudioHardwareBadObjectError;
       switch (a->mSelector) {
         case kAudioObjectPropertyBaseClass: PUT(AudioClassID, kAudioBooleanControlClassID);
         case kAudioObjectPropertyClass: PUT(AudioClassID, kAudioJackControlClassID);
@@ -526,6 +525,7 @@ static OSStatus property(AudioObjectID object, const AudioObjectPropertyAddress*
         case kAudioDevicePropertyTransportType: PUT(UInt32, kAudioDeviceTransportTypeBuiltIn);
 #else
         case kAudioDevicePropertyTransportType:
+          if (gHeadphones && index == kSpeaker) PUT(UInt32, kAudioDeviceTransportTypeUSB);
           PUT(UInt32, tv && index == kSpeaker ? kAudioDeviceTransportTypeHDMI : kAudioDeviceTransportTypeBuiltIn);
 #endif
         case kAudioDevicePropertyRelatedDevices: return put_array(device, 1, sizeof(AudioObjectID), inSize, outSize, out);
@@ -566,14 +566,14 @@ static OSStatus property(AudioObjectID object, const AudioObjectPropertyAddress*
             static const AudioObjectID children[] = {kObjMic, kObjSource};
             return put_array(children, present ? 2 : 0, sizeof(AudioObjectID), inSize, outSize, out);
           }
-          if (jack_output && index == kSpeaker) {
+          if (tv && index == kSpeaker) {
             static const AudioObjectID children[] = {kObjStream, kObjJack};
             return put_array(children, present ? 2 : 0, sizeof(AudioObjectID), inSize, outSize, out);
           }
           // fall through
         case kAudioDevicePropertyStreams: return put_array(stream, present, sizeof(AudioObjectID), inSize, outSize, out);
         case kAudioObjectPropertyControlList: {
-          if (jack_output && index == kSpeaker) {
+          if (tv && index == kSpeaker) {
             static const AudioObjectID jack = kObjJack;
             return put_array(&jack, present, sizeof(AudioObjectID), inSize, outSize, out);
           }

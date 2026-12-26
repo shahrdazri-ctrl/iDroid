@@ -59,13 +59,6 @@ static void render(NSURL *directory, NSURL *file) {
   reportAudio(directory, @"session");
   AVAudioSession *session = AVAudioSession.sharedInstance;
   if (![session setCategory:AVAudioSessionCategoryPlayback error:nil] || ![session setActive:YES error:nil]) return;
-  AVAudioSessionPort type = session.currentRoute.outputs.firstObject.portType;
-  NSString *route = [type isEqual:AVAudioSessionPortBuiltInSpeaker] ? @"speaker" :
-                    [type isEqual:AVAudioSessionPortHeadphones] ? @"headphones" :
-                    [type isEqual:AVAudioSessionPortUSBAudio] ? @"usb" :
-                    [type isEqual:AVAudioSessionPortLineOut] ? @"line" : @"other";
-  [route writeToURL:[directory URLByAppendingPathComponent:@"AudioRoute.txt"]
-          atomically:YES encoding:NSUTF8StringEncoding error:nil];
   AVAudioEngine *engine = [AVAudioEngine new];
   AVAudioPlayerNode *player = [AVAudioPlayerNode new];
   __block unsigned samples = 0, matches = 0, result = 0;
@@ -98,6 +91,16 @@ static void render(NSURL *directory, NSURL *file) {
     reportAudio(directory, @"playing");
     // Let the host attach to the speaker even on a cold audio service.
     [NSThread sleepForTimeInterval:1.0];
+    // The selected port can be empty until the engine starts I/O.
+    AVAudioSessionPort type = session.currentRoute.outputs.firstObject.portType;
+    NSString *route = !type ? @"none" :
+                      [type isEqual:AVAudioSessionPortBuiltInSpeaker] ? @"speaker" :
+                      [type isEqual:AVAudioSessionPortBuiltInReceiver] ? @"receiver" :
+                      [type isEqual:AVAudioSessionPortHeadphones] ? @"headphones" :
+                      [type isEqual:AVAudioSessionPortUSBAudio] ? @"usb" :
+                      [type isEqual:AVAudioSessionPortLineOut] ? @"line" : @"other";
+    [route writeToURL:[directory URLByAppendingPathComponent:@"AudioRoute.txt"]
+            atomically:YES encoding:NSUTF8StringEncoding error:nil];
     dispatch_semaphore_t done = dispatch_semaphore_create(0);
     [player scheduleFile:audio atTime:nil completionCallbackType:AVAudioPlayerNodeCompletionDataPlayedBack
         completionHandler:^(AVAudioPlayerNodeCompletionCallbackType type) { dispatch_semaphore_signal(done); }];
