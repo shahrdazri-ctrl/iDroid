@@ -244,7 +244,9 @@ def screen_flags(action, text):
             flags.append("catalog-text")
     if action == b"C":
         for label in ("camera", "photo", "video", "portrait", "location", "allow", "access",
-                      "microphone", "not available", "unable", "controls", "swipe", "styles"):
+                      "microphone", "not available", "unable", "controls", "swipe", "styles",
+                      "photographic", "choose", "set up later", "get started", "next", "skip",
+                      "standard", "customize", "look", "done", "try", "tap", "edit", "zoom"):
             if " " + label + " " in words:
                 flags.append(label.replace(" ", "-"))
     if action == b"F":
@@ -1220,8 +1222,10 @@ def camera_session(proc, kernel, frames, camera):
         print("Camera  still foreground", front, " panel updates", frames.count - before)
         if front and len(seen) < 2:
             # Detect first-launch prompts. Do not grant any permissions.
-            flags = panel_flags(b"C", frames.last)
-            print("Camera  visible markers", *(flags or ("none-recognized",)))
+            frame = frames.last
+            flags = set(panel_flags(b"C", frame))
+            flags.update(read_panel(b"C", frame, "6")[0])
+            print("Camera  visible markers", *(sorted(flags) or ("none-recognized",)))
     for lens in ("back", "ultra-wide", "front", "zoom", "other"):
         print("Camera  connections", lens, camera.connections[lens])
     for lens in ("back", "ultra-wide", "front"):
@@ -1267,6 +1271,10 @@ def developer_session(proc, kernel, sock, frames, job):
     for title, result in zip(("asset catalog present", "catalog @3x", "catalog @2x", "loose PNG @3x",
                               "unavailable image returns nil"), resources):
         print("DevProbe  " + title, STATUS[result])
+    profile = developer_states(docs / "DevProbe-camera-profile", 4) if docs else "????"
+    print("DevProbe  back camera connected", STATUS[profile[0]], " VGA or larger at 30 fps", STATUS[profile[1]])
+    print("DevProbe  camera access", {"+-": "granted", "-+": "not requested", "--": "unavailable"}
+          .get(profile[2:], "unknown"))
     for title, code in zip(("first view", "StoreKit 2 storefront", "atomic file and SQLite", "Core Data",
                             "local Keychain", "wide camera", "ultrawide camera", "front camera",
                             "Metal device", "Metal clear and readback", "Metal compile and draw"), flags):
@@ -1418,6 +1426,20 @@ def event_lines(events):
                     line = stream.readline(1600)
 
 
+def camera_events(events):
+    """Count only known lifecycle messages produced by our capture provider."""
+    totals = Counter()
+    for line in event_lines(events):
+        if b"camera-provider " not in line:
+            continue
+        for marker in (b"create", b"pending video", b"pending still", b"open:", b"pool busy",
+                       b"cannot fill output", b"first video", b"callbacks"):
+            if b"camera-provider " + marker in line:
+                totals[marker.decode("ascii").rstrip(":")] += 1
+                break
+    return sorted(totals.items())
+
+
 def service_exits(events):
     """Report counts by known service and reason, never guest messages or paths."""
     names = (b"com.apple.DocumentManager.Service", b"PhotosFileProvider", b"fileproviderd",
@@ -1535,6 +1557,8 @@ def boot(home, job, developer, offscreen):
         finally:
             print("Guest processes observed at exit", *sorted(processes(kernel)))
             print("Settings exit evidence", *(settings_events(events) or ("none",)))
+            if camera is not None:
+                print("Camera  provider event counts", camera_events(events) or "unavailable")
             for (service, reason), count in service_exits(events):
                 print("Guest service exits", service, reason, count)
             subprocess.run(["java", "-cp", "build/session-tools", "dev.idroid.panel.StageLaunchProbe",

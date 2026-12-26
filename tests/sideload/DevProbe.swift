@@ -11,6 +11,7 @@ import Security
 #if IDROID_SESSION_TEST
 import StoreKit
 import AVFoundation
+import CoreMedia
 #endif
 
 // Opt-in checks for a developer guest. No external URLs, accounts, sensor data
@@ -185,9 +186,22 @@ private func exerciseDeveloperSession(launches: Int) {
             let scan = AVCaptureDevice.DiscoverySession(deviceTypes: [lens], mediaType: .video, position: side)
             return !scan.devices.isEmpty
         }
-        sessionResult("cameras", [found(.builtInWideAngleCamera, .back),
-                                  found(.builtInUltraWideCamera, .back),
-                                  found(.builtInWideAngleCamera, .front)])
+        let published = [found(.builtInWideAngleCamera, .back),
+                         found(.builtInUltraWideCamera, .back),
+                         found(.builtInWideAngleCamera, .front)]
+        // A name in discovery does not establish that the device exposes
+        // a format the client can use. Do not request access or start IO.
+        let access = AVCaptureDevice.authorizationStatus(for: .video)
+        let main = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back)
+        let usable = main?.formats.contains { format in
+            let size = CMVideoFormatDescriptionGetDimensions(format.formatDescription)
+            return size.width >= 640 && size.height >= 480 && format.videoSupportedFrameRateRanges.contains {
+                $0.minFrameRate <= 30 && $0.maxFrameRate >= 30
+            }
+        }
+        sessionResult("camera-profile", [main?.isConnected == true, usable == true,
+                                         access == .authorized, access == .notDetermined])
+        sessionResult("cameras", published)
     }
 }
 #endif

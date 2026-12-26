@@ -230,6 +230,14 @@ class SessionTest(unittest.TestCase):
         self.assertIn("settled test-tracks", output.getvalue())
         self.assertNotIn("secret", output.getvalue())
 
+    def test_camera_state_reports_never_include_event_data(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "events"
+            path.write_bytes(b"camera-provider create 0\n" * 2 + b"camera-provider open: private\n" +
+                             b"x" * 1800 + b"camera-provider open: hidden\n" +
+                             b"camera-provider private value\ncamera-provider pending video handler=0 pool=1\n")
+            self.assertEqual(check["camera_events"](path), [("create", 2), ("open", 1), ("pending video", 1)])
+
     def test_service_exits_ignore_unknown_services_and_union_termination_counts(self):
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp) / "ikernel.log"
