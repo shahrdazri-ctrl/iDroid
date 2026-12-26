@@ -163,6 +163,16 @@ CameraProbe received permission to use the synthetic test pattern and
 configured a session, but the guest did not start delivering frames.
 Neither test involved a GarageBand executable or a physical camera.
 
+In the [camera order check](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/51982797395/job/160724123769)
+CameraProbe started before the Camera app. Its scene was in front, its
+connection was active and enabled and its synthetic camera permission was
+granted. The session returned AVFoundation error −11800 with underlying
+OSStatus −12787. No output stream opened and no video frames arrived.
+Settings and Safari showed the identifier and sign-up forms again.
+On the second boot the
+registration question appeared above the two sign-in options. The test
+expected it below them and did not follow the link.
+
 A separate memory test in an ARM64 Linux VM reproduced a shutdown while
 a priority assertion was active and again during the App Store's wait
 after release. Both pressure checks now use the assertion and its release
@@ -433,6 +443,16 @@ versions. The checker can also be run independently.
 ```sh
 python3 scripts/verify-full-apk.py build/apk/idroid.apk
 ```
+
+In [one emulator run](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/51982590651/job/160722336549)
+an Android system window covered the welcome screen. The reason was
+undetermined. The [next signed build](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/51983967208/job/160728405323)
+used a full installation and kept the intermediate layouts at phone
+widths. The iPhone 14 row and Start button appeared twice at FHD+ and
+once each at HD+ and QHD+. Start showed the processor and kernel checks.
+The same run passed 62 pipe and IPA checks, 32 orientation checks,
+synthetic camera and audio reconnect tests, and App Store and TestFlight
+link routing. The emulator stopped before any firmware download.
 
 In a downloaded Actions artifact, verify the APK checksum using the included
 `.sha256` file and compare the signer digest with the installed build before
