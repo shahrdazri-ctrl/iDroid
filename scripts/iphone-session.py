@@ -4,9 +4,9 @@
 
 No account, purchases, downloads from the store or screenshots. Exercise the
 panel's public HTTPS checks, Settings, App Store, account creation page and
-public TestFlight listing. Touch only known navigation rows in the signed-out
-Settings app and the locally built LaunchProbe. Never enter text or interact
-with authentication fields, authorization requests or the store. Report named
+public TestFlight listing. Touch only known navigation rows in signed-out
+Settings, an informational store welcome page and the local LaunchProbe.
+Never enter text or act on permissions, terms, products or purchases. Report named
 processes, frame counts and fixed results, never screen contents.
 """
 import json
@@ -64,10 +64,10 @@ def signal_fifo(path, value):
 
 
 def report(data):
-    if len(data) != 8 or data[0] != ord("A"):
+    if len(data) != 16 or data[0] != ord("V"):
         raise RuntimeError("incomplete service report")
     result = data[1:].decode("ascii", errors="replace")
-    if any(c not in "+-?" for c in result[:3]) or any(c not in "+-HRDNTS" for c in result[3:]):
+    if not re.fullmatch(r"[+-][+?-]{2}[+HDNRST-]{5}[+?-]{4}[+?C-]{3}", result):
         raise RuntimeError("unknown service report")
     for key, code in zip(("sign-in helper", "App Store registration", "TestFlight registration",
                           "account.apple.com", "apps.apple.com", "testflight.apple.com", "www.icloud.com"), result):
@@ -75,17 +75,8 @@ def report(data):
     return result
 
 
-def network_evidence(directory):
-    def read(name, expected):
-        try:
-            with (directory / name).open("rb") as f:
-                codes = f.read(expected + 1).decode("ascii", errors="replace")
-        except FileNotFoundError:
-            return "?" * expected
-        return codes if len(codes) == expected else "?" * expected
-
-    paths = read("session-path", 7)
-    listing = read("session-catalog", 1)
+def network_evidence(result):
+    paths, listing = result[8:], result[7]
     for title, code in zip(("Network path", "IPv4", "IPv6", "Resolver", "Reachability default",
                             "Reachability account", "Reachability store", "TestFlight public metadata"),
                            paths + listing):
@@ -147,11 +138,12 @@ def screen_flags(action, text):
             flags.append("sign-in")
         if " create " in words and any(s in words for s in (" last name ", " first name ", " birthday ", " date of birth ")):
             flags.append("sign-up-form")
-        if any(s in words for s in (" email or phone ", " email address or phone ", " email or mobile ",
-                                    " enter your email ", " email address or mobile ")):
-            flags.append("identifier-form")
-        if " another apple device " in words or " sign in manually " in words or " sign in with email " in words:
+        if any(s in words for s in (" another apple device ", " sign in manually ", " sign in with email ",
+                                    " use email or phone ")):
             flags.append("sign-in-choices")
+        elif any(s in words for s in (" email or phone ", " email address or phone ", " email or mobile ",
+                                      " enter your email ", " email address or mobile ")):
+            flags.append("identifier-form")
         if action == b"P" and " settings " in words and sum(s in words for s in (
                 " airplane mode ", " wi fi ", " bluetooth ", " cellular ", " battery ", " general ")) >= 2:
             flags.append("settings-list")
@@ -228,17 +220,23 @@ def settings_row(flags, boxes, width, height):
     if "account" not in flags or "sign-in" not in flags or set(flags) - {
             "account", "sign-in", "settings-list", "sign-in-choices"}:
         return None
-    if any(b[0] in ("ok", "agree", "allow", "cancel", "password", "verify", "error", "code") for b in boxes):
+    if any(b[0].strip(".,:?!") in ("ok", "agree", "allow", "password", "verify", "error", "code") for b in boxes):
         return None
     if "settings-list" in flags and "sign-in-choices" not in flags:
-        label = ("apple", "account")
+        labels = [("apple", "account")]
         top, bottom = 0.1, 0.43
     elif "sign-in-choices" in flags and "settings-list" not in flags:
-        label = ("sign", "in", "manually")
+        labels = [("sign", "in", "manually"), ("email", "or", "phone", "number")]
         top, bottom = 0.25, 0.93
     else:
         return None
     hits = []
+    for label in labels:
+        hits.extend(row_positions(boxes, width, height, label, top, bottom))
+    return hits[0] if len(hits) == 1 else None
+
+
+def row_positions(boxes, width, height, label, top, bottom):
     for i in range(len(boxes) - len(label) + 1):
         row = boxes[i:i + len(label)]
         if tuple(b[0] for b in row) != label or min(b[5] for b in row) < 80:
@@ -249,8 +247,23 @@ def settings_row(flags, boxes, width, height):
         x = (row[0][1] + row[-1][1] + row[-1][3]) / (2 * width)
         y = (row[0][2] + row[0][4] / 2) / height
         if .1 < x < .9 and top < y < bottom:
-            hits.append((x, y))
-    return hits[0] if len(hits) == 1 else None
+            yield x, y
+
+
+def store_intro_row(flags, boxes, width, height):
+    # Match only the informational first launch. Never continue through a
+    # prompt for consent, privacy choices, terms, login or installation.
+    if set(flags) != {"continue-text", "welcome-text", "store-text", "store-intro"}:
+        return None
+    words = " " + " ".join(re.findall(r"[a-z0-9]+", " ".join(b[0] for b in boxes))) + " "
+    if " welcome to the app store " not in words or words.count(" continue ") != 1:
+        return None
+    if any((" " + phrase + " ") in words for phrase in (
+            "terms", "agree", "accept", "by continuing", "consent", "subscribe", "authorize", "sign in",
+            "allow", "tracking", "cancel", "decline", "turn on", "payment", "pay", "install", "buy", "get")):
+        return None
+    hits = list(row_positions(boxes, width, height, ("continue",), .62, .955))
+    return hits[0] if len(hits) == 1 and .40 < hits[0][0] < .60 else None
 
 
 def observe_screen(proc, kernel, sock, frames, name, action, target):
@@ -260,22 +273,31 @@ def observe_screen(proc, kernel, sock, frames, name, action, target):
                 b"I": {"store-tabs", "store-intro", "catalog-text"},
                 b"T": {"testflight-title", "product-details"},
                 b"U": {"sign-up-form"}}[action]
-    for attempt in range(3):
+    tapped = set()
+    for attempt in range(4):
         if not foreground(kernel, target) or name not in processes(kernel) or frames.closed:
             return
         frame = frames.last
-        flags, boxes = read_panel(action, frame, "6" if attempt == 2 else "11")
+        flags, boxes = read_panel(action, frame, "6" if attempt == 3 else "11")
         print(f"{name}  visible markers", *(flags or ("none-recognized",)))
-        if action == b"P" and frame:
-            row = settings_row(flags, boxes, *frame[:2])
+        if action in (b"P", b"I") and frame:
+            picker = settings_row if action == b"P" else store_intro_row
+            row = picker(flags, boxes, *frame[:2])
+            page = "store-welcome" if action == b"I" else (
+                "settings-list" if "settings-list" in flags else "sign-in-choices")
             # If content changed during OCR, wait for a settled page.
-            if row and attempt < 2 and foreground(kernel, b"P") and frames.last == frame:
-                panel.touch(sock, 0, *row)
-                time.sleep(0.08)
-                panel.touch(sock, 2, *row)
-                time.sleep(5)
+            if row and page not in tapped and attempt < 3 and foreground(kernel, target):
+                if frames.last == frame:
+                    print(f"{name}  navigation", page)
+                    tapped.add(page)
+                    panel.touch(sock, 0, *row)
+                    time.sleep(0.08)
+                    panel.touch(sock, 2, *row)
+                    time.sleep(5)
+                else:
+                    time.sleep(1)
                 continue
-        if expected.intersection(flags) or attempt == 2:
+        if expected.intersection(flags) or attempt == 3:
             return
         if not wait_for(proc, 7, lambda: not foreground(kernel, target)):
             continue
@@ -296,7 +318,11 @@ def launch(proc, kernel, sock, frames, name, action):
     print(f"{name}  pre-existing={already}  running={running}  foreground={front}  new panel frames={frames.count - before}")
     if active and front and running:
         observe_screen(proc, kernel, sock, frames, name, action, target)
-    return active and running and front and not frames.closed
+    settled = not frames.closed and name in processes(kernel) and foreground(kernel, target)
+    print(f"{name}  still in foreground after page check={settled}")
+    if action != b"P":
+        print(f"Settings retained after {action.decode('ascii')}  {'Preferences' in processes(kernel)}")
+    return active and running and front and settled
 
 
 def stage_probe(home):
@@ -429,6 +455,7 @@ def sideload(proc, kernel, sock, frames, job):
     if probe_record(mobile).get("lateTap") is not True:
         raise RuntimeError("LaunchProbe did not confirm its late tap")
     print("LaunchProbe  displayed, recorded two taps, persisted data and stayed responsive after 30 seconds")
+    print(f"Settings retained after sideload  {'Preferences' in processes(kernel)}")
     observe_product(proc, kernel, frames, mobile)
 
 
@@ -454,8 +481,8 @@ def inspect(proc, kernel, sock, address, job):
     fd = os.open(check, os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_RDONLY, 0o600)
     try:
         command(home, b"K")
-        wait_for(proc, 30, lambda: os.fstat(fd).st_size >= 8)
-        data = os.read(fd, 9)
+        wait_for(proc, 30, lambda: os.fstat(fd).st_size >= 16)
+        data = os.read(fd, 17)
     finally:
         os.close(fd)
         check.unlink()
@@ -465,7 +492,7 @@ def inspect(proc, kernel, sock, address, job):
     signup = launch(proc, kernel, sock, frames, "MobileSafari", b"U")
     print("Requesting the TestFlight listing on a fresh iPhone")
     listing = launch(proc, kernel, sock, frames, "AppStore", b"T")
-    reachable = network_evidence(ready.parent)
+    reachable = network_evidence(outcome)
     sideload(proc, kernel, sock, frames, job)
     # TestFlight is a separate download and should be absent from a clean root.
     # A response from a public page is not an authorization check.

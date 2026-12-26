@@ -3,19 +3,36 @@ package dev.idroid.panel;
 
 /** One byte per guest check, in order: en0, DNS, HTTPS. Older helpers stop at a failed lookup. */
 final class NetworkReport {
-    // 'A', presence of AuthenticationServicesAgent, two LaunchServices
-    // registrations, then four parallel, unauthenticated HTTPS results.
-    static final int APPLE_SIZE = 8;
+    // 'A': three local prerequisites and four HTTPS results. 'V' adds
+    // the public TestFlight record, NWPath and SCNetworkReachability.
+    static final int APPLE_SIZE = 16;
 
     static boolean appleComplete(byte[] codes, int n) {
-        return n == APPLE_SIZE || (n > 0 && codes[0] != 'A');
+        if (n <= 0) return false;
+        return codes[0] == 'V' ? n >= APPLE_SIZE : codes[0] != 'A' || n >= 8;
     }
 
     static String appleStages(String codes) {
+        if (codes.startsWith("V") && codes.length() >= 4 && codes.length() <= APPLE_SIZE) {
+            String complete = codes + "V???TTTTT???????".substring(codes.length());
+            if (!complete.matches("V[+-][+?-]{2}[+HDNRST-]{5}[+?-]{4}[+?C-]{3}")) return null;
+            return complete.substring(1);
+        }
         if (!codes.matches("A[+-][+?-]{2}[+HDNRST-]{0,4}")) return null;
         // The caller waits for the deadline. A missing reply cannot imply
         // successful connectivity, even if Android reports a validated link.
         return codes.substring(1) + "TTTT".substring(codes.length() - 4);
+    }
+
+    static boolean routeIssue(String stages) {
+        if (stages.length() != APPLE_SIZE - 1) return false;
+        // Lack of one address family is normal. Compare the default path,
+        // DNS, default route and both public names, never the IP versions.
+        for (int i : new int[]{8, 11, 12, 13, 14}) {
+            char code = stages.charAt(i);
+            if (code == '-' || code == 'C') return true;
+        }
+        return false;
     }
 
     static boolean complete(byte[] codes, int n) {

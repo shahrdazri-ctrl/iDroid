@@ -9,7 +9,7 @@
     <string name="apple_create">在 account.apple.com 建立帳號</string>
     <string name="apple_wait">正在等待 iOS 主畫面。取消可讓目前的 App 保持開啟。</string>
     <string name="apple_check">檢查 Apple 服務</string>
-    <string name="apple_consent">檢查 iOS 登入輔助程式和 App 註冊狀態，然後檢查以下網站的 HTTPS 回應標頭：account.apple.com、apps.apple.com、testflight.apple.com 和 www.icloud.com。Apple 可以看到你的公開 IP 位址。不會傳送 Cookie、帳號資料或檔案，也不會跟隨重新導向。</string>
+    <string name="apple_consent">檢查 iOS 登入輔助程式、App 註冊狀態和網路狀態，測試 account.apple.com、apps.apple.com、testflight.apple.com 和 www.icloud.com 的 HTTPS 連線，並在 itunes.apple.com 查詢美國區 TestFlight 公開資訊。Apple 可以看到你的 IP 位址。不會傳送 Cookie、帳號詳細資訊或檔案，也不會跟隨重新導向。</string>
     <string name="apple_report">iOS 狀態\n登入輔助程式 · %1$s\nApp Store · %2$s\nTestFlight · %3$s\n\niOS 的 HTTPS 連線\naccount.apple.com · %4$s\napps.apple.com · %5$s\ntestflight.apple.com · %6$s\nwww.icloud.com · %7$s\n\n這些檢查無法確認是否已登入、裝置是否已獲核准，或是否有權安裝 App。</string>
     <string name="apple_agent_ok">存在</string>
     <string name="apple_agent_missing">遺失</string>
@@ -20,10 +20,13 @@
     <string name="apple_redirect">收到重新導向</string>
     <string name="apple_agent_help">連接到不計量的 Wi-Fi 並重新啟動 iOS，讓 S23 Lab 復原登入輔助程式。如果下載速度較慢，可能還需要重新啟動一次。</string>
     <string name="apple_store_help">請檢查 iOS「設定」中「螢幕使用時間」對安裝 App 的限制。如果仍找不到商店，請重新啟動 iOS 來更新 App 註冊資訊。</string>
-    <string name="apple_testflight_help">在此選單中選擇 TestFlight 來打開其 App Store 頁面。安裝後，請在 iOS 中打開邀請。</string>
+    <string name="apple_testflight_help">在此選單中打開 TestFlight，前往其 App Store 頁面。首次使用時，請先完成 App Store 歡迎畫面的設定，然後重新打開連結。安裝後，在 iOS 中打開邀請。</string>
     <string name="apple_link">打開 App Store 或 TestFlight 連結</string>
     <string name="apple_link_help">檢查或貼上來自 apps.apple.com 的 App 連結或來自 testflight.apple.com/join 的公開邀請。也可在 Android 中將連結分享到 iOS。只有 App ID 或邀請碼會傳到 iOS。請在 iOS 中檢查並確認安裝。</string>
     <string name="apple_link_hint">貼上 Apple 連結</string>
     <string name="apple_link_open">在 iOS 中打開</string>
     <string name="apple_link_invalid">請使用 HTTPS 的 App Store 連結，或包含八位邀請碼的 TestFlight 加入連結。</string>
+    <string name="apple_path_report">TestFlight 公開資訊（美國區） · %1$s\n\niOS 網路狀態\n網路路徑 · %2$s\n支援的 IP 協定 · %3$s\nDNS · %4$s\n預設路由 · %5$s\n帳號服務連線 · %6$s\n商店連線 · %7$s</string>
+    <string name="apple_path_help">部分 iOS 服務偵測不到可用連線。請檢查 Android 目前使用的網路，在網路切換完成後重試。若只有 iOS 仍顯示離線，請重新啟動 iOS。</string>
+    <string name="apple_connection_required">需要連線</string>
 </resources>

@@ -120,6 +120,23 @@ static void checks(void) {
   [[IDroidNetworkCheck new] URLSession:nil task:nil willPerformHTTPRedirection:nil newRequest:req
                     completionHandler:^(NSURLRequest *redirect) { stopped = !redirect; }];
   assert(stopped);
+  NSData *listed = [@"{\"results\":[{\"trackId\":899247664,\"bundleId\":\"com.apple.TestFlight\"}]}"
+                    dataUsingEncoding:NSUTF8StringEncoding];
+  assert(testFlightListing(listed));
+  for (NSString *invalid in @[@"", @"null", @"{\"results\":[]}", @"{\"results\":[false]}",
+                               @"{\"results\":[{\"trackId\":42,\"bundleId\":\"com.apple.TestFlight\"}]}",
+                               @"{\"results\":[{\"trackId\":899247664,\"bundleId\":\"another.app\"}]}"])
+    assert(!testFlightListing([invalid dataUsingEncoding:NSUTF8StringEncoding]));
+  IDroidCatalogCheck *catalog = [IDroidCatalogCheck new];
+  catalog.data = [NSMutableData data];
+  [catalog URLSession:nil dataTask:nil didReceiveData:listed];
+  assert(testFlightListing(catalog.data) && !catalog.tooLarge);
+  [catalog URLSession:nil dataTask:nil didReceiveData:[NSMutableData dataWithLength:kCatalogMax]];
+  assert(catalog.tooLarge && catalog.data.length == listed.length);
+  __block char result = 0;
+  catalog.completion = ^(char c) { result = c; };
+  [catalog URLSession:nil task:nil didCompleteWithError:nil];
+  assert(result == '-' && !catalog.data && !catalog.completion);
   for (NSArray *pair in @[@[@204, @"+"], @[@302, @"R"], @[@404, @"H"], @[@503, @"H"]]) {
     NSHTTPURLResponse *r = [[NSHTTPURLResponse alloc] initWithURL:req.URL statusCode:[pair[0] integerValue]
                                                     HTTPVersion:nil headerFields:nil];

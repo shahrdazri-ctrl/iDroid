@@ -5,6 +5,7 @@
 #include <net/if.h>
 #include <netdb.h>
 #include <netinet/in.h>
+#import "apple_path.h"
 
 // A fixed destination. Even a server redirect must not trigger a second request.
 @interface IDroidNetworkCheck : NSObject <NSURLSessionDataDelegate>
@@ -57,7 +58,7 @@ static char httpsResult(NSURLResponse *response, NSError *error) {
   return status >= 200 && status < 300 ? '+' : 'H';
 }
 
-static NSURLSession *diagnosticSession(void) {
+static NSURLSession *diagnosticSessionWithDelegate(IDroidNetworkCheck *delegate) {
   NSURLSessionConfiguration *config = NSURLSessionConfiguration.ephemeralSessionConfiguration;
   config.HTTPCookieStorage = nil;
   config.HTTPShouldSetCookies = NO;
@@ -65,7 +66,11 @@ static NSURLSession *diagnosticSession(void) {
   config.URLCache = nil;
   config.timeoutIntervalForRequest = 8;
   config.timeoutIntervalForResource = 10;
-  return [NSURLSession sessionWithConfiguration:config delegate:[IDroidNetworkCheck new] delegateQueue:nil];
+  return [NSURLSession sessionWithConfiguration:config delegate:delegate delegateQueue:nil];
+}
+
+static NSURLSession *diagnosticSession(void) {
+  return diagnosticSessionWithDelegate([IDroidNetworkCheck new]);
 }
 
 static NSURLRequest *diagnosticRequest(NSString *address) {
@@ -89,6 +94,59 @@ static char appleResult(NSURLResponse *response, NSError *error) {
     if (status >= 300 && status < 400) return 'R';
   }
   return code;
+}
+
+// A redirect from the store's home page proves little about catalog access.
+// Test one public listing from Apple's lookup API. Never use an invitation,
+// account, device identifier or storefront derived from the user.
+enum { kCatalogMax = 65536 };
+static BOOL testFlightListing(NSData *data) {
+  if (!data.length || data.length > kCatalogMax) return NO;
+  id json = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+  id items = [json isKindOfClass:NSDictionary.class] ? json[@"results"] : nil;
+  id item = [items isKindOfClass:NSArray.class] && [items count] == 1 ? items[0] : nil;
+  return [item isKindOfClass:NSDictionary.class] && [item[@"trackId"] isEqual:@899247664] &&
+         [item[@"bundleId"] isEqual:kTestFlightApp];
+}
+
+@interface IDroidCatalogCheck : IDroidNetworkCheck
+@property(nonatomic, strong) NSMutableData *data;
+@property(nonatomic) BOOL tooLarge;
+@property(nonatomic, copy) void (^completion)(char);
+@end
+@implementation IDroidCatalogCheck
+- (void)URLSession:(NSURLSession *)session dataTask:(NSURLSessionDataTask *)task
+    didReceiveResponse:(NSURLResponse *)response
+    completionHandler:(void (^)(NSURLSessionResponseDisposition))completionHandler {
+  self.tooLarge = response.expectedContentLength > kCatalogMax;
+  self.data = [NSMutableData data];
+  completionHandler(self.tooLarge ? NSURLSessionResponseCancel : NSURLSessionResponseAllow);
+}
+- (void)URLSession:(NSURLSession *)session dataTask:(NSURLSessionDataTask *)task didReceiveData:(NSData *)data {
+  if (self.tooLarge) return;
+  if (data.length > kCatalogMax - self.data.length) {
+    self.tooLarge = YES;
+    [task cancel];
+    return;
+  }
+  [self.data appendData:data];
+}
+- (void)URLSession:(NSURLSession *)session task:(NSURLSessionTask *)task didCompleteWithError:(NSError *)error {
+  char status = self.tooLarge ? '-' : appleResult(task.response, error);
+  if (status == '+' && !testFlightListing(self.data)) status = '-';
+  self.data = nil;
+  if (self.completion) self.completion(status);
+  self.completion = nil;
+}
+@end
+
+static void checkCatalog(void (^done)(char)) {
+  IDroidCatalogCheck *delegate = [IDroidCatalogCheck new];
+  delegate.completion = done;
+  NSURLSession *session = diagnosticSessionWithDelegate(delegate);
+  NSURL *url = [NSURL URLWithString:@"https://itunes.apple.com/lookup?entity=software&id=899247664&country=us"];
+  [[session dataTaskWithURL:url] resume];
+  [session finishTasksAndInvalidate];
 }
 
 // Keep the report consistent with fwprep's launchd decision and AppCryptex.present.
@@ -115,28 +173,47 @@ static BOOL hasSignInAgent(void) {
   return present;
 }
 
-// One explicitly requested connectivity check. No account APIs, downloads,
+// One explicitly requested connectivity check. No account APIs, app downloads,
 // user-supplied URLs, cookies, credentials, persistent cache or redirects.
-// The eight-byte report contains only the local prerequisites and outcomes.
+// 'V', three prerequisites, four HTTPS results, catalog and seven path flags.
 static void checkAppleServices(int fd, void (^finish)(char)) {
   dlopen("/System/Library/Frameworks/CoreServices.framework/CoreServices", RTLD_LAZY);
   LSApplicationWorkspace *ws = [NSClassFromString(@"LSApplicationWorkspace") defaultWorkspace];
-  char local[] = {'A', hasSignInAgent() ? '+' : '-', registeredApp(ws, kAppleStoreApp), registeredApp(ws, kTestFlightApp)};
+  char local[] = {'V', hasSignInAgent() ? '+' : '-', registeredApp(ws, kAppleStoreApp), registeredApp(ws, kTestFlightApp)};
   if (write(fd, local, sizeof local) != sizeof local) { finish('-'); return; }
 
   NSArray<NSString *> *sites = @[@"https://account.apple.com/", @"https://apps.apple.com/",
                                 @"https://testflight.apple.com/", @"https://www.icloud.com/"];
   NSURLSession *session = diagnosticSession();
   dispatch_queue_t queue = dispatch_queue_create("dev.idroid.service-check", DISPATCH_QUEUE_SERIAL);
-  __block struct { char codes[4]; } result = {{0}};
-  __block NSUInteger remaining = sites.count;
+  __block struct { char codes[12]; } result = {{0}};
+  __block NSUInteger remaining = sites.count + 2;
   void (^publish)(void) = ^{
     remaining = 0;
-    for (NSUInteger i = 0; i < sites.count; i++)
-      if (!result.codes[i]) result.codes[i] = 'T';
-    write(fd, result.codes, 3);
-    finish(result.codes[3]);
+    for (NSUInteger i = 0; i < sizeof result.codes; i++)
+      if (!result.codes[i]) result.codes[i] = i < 5 ? 'T' : '?';
+    write(fd, result.codes, sizeof result.codes - 1);
+    finish(result.codes[sizeof result.codes - 1]);
   };
+  // Keep reachability and the listing independent of the four header
+  // requests. A hung configd or resolver never holds the installer FIFO.
+  dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+    @autoreleasepool {
+      NSString *path = checkApplePath();
+      dispatch_async(queue, ^{
+        if (!remaining) return;
+        if (path.length == 7) memcpy(result.codes + 5, path.UTF8String, 7);
+        if (--remaining == 0) publish();
+      });
+    }
+  });
+  checkCatalog(^(char status) {
+    dispatch_async(queue, ^{
+      if (!remaining || result.codes[4]) return;
+      result.codes[4] = status;
+      if (--remaining == 0) publish();
+    });
+  });
   IDroidNetworkCheck *delegate = (IDroidNetworkCheck *)session.delegate;
   delegate.headers = ^(NSURLSessionTask *task, NSURLResponse *response, NSError *error) {
     NSUInteger i = [sites indexOfObject:task.originalRequest.URL.absoluteString];

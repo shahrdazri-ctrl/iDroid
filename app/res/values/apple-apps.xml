@@ -9,7 +9,7 @@
     <string name="apple_create">Create an account at account.apple.com</string>
     <string name="apple_wait">Waiting for the iOS Home Screen. Cancel to keep the current app open.</string>
     <string name="apple_check">Check Apple services</string>
-    <string name="apple_consent">Check the sign-in helper and app registrations in iOS, then check HTTPS response headers from account.apple.com, apps.apple.com, testflight.apple.com and www.icloud.com. Apple can see your public IP address. No cookies, account details or files are sent. Redirects are disabled.</string>
+    <string name="apple_consent">Check the iOS sign-in helper, app registrations and network status. Test HTTPS at account.apple.com, apps.apple.com, testflight.apple.com and www.icloud.com and look up the public US TestFlight listing at itunes.apple.com. Apple sees your IP address. No cookies, account details or files are sent. Redirects are disabled.</string>
     <string name="apple_report">In iOS\nSign-in helper · %1$s\nApp Store · %2$s\nTestFlight · %3$s\n\nHTTPS from iOS\naccount.apple.com · %4$s\napps.apple.com · %5$s\ntestflight.apple.com · %6$s\nwww.icloud.com · %7$s\n\nThese checks cannot confirm sign-in, device approval or permission to install an app.</string>
     <string name="apple_agent_ok">Present</string>
     <string name="apple_agent_missing">Missing</string>
@@ -20,10 +20,13 @@
     <string name="apple_redirect">Redirect received</string>
     <string name="apple_agent_help">Connect to unmetered Wi-Fi and restart iOS to let S23 Lab restore the sign-in helper. A slow download may need a second restart.</string>
     <string name="apple_store_help">Check iOS Settings for Screen Time restrictions on installing apps. If the store is still missing, restart iOS to refresh its app registrations.</string>
-    <string name="apple_testflight_help">Choose TestFlight in this menu to open its App Store page. After installation, open your invitation in iOS.</string>
+    <string name="apple_testflight_help">Open TestFlight from this menu to see its App Store page. On first use, finish the App Store welcome screen, then reopen the link. After installation, open your invitation in iOS.</string>
     <string name="apple_link">Open an App Store or TestFlight link</string>
     <string name="apple_link_help">Review or paste an App Store listing from apps.apple.com or a public invitation from testflight.apple.com/join. You can also share the link to Send to iOS from Android. Only the app ID or invitation code goes to iOS. Review and confirm any install there.</string>
     <string name="apple_link_hint">Paste an Apple link</string>
     <string name="apple_link_open">Open in iOS</string>
     <string name="apple_link_invalid">Use an HTTPS App Store listing or a TestFlight join link with an eight-character code.</string>
+    <string name="apple_path_report">TestFlight listing (US) · %1$s\n\niOS network status\nNetwork path · %2$s\nIP support · %3$s\nDNS · %4$s\nDefault route · %5$s\nAccount reachable · %6$s\nStore reachable · %7$s</string>
+    <string name="apple_path_help">Some iOS services see no usable connection. Check the active Android network, wait for a network switch to finish, then run this check again. If only iOS still reports offline, restart iOS.</string>
+    <string name="apple_connection_required">Connection required</string>
 </resources>

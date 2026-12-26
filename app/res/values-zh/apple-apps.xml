@@ -9,7 +9,7 @@
     <string name="apple_create">在 account.apple.com 创建账户</string>
     <string name="apple_wait">正在等待 iOS 主屏幕。取消可保留当前打开的应用。</string>
     <string name="apple_check">检查 Apple 服务</string>
-    <string name="apple_consent">检查 iOS 登录助手和应用注册状态，然后向 account.apple.com、apps.apple.com、testflight.apple.com 和 www.icloud.com 发送 HTTPS 请求，只检查响应头。Apple 可以看到你的公网 IP 地址。不会发送 Cookie、账户信息或文件，也不会跟随重定向。</string>
+    <string name="apple_consent">检查 iOS 登录助手、应用注册状态和网络状态，测试 account.apple.com、apps.apple.com、testflight.apple.com 和 www.icloud.com 的 HTTPS 连接，并在 itunes.apple.com 查询美国区 TestFlight 公开信息。Apple 可以看到你的 IP 地址。不会发送 Cookie、账户详情或文件，也不会跟随重定向。</string>
     <string name="apple_report">iOS 状态\n登录助手 · %1$s\nApp Store · %2$s\nTestFlight · %3$s\n\niOS 中的 HTTPS 连接\naccount.apple.com · %4$s\napps.apple.com · %5$s\ntestflight.apple.com · %6$s\nwww.icloud.com · %7$s\n\n这些检查无法确认是否已登录、设备是否已获批准或是否有权安装应用。</string>
     <string name="apple_agent_ok">存在</string>
     <string name="apple_agent_missing">缺失</string>
@@ -20,10 +20,13 @@
     <string name="apple_redirect">收到重定向</string>
     <string name="apple_agent_help">连接到不限流量的无线局域网并重新启动 iOS，让 S23 Lab 恢复登录助手。如果下载速度较慢，可能还需要重新启动一次。</string>
     <string name="apple_store_help">请检查 iOS“设置”中“屏幕使用时间”对安装应用的限制。如果仍找不到商店，请重新启动 iOS 以刷新应用注册信息。</string>
-    <string name="apple_testflight_help">在此菜单中选择 TestFlight 以打开其 App Store 页面。安装后，请在 iOS 中打开邀请。</string>
+    <string name="apple_testflight_help">在此菜单中打开 TestFlight，前往其 App Store 页面。首次使用时，请先完成 App Store 欢迎页面的设置，然后重新打开链接。安装后，在 iOS 中打开邀请。</string>
     <string name="apple_link">打开 App Store 或 TestFlight 链接</string>
     <string name="apple_link_help">检查或粘贴来自 apps.apple.com 的应用链接或来自 testflight.apple.com/join 的公开邀请。也可在 Android 中将链接分享到 iOS。只有应用 ID 或邀请码会传到 iOS。请在 iOS 中检查并确认安装。</string>
     <string name="apple_link_hint">粘贴 Apple 链接</string>
     <string name="apple_link_open">在 iOS 中打开</string>
     <string name="apple_link_invalid">请使用 HTTPS 的 App Store 应用链接，或带有八位邀请码的 TestFlight 加入链接。</string>
+    <string name="apple_path_report">TestFlight 公开信息（美国区） · %1$s\n\niOS 网络状态\n网络路径 · %2$s\n支持的 IP 协议 · %3$s\nDNS · %4$s\n默认路由 · %5$s\n账户服务可达性 · %6$s\n商店可达性 · %7$s</string>
+    <string name="apple_path_help">部分 iOS 服务检测不到可用连接。请检查 Android 当前使用的网络，在网络切换完成后重试。如果只有 iOS 仍显示离线，请重启 iOS。</string>
+    <string name="apple_connection_required">需要连接</string>
 </resources>

@@ -123,7 +123,7 @@ jobs:
       - name: Check the account, store and TestFlight destinations offline
         run: |
           xcrun --sdk macosx clang -fobjc-arc -Wall tests/host/GuestAppleAppsTest.m \
-            -framework Foundation -o "$RUNNER_TEMP/guest-apple-apps"
+            -framework Foundation -framework Network -framework SystemConfiguration -o "$RUNNER_TEMP/guest-apple-apps"
           "$RUNNER_TEMP/guest-apple-apps"
       - name: Check IP service recovery and dual-stack resolution without network access
         run: |

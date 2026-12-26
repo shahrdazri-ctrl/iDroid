@@ -50,6 +50,18 @@ public final class NetworkReportTest {
         apple("A++-++!+", true, null);
         apple("A+++R+S+", true, "+++R+S+");
         if (NetworkReport.appleStages("A++++++++") != null) throw new AssertionError("extra bytes");
+        apple("V", false, null);
+        apple("V++-", false, "++-TTTTT???????");
+        apple("V++-+R++", false, "++-+R++T???????");
+        apple("V++-+R+++++-++++", true, "++-+R+++++-++++");
+        apple("V++?+R++H++-+++C", true, "++?+R++H++-+++C");
+        apple("V++-+R++H++T++++", true, null);
+        apple("V++-+R++?++-++++", true, null);
+        apple("V++-+R++H++-+++++", true, null);
+        for (String value : new String[]{"V++-+R+++++-++++", "V++-+R++++-+++++", "A++-+R++", "V++-"})
+            if (NetworkReport.routeIssue(NetworkReport.appleStages(value))) throw new AssertionError(value);
+        for (String value : new String[]{"V++-+R+++-++++++", "V++-+R+++++-+++-", "V++-+R+++++-++C+"})
+            if (!NetworkReport.routeIssue(NetworkReport.appleStages(value))) throw new AssertionError(value);
         System.out.println("Guest network reports passed");
     }
 }

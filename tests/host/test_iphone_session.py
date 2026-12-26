@@ -19,8 +19,9 @@ class SessionTest(unittest.TestCase):
     def test_no_raw_input_in_output(self):
         output = io.StringIO()
         with contextlib.redirect_stdout(output):
-            self.assertEqual(check["report"](b"A++-R+DH"), "++-R+DH")
-            for invalid in (b"B", b"secret!!", b"A+++????", b"A++-++\xff+", b"A++-R+DHexcess"):
+            self.assertEqual(check["report"](b"V++-R+DH+++-++++"), "++-R+DH+++-++++")
+            for invalid in (b"B", b"secret!!", b"A+++????", b"V++-++\xff++++-++++", b"V++-R+DH+++-++++excess",
+                            b"V++-R+DH+++-+++H", b"V++-R+DH?++-++++", b"V++-R+DH+C+-++++"):
                 with self.assertRaises(RuntimeError):
                     check["report"](invalid)
         self.assertIn("App Store registration  ok", output.getvalue())
@@ -69,6 +70,8 @@ class SessionTest(unittest.TestCase):
         self.assertEqual(flags(b"P", "Apple Account\nSign In Manually\nuser@example.org"),
                          ("account", "sign-in", "sign-in-choices"))
         self.assertEqual(flags(b"P", "Apple Account\nEmail or Phone Number"), ("account", "sign-in", "identifier-form"))
+        self.assertEqual(flags(b"P", "Apple Account\nUse Another Apple Device\nEmail or Phone Number"),
+                         ("account", "sign-in", "sign-in-choices"))
         self.assertEqual(flags(b"P", "Settings\nApple Account\nSign In\nAirplane Mode\nWi-Fi"),
                          ("account", "sign-in", "settings-list"))
         self.assertEqual(flags(b"U", "Create your Apple Account\nFirst Name"), ("account", "sign-up-form"))
@@ -120,7 +123,21 @@ class SessionTest(unittest.TestCase):
                       [words[0], ("account", 330, 250, 190, 40, 99)]):
             self.assertIsNone(row(options, other, 800, 1600))
 
-    def test_no_touch_on_non_settings_screens_or_a_changed_screen(self):
+    def test_store_welcome_is_the_only_store_navigation(self):
+        row = check["store_intro_row"]
+        labels = "welcome to the app store continue"
+        flags = check["screen_flags"](b"I", labels)
+        items = [(w, 340, 150, 120, 35, 90) for w in labels.split()[:-1]]
+        button = ("continue", 340, 1300, 120, 35, 90)
+        self.assertEqual(row(flags, items + [button], 800, 1600), (.5, 1317.5 / 1600))
+        for prompt in ("terms", "agree", "get", "install", "tracking", "subscribe", "allow", "pay"):
+            self.assertIsNone(row(flags, items + [button, (prompt, 200, 510, 40, 30, 90)], 800, 1600))
+        for other in (items[1:] + [button], items + [button, button], items + [("continue", 340, 100, 120, 35, 99)],
+                      items + [("continue", 340, 1300, 120, 35, 75)]):
+            self.assertIsNone(row(flags, other, 800, 1600))
+        self.assertIsNone(row(flags + ("privacy-prompt",), items + [button], 800, 1600))
+
+    def test_no_touch_on_unrecognized_screens_or_a_changed_screen(self):
         observe = check["observe_screen"]
         kernel, frames = mock.Mock(), mock.Mock()
         frames.closed = False
@@ -130,7 +147,7 @@ class SessionTest(unittest.TestCase):
         def change(*args):
             frames.last = (800, 1600, frames.last[2] + 1, b"changed")
             return labels, words
-        with mock.patch.object(check["panel"], "touch") as tap, mock.patch.dict(observe.__globals__, {
+        with mock.patch("time.sleep"), mock.patch.object(check["panel"], "touch") as tap, mock.patch.dict(observe.__globals__, {
                 "read_panel": mock.Mock(return_value=(labels, words)), "foreground": lambda *args: True,
                 "processes": lambda *args: {"AppStore", "MobileSafari", "Preferences"},
                 "wait_for": lambda *args: False}), contextlib.redirect_stdout(io.StringIO()):
@@ -142,17 +159,11 @@ class SessionTest(unittest.TestCase):
 
     def test_no_network_pass_from_a_page_alone(self):
         out = io.StringIO()
-        with tempfile.TemporaryDirectory() as temp, contextlib.redirect_stdout(out):
-            path = Path(temp)
-            (path / "session-catalog").write_text("+")
-            self.assertFalse(check["network_evidence"](path))
-            for flags in ("++-+-++", "++-++C+", "+++-+++", "private", "++++++++"):
-                (path / "session-path").write_text(flags)
-                self.assertFalse(check["network_evidence"](path))
-            (path / "session-path").write_text("++-++++")
-            self.assertTrue(check["network_evidence"](path))
-            (path / "session-catalog").write_text("H")
-            self.assertFalse(check["network_evidence"](path))
+        with contextlib.redirect_stdout(out):
+            for flags in ("++-+-++", "++-++C+", "+++-+++", "???????"):
+                self.assertFalse(check["network_evidence"]("++-+R+++" + flags))
+            self.assertTrue(check["network_evidence"]("++-+R+++++-++++"))
+            self.assertFalse(check["network_evidence"]("++-+R++H++-++++"))
         self.assertNotIn("private", out.getvalue())
 
     def test_not_run_on_device(self):

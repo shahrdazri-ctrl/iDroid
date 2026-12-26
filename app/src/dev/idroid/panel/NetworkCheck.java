@@ -191,6 +191,14 @@ final class NetworkCheck {
                 registration(c, codes.charAt(1)), registration(c, codes.charAt(2)),
                 status(c, codes.charAt(3)), status(c, codes.charAt(4)),
                 status(c, codes.charAt(5)), status(c, codes.charAt(6)));
+        if (codes.length() == NetworkReport.APPLE_SIZE - 1) {
+            boolean v4 = codes.charAt(9) == '+', v6 = codes.charAt(10) == '+';
+            String ip = v4 && v6 ? "IPv4 + IPv6" : v4 ? "IPv4" : v6 ? "IPv6" : c.getString(R.string.net_unknown);
+            details += "\n\n" + c.getString(R.string.apple_path_report, status(c, codes.charAt(7)),
+                    pathStatus(c, codes.charAt(8)), ip, pathStatus(c, codes.charAt(11)),
+                    pathStatus(c, codes.charAt(12)), pathStatus(c, codes.charAt(13)), pathStatus(c, codes.charAt(14)));
+            if (NetworkReport.routeIssue(codes)) details += "\n\n" + c.getString(R.string.apple_path_help);
+        }
         if (codes.charAt(0) == '-') details += "\n\n" + c.getString(R.string.apple_agent_help);
         if (codes.charAt(1) == '-') details += "\n\n" + c.getString(R.string.apple_store_help);
         if (codes.charAt(2) == '-') details += "\n\n" + c.getString(R.string.apple_testflight_help);
@@ -200,6 +208,12 @@ final class NetworkCheck {
     private static String registration(Context c, char code) {
         return c.getString(code == '+' ? R.string.apple_registered :
                 code == '-' ? R.string.apple_unregistered : R.string.net_unknown);
+    }
+
+    private static String pathStatus(Context c, char code) {
+        if (code == '?') return c.getString(R.string.net_unknown);
+        if (code == 'C') return c.getString(R.string.apple_connection_required);
+        return status(c, code);
     }
 
     private static String status(Context c, char code) {
