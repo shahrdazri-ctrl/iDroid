@@ -14,15 +14,15 @@ final class SharedFiles {
     private SharedFiles() { }
 
     static ArrayList<Uri> clipFiles(ClipData clip, boolean single) {
-        ArrayList<Uri> out = new ArrayList<>();
-        if (clip == null) return out;
+        if (clip == null) return new ArrayList<>();
+        LinkedHashSet<Uri> selected = new LinkedHashSet<>();
         for (int i = 0; i < clip.getItemCount(); ++i) {
             Uri uri = clip.getItemAt(i).getUri();
-            if (uri == null || !"content".equals(uri.getScheme()) || out.contains(uri)) continue;
-            out.add(uri);
+            if (uri == null || !"content".equals(uri.getScheme())) continue;
+            selected.add(uri);
             if (single) break;
         }
-        return out;
+        return new ArrayList<>(selected);
     }
 
     static ArrayList<Uri> files(Intent intent) {

@@ -86,11 +86,16 @@ final class Installer {
 
     /** The name a content provider gives the file, or null. */
     static String displayName(Context c, Uri u) {
+        return displayName(c, u, null);
+    }
+
+    static String displayName(Context c, Uri u, android.os.CancellationSignal signal) {
         if ("file".equals(u.getScheme())) return u.getLastPathSegment();
-        try (Cursor cur = c.getContentResolver().query(u, new String[] {OpenableColumns.DISPLAY_NAME}, null, null, null)) {
+        try (Cursor cur = c.getContentResolver().query(u, new String[] {OpenableColumns.DISPLAY_NAME},
+                null, null, null, signal)) {
             if (cur != null && cur.moveToFirst() && !cur.isNull(0)) return cur.getString(0);
         } catch (RuntimeException e) {
-            Log.w(TAG, "no name for " + u, e);
+            if (signal == null || !signal.isCanceled()) Log.w(TAG, "Provider did not supply a file name");
         }
         return null;
     }
@@ -114,6 +119,7 @@ final class Installer {
         if (!device.supportsIpa()) return;
         File home = device.home(app);
         ClipData clip = intent.getClipData();
+        Map<Uri, String> names = InstallActivity.takeNames(intent);
         run(home, () -> {
             try {
                 InstallJobs store = new InstallJobs(home);
@@ -123,7 +129,11 @@ final class Installer {
                 for (int i = 0; i < clip.getItemCount(); i++) {
                     Uri u = clip.getItemAt(i).getUri();
                     if (u == null) continue;
-                    String name = displayName(app, u);
+                    String name = names != null && names.containsKey(u) ? names.get(u) : displayName(app, u);
+                    if (name != null && !InstallJobs.packageName(name)) {
+                        toast(app, app.getString(R.string.ipa_not_ipa, name));
+                        continue;
+                    }
                     InstallJobs.Job j = new InstallJobs.Job(InstallJobs.newId(),
                             name != null ? name : String.valueOf(u.getLastPathSegment()));
                     try {
