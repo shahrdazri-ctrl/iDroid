@@ -32,8 +32,10 @@ public final class StageLaunchProbe {
         }
         System.loadLibrary("idroidpanel"); // require the same native preflight as the APK
         File home = new File(args[0]), ipa = new File(args[1]);
-        boolean launch = "LaunchProbe-1.ipa".equals(ipa.getName());
-        if (!launch && !"DevProbe.ipa".equals(ipa.getName()) && !"CameraProbe.ipa".equals(ipa.getName()))
+        boolean launch = "LaunchProbe-1.ipa".equals(ipa.getName()) || "LaunchProbe-2.ipa".equals(ipa.getName());
+        boolean group = "GroupProbe-1.ipa".equals(ipa.getName()) || "GroupProbe-2.ipa".equals(ipa.getName());
+        if (!launch && !group && !"IsolationProbe-1.ipa".equals(ipa.getName()) &&
+                !"DevProbe.ipa".equals(ipa.getName()) && !"CameraProbe.ipa".equals(ipa.getName()))
             throw new IOException("Expected a sideload probe");
         InstallJobs store = new InstallJobs(home);
         InstallJobs.Job job = new InstallJobs.Job(InstallJobs.newId(), ipa.getName());
@@ -50,6 +52,8 @@ public final class StageLaunchProbe {
                 throw new IOException("Sideload probe failed Android validation");
         }
         Path libs = part.toPath().resolve("Payload/LaunchProbe.app/Frameworks");
+        if (group && !Files.isRegularFile(part.toPath().resolve("Payload/GroupProbe.app/PlugIns/Reader.appex/Reader")))
+            throw new IOException("Missing share extension");
         if (launch && (!Files.isSymbolicLink(libs.resolve("Current.dylib"))
                 || !Files.isSameFile(libs.resolve("Current.dylib"), libs.resolve("Version.dylib"))))
             throw new IOException("Missing or invalid framework link");

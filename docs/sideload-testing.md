@@ -278,6 +278,21 @@ It retains the failure even if the second launch recovers.
 By default the TestFlight and GarageBand checks request
 public product pages only.
 
+Select **ipa_lifecycle** with **iphone_session** for a clean launch, a
+relaunch without reinstalling, and an update. The extra reboot keeps
+the same guest storage. LaunchProbe must display build 1 twice and build
+2 after the update, load its embedded library and accept two taps per
+launch, one after 30 seconds. The checker requires all three entries in
+one LaunchTrials.json. The first launch alone presents StoreKit.
+
+The same option installs GroupProbe and verifies that its share extension
+is present. It checks the containing app's private preferences, group
+file and shared preferences across relaunch and update. IsolationProbe
+must not obtain the group's container URL. Only a fixed result marker
+from each app is read. This test does not open the share sheet. Use the
+[extension test](#group-container-and-share-extension) for that step.
+These extra launches finish before any optional free app request.
+
 Select **verify_store** together with **iphone_session** to test storefront
 browsing and explicitly request Apple's free TestFlight app in the disposable
 guest. This manual option never runs on a push. The test requires two

@@ -67,6 +67,10 @@ on:
         type: boolean
         description: With iphone_session and iphone_gpu, let the test IPA access only the software pattern on the disposable Linux guest.
         default: false
+      ipa_lifecycle:
+        type: boolean
+        description: With iphone_session, reopen and update the local test apps across boots. Check project data and app-group isolation.
+        default: false
 
 # A newer push to a pull request or a ci/** branch ends its older run. A run on main goes to its
 # end: it is the one whose kept guest programs (guest-kept) every pull request reads, and ended
@@ -636,6 +640,11 @@ jobs:
           smoke["build_ipa"](out, 1, session=True)
           smoke["build_developer"](out, session=True)
           smoke["build_camera"](out, session=True)
+          if "${{ inputs.ipa_lifecycle }}" == "true":
+              smoke["build_ipa"](out, 2)
+              for version in (1, 2):
+                  smoke["build_group"](out, version, session=True)
+              smoke["build_group"](out, 1, isolated=True, session=True)
           PY
       # Restore the exact bundle set built in apk.yml, keyed to the same
       # Xcode version, upstream sources, shader data and fork patch series.
@@ -809,6 +818,7 @@ jobs:
         env:
           IDROID_VERIFY_STORE: ${{ inputs.verify_store && '1' || '0' }}
           IDROID_CAMERA_PROBE: ${{ inputs.camera_probe && inputs.iphone_gpu && '1' || '0' }}
+          IDROID_IPA_LIFECYCLE: ${{ inputs.ipa_lifecycle && '1' || '0' }}
         run: |
           set -euo pipefail
           if ! command -v tesseract >/dev/null || ! tesseract --list-langs 2>/dev/null | grep -qx eng; then

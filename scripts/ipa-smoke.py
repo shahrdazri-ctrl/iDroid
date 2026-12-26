@@ -80,7 +80,7 @@ def probe_entitlements(identifier, isolated):
     return entitlements
 
 
-def build_group(out, build, isolated=False):
+def build_group(out, build, isolated=False, *, session=False):
     parts = list(group_parts(build, isolated))
     name = parts[-1][1]["CFBundleName"]
     with tempfile.TemporaryDirectory() as tmp:
@@ -89,8 +89,9 @@ def build_group(out, build, isolated=False):
             bundle = app / relative
             bundle.mkdir(parents=True, exist_ok=True)
             (bundle / "Info.plist").write_bytes(plistlib.dumps(info))
+            session_flags = ["-DIDROID_SESSION_TEST"] if session and relative == "." else []
             subprocess.run(["xcrun", "--sdk", "iphoneos", "clang", "-arch", "arm64",
-                            "-miphoneos-version-min=16.0", "-Wall", "-fobjc-arc", *flags, SRC / "GroupProbe.m",
+                            "-miphoneos-version-min=16.0", "-Wall", "-fobjc-arc", *session_flags, *flags, SRC / "GroupProbe.m",
                             "-framework", "Foundation", "-framework", "UIKit", "-o",
                             bundle / info["CFBundleExecutable"]], check=True)
             entitlements = Path(tmp) / "probe.entitlements"

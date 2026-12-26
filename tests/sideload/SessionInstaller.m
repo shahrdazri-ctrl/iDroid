@@ -47,7 +47,6 @@ static void checkSystemResolver(void) {
 // URLs or images from the screen. Only the known targets get a code.
 static void observeSession(void) {
   NSString *status = @"/private/var/idroid/session-front";
-  const char *launch = "/private/var/idroid/session-probe";
   NSString *last = nil;
   for (;;) {
     @autoreleasepool {
@@ -73,25 +72,32 @@ static void observeSession(void) {
             unlink("/private/var/idroid/session-check-testflight");
           }
         }
-        BOOL camera = unlink("/private/var/idroid/session-camera") == 0;
-        BOOL files = !camera && unlink("/private/var/idroid/session-files") == 0;
-        BOOL developer = !camera && !files && unlink("/private/var/idroid/session-dev") == 0;
-        BOOL capture = !camera && !files && !developer && unlink("/private/var/idroid/session-capture-app") == 0;
-        if (camera || files || developer || capture || unlink(launch) == 0) {
+        // Each trigger names one fixed, known target. No path, URL or
+        // application identifier is ever taken from the marker contents.
+        static const struct {
+          const char *trigger;
+          __unsafe_unretained NSString *bundle;
+          __unsafe_unretained NSString *result;
+        } targets[] = {
+            {"/private/var/idroid/session-camera", @"com.apple.camera", @"/private/var/idroid/session-camera-launch"},
+            {"/private/var/idroid/session-files", @"com.apple.DocumentsApp", @"/private/var/idroid/session-files-launch"},
+            {"/private/var/idroid/session-dev", @"dev.idroid.tests.developer", @"/private/var/idroid/session-dev-launch"},
+            {"/private/var/idroid/session-capture-app", @"dev.idroid.tests.camera", @"/private/var/idroid/session-capture-app-launch"},
+            {"/private/var/idroid/session-group", @"dev.idroid.tests.groupprobe", @"/private/var/idroid/session-group-launch"},
+            {"/private/var/idroid/session-isolation", @"dev.idroid.tests.isolationprobe", @"/private/var/idroid/session-isolation-launch"},
+            {"/private/var/idroid/session-probe", @"dev.idroid.tests.launch", @"/private/var/idroid/session-launch"},
+        };
+        for (size_t i = 0; i < sizeof targets / sizeof targets[0]; ++i) {
+          if (unlink(targets[i].trigger) != 0) continue;
           dlopen("/System/Library/Frameworks/CoreServices.framework/CoreServices", RTLD_LAZY);
           LSApplicationWorkspace *ws = [NSClassFromString(@"LSApplicationWorkspace") defaultWorkspace];
-          NSString *probe = camera ? @"com.apple.camera" : files ? @"com.apple.DocumentsApp" :
-                            capture ? @"dev.idroid.tests.camera" :
-                            developer ? @"dev.idroid.tests.developer" : @"dev.idroid.tests.launch";
+          NSString *probe = targets[i].bundle;
           char registration = registeredApp(ws, probe);
           BOOL requested = registration == '+' && [ws respondsToSelector:@selector(openApplicationWithBundleID:)] &&
                            [ws openApplicationWithBundleID:probe];
-          NSString *result = camera ? @"/private/var/idroid/session-camera-launch" :
-                             files ? @"/private/var/idroid/session-files-launch" :
-                             capture ? @"/private/var/idroid/session-capture-app-launch" :
-                             developer ? @"/private/var/idroid/session-dev-launch" : @"/private/var/idroid/session-launch";
           [[NSString stringWithFormat:@"%c%c", registration, requested ? '+' : '-']
-              writeToFile:result atomically:YES encoding:NSUTF8StringEncoding error:nil];
+              writeToFile:targets[i].result atomically:YES encoding:NSUTF8StringEncoding error:nil];
+          break;
         }
         NSString *app = frontmostApplication();
         NSString *code = [app isEqual:@"com.apple.Preferences"] ? @"P" :
@@ -101,6 +107,8 @@ static void observeSession(void) {
                          [app isEqual:@"com.apple.DocumentsApp"] ? @"F" :
                          [app isEqual:@"com.apple.camera"] ? @"C" :
                          [app isEqual:@"dev.idroid.tests.camera"] ? @"Q" :
+                         [app isEqual:@"dev.idroid.tests.groupprobe"] ? @"B" :
+                         [app isEqual:@"dev.idroid.tests.isolationprobe"] ? @"N" :
                          [app isEqual:@"dev.idroid.tests.developer"] ? @"D" :
                          [app isEqual:@"dev.idroid.tests.launch"] ? @"L" : @"-";
         if (![last isEqual:code] && [code writeToFile:status atomically:YES encoding:NSUTF8StringEncoding error:nil])

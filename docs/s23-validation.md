@@ -157,10 +157,13 @@ separately inside iOS.
   Screen, checked the web choices and service consent text and rejected
   an invalid URL. It also sent a public GarageBand link to SendActivity,
   checked its normalized destination and confirmed the token worked once.
-  Eighteen checks across both versions include a TestFlight invitation with
+  The menu checks across both versions include a TestFlight invitation with
   a separate page title and a text MIME type with a character set, browser
   intents, conflicting attachments, the sign-in helper repair option and
   opening the public catalog without extras before the guest is ready.
+  On `ea156784`, the combined menu and camera suite passed 24 checks.
+  It also verified that the advice about possible tweak interference
+  follows the current iOS boot and disappears after a clean restart.
   The menu could lose a request when focus arrived before resume. Retesting
   with both events and a return from picture-in-picture opened it once.
   The guest-ready flag and installed files were simulated. These runs
@@ -233,6 +236,11 @@ one still image and a second capture across pause and resume. That check
 ends at the private socket. In the iPhone run above, Apple's Camera app
 reached Photo mode and the provider created the camera device, but no
 video start reached the provider.
+
+The [macOS bridge run](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/51968221570/job/160676869901)
+passed single and dual output checks, still images, a 24 Hz limit and
+the Core Image control after the simulated Android API was updated to
+handle the JPEG decoder worker's shutdown.
 
 The test used the production Java CameraLink with simulated Camera2 services
 and a local socket. A test reader checked announced dimensions, frame tags,

@@ -31,6 +31,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 import panel
 import iphone_camera
 import iphone_store
+import iphone_trials
+from iphone_trials import trial_record as probe_record
 
 WATCH = frozenset(("launchd", "SpringBoard", "backboardd", "configd", "idroid-dns",
                    "idroid-installd", "lsd", "Preferences", "AppStore", "accountsd",
@@ -1035,7 +1037,7 @@ def signup_launch(proc, kernel, sock, frames):
 
 
 def stage_probe(home, ipa="LaunchProbe-1.ipa"):
-    if ipa not in ("LaunchProbe-1.ipa", "DevProbe.ipa", "CameraProbe.ipa"):
+    if ipa not in iphone_trials.IPAS:
         raise ValueError("expected a test IPA")
     name = subprocess.check_output([
         "java", "-Xcheck:jni", "-Djava.library.path=build/session-tools", "-cp", "build/session-tools",
@@ -1044,20 +1046,6 @@ def stage_probe(home, ipa="LaunchProbe-1.ipa"):
     if not re.fullmatch(r"[0-9]{8}-[0-9]{6}-[0-9]{3}-[0-9a-f-]{36}", name):
         raise RuntimeError("invalid probe staging receipt")
     return name
-
-
-def probe_record(mobile):
-    data = mobile / "Containers/Data/Application"
-    for trial in data.glob("*/Documents/LaunchTrials.json"):
-        if trial.is_symlink() or not trial.is_file() or trial.stat().st_size > 4096:
-            continue
-        try:
-            runs = json.loads(trial.read_bytes())
-        except (OSError, ValueError):
-            continue
-        if isinstance(runs, list) and len(runs) == 1 and isinstance(runs[0], dict) and runs[0].get("build") == 1:
-            return runs[0]
-    return {}
 
 
 def store_observation(mobile):
@@ -1651,12 +1639,17 @@ def developer_session(proc, kernel, sock, frames, job):
     return active and flags[5:] == "++++++"
 
 
-def sideload(proc, kernel, sock, frames, job, audio):
+def sideload(proc, kernel, sock, frames, job, audio, number=1):
     var = kernel.parent / "root/private/var"
-    app = install_probe(proc, kernel, job, "LaunchProbe", b"dev.idroid.tests.launch")
-    framework = app / "Frameworks/Current.dylib"
-    print(f"LaunchProbe  executable={(app / 'Runner').is_file()}  "
-          f"framework={framework.is_file()}  relative link={framework.is_symlink()}")
+    if number != 2:
+        app = install_probe(proc, kernel, job, "LaunchProbe", b"dev.idroid.tests.launch")
+        framework = app / "Frameworks/Current.dylib"
+        print(f"LaunchProbe  executable={(app / 'Runner').is_file()}  "
+              f"framework={framework.is_file()}  relative link={framework.is_symlink()}")
+        if not (app / "Runner").is_file() or not framework.is_symlink() or not framework.is_file():
+            raise RuntimeError("missing embedded library after installation")
+    else:
+        print("LaunchProbe  relaunch without installing again")
     home_button(proc, kernel, sock)
     before = frames.count
     request = var / "idroid/session-probe"
@@ -1668,7 +1661,7 @@ def sideload(proc, kernel, sock, frames, job, audio):
             seen.add("process")
         if foreground(kernel, b"L"):
             seen.add("foreground")
-        if probe_record(mobile):
+        if probe_record(mobile, number):
             seen.add("view")
         return len(seen) == 3 and frames.count > before
     displayed = wait_for(proc, 45, shown)
@@ -1677,10 +1670,10 @@ def sideload(proc, kernel, sock, frames, job, audio):
     print(f"LaunchProbe  consumed={not request.exists()}  registered={response[:1] == b'+'}  "
           f"launch accepted={response[1:] == b'+'}  frames={frames.count - before}", *sorted(seen))
     print("LaunchProbe  visible markers", *(panel_flags(b"L", frames.last) or ("none-recognized",)))
-    if not displayed:
+    if not displayed or request.exists() or response != b"++":
         raise RuntimeError("LaunchProbe did not display its first view")
     for late in (False, True):
-        if late and not wait_for(proc, 45, lambda: probe_record(mobile).get("seconds", 0) >= 30):
+        if late and not wait_for(proc, 45, lambda: probe_record(mobile, number).get("seconds", 0) >= 30):
             raise RuntimeError("LaunchProbe lifecycle timer stalled")
         time.sleep(1)
         if not foreground(kernel, b"L") or "Runner" not in processes(kernel) or frames.closed:
@@ -1688,8 +1681,10 @@ def sideload(proc, kernel, sock, frames, job, audio):
         panel.touch(sock, 0, 0.5, 0.5)
         time.sleep(0.08)
         panel.touch(sock, 2, 0.5, 0.5)
-        if not wait_for(proc, 8, lambda: probe_record(mobile).get("taps", 0) >= (2 if late else 1)):
+        if not wait_for(proc, 8, lambda: probe_record(mobile, number).get("taps", 0) >= (2 if late else 1)):
             raise RuntimeError("LaunchProbe did not receive a tap")
+        if number != 1:
+            continue
         if not late:
             try:
                 status = speaker(audio)
@@ -1700,11 +1695,70 @@ def sideload(proc, kernel, sock, frames, job, audio):
             print("LaunchProbe  audio file and engine stage", audio_stage(mobile))
             print("LaunchProbe  app mixer stereo", audio_stage(mobile, mixer=True))
             print("LaunchProbe  selected output", audio_route(mobile))
-    if probe_record(mobile).get("lateTap") is not True:
+    if probe_record(mobile, number).get("lateTap") is not True:
         raise RuntimeError("LaunchProbe did not confirm its late tap")
     print("LaunchProbe  displayed, recorded two taps, persisted data and stayed responsive after 30 seconds")
     print(f"Settings retained after sideload  {'Preferences' in processes(kernel)}")
-    observe_product(proc, kernel, frames, mobile)
+    if number == 1:
+        observe_product(proc, kernel, frames, mobile)
+    elif number == 3:
+        # Use the exact same acceptance check as a manually collected trial.
+        record = iphone_trials.result_file(mobile, "LaunchTrials.json")
+        if record is None or subprocess.run([sys.executable, "scripts/ipa-smoke.py", "--check", str(record)],
+                                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode:
+            raise RuntimeError("LaunchProbe lifecycle record incomplete")
+        print("LaunchProbe  build 1, relaunch and build 2 update verified in one data container")
+
+
+def group_trial(proc, kernel, sock, frames, number, isolated=False):
+    home = kernel.parent
+    var = home / "root/private/var"
+    state = var / "idroid"
+    name = "IsolationProbe" if isolated else "GroupProbe"
+    command, target = ("isolation", b"N") if isolated else ("group", b"B")
+    if number != 2:
+        version = iphone_trials.BUILDS[number - 1]
+        job = stage_probe(home, f"{name}-{version}.ipa")
+        app = install_probe(proc, kernel, job, name, b"dev.idroid.tests." + name.lower().encode("ascii"))
+        if not isolated and not (app / "PlugIns/Reader.appex/Reader").is_file():
+            print("GroupProbe  extension absent in installed app")
+            return False
+    home_button(proc, kernel, sock)
+    before = frames.count
+    status = state / ("session-" + command + "-launch")
+    (state / ("session-" + command)).touch(exist_ok=False)
+    def result():
+        return iphone_trials.group_status(var / "mobile", number, isolated)
+    shown = wait_for(proc, 35, lambda: foreground(kernel, target) and frames.count > before and result() is not None)
+    value = result()
+    registered = developer_states(status, 2) == "++"
+    print(name, " trial", number, "registered", registered, "in foreground", shown, value or "no fresh marker")
+    if shown:
+        # Allow the app to finish the first layout and flush NSUserDefaults.
+        time.sleep(3)
+    expected = "isolated" if isolated else "created" if number == 1 else "persisted"
+    return shown and registered and value == expected and not frames.closed and foreground(kernel, target)
+
+
+def lifecycle_checks(proc, kernel, sock, frames, number):
+    """Record independent failures without losing subsequent Apple app results."""
+    missing = []
+    def check(label, operation):
+        try:
+            if operation() is not False:
+                return
+        except (OSError, RuntimeError, subprocess.SubprocessError) as error:
+            print(label, " trial failed", number, type(error).__name__)
+        missing.append(label + " run " + str(number))
+    if number > 1:
+        def present():
+            job = stage_probe(kernel.parent, "LaunchProbe-2.ipa") if number == 3 else None
+            sideload(proc, kernel, sock, frames, job, None, number)
+        check("LaunchProbe", present)
+    check("GroupProbe", lambda: group_trial(proc, kernel, sock, frames, number))
+    if number == 1:
+        check("IsolationProbe", lambda: group_trial(proc, kernel, sock, frames, number, isolated=True))
+    return missing
 
 
 def request_service_report(proc, home):
@@ -1810,7 +1864,7 @@ def confirmed_feature_list(kernel, frames):
     return not frames.closed and frames.last == frame and foreground(kernel, b"I")
 
 
-def inspect(proc, kernel, sock, address, job, developer, camera=None, wide=False):
+def inspect(proc, kernel, sock, address, job, developer, camera=None, phase="standard"):
     home = kernel.parent
     ready = home / "root/private/var/idroid/home-ready"
     if not wait_for(proc, 30, address.is_socket):
@@ -1828,12 +1882,19 @@ def inspect(proc, kernel, sock, address, job, developer, camera=None, wide=False
             time.sleep(0.1)
         if not wait_for(proc, 10, lambda: frames.on):
             raise RuntimeError("display asleep")
+    lifecycle = os.getenv("IDROID_IPA_LIFECYCLE") == "1"
+    if phase == "relaunch":
+        return lifecycle_checks(proc, kernel, sock, frames, 2), False
     if job is None:
+        wide = phase == "wide"
+        failed = []
         if wide:
             print("Requesting the App Store at 520 x 1116 points with 2x backing")
         else:
             reopen_developer(proc, kernel, frames)
             document_session(proc, kernel, frames, reboot=True)
+            if lifecycle:
+                failed = lifecycle_checks(proc, kernel, sock, frames, 3)
             print("Looking for the signed-out registration link in Settings after reboot")
             launch(proc, kernel, sock, frames, "Preferences", b"P", registration=True)
             print("Requesting the App Store again at the stock iPhone 14 size")
@@ -1844,8 +1905,8 @@ def inspect(proc, kernel, sock, address, job, developer, camera=None, wide=False
         system_resolver(home)
         if os.environ.get("IDROID_VERIFY_STORE") == "1":
             missing = verify_store(proc, kernel, sock, frames, outcome)
-            return missing, not wide and wide_intro_check(missing, kernel, frames)
-        return [], False
+            return failed + missing, not wide and wide_intro_check(missing, kernel, frames)
+        return failed, False
     data = request_service_report(proc, home)
     account = launch(proc, kernel, sock, frames, "Preferences", b"P")
     store = launch(proc, kernel, sock, frames, "AppStore", b"I")
@@ -1867,6 +1928,7 @@ def inspect(proc, kernel, sock, address, job, developer, camera=None, wide=False
     sideload(proc, kernel, sock, frames, job, address.with_name("audio"))
     camera_and_metal = developer_session(proc, kernel, sock, frames, developer)
     document_session(proc, kernel, frames)
+    failed = lifecycle_checks(proc, kernel, sock, frames, 1) if lifecycle else []
     capture_ok = None
     if camera is not None:
         camera_session(proc, kernel, frames, camera)
@@ -1891,6 +1953,7 @@ def inspect(proc, kernel, sock, address, job, developer, camera=None, wide=False
         problems.append("camera inventory or Metal readback")
     if capture_ok is False:
         problems.append("CameraProbe video delivery")
+    problems.extend(failed)
     # Once both probes have run, reboot tests are independent. Keep the
     # original failure visible, even if a fresh launch later works.
     if problems:
@@ -2058,7 +2121,7 @@ def gpu_session(work, enabled):
                 proc.wait()
 
 
-def boot(home, job, developer, offscreen, wide=False):
+def boot(home, job, developer, offscreen, phase="standard"):
     kernel = home / "ikernel"
     root = home / "root"
     capture = root / "private/var/idroid/session-capture"
@@ -2072,9 +2135,9 @@ def boot(home, job, developer, offscreen, wide=False):
     with tempfile.TemporaryDirectory() as work, socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock, \
             gpu_session(work, offscreen) as gpu_args, bridge as camera:
         address = Path(work) / "panel"
-        # The optional third boot is the Android 520 pt width at the
+        # The optional wide boot is the Android 520 pt width at the
         # S23 Ultra screen ratio and 2x quality. Keep iPhone identity.
-        display = "1040x2232@2" if wide else "1080x2316@3" if job else "1170x2532@3"
+        display = "1040x2232@2" if phase == "wide" else "1080x2316@3" if job or phase == "relaunch" else "1170x2532@3"
         args = [str(kernel), "--root", str(root), "--panel-port", "0", "--panel-socket",
                 str(address), "--audio-socket", str(address.with_name("audio")),
                 "--phone-display", display, *gpu_args, *rendering_args(offscreen), "/sbin/launchd"]
@@ -2084,7 +2147,7 @@ def boot(home, job, developer, offscreen, wide=False):
                                     env={"PATH": os.defpath, "HOME": work, "TMPDIR": work, "LC_ALL": "C"},
                                     stdout=subprocess.DEVNULL, stderr=log)
         try:
-            return inspect(proc, kernel, sock, address, job, developer, camera, wide)
+            return inspect(proc, kernel, sock, address, job, developer, camera, phase)
         finally:
             print("Guest processes observed at exit", *sorted(processes(kernel)))
             print("Settings exit evidence", *(settings_events(events) or ("none",)))
@@ -2113,7 +2176,7 @@ def prepare_reboot(home, expected):
         raise RuntimeError("guest did not stop with the expected app markers")
     state = var / "idroid"
     (state / "home-ready").unlink()
-    for name in ("session-front", "session-service", "session-resolver"):
+    for name in ("session-front", "session-service", "session-resolver", "session-launch", "session-group-launch"):
         (state / name).unlink(missing_ok=True)
 
 
@@ -2131,6 +2194,11 @@ def main():
     offscreen = os.getenv("IDROID_SESSION_GPU") == "1"
     problems, _ = boot(home, job, developer, offscreen)
     prepare_reboot(home, "--")
+    if os.getenv("IDROID_IPA_LIFECYCLE") == "1":
+        print("Reopening both installed fixtures before the update")
+        repeated, _ = boot(home, None, None, offscreen, phase="relaunch")
+        problems.extend(repeated)
+        prepare_reboot(home, "--")
     if offscreen and os.getenv("IDROID_VERIFY_STORE") == "1":
         # Repeat the UI checks with the APK's hardware graphics appearance.
         # The first boot uses the CPU compositor accessibility defaults.
@@ -2144,12 +2212,10 @@ def main():
         # layout exposes the footer. Never retry after any Get tap.
         print("Store check  introduction persisted. Checking the widest phone layout")
         prepare_reboot(home, "++")
-        wide_missing, _ = boot(home, None, None, offscreen, wide=True)
+        wide_missing, _ = boot(home, None, None, offscreen, phase="wide")
         print("Store check  wide layout", *(wide_missing or ["verified"]))
-    if missing:
-        raise RuntimeError("unverified store checks " + ", ".join(missing))
-    if problems:
-        raise RuntimeError("failed first boot checks " + ", ".join(problems))
+    if missing or problems:
+        raise RuntimeError("unverified iPhone checks " + ", ".join(missing + problems))
 
 
 if __name__ == "__main__":

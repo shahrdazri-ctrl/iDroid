@@ -52,6 +52,22 @@ static NSString *checkGroup(void) {
   label.numberOfLines = 0;
   label.textAlignment = NSTextAlignmentCenter;
   label.text = checkGroup();
+#if defined(IDROID_SESSION_TEST) && !defined(SHARE_PROBE)
+  // Only a fixed outcome in this test app's own Documents. The negative
+  // control never reads the shared file, even on unexpected access.
+#ifdef ISOLATION_PROBE
+  NSString *name = @"IsolationProbe-result";
+  NSString *result = [label.text isEqual:@"Group unavailable as expected"] ? @"+" : @"-";
+#else
+  NSString *name = @"GroupProbe-result";
+  NSDictionary *trials = @{@"Build 1 · Run 1": @"1", @"Build 1 · Run 2": @"2", @"Build 2 · Run 3": @"3",
+      @"GROUP_UNAVAILABLE": @"G", @"SUITE_UNAVAILABLE": @"S", @"PERSISTENCE_MISMATCH": @"P",
+      @"PRIVATE_MARKER_MISSING": @"M", @"FILE_READ_FAILED": @"R"};
+  NSString *result = trials[label.text] ?: @"-";
+#endif
+  NSURL *docs = [NSFileManager.defaultManager URLsForDirectory:NSDocumentDirectory inDomains:NSUserDomainMask].firstObject;
+  [result writeToURL:[docs URLByAppendingPathComponent:name] atomically:YES encoding:NSUTF8StringEncoding error:nil];
+#endif
   UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[label]];
   stack.axis = UILayoutConstraintAxisVertical;
   stack.spacing = 20;
