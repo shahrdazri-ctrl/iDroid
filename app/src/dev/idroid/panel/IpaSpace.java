@@ -47,11 +47,25 @@ final class IpaSpace {
         space.check(Math.max(0, declared));
         byte[] buf = new byte[65536];
         long remaining = declared, total = 0;
+        int stalled = 0;
         while (remaining != 0) {
             if (Thread.currentThread().isInterrupted()) throw new java.io.InterruptedIOException();
             int n = input.read(buf, 0, remaining < 0 ? buf.length : (int) Math.min(buf.length, remaining));
             if (n < 0 && remaining < 0) break;
-            if (n <= 0) throw new java.io.EOFException("Incomplete IPA");
+            if (n < 0) throw new java.io.EOFException("Incomplete IPA");
+            if (n == 0) {
+                // Some document providers briefly return zero while filling a
+                // stream. Retry with bounded backoff and honour cancellation.
+                if (++stalled > 8) throw new IOException("Stalled IPA stream");
+                try {
+                    Thread.sleep(1L << (stalled - 1));
+                } catch (InterruptedException cancelled) {
+                    Thread.currentThread().interrupt();
+                    throw new java.io.InterruptedIOException();
+                }
+                continue;
+            }
+            stalled = 0;
             space.beforeWrite(n);
             tmp.write(buf, 0, n);
             total += n;

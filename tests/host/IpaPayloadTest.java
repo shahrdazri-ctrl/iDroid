@@ -291,6 +291,7 @@ public final class IpaPayloadTest {
 
             checkDirectoryOrder(home);
             checkDirectoryWindows(home);
+            checkProviderSlices(home);
             checkClassicLimit(home);
 
             // Mixed-type duplicate ZIP names track each occurrence in stream order.
@@ -528,6 +529,74 @@ public final class IpaPayloadTest {
             IpaPayload.CdEntries cd = new IpaPayload.CdEntries(input.getChannel());
             for (int i = 0; i < n; i++) check(cd.next().localOffset == i * header);
             check(cd.next() == null);
+        }
+    }
+
+    private static void checkProviderSlices(File home) throws IOException {
+        byte[] block = new byte[135791];
+        new java.util.Random(17).nextBytes(block);
+        ByteArrayOutputStream large = new ByteArrayOutputStream();
+        try (java.util.zip.ZipOutputStream zip = new java.util.zip.ZipOutputStream(large)) {
+            zip.putNextEntry(new java.util.zip.ZipEntry("Payload/Reader.app/db"));
+            zip.write(block);
+            zip.closeEntry();
+        }
+        byte[] small = zipWithEntries(new Object[][]{
+                {"Payload/Reader.app/Link", 19, 0120777, "Frameworks/Reader"}}, true);
+        // Two independent provider documents on one descriptor. A large base
+        // catches 32-bit truncation without allocating a 4 GiB data buffer.
+        long start = (1L << 32) + 17;
+        try (RandomAccessFile tmp = new RandomAccessFile(new File(home, "sparse"), "rw")) {
+            tmp.seek(start);
+            tmp.write(large.toByteArray());
+            tmp.write(small);
+            tmp.seek(13);
+            IpaPayload.CdEntries first = new IpaPayload.CdEntries(tmp.getChannel(), start, large.size());
+            IpaPayload.CdEntries second = new IpaPayload.CdEntries(tmp.getChannel(), start + large.size(), small.length);
+            check(first.payloadBytes == block.length);
+            IpaPayload.CdEntries.CdEntry link = second.next();
+            check(link.symlink && second.next() == null);
+            try (InputStream in = second.open(link)) {
+                for (byte b : "Frameworks/Reader".getBytes(StandardCharsets.UTF_8)) check(in.read() == b);
+                check(in.read() == -1);
+            }
+            try (InputStream in = first.open(first.next())) {
+                byte[] out = new byte[block.length];
+                for (int pos = 0; pos < out.length;) {
+                    int n = in.read(out, pos, Math.min(4017, out.length - pos));
+                    check(n > 0);
+                    pos += n;
+                }
+                check(in.read() == -1 && java.util.Arrays.equals(out, block));
+            }
+            check(first.next() == null && tmp.getFilePointer() == 13);
+            for (long[] bounds : new long[][]{{-1, 7}, {0, -2}, {start, -1}, {start, Long.MAX_VALUE},
+                    {Long.MAX_VALUE, 1}, {start + 1, large.size() - 1}, {start, large.size() - 1}}) {
+                try {
+                    new IpaPayload.CdEntries(tmp.getChannel(), bounds[0], bounds[1]);
+                    throw new AssertionError("accepted invalid slice " + java.util.Arrays.toString(bounds));
+                } catch (IOException expected) { }
+            }
+            check(tmp.getFilePointer() == 13);
+            tmp.setLength(0);
+            IpaSpace space = new IpaSpace(() -> 1L << 30);
+            InputStream intermittent = new ByteArrayInputStream(small) {
+                boolean waiting;
+                @Override public int read(byte[] b, int off, int len) {
+                    waiting = !waiting;
+                    return waiting ? 0 : super.read(b, off, Math.min(32, len));
+                }
+            };
+            IpaSpace.copyArchive(intermittent, tmp, small.length, space, total -> check(total > 0));
+            check(tmp.length() == small.length);
+            check(new IpaPayload.CdEntries(tmp.getChannel()).next().symlink);
+            InputStream stalled = new ByteArrayInputStream(small) {
+                @Override public int read(byte[] b, int off, int len) { return 0; }
+            };
+            try {
+                IpaSpace.copyArchive(stalled, tmp, -1, space, total -> check(false));
+                throw new AssertionError("stalled provider was accepted");
+            } catch (IOException expected) { check(tmp.length() == small.length); }
         }
     }
 

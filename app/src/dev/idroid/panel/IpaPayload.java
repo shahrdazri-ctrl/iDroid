@@ -349,7 +349,7 @@ final class IpaPayload {
         }
         private final long[] offsets;
         private final Location[] sorted;
-        private final long length, cdOffset, cdEnd;
+        private final long base, length, cdOffset, cdEnd;
         final long payloadBytes;
         private final byte[] window = new byte[65536];
         private long windowStart = -1;
@@ -360,8 +360,21 @@ final class IpaPayload {
         private int at;
 
         CdEntries(java.nio.channels.FileChannel channel) throws IOException {
+            this(channel, 0, -1);
+        }
+
+        // An AssetFileDescriptor can be a slice of a larger seekable file.
+        // ZIP offsets are relative to that slice, including the ZIP64 locator.
+        // Never borrow bytes from a neighbouring asset or change a shared
+        // file position, even on a provider that cannot reopen its descriptor.
+        CdEntries(java.nio.channels.FileChannel channel, long offset, long declared) throws IOException {
+            long fileSize = channel.size();
+            if (offset < 0 || offset > fileSize || declared > fileSize - offset
+                    || (declared < 0 && (declared != -1 || offset != 0)))
+                throw new IOException("bad archive bounds");
             this.channel = channel;
-            length = channel.size();
+            base = offset;
+            length = declared < 0 ? fileSize : declared;
             long len = length;
             if (len < 22) throw new IOException("not a zip");
             int tailLen = (int) Math.min(len, 22L + 65535L);
@@ -566,7 +579,7 @@ final class IpaPayload {
                         localRead(pos, b, off, want);
                         n = want;
                     } else {
-                        n = channel.read(java.nio.ByteBuffer.wrap(b, off, want), pos);
+                        n = readSlice(java.nio.ByteBuffer.wrap(b, off, want), pos);
                     }
                     if (n <= 0) throw new IOException("truncated entry");
                     pos += n;
@@ -624,10 +637,15 @@ final class IpaPayload {
             return out;
         }
 
+        private int readSlice(java.nio.ByteBuffer dst, long pos) throws IOException {
+            if (pos < 0 || pos > length - dst.remaining()) throw new IOException("truncated archive");
+            return channel.read(dst, base + pos);
+        }
+
         private void readFully(long pos, byte[] out, int len) throws IOException {
             java.nio.ByteBuffer buf = java.nio.ByteBuffer.wrap(out, 0, len);
             while (buf.hasRemaining()) {
-                int n = channel.read(buf, pos + buf.position());
+                int n = readSlice(buf, pos + buf.position());
                 if (n <= 0) throw new IOException("truncated archive");
             }
         }

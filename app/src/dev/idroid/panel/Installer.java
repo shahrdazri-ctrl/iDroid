@@ -294,17 +294,22 @@ final class Installer {
             long length = asset.getParcelFileDescriptor().getStatSize();
             long declared = asset.getDeclaredLength();
             space.check(0);
-            if (length > 0 && asset.getStartOffset() == 0 && (declared < 0 || declared == length)) {
+            long offset = asset.getStartOffset();
+            if (length > 0 && offset >= 0 && offset < length
+                    && (declared == -1 && offset == 0 || declared > 0 && declared <= length - offset)) {
                 try (java.io.FileInputStream input = new android.os.ParcelFileDescriptor.AutoCloseInputStream(
                         asset.getParcelFileDescriptor().dup())) {
                     java.nio.channels.FileChannel channel = input.getChannel();
                     boolean seekable;
                     try {
-                        seekable = channel.size() == length && channel.read(java.nio.ByteBuffer.allocate(1), 0) == 1;
+                        seekable = channel.size() == length && channel.read(java.nio.ByteBuffer.allocate(1), offset) == 1;
                     } catch (IOException unavailable) {
                         seekable = false;
                     }
-                    if (seekable) return extract(to, store, job, new IpaPayload.CdEntries(channel), space);
+                    if (seekable) {
+                        IpaPayload.CdEntries zip = new IpaPayload.CdEntries(channel, offset, declared);
+                        return extract(to, store, job, zip, space);
+                    }
                 }
             }
             // Pipes and asset slices may be one-shot. Keep the central directory and local
