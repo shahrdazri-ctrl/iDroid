@@ -17,6 +17,7 @@ static void negotiation(void) {
   state.height = 1080;
   state.port = CFRetain(CFSTR("PortTypeBack"));
   state.unique = CFRetain(CFSTR("Back Camera"));
+  state.defaults = [stream_defaults(&state) retain];
   CFTypeRef formats = NULL;
   CFTypeRef stream = CFSTR("contract");
   assert(!stream_copy(stream, CFSTR("SupportedFormatsArray"), NULL, &formats));

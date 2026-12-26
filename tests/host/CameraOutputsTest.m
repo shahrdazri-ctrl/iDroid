@@ -135,10 +135,45 @@ static void test_dynamic_outputs(void) {
 }
 
 static void init_stream(void) {
-  assert(!state.lockInit && !state.properties);
+  assert(!state.lockInit && !state.properties && !state.defaults);
   pthread_mutex_init(&state.lock, NULL);
   pthread_cond_init(&state.done, NULL);
   state.lockInit = true;
+}
+
+static void test_stream_defaults(void) {
+  init_stream();
+  CFTypeRef stream = CFSTR("defaults");
+  state.width = 1920;
+  state.height = 1080;
+  state.port = CFRetain(CFSTR("PortTypeBack"));
+  state.unique = CFRetain(CFSTR("test back"));
+  @autoreleasepool {
+    state.defaults = [stream_defaults(&state) retain];
+  }
+  CFStringRef key = CFSTR("VideoOutputConfigurations");
+  CFTypeRef initial = NULL;
+  assert(!stream_copy(stream, key, NULL, &initial));
+  assert([((NSDictionary *)initial)[@"PrimaryScaler"][@"Width"] intValue] == 1920);
+  assert([((NSDictionary *)initial)[@"StillImage"][@"Height"] intValue] == 1080);
+  for (int i = 0; i < 1024; ++i) {
+    CFTypeRef value = NULL;
+    assert(!stream_copy(stream, key, NULL, &value) && value == initial);
+    CFRelease(value);
+    assert(stream_copy(stream, CFSTR("Unknown"), NULL, &value) == -12784 && !value);
+  }
+  NSDictionary *override = @{@"PrimaryScaler": configuration(640, 480)};
+  CFTypeRef current = NULL;
+  assert(!set(stream, key, (CFTypeRef)override));
+  assert(!stream_copy(stream, key, NULL, &current) && current == (CFTypeRef)override);
+  CFRelease(current);
+  assert(!set(stream, key, NULL));
+  assert(!stream_copy(stream, key, NULL, &current) && current == initial);
+  CFRelease(current);
+  stream_dispose(stream);
+  assert(!state.defaults && [((NSDictionary *)initial)[@"PrimaryScaler"][@"Width"] intValue] == 1920);
+  CFRelease(initial);
+  puts("camera: repeated profile reads, overrides, reset and lifetime: OK");
 }
 
 static void test_fps_and_flash_commands(void) {
@@ -278,6 +313,7 @@ static void test_bgra_output(bool native) {
   state.height = 16;
   state.port = CFRetain(CFSTR("PortTypeFront"));
   state.unique = CFRetain(CFSTR("test"));
+  state.defaults = [stream_defaults(&state) retain];
   CFTypeRef formats = NULL;
   assert(!stream_copy(stream, CFSTR("SupportedFormatsArray"), NULL, &formats));
   NSDictionary *outputs = ((NSArray *)formats)[0][@"SupportedOutputs"];
@@ -359,6 +395,7 @@ int main(void) {
     test_bgra_output(false);
     test_zero_timestamps();
     test_zero_timestamps();  // A fresh stream starts its own source-frame clock.
+    test_stream_defaults();
     puts("camera: NV12 and BGRA outputs, zero and nonzero source times, reopen: OK");
   }
   return 0;

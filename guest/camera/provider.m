@@ -79,6 +79,7 @@ struct StreamState {
   pthread_cond_t done;
   bool lockInit;
   NSMutableDictionary *properties;
+  NSDictionary *defaults;
   bool hasStillOutput;
   bool outputsChanged;
   int width, height;
@@ -373,30 +374,27 @@ static uint8_t flash_command_for_value(id value) {
   return CAMERA_CMD_STILL_FLASH_OFF;
 }
 
-static int stream_copy(CFTypeRef o, CFStringRef k, CFAllocatorRef a,
-                       CFTypeRef *out) {
-  CAMERA_STAGE(readStream);
-  (void)a;
-  *out = NULL;
-  struct StreamState *state = CMBaseObjectGetDerivedStorage(o);
-  const int minFrameRate = 15;
-  const int defaultMaxFrameRate = 30;
-  const int supportedMaxFrameRate = state->maxFrameRate >= 60 ? 60 : 30;
+enum { streamMinFps = 15, streamDefaultMaxFps = 30 };
+
+// The sensor profile is immutable for the lifetime of the stream. Build its
+// dictionaries before publishing the stream. Mutable overrides, torch and
+// flash availability still have to be read at the time of each request.
+static NSDictionary *stream_defaults(const struct StreamState *state) {
   NSDictionary *empty = [NSDictionary dictionary];
   NSDictionary *configuration =
       @{@"Width" : @(state->width),
         @"Height" : @(state->height),
         @"PixelFormat" : @0x34323076};
-  NSDictionary *values = @{
+  return @{
     @"VideoOutputsColorInfo" :
         @{@"PrimaryScaler" : empty, @"StillImage" : empty},
     @"MultipleOutputSupportEnabled" : @YES,
     @"VideoOutputConfigurations" :
         @{@"PrimaryScaler" : configuration, @"StillImage" : configuration},
-    @"VideoOutputHandlers" : [NSDictionary dictionary],
-    @"VideoOutputsEnabled" : [NSDictionary dictionary],
-    @"MinimumFrameRate" : @(minFrameRate),
-    @"MaximumFrameRate" : @(defaultMaxFrameRate),
+    @"VideoOutputHandlers" : empty,
+    @"VideoOutputsEnabled" : empty,
+    @"MinimumFrameRate" : @(streamMinFps),
+    @"MaximumFrameRate" : @(streamDefaultMaxFps),
 
     @"SupportedColorSpaces" : @[ @0 ],
     @"FormatIndex" : @0,
@@ -404,6 +402,14 @@ static int stream_copy(CFTypeRef o, CFStringRef k, CFAllocatorRef a,
     @"PortType" : (NSString *)state->port,
     @"UniqueID" : (NSString *)state->unique
   };
+}
+
+static int stream_copy(CFTypeRef o, CFStringRef k, CFAllocatorRef a,
+                       CFTypeRef *out) {
+  CAMERA_STAGE(readStream);
+  (void)a;
+  *out = NULL;
+  struct StreamState *state = CMBaseObjectGetDerivedStorage(o);
   if (CFEqual(k, CFSTR("TorchLevel"))) {
     if (!torch_host_has_flash(state)) return -12784;
     pthread_mutex_lock(&state->lock);
@@ -432,8 +438,9 @@ static int stream_copy(CFTypeRef o, CFStringRef k, CFAllocatorRef a,
   if (CFEqual(k, CFSTR("SupportedPropertiesDictionary"))) {
     CAMERA_STAGE(streamProperties);
     NSMutableDictionary *props = [NSMutableDictionary dictionary];
-    for (NSString *name in values)
-      props[name] = [NSDictionary dictionary];
+    NSDictionary *empty = [NSDictionary dictionary];
+    for (NSString *name in state->defaults)
+      props[name] = empty;
     for (NSString *name in @[@"PixelSize", @"FocalLength", @"LensFNumber"])
       if (state->properties[name]) props[name] = empty;
     pthread_mutex_unlock(&state->lock);
@@ -449,13 +456,14 @@ static int stream_copy(CFTypeRef o, CFStringRef k, CFAllocatorRef a,
     return 0;
   }
   pthread_mutex_unlock(&state->lock);
-  v = values[(NSString *)k];
+  v = state->defaults[(NSString *)k];
   if (v) {
     *out = CFRetain((CFTypeRef)v);
     return 0;
   }
   if (CFEqual(k, CFSTR("SupportedFormatsArray"))) {
     CAMERA_STAGE(formats);
+    const int supportedMaxFrameRate = state->maxFrameRate >= 60 ? 60 : 30;
     CMFormatDescriptionRef fmt = NULL;
     CMVideoFormatDescriptionCreate(NULL, 0x34323076, state->width, state->height, NULL, &fmt);
     NSDictionary *output = @{
@@ -477,10 +485,10 @@ static int stream_copy(CFTypeRef o, CFStringRef k, CFAllocatorRef a,
         @"SensorHeight" : @(state->height),
         @"FormatDescription" : (id)fmt,
         @"VideoMaxFrameRate" : @(supportedMaxFrameRate),
-        @"VideoMinFrameRate" : @(minFrameRate),
+        @"VideoMinFrameRate" : @(streamMinFps),
         // Without this, AVCaptureDeviceFormat.maxExposureDuration is zero.
-        // Round up to whole microseconds; Fig caps it at exactly 1/minFrameRate.
-        @"VideoMaxIntegrationTime" : @((1000000 + minFrameRate - 1) / minFrameRate)
+        // Round up to whole microseconds; Fig caps it at exactly 1/streamMinFps.
+        @"VideoMaxIntegrationTime" : @((1000000 + streamMinFps - 1) / streamMinFps)
       } ]);
       [video release];
       CFRelease(fmt);
@@ -527,9 +535,9 @@ static void send_command(struct StreamState *state, uint8_t command) {
 static void send_target_fps_locked(struct StreamState *state) {
   if (!state->control) return;
   int cap = state->maxFrameRate >= 60 ? 60 : 30;
-  int maxFps = state->requestedMaxFps > 0 ? state->requestedMaxFps : 30;
+  int maxFps = state->requestedMaxFps > 0 ? state->requestedMaxFps : streamDefaultMaxFps;
   if (maxFps > cap) maxFps = cap;
-  int minFps = state->requestedMinFps > 0 ? state->requestedMinFps : 15;
+  int minFps = state->requestedMinFps > 0 ? state->requestedMinFps : streamMinFps;
   if (minFps > maxFps) minFps = maxFps;
   int fd = state->control - 1;
   // Keep the FPS packet distinct from still flash (1/3/4), scene metadata (5), and metering.
@@ -1192,6 +1200,8 @@ static void stream_dispose(CFTypeRef o) {
   struct StreamState *state = CMBaseObjectGetDerivedStorage(o);
   [state->properties release];
   state->properties = nil;
+  [state->defaults release];
+  state->defaults = nil;
   if (state->port) CFRelease(state->port);
   if (state->unique) CFRelease(state->unique);
   state->port = state->unique = NULL;
@@ -1294,6 +1304,7 @@ int ISPCaptureDeviceCreate(CFAllocatorRef alloc, CFTypeRef deviceID,
     state->device = path;
     state->port = CFRetain((CFStringRef)port);
     state->unique = CFRetain((CFStringRef)name);
+    state->defaults = [stream_defaults(state) retain];
     state->properties = [device[@"iDroidLensProperties"] mutableCopy];
     state->sceneMeta = (struct SceneMeta){
         SCENE_META_AE_STABLE, 400, 32.0f, 1.0f / 100.0f, 256};
