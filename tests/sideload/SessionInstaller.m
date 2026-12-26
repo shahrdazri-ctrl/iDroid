@@ -93,17 +93,19 @@ static void observeSession(void) {
           dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 12 * NSEC_PER_SEC),
                          dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{ checkPublishedService(); });
         });
-        BOOL files = unlink("/private/var/idroid/session-files") == 0;
-        BOOL developer = !files && unlink("/private/var/idroid/session-dev") == 0;
-        if (files || developer || unlink(launch) == 0) {
+        BOOL camera = unlink("/private/var/idroid/session-camera") == 0;
+        BOOL files = !camera && unlink("/private/var/idroid/session-files") == 0;
+        BOOL developer = !camera && !files && unlink("/private/var/idroid/session-dev") == 0;
+        if (camera || files || developer || unlink(launch) == 0) {
           dlopen("/System/Library/Frameworks/CoreServices.framework/CoreServices", RTLD_LAZY);
           LSApplicationWorkspace *ws = [NSClassFromString(@"LSApplicationWorkspace") defaultWorkspace];
-          NSString *probe = files ? @"com.apple.DocumentsApp" :
+          NSString *probe = camera ? @"com.apple.camera" : files ? @"com.apple.DocumentsApp" :
                             developer ? @"dev.idroid.tests.developer" : @"dev.idroid.tests.launch";
           char registration = registeredApp(ws, probe);
           BOOL requested = registration == '+' && [ws respondsToSelector:@selector(openApplicationWithBundleID:)] &&
                            [ws openApplicationWithBundleID:probe];
-          NSString *result = files ? @"/private/var/idroid/session-files-launch" :
+          NSString *result = camera ? @"/private/var/idroid/session-camera-launch" :
+                             files ? @"/private/var/idroid/session-files-launch" :
                              developer ? @"/private/var/idroid/session-dev-launch" : @"/private/var/idroid/session-launch";
           [[NSString stringWithFormat:@"%c%c", registration, requested ? '+' : '-']
               writeToFile:result atomically:YES encoding:NSUTF8StringEncoding error:nil];
@@ -113,6 +115,7 @@ static void observeSession(void) {
                          [app isEqual:kAppleStoreApp] ? @"I" :
                          [app isEqual:@"com.apple.mobilesafari"] ? @"U" :
                          [app isEqual:@"com.apple.DocumentsApp"] ? @"F" :
+                         [app isEqual:@"com.apple.camera"] ? @"C" :
                          [app isEqual:@"dev.idroid.tests.developer"] ? @"D" :
                          [app isEqual:@"dev.idroid.tests.launch"] ? @"L" : @"-";
         if (![last isEqual:code] && [code writeToFile:status atomically:YES encoding:NSUTF8StringEncoding error:nil])

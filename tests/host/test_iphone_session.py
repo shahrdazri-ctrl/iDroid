@@ -105,7 +105,7 @@ class SessionTest(unittest.TestCase):
             with session(work, True) as args:
                 self.assertEqual(args, ["--gpu", str(Path(work) / "gpu"), "--gpu-only", "cameracaptured",
                                         "--gpu-only", "DevRunner", "--gpu-only", "Preferences",
-                                        "--gpu-only", "AppStore"])
+                                        "--gpu-only", "AppStore", "--gpu-only", "Camera"])
                 self.assertNotIn("--display", launch.call_args.args[0])
                 self.assertLessEqual(set(launch.call_args.kwargs["env"]),
                                      {"PATH", "HOME", "LC_ALL", "TMPDIR", "VK_DRIVER_FILES"})
@@ -618,6 +618,58 @@ class SessionTest(unittest.TestCase):
             observe.__globals__["read_panel"].side_effect = change
             observe(None, kernel, None, frames, "Preferences", b"P", b"P")
             tap.assert_not_called()
+
+    def test_camera_chart_and_viewfinder_detector(self):
+        camera = check["iphone_camera"]
+        w, h = camera.WIDTH, camera.HEIGHT
+        for phase in (0, 1):
+            data = camera.chart(phase)
+            self.assertEqual(len(data), w * h * 3 // 2)
+            self.assertEqual(data[:w*h], bytes((120,)) * (w*h))
+            # Convert NV12 to four complete RGBA tiles independently of
+            # the foreground matcher. A single colour or blank is no pass.
+            def tile(x, y):
+                offset = w*h + y*w//2 + x
+                u, v = (c - 128 for c in data[offset:offset+2])
+                return bytes((round(120 + 1.402*v), round(120 - .344*u - .714*v),
+                              round(120 + 1.772*u), 255))
+            frame = b"".join((tile(0, y) * (w//2) + tile(w//2, y) * (w//2)) * (h//2)
+                             for y in (0, h//2))
+            self.assertEqual(camera.viewfinder_phase((w, h, 0, frame)), phase)
+            for invalid in (None, (w, h, 0, frame[:50]), (w, h, 0, tile(0, 0) * (w*h)),
+                            (w, h, 0, b"\x00" * (w*h*4))):
+                self.assertIsNone(camera.viewfinder_phase(invalid))
+
+    @unittest.skipUnless(hasattr(socket, "SO_PEERCRED"), "requires the Linux socket peer check")
+    def test_synthetic_camera_stream_has_monotonic_frames_and_rejects_other_modes(self):
+        camera = check["iphone_camera"]
+        receive = check["panel"].recv_exact
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "camera.sock"
+            with camera.Camera(path) as server:
+                for mode in (8, 10, 5, 6, 7):
+                    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as peer:
+                        peer.settimeout(4)
+                        peer.connect(str(path))
+                        peer.sendall(bytes((mode,)))
+                        if mode == 8:
+                            self.assertEqual(peer.recv(1), b"")
+                            continue
+                        if mode == 10:
+                            self.assertEqual(receive(peer, 4), struct.pack("<f", 1.0))
+                            continue
+                        self.assertEqual(struct.unpack("<4I", receive(peer, 16)), (640, 480, 640, 480))
+                        previous = 0
+                        for n in range(11 if mode == 5 else 1):
+                            tag, ts = struct.unpack("<BQ", receive(peer, 9))
+                            self.assertEqual(tag, 0)
+                            self.assertGreater(ts, previous)
+                            previous = ts
+                            self.assertEqual(receive(peer, 640 * 480 * 3 // 2), camera.chart(n // 10))
+            self.assertFalse(path.exists())
+            self.assertEqual(set(server.frames), {"back", "ultra-wide", "front"})
+            self.assertEqual(server.sent, {0, 1})
+            self.assertFalse(any(t.is_alive() for t in server.workers))
 
     def test_no_network_pass_from_a_page_alone(self):
         out = io.StringIO()

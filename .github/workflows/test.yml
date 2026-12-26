@@ -600,7 +600,7 @@ jobs:
           scripts/build-audio.sh
           cp -R build/guest-audio/iDroidAudio.driver build/guest/
           scripts/build-camera.sh
-          cp build/camera/ISP.mediacapture build/guest/
+          cp build/camera/ISP.mediacapture build/camera/idroid-camera-zoom.dylib build/guest/
           scripts/build-dns.sh
           cp build/guest-dns/idroid-dns build/guest/
           xcrun -sdk iphoneos clang -arch arm64e -miphoneos-version-min=27.0 -O1 -Wall -fobjc-arc \
@@ -804,6 +804,7 @@ jobs:
           JSON
           build/host/fwprep camera "$D/root" build/guest/ISP.mediacapture "$D/cameras.json"
           if [ "${IDROID_SESSION_GPU:-0}" = 1 ]; then
+            install -m 755 build/guest/idroid-camera-zoom.dylib "$D/root/usr/libexec/"
             mkdir -p "$D/root/System/Library/Extensions"
             cp -R build/guest/reims-graphics.bundle "$D/root/System/Library/Extensions/"
             chmod 755 "$D/root/System/Library/Extensions/reims-graphics.bundle/reims-graphics"

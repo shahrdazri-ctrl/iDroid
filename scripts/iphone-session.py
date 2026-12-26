@@ -26,11 +26,12 @@ import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 import panel
+import iphone_camera
 
 WATCH = frozenset(("launchd", "SpringBoard", "backboardd", "configd", "idroid-dns",
                    "idroid-installd", "lsd", "Preferences", "AppStore", "accountsd",
                    "akd", "appleaccountd", "amsaccountsd", "appstored", "itunesstored",
-                   "MobileSafari", "Runner", "DevRunner", "cameracaptured", "Files",
+                   "MobileSafari", "Runner", "DevRunner", "cameracaptured", "Camera", "Files",
                    "DocumentsApp", "fileproviderd", "PhotosFileProvi", "com.apple.Docum"))
 STATUS = {"+": "ok", "-": "unavailable", "?": "unknown", "H": "HTTP error",
           "R": "redirect", "D": "DNS error", "N": "offline", "T": "timeout", "S": "TLS error"}
@@ -1023,6 +1024,35 @@ def document_session(proc, kernel, frames, reboot=False):
     print("Files  registration", STATUS[registered], " launch request", STATUS[opened])
 
 
+def camera_session(proc, kernel, frames):
+    # Only the offscreen test runs this. A foreground app and a working
+    # stream do not imply the preview layer actually showed the pixels.
+    home = kernel.parent
+    state = home / "root/private/var/idroid"
+    seen = set()
+    with iphone_camera.Camera(home / "camera.sock") as camera:
+        before = frames.count
+        (state / "session-camera").touch(exist_ok=False)
+        active = wait_for(proc, 30, lambda: foreground(kernel, b"C") and frames.count > before)
+        registered, requested = developer_states(state / "session-camera-launch", 2)
+        print("Camera  registration", STATUS[registered], " launch request", STATUS[requested],
+              " foreground", active)
+        if active:
+            def changed():
+                if frames.closed or not foreground(kernel, b"C"):
+                    return True
+                phase = iphone_camera.viewfinder_phase(frames.last)
+                if phase is not None and camera.sent:
+                    seen.add(phase)
+                return len(seen) == 2 and len(camera.sent) == 2
+            wait_for(proc, 35, changed)
+    for lens in ("back", "ultra-wide", "front"):
+        print("Camera  simulated preview frames", lens, camera.frames[lens])
+    passed = active and len(seen) == len(camera.sent) == 2
+    print("Camera  changing viewfinder pattern", "verified" if passed else "unconfirmed")
+    return passed
+
+
 def reopen_developer(proc, kernel, frames):
     # Launch what was registered before the reboot, without requesting
     # another install or passing any stored credentials through the host.
@@ -1174,6 +1204,8 @@ def inspect(proc, kernel, sock, address, job, developer, offscreen=False):
     sideload(proc, kernel, sock, frames, job, address.with_name("audio"))
     camera_and_metal = developer_session(proc, kernel, sock, frames, developer)
     document_session(proc, kernel, frames)
+    if offscreen:
+        camera_session(proc, kernel, frames)
     # TestFlight is a separate download and should be absent from a clean root.
     # A response from a public page is not an authorization check.
     if not account or not store or not signup or not listing or outcome[:2] != "++":
@@ -1202,7 +1234,7 @@ def service_exits(events):
     names = (b"com.apple.DocumentManager.Service", b"PhotosFileProvider", b"fileproviderd",
              b"bird", b"cloudd", b"filecoordinationd", b"accountsd", b"appleaccountd", b"akd",
              b"AuthenticationServicesAgent", b"AKAppSSOExtension", b"amsaccountsd", b"appstored",
-             b"itunesstored", b"AppStore", b"cameracaptured")
+             b"itunesstored", b"AppStore", b"cameracaptured", b"Camera")
     binary = b"(" + b"|".join(re.escape(name) for name in names) + b")"
     base = rb"ikernel: (?:jetsam: )?pid [0-9]+ \(/(?:System|usr|Applications)/[^\r\n]*/" + binary
     pattern = re.compile(base + rb", host [0-9]+\) (.*)\n")
@@ -1252,7 +1284,7 @@ def settings_events(events):
 
 @contextlib.contextmanager
 def gpu_session(work, enabled):
-    """Expose Vulkan to the two native apps under test, the camera service and DevProbe."""
+    """Expose Vulkan to the apps under test and the camera service."""
     if not enabled:
         yield []
         return
@@ -1277,7 +1309,7 @@ def gpu_session(work, enabled):
 
         if not wait_for(proc, 90, ready, "offscreen GPU"):
             raise RuntimeError("no offscreen GPU device")
-        programs = ("cameracaptured", "DevRunner", "Preferences", "AppStore")
+        programs = ("cameracaptured", "DevRunner", "Preferences", "AppStore", "Camera")
         print("Offscreen Vulkan host ready for", *programs)
         yield ["--gpu", str(address), *(arg for name in programs for arg in ("--gpu-only", name))]
         if proc.poll() is not None:
