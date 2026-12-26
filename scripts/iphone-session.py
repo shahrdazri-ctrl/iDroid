@@ -928,6 +928,61 @@ def after_store_drag(kernel, sock, frames, target):
             print("AppStore  scrolled section", *markers)
 
 
+def registration_page(flags, boxes):
+    """Classify the page following the signed-out question. Never return its text."""
+    words = intro_words(boxes)
+    def any_copy(*choices):
+        return any(f" {s} " in words for s in choices)
+    if any_copy("too many", "maximum number", "cannot create", "could not create", "cannot be created",
+                "can t be created", "not available", "try again later", "unable to create"):
+        return "creation-unavailable"
+    for error in ("connection-error", "sign-in-error", "update-text", "terms-text", "loading"):
+        if error in flags:
+            return error
+    if "sign-in-choices" in flags:
+        return "sign-in-choices"
+    if any_copy("verification code", "verify your identity", "verify your email", "enter passcode"):
+        return "verification"
+    if "account-name-form" in flags:
+        return "account-name-form"
+    if any_copy("birthday", "birth date", "date of birth", "when were you born"):
+        return "birthday"
+    if any_copy("age range", "age group", "how old", "child or teen"):
+        return "age-range"
+    if any_copy("first name", "last name", "given name", "family name"):
+        return "name-field"
+    if any_copy("country or region", "country region"):
+        return "region"
+    if any_copy("data privacy", "personal information", "about your privacy"):
+        return "privacy"
+    if "identifier-form" in flags:
+        return "identifier-form"
+    if "account-creation-link" in flags:
+        return "creation-option"
+    return "unconfirmed"
+
+
+def observe_registration(kernel, frames, before):
+    """The question is the last input. Do not choose an age, enter data or advance."""
+    for attempt in range(10):
+        if attempt:
+            time.sleep(3)
+        if frames.closed or not foreground(kernel, b"P") or "Preferences" not in processes(kernel):
+            print("Settings registration result  no longer in front")
+            return
+        frame = frames.last
+        if not frame or frame == before:
+            continue
+        first = registration_page(*read_panel(b"P", frame, "11"))
+        second = registration_page(*read_panel(b"P", frame, "red" if attempt % 2 else "6"))
+        print("Settings registration observation ", first, second)
+        if (first == second and first not in ("unconfirmed", "loading", "sign-in-choices")
+                and frames.last == frame and not frames.closed and foreground(kernel, b"P")):
+            print("Settings registration result ", first)
+            return
+    print("Settings registration result  unconfirmed")
+
+
 def observe_screen(proc, kernel, sock, frames, name, action, target, registration=False):
     # StoreKit and WebKit can launch a foreground process long before
     # rendering their first page, particularly on the CI CPU renderer.
@@ -1123,6 +1178,9 @@ def observe_screen(proc, kernel, sock, frames, name, action, target, registratio
                     time.sleep(0.16 if action == b"I" and slow_store else 0.08)
                     panel.touch(sock, 2, *row)
                     time.sleep(5)
+                    if action == b"P" and registration and page == "registration-link":
+                        observe_registration(kernel, frames, frame)
+                        return
                     button_candidate = None
                 else:
                     time.sleep(1)

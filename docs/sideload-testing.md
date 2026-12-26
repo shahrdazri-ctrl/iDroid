@@ -418,7 +418,10 @@ launch count and an app-local Keychain test item survived the restart. It
 also looks for the account registration link above or below the two sign-in choices.
 Two independent label checks must agree on the same unchanging page
 before the test opens the link. A low-confidence question also needs an
-exact, high-confidence match when read in isolation. It never submits the form.
+exact, high-confidence match when read in isolation. The test then
+observes the next page for up to 30 seconds, without pressing another
+button. It reports a form or error only after two matching readings.
+It never enters information, selects an age or submits a form.
 Both boots check which IP families and DNS settings configd has received.
 They also test libc's getaddrinfo for account.apple.com, apps.apple.com,
 gsa.apple.com and testflight.apple.com separately from Network.framework.

@@ -892,6 +892,39 @@ class SessionTest(unittest.TestCase):
                 self.assertIsNone(target(invalid, 360, 800, frame))
             recognize.assert_not_called()
 
+    def test_registration_result_is_read_only_and_requires_two_matching_readings(self):
+        observe = check["observe_registration"]
+        classify = check["registration_page"]
+        def page(text):
+            return check["screen_flags"](b"P", text), [(w,) for w in text.lower().split()]
+        for text, result in (("Name and Birthday", "account-name-form"),
+                             ("First Name Last Name", "account-name-form"),
+                             ("What is your date of birth?", "birthday"),
+                             ("Age Range", "age-range"),
+                             ("Apple Account cannot be created at this time", "creation-unavailable"),
+                             ("Verification Code", "verification"),
+                             ("Cannot Connect", "connection-error"),
+                             ("Choose your country or region", "region"), ("unrelated", "unconfirmed")):
+            self.assertEqual(classify(*page(text)), result)
+        output = io.StringIO()
+        frame = (800, 1600, 0, b"next")
+        frames = mock.Mock(last=frame, closed=False)
+        birthday = page("Name and Birthday private@example.invalid")
+        read = mock.Mock(return_value=birthday)
+        with mock.patch("time.sleep"), mock.patch.object(check["panel"], "touch") as tap, \
+                mock.patch.dict(observe.__globals__, read_panel=read, foreground=lambda *_: True,
+                                processes=lambda _: {"Preferences"}), contextlib.redirect_stdout(output):
+            observe(None, frames, frame)
+            read.assert_not_called()
+            read.side_effect = [birthday, page("Age Range")] * 10
+            observe(None, frames, None)
+            self.assertNotIn("result  account-name-form", output.getvalue())
+            read.side_effect = None
+            observe(None, frames, None)
+            tap.assert_not_called()
+        self.assertIn("result  account-name-form", output.getvalue())
+        self.assertNotIn("private", output.getvalue())
+
     def test_registration_link_needs_two_confirmations_before_navigation(self):
         observe = check["observe_screen"]
         text = "Apple Account Use another Apple device Sign in manually Create Apple Account"
