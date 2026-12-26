@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Run the DNS daemon's startup path without Apple frameworks or real-time waits."""
 from pathlib import Path
+import plistlib
+import re
 import subprocess
 import tempfile
 import unittest
@@ -48,6 +50,20 @@ int main(void) {
 
 
 class DnsStartTest(unittest.TestCase):
+    def test_only_keys_written_or_removed_by_the_service_are_authorized(self):
+        folder = Path(__file__).resolve().parents[2] / "guest/dns"
+        source = (folder / "idroid-dns.c").read_text()
+        state = (folder / "service_state.h").read_text()
+        base = re.search(r'#define SERVICE_KEY "([^"]+)"', state)[1]
+        proxy = re.search(r'#define PROXY_KEY "([^"]+)"', source)[1]
+        fields = set(re.findall(r'SERVICE_KEY "([^"]+)"\)', state + source))
+        self.assertEqual(fields, {"IPv4", "IPv6", "DNS"})
+        required = {base + key for key in fields} | {proxy}
+        doc = plistlib.loads((folder / "idroid-dns.entitlements").read_bytes())
+        scope = doc["com.apple.SystemConfiguration.SCDynamicStore-write-access"]
+        self.assertEqual(set(scope), {"keys"})
+        self.assertCountEqual(scope["keys"], required)
+
     def test_busy_port_then_release(self):
         with tempfile.TemporaryDirectory() as folder:
             exe = Path(folder) / "dns-start"
