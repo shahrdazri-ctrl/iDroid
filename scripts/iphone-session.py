@@ -283,7 +283,8 @@ def read_panel(action, frame, mode="11"):
         return ("invalid-frame",), ()
     # The green channel preserves contrast for black, white and system blue.
     # PGM over stdin avoids creating a screenshot or an OCR output file.
-    result = recognize(action, width, height, rgba[1::4], mode)
+    result = (recognize(action, width, height, rgba[0::4], "11") if mode == "red" else
+              recognize(action, width, height, rgba[1::4], mode))
     flags, boxes = result
     if action == b"I" and "store-tabs" in flags and "store-intro" in flags:
         # The feature list describes Search, Games and Apps. Do not
@@ -559,6 +560,23 @@ def registration_barrier(boxes):
 def registration_controls(boxes, width, height):
     """Separate the QR sign-in option from verification or code entry."""
     labels = [question_text(b[0]).strip(".,:") for b in boxes]
+    # The description between Use Another Apple Device and Sign In
+    # Manually can say "sign in and verify". This is explanatory text
+    # above both the manual option and the registration question.
+    if (labels.count("verify") == 1 and labels.count("manually") == 1 and
+            labels.count("don't") == 1 and "another" in labels and
+            not set(labels).intersection(("code", "verification", "confirm", "resend", "digit",
+                                          "passcode", "sent", "one-time", "type", "submit"))):
+        i, j, k, m = (labels.index(word) for word in ("another", "verify", "manually", "don't"))
+        if (i + 3 < j < k - 2 and k < m and labels[i:i+3] == ["another", "apple", "device"] and
+                labels[j-3:j] == ["sign", "in", "and"] and labels[k-2:k] == ["sign", "in"] and
+                labels[m:m+3] == ["don't", "have", "an"] and
+                {"nearby", "iphone", "ipad"}.intersection(labels[i+3:j]) and
+                all(v > k for v, token in enumerate(labels) if token == "enter") and
+                min(boxes[n][5] for n in (i, j, k)) >= 80):
+            a, b, c, d = (boxes[n][2] / height for n in (i, j, k, m))
+            if .12 < a < b < c < d < .95 and b - a > .013 and c - b > .015 and d - c > .05:
+                return boxes[:j] + boxes[j + 1:]
     if labels.count("code") != 1 or labels.count("qr") != 1:
         return boxes
     i = labels.index("code")
@@ -849,7 +867,7 @@ def observe_screen(proc, kernel, sock, frames, name, action, target, registratio
     button_candidate = None
     # The store can need two passes each for a scroll and for a button
     # that it revealed. Reserve a final read for the page after navigation.
-    last = 5 if action == b"I" else 3
+    last = 5 if action in (b"I", b"P") else 3
     for attempt in range(last + 1):
         if not foreground(kernel, target) or name not in processes(kernel) or frames.closed:
             return
@@ -857,6 +875,10 @@ def observe_screen(proc, kernel, sock, frames, name, action, target, registratio
         # A busy background can change through both sparse reads. Give the
         # successful segmentation mode another chance on the settled sheet.
         mode = "6" if attempt % 2 else "11"
+        if registration and attempt >= 3 and registration_candidate and attempt % 2:
+            # A whole-page block pass sometimes joins the multi-line
+            # description with the blue question. Confirm on red instead.
+            mode = "red"
         if action == b"P" and not registration and attempt == 2:
             time.sleep(1)
             frame = frames.last
@@ -945,9 +967,11 @@ def observe_screen(proc, kernel, sock, frames, name, action, target, registratio
                     if not row:
                         # Report only a fixed category, without row contents or positions.
                         if registration_barrier(boxes) == "verification-step":
-                            print("Settings registration context", *(mark for mark in (
+                            print("Settings registration context", *(mark.replace(" ", "-") for mark in (
                                 "qr", "verify", "verification", "code", "scan", "enter", "passcode",
-                                "another apple device", "one time", "six digit", "resend")
+                                "another apple device", "one time", "six digit", "resend", "nearby",
+                                "sign in and verify", "verify your", "verify this", "verify the",
+                                "enter your", "your password", "iphone", "ipad")
                                 if " " + mark + " " in words))
                         first = [b for b in boxes if b[0].replace("’", "'") in ("don't", "create")]
                         print("Settings registration label",
@@ -1431,15 +1455,20 @@ def defer_camera_styles(kernel, frames):
     return True
 
 
+def other_permission(words):
+    return any(" " + word + " " in words for word in (
+        "microphone", "location", "account", "sign in", "buy", "install", "payment",
+        "agree", "accept", "network", "contacts", "tracking", "terms", "share", "notifications",
+        "verification", "password", "passcode", "library", "once", "while using", "photos", "record audio"))
+
+
 def pattern_permission(boxes, width, height):
     """Only our fixture's prompt on the opt-in, synthetic camera guest."""
     words = intro_words(boxes)
-    if (" cameraprobe " not in words or " synthetic camera test pattern " not in words
+    if ((" cameraprobe " not in words and " camera probe " not in words)
+            or " synthetic camera test pattern " not in words
             or " access " not in words or " don t allow " not in words or
-            any(" " + word + " " in words for word in (
-                "microphone", "location", "account", "sign in", "buy", "install", "payment",
-                "agree", "accept", "network", "contacts", "tracking", "terms", "share", "notifications",
-                "verification", "password", "passcode", "library", "once", "while using"))):
+            other_permission(words)):
         return None
     labels = [(question_text(b[0]).strip(".,:!"), *b[1:]) for b in boxes]
     left = list(row_positions(labels, width, height, ("don't", "allow"), .30, .88, minimum=85))
@@ -1459,6 +1488,35 @@ def pattern_permission(boxes, width, height):
             return None
         options.append((bx, by))
     return options[0] if len(options) == 1 else None
+
+
+def pattern_prompt(frame, mode):
+    width, height, _, rgba = frame
+    if width < 320 or height < 600 or len(rgba) != 4 * width * height or len(rgba) > panel.MAX_FRAME_BYTES:
+        return None
+    # Mask neither conflicts nor permissions for other resources with a
+    # tighter crop. Each reading must independently identify this fixture,
+    # the full purpose string and both choices on the same system dialog.
+    flags, boxes = read_panel(b"C", frame, mode)
+    if other_permission(intro_words(boxes)) or set(flags).intersection(
+            ("ocr-unavailable", "ocr-error", "privacy-prompt", "terms-text", "sign-in-error")):
+        print("CameraProbe  conflicting permission or unreadable frame")
+        return None
+    point = pattern_permission(boxes, width, height)
+    if not point:
+        side, top, channel = ((width // 14, height // 6, 0) if mode == "11" else
+                              (width // 10, height // 5, 1))
+        gray = b"".join(rgba[4 * (width * y + side) + channel:4 * (width * (y + 1) - side):4]
+                        for y in range(top, height - top))
+        _, parts = recognize(b"C", width - 2 * side, height - 2 * top, gray, mode)
+        boxes = [(s, x + side, y + top, w, h, confidence) for s, x, y, w, h, confidence in parts]
+        point = pattern_permission(boxes, width, height)
+    words = intro_words(boxes)
+    print("CameraProbe  synthetic prompt", *(token.replace(" ", "-") for token in (
+        "cameraprobe", "camera probe", "synthetic", "camera", "pattern", "synthetic camera test pattern",
+        "access", "don t allow", "allow", "ok", "microphone", "location", "use your camera",
+        "would like", "your camera") if " " + token + " " in words), "matched" if point else "unconfirmed")
+    return point
 
 
 def capture_probe(proc, kernel, frames, camera):
@@ -1505,15 +1563,7 @@ def capture_probe(proc, kernel, frames, camera):
         frame = frames.last
         if not frame:
             break
-        points = []
-        for mode in ("11", "6"):
-            flags, boxes = read_panel(b"C", frame, mode)
-            point = pattern_permission(boxes, *frame[:2])
-            points.append(point)
-            words = intro_words(boxes)
-            print("CameraProbe  synthetic prompt", *(token.replace(" ", "-") for token in (
-                "cameraprobe", "synthetic camera test pattern", "access", "don t allow", "allow", "ok",
-                "microphone") if " " + token + " " in words), "matched" if point else "unconfirmed")
+        points = [pattern_prompt(frame, mode) for mode in ("11", "6")]
         if (iphone_store.matching_point(*points) and frame == frames.last and active() and
                 result("allowed") == "?"):
             print("CameraProbe  allow the synthetic camera test pattern")

@@ -121,6 +121,9 @@ static NSString *discover(void) {
 @property(nonatomic, strong) dispatch_queue_t queue;
 @property(nonatomic) NSUInteger generation, frames;
 @property(nonatomic) BOOL active;
+#if IDROID_SESSION_TEST
+@property(nonatomic, weak) UIStackView *probeControls;
+#endif
 - (void)tap;
 
 @end
@@ -159,6 +162,12 @@ static NSString *discover(void) {
   stack.spacing = 14;
   stack.translatesAutoresizingMaskIntoConstraints = NO;
   [self.view addSubview:stack];
+#if IDROID_SESSION_TEST
+  // Leave a plain backdrop under the system camera alert, without
+  // overlapping text from the controls or the black viewfinder.
+  self.probeControls = stack;
+  stack.hidden = YES;
+#endif
   UILayoutGuide *safe = self.view.safeAreaLayoutGuide;
   [NSLayoutConstraint activateConstraints:@[
       [stack.topAnchor constraintEqualToAnchor:safe.topAnchor constant:12],
@@ -256,6 +265,9 @@ static NSString *discover(void) {
     [AVCaptureDevice requestAccessForMediaType:AVMediaTypeVideo completionHandler:^(BOOL allowed) {
       cameraResult(@"allowed", allowed);
       dispatch_async(dispatch_get_main_queue(), ^{
+#if IDROID_SESSION_TEST
+        self.probeControls.hidden = NO;
+#endif
         if (attempt != self.generation) return;
         if (!allowed) { [self stop:@"Access denied. Retry after granting in iOS."]; return; }
         [self configure:attempt before:before];

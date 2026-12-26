@@ -622,6 +622,27 @@ class SessionTest(unittest.TestCase):
                          qr + [("confirm", *qr[0][1:])]):
             self.assertIsNone(row(flags, words + obstacle + link, 800, 1600, True))
 
+    def test_signed_out_registration_requires_a_separate_navigation_question(self):
+        choose = check["settings_row"]
+        def line(text, y):
+            return [(s, 180 + i * 90, y, 84, 30, 96) for i, s in enumerate(text.lower().split())]
+        heading = line("Apple Account", 160) + line("Use Another Apple Device", 355)
+        nearby = line("Bring iPhone nearby", 422) + line("to sign in and verify", 467)
+        manual = line("Sign In Manually", 715) + line("Enter your password", 817)
+        question = line("Don't have an Apple Account?", 1240)
+        def row(text):
+            flags = check["screen_flags"](b"P", " ".join(b[0] for b in text))
+            return choose(flags, text, 800, 1600, True)
+        self.assertEqual(row(heading + nearby + manual + question), (.5025, 1255/1600))
+        for alert in ("verification", "verify", "code", "resend", "submit", "confirm", "payment",
+                      "allow", "agree", "terms", "error", "enter one-time passcode"):
+            self.assertIsNone(row(heading + nearby + manual + line(alert, 998) + question), alert)
+        for description in (line("Verify", 455), line("Sign in and verify", 455),
+                            line("Bring iPhone nearby", 405) + line("Sign in and verify", 951),
+                            line("Enter your details", 396) + nearby):
+            self.assertIsNone(row(heading + description + manual + question))
+        self.assertIsNone(row(heading + nearby + question))
+
     def test_registration_question_must_agree_with_isolated_line(self):
         target = check["registration_link"]
         frame = (360, 800, 0, b"\xff" * 360 * 800 * 4)
@@ -926,6 +947,27 @@ class SessionTest(unittest.TestCase):
         for word in ("microphone", "notifications", "payment", "terms", "account", "install",
                      "network", "contacts", "verification", "location", "tracking", "library"):
             self.assertIsNone(choose(labels + no + [yes, (word, *yes[1:])], 800, 1600))
+
+    def test_synthetic_camera_dialog_crops_cannot_hide_another_permission(self):
+        prompt = check["pattern_prompt"]
+        frame = (800, 1600, 0, bytes(800 * 1600 * 4))
+        title = "camera probe would like to access the camera view a synthetic camera test pattern"
+        full = [(s, 130, 566, 90, 33, 97) for s in title.split()]
+        full += [("don’t", 185, 840, 76, 37, 93), ("allow", 271, 840, 81, 35, 96),
+                 ("allow", 501, 841, 76, 36, 99)]
+        def read(action, width, height, gray, mode):
+            self.assertEqual(len(gray), width * height)
+            return (), [(s, x - (800-width)//2, y - (1600-height)//2, w, h, c) for s, x, y, w, h, c in full]
+        original = mock.Mock(return_value=((), full[-3:]))
+        crop = mock.Mock(side_effect=read)
+        with mock.patch.dict(prompt.__globals__, read_panel=original, recognize=crop), \
+                contextlib.redirect_stdout(io.StringIO()):
+            for mode in ("11", "6"):
+                self.assertEqual(prompt(frame, mode), (539/800, 859/1600))
+            for conflict in ("photos", "microphone", "location", "account", "record audio", "network"):
+                original.return_value = ((), [(conflict, *full[0][1:])])
+                self.assertIsNone(prompt(frame, "6"))
+            self.assertEqual(crop.call_count, 2)
 
     def test_camera_probe_cannot_run_without_an_opt_in_and_the_live_software_socket(self):
         verify = check["capture_probe"]
