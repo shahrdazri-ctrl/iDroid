@@ -1865,7 +1865,7 @@ def request_service_report(proc, home):
     return data
 
 
-def personalization_choice(flags, boxes, frame, mode):
+def personalization_choice(flags, boxes, frame, mode, reference=None):
     """Only an explicit Turn Off label on the disposable first-run store sheet."""
     width, height, _, rgba = frame
     words = intro_words(boxes)
@@ -1910,6 +1910,23 @@ def personalization_choice(flags, boxes, frame, mode):
               *subjects, "turn off", "turn on", "not now", "later", "no thanks", "continue", "disable", "enable")
               if " " + s + " " in text))
         point = find_row(labels)
+    # The block pass can merge both choices or lose confidence on blue
+    # lettering. Check a complete, independent line at the position found
+    # on the first pass. Never infer an option from the other button.
+    if not point and reference and reference[0] == known[0] and " turn off " in words:
+        center = int(height * reference[1][1])
+        margin = int(height * .026)
+        top, bottom = center - margin, center + margin
+        for channel in (0, 1):
+            gray = rgba[4 * width * top + channel:4 * width * bottom:4]
+            _, line = recognize(b"I", width, bottom - top, gray, "7")
+            if tuple(b[0] for b in line) != label:
+                print("Store check  opt-out line unmatched")
+                continue
+            point = find_row([(s, x, y + top, w, h, c) for s, x, y, w, h, c in line])
+            print("Store check  opt-out line", "confirmed" if point else "position or confidence")
+            if point:
+                break
     print("Store check  opt-out", "identified" if point else "unconfirmed")
     return (known[0], point) if point else None
 
@@ -1934,7 +1951,7 @@ def store_first_run(frames, active, read, tap):
             if declined or frames.last != frame:
                 continue
             first = personalization_choice(flags, boxes, frame, "11")
-            second = personalization_choice(*read(b"I", frame, "6"), frame, "6")
+            second = personalization_choice(*read(b"I", frame, "6"), frame, "6", first)
             if frame != frames.last:
                 continue
             if (not first or not second or first[0] != second[0] or

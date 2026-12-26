@@ -182,6 +182,26 @@ class StoreTest(unittest.TestCase):
             self.assertFalse(check(self.frames, self.active, self.read, self.tap))
             self.tap.assert_not_called()
 
+    def test_opt_out_confirmation_reads_whole_line_and_never_uses_the_turn_on_label(self):
+        choose = session["personalization_choice"]
+        frame = (800, 1600, 0, b"\xff" * (800 * 1600 * 4))
+        prompt = [box(t, 120, 250) for t in "personalized ads app store".split()]
+        off = [box(t, 170 + 115*i, 1360, 110, 35) for i, t in enumerate("turn off personalized ads".split())]
+        noisy = [(*b[:5], 54) for b in off]
+        first = choose(*page(prompt + off), frame, "11")
+        self.assertIsNotNone(first)
+        line = [(s, x, y - 1336, w, h, c) for s, x, y, w, h, c in off]
+        for label, valid in ((line, True), (line + [box("later", 699, 32)], False),
+                             ([line[0], ("on", *line[1][1:]), *line[2:]], False), (line[:-1], False)):
+            def read(action, w, h, gray, mode):
+                self.assertEqual(w * h, len(gray))
+                return (), label if mode == "7" else []
+            with mock.patch.dict(choose.__globals__, recognize=read):
+                actual = choose(*page(prompt + noisy), frame, "6", first)
+                self.assertEqual(actual, first if valid else None)
+                self.assertIsNone(choose(*page(prompt + noisy), frame, "6"))
+                self.assertIsNone(choose(*page(prompt + noisy + [box("payment", 10, 824)]), frame, "6", first))
+
     def test_partial_store_controls_are_diagnostic_only(self):
         footer = session["feature_footer"]
         self.assertEqual(list(footer(self.frame)), [])

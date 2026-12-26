@@ -171,6 +171,11 @@ def inspect_page(frames, active, read, action):
     records = []
     for mode in ("11", "6"):
         flags, boxes = read(action, frame, mode)
+        width, height = frame[:2]
+        print("Store check  inspecting", *(flags or ("no-markers",)), "header",
+              *sorted({b[0] for b in boxes if b[0] in (*TABS, "testflight") and
+                       center(b, width, height)[1] < .3}), "footer",
+              *sorted({b[0] for b in boxes if b[0] in TABS and center(b, width, height)[1] > .83}))
         reason = barrier((f for f in flags if f != "loading"), boxes)
         if reason:
             print("Store check  waiting at", reason)
