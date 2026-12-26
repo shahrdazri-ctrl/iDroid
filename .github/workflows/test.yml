@@ -584,7 +584,7 @@ jobs:
             -framework Foundation -framework Network -framework SystemConfiguration \
             tests/sideload/SessionInstaller.m -o build/guest/idroid-installd
           codesign -f -s - --entitlements guest/installer/entitlements.plist build/guest/idroid-installd
-          python3 -c 'import runpy, pathlib; runpy.run_path("scripts/ipa-smoke.py")["build_ipa"](pathlib.Path("build/guest"), 1)'
+          python3 -c 'import runpy, pathlib; runpy.run_path("scripts/ipa-smoke.py")["build_ipa"](pathlib.Path("build/guest"), 1, session=True)'
       # The same ABI tests on this Mac's own XNU: the kept records have to be what it answers.
       - name: ABI tests on XNU
         if: ${{ !inputs.alternate_mac }}

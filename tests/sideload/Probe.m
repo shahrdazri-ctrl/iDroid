@@ -2,6 +2,9 @@
 #import <UIKit/UIKit.h>
 
 extern int probeBuild(void);
+#ifdef IDROID_SESSION_TEST
+extern void sessionStoreCheck(UIViewController *presenter);
+#endif
 
 @interface Probe : UIViewController
 @property(nonatomic, strong) UIButton *button;
@@ -44,6 +47,10 @@ extern int probeBuild(void);
   self.run[@"taps"] = @([self.run[@"taps"] integerValue] + 1);
   if (NSProcessInfo.processInfo.systemUptime - self.started >= 30) self.run[@"lateTap"] = @YES;
   [self update];
+#ifdef IDROID_SESSION_TEST
+  // No more input after this point. A product view must never receive a tap.
+  if ([self.run[@"taps"] integerValue] == 2 && [self.run[@"lateTap"] boolValue]) sessionStoreCheck(self);
+#endif
 }
 
 - (void)update {

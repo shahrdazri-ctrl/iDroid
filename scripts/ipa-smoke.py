@@ -133,7 +133,7 @@ def build_camera(out):
         (out / ipa.name).write_bytes(ipa.read_bytes())
 
 
-def build_ipa(out, build):
+def build_ipa(out, build, *, session=False):
     cc = ["xcrun", "--sdk", "iphoneos", "clang", "-arch", "arm64", "-miphoneos-version-min=16.0", "-Wall"]
     with tempfile.TemporaryDirectory() as tmp:
         app = Path(tmp) / "Payload/LaunchProbe.app"
@@ -144,7 +144,9 @@ def build_ipa(out, build):
         subprocess.run([*cc, "-dynamiclib", f"-DPROBE_BUILD={build}", SRC / "Version.c",
                         "-install_name", "@executable_path/Frameworks/Current.dylib", "-o", lib], check=True)
         (libs / "Current.dylib").symlink_to(lib.name)
-        subprocess.run([*cc, "-fobjc-arc", SRC / "Probe.m", lib, "-framework", "UIKit", "-framework",
+        session_args = (["-DIDROID_SESSION_TEST", SRC / "SessionStore.m",
+                         "-framework", "StoreKit", "-framework", "Security"] if session else [])
+        subprocess.run([*cc, "-fobjc-arc", *session_args, SRC / "Probe.m", lib, "-framework", "UIKit", "-framework",
                         "Foundation", "-o", app / "Runner"], check=True)
         ipa = Path(tmp) / "LaunchProbe.ipa"
         subprocess.run(["zip", "-qry", ipa, "Payload"], cwd=tmp, check=True)

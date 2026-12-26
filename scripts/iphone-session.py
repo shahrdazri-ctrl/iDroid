@@ -323,6 +323,47 @@ def probe_record(mobile):
     return {}
 
 
+def store_observation(mobile):
+    """Only accept fixed, non-identifying results from our own probe."""
+    data = mobile / "Containers/Data/Application"
+    for report in data.glob("*/Documents/StoreProbe.json"):
+        if not report.with_name("LaunchTrials.json").is_file() or report.is_symlink() or not report.is_file():
+            continue
+        try:
+            with report.open("rb") as stream:
+                raw = stream.read(1025)
+            row = json.loads(raw) if len(raw) <= 1024 else None
+        except (OSError, ValueError):
+            continue
+        if not isinstance(row, dict):
+            continue
+        local, storefront, product = (row.get(k) for k in ("local", "storefront", "product"))
+        if (not isinstance(local, str) or not re.fullmatch(r"ok|waiting|different|(?:add|read|delete) -?[0-9]{1,8}", local)
+                or storefront not in ("waiting", "available", "unavailable") or not isinstance(product, str)
+                or not re.fullmatch(r"waiting|loaded|unavailable|other|(?:SKErrorDomain|NSURLErrorDomain|"
+                                    r"NSPOSIXErrorDomain|NSOSStatusErrorDomain|ASDErrorDomain|AMSErrorDomain|"
+                                    r"AKAuthenticationError) -?[0-9]{1,8}", product)):
+            continue
+        return local, storefront, product, row.get("presented") is True and product == "loaded"
+    return "waiting", "waiting", "waiting", False
+
+
+def observe_product(proc, kernel, frames, mobile):
+    def resolved():
+        local, storefront, product, presented = store_observation(mobile)
+        return ("waiting" not in (local, storefront, product) and (presented or product != "loaded")
+                or "Runner" not in processes(kernel))
+    wait_for(proc, 50, resolved)
+    local, storefront, product, presented = store_observation(mobile)
+    print("LaunchProbe  app-local Keychain", local)
+    print("LaunchProbe  StoreKit storefront", storefront)
+    print("LaunchProbe  StoreKit TestFlight product", product, "presented" if presented else "no-presentation")
+    if presented and foreground(kernel, b"L"):
+        time.sleep(4)
+        flags = panel_flags(b"T", frames.last)
+        print("LaunchProbe  StoreKit visible markers", *(flags or ("none-recognized",)))
+
+
 def sideload(proc, kernel, sock, frames, job):
     var = kernel.parent / "root/private/var"
     inbox = var / "mobile/Media/iDroidInbox"
@@ -388,6 +429,7 @@ def sideload(proc, kernel, sock, frames, job):
     if probe_record(mobile).get("lateTap") is not True:
         raise RuntimeError("LaunchProbe did not confirm its late tap")
     print("LaunchProbe  displayed, recorded two taps, persisted data and stayed responsive after 30 seconds")
+    observe_product(proc, kernel, frames, mobile)
 
 
 def inspect(proc, kernel, sock, address, job):

@@ -82,6 +82,27 @@ class SessionTest(unittest.TestCase):
         self.assertEqual(flags(b"I", "Personalized Ads"), ("privacy-prompt",))
         self.assertEqual(check["panel_flags"](b"I", (1, 1, 0, b"x")), ("invalid-frame",))
 
+    def test_only_known_local_probe_results(self):
+        with tempfile.TemporaryDirectory() as temp:
+            mobile = Path(temp)
+            doc = mobile / "Containers/Data/Application/probe/Documents"
+            doc.mkdir(parents=True)
+            report = doc / "StoreProbe.json"
+            report.write_text('{"local":"ok","storefront":"available","product":"loaded","presented":true}')
+            observe = check["store_observation"]
+            waiting = ("waiting", "waiting", "waiting", False)
+            self.assertEqual(observe(mobile), waiting)
+            (doc / "LaunchTrials.json").touch()
+            self.assertEqual(observe(mobile), ("ok", "available", "loaded", True))
+            report.write_text('{"local":"add -50","storefront":"unavailable","product":"NSURLErrorDomain -1001"}')
+            self.assertEqual(observe(mobile), ("add -50", "unavailable", "NSURLErrorDomain -1001", False))
+            for case in ('["lost"]', '{"local":"ok","storefront":"available","product":"unknown secret"}',
+                         '{"local":"ok","storefront":"available","product":"SKErrorDomain 23\\nsecret"}',
+                         '{"local":"delete -50","storefront":"private","product":"loaded"}',
+                         '{"local":[],"storefront":"waiting","product":"other"}', ' ' * 1025):
+                report.write_text(case)
+                self.assertEqual(observe(mobile), waiting)
+
     def test_signed_out_settings_navigation_only(self):
         row = check["settings_row"]
         choices = ("account", "sign-in", "sign-in-choices")
