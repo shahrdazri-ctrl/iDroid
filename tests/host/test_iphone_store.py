@@ -4,6 +4,7 @@ import contextlib
 import io
 import os
 from pathlib import Path
+import plistlib
 import runpy
 import sys
 import tempfile
@@ -303,6 +304,39 @@ class StoreTest(unittest.TestCase):
                             b"failed lookup: name = com.apple.apsd, requestor = Unrelated[7]\n")
             self.assertEqual(session["store_service_lookups"](Path(work)),
                              [("amsaccountsd", 1), ("files", 1), ("other", 1)])
+
+    def test_failed_lookup_uses_the_job_for_an_alias_and_never_logs_the_name(self):
+        services = session["iphone_services"]
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            jobs = root / "System/Library/xpc"
+            jobs.mkdir(parents=True)
+            def fixture(**items):
+                return plistlib.dumps({"LaunchDaemons": {
+                    name: {"Label": "com.apple." + name, "MachServices": {"com.apple." + endpoint: True}}
+                    for name, endpoint in items.items()}}, fmt=plistlib.FMT_BINARY)
+            (jobs / "launchd.plist.orig").write_bytes(fixture(imagent="hidden", unknown="private", akd="live"))
+            (jobs / "launchd.plist").write_bytes(fixture(akd="live"))
+            folder = root / "private/var/log"
+            folder.mkdir(parents=True)
+            (folder / "launchd.log").write_bytes(
+                b"failed lookup: name = com.apple.hidden, requestor = appstored[42]\n"
+                b"failed lookup: name = com.apple.private, requestor = StoreKitUIService[4]\n"
+                b"failed lookup: name = com.apple.live, requestor = Preferences[61]\n"
+                b"failed lookup: name = com.apple.private, requestor = CamRunner[77]\n")
+            events = root / "events"
+            events.write_bytes(b"NSCocoaErrorDomain Code=4099 com.apple.hidden com.apple.hidden.\n"
+                               b"NSCocoaErrorDomain Code=4099 secret payload\n"
+                               b"private com.apple.live no error\n")
+            self.assertEqual(session["store_service_lookups"](root, events),
+                             [("4099 mentions imagent omitted", 1), ("4099 mentions unspecified", 1),
+                              ("files", 1), ("imagent omitted", 1), ("other omitted", 1)])
+            self.assertEqual(services.failed_lookups(root, session["event_lines"], clients="account"),
+                             [("akd registered", 1), ("files", 1)])
+            self.assertEqual(services.failed_lookups(root, session["event_lines"], clients="camera"),
+                             [("files", 1), ("other omitted", 1)])
+            (jobs / "launchd.plist").write_bytes(b"unreadable")
+            self.assertEqual(session["store_service_lookups"](root), [("files", 1), ("other", 2)])
 
     def test_account_shortcut_after_two_stable_offline_readings_only(self):
         check = session["confirmed_store_error"]

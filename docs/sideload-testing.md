@@ -362,6 +362,13 @@ short numeric error codes for known domains and counts go to the
 workflow output. After a successful initial load, the test
 selects at most one more category and taps Get at most once.
 
+For failed lookups, the test checks the service name against the firmware's
+original and prepared launchd tables. An omitted endpoint existed in the
+original table and is missing in the prepared one. A registered endpoint
+can still fail at runtime. The report uses a fixed list of job categories,
+and reports unknown services as other. Names mentioned in XPC errors are
+counted separately because the message can refer to a client or a server.
+
 Select **store_sheet** with **store_compositor** to compare StoreKit
 instead of opening the account shortcut after a persistent connection
 error. The test only installs the developer's LaunchProbe fixture for

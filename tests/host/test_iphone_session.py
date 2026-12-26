@@ -1057,6 +1057,27 @@ class SessionTest(unittest.TestCase):
                 self.assertEqual([c.args[1] for c in tap.call_args_list], [0, 2] if reads == 2 else [])
                 tap.reset_mock()
 
+    def test_welcome_disappearing_during_the_animation_wait_gets_no_touch(self):
+        observe = check["observe_screen"]
+        frames = mock.Mock(closed=False, last=(800, 1600, 0, b"welcome"))
+        labels = "what's new on the app store continue"
+        boxes = [(w, 340, 150, 120, 35, 90) for w in labels.split()[:-1]]
+        welcome = (check["screen_flags"](b"I", labels), boxes + [("continue", 340, 1300, 120, 35, 90)])
+        def change(seconds):
+            if seconds == 3:
+                frames.last = (800, 1600, 0, b"different")
+        with mock.patch.object(check["panel"], "touch") as tap, mock.patch("time.sleep", side_effect=change), \
+                mock.patch.dict(os.environ, IDROID_STORE_COMPOSITOR="1"), \
+                mock.patch.dict(observe.__globals__, {
+                    "foreground": lambda *_: True, "processes": lambda *_: {"AppStore"},
+                    "welcome_markers": lambda *_: (), "wait_for": lambda *_: False,
+                    "store_regions": lambda *_: (),
+                    "read_panel": mock.Mock(side_effect=[welcome, welcome, (("store-tabs",), [])])}), \
+                contextlib.redirect_stdout(io.StringIO()):
+            observe(None, None, None, frames, "AppStore", b"I", b"I")
+            self.assertEqual(frames.last[3], b"different")
+            tap.assert_not_called()
+
     def test_store_welcome_is_the_only_store_navigation(self):
         row = check["store_intro_row"]
         labels = "welcome to the app store continue"

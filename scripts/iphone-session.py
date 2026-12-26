@@ -32,6 +32,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 import panel
 import iphone_camera
 import iphone_route
+import iphone_services
 import iphone_store
 import iphone_trials
 from iphone_trials import trial_record as probe_record
@@ -1109,11 +1110,17 @@ def observe_screen(proc, kernel, sock, frames, name, action, target, registratio
             # If content changed during OCR, wait for a settled page.
             if (row and page not in tapped and (attempt < last or action == b"I")
                     and not frames.closed and foreground(kernel, target)):
+                if action == b"I" and slow_store:
+                    # The software compositor can show a complete button
+                    # while the welcome sheet is still animating.
+                    time.sleep(3)
+                    if frames.closed or not foreground(kernel, target):
+                        return
                 if frames.last == frame:
                     print(f"{name}  navigation", page)
                     tapped.add(page)
                     panel.touch(sock, 0, *row)
-                    time.sleep(0.08)
+                    time.sleep(0.16 if action == b"I" and slow_store else 0.08)
                     panel.touch(sock, 2, *row)
                     time.sleep(5)
                     button_candidate = None
@@ -2097,8 +2104,10 @@ def store_first_run(frames, active, read, tap):
             # A cold first launch can ignore a tap during the animation.
             # Require at least 15 seconds of the same informational title
             # and button position, then reconfirm on the current frame.
-            point = store_intro_row(flags, boxes, *frame[:2])
-            if not point or iphone_store.barrier((), boxes) or iphone_store.has_price(boxes):
+            point, reason = store_intro_target(flags, boxes, *frame[:2])
+            blocked = iphone_store.barrier((), boxes)
+            if not point or blocked or iphone_store.has_price(boxes):
+                print("Store check  Continue retry withheld", reason if not point else blocked or "price")
                 previous = None
                 continue
             title = frozenset(flags)
@@ -2108,10 +2117,12 @@ def store_first_run(frames, active, read, tap):
             if time.monotonic() - previous[2] < 15 or frames.last != frame:
                 continue
             other, labels = read(b"I", frame, "6")
-            second = store_intro_row(other, labels, *frame[:2])
-            if (frozenset(other) != title or iphone_store.barrier((), labels) or iphone_store.has_price(labels) or not second or
+            second, reason = store_intro_target(other, labels, *frame[:2])
+            blocked = iphone_store.barrier((), labels)
+            if (frozenset(other) != title or blocked or iphone_store.has_price(labels) or not second or
                     not iphone_store.matching_point(point, second) or frames.closed or not active() or
                     frames.last != frame):
+                print("Store check  Continue retry unconfirmed", blocked or reason)
                 previous = None
                 continue
             print("Store check  confirmed informational Continue after a stalled first launch")
@@ -2562,27 +2573,8 @@ def store_error_signals(events):
     return sorted(totals.items())
 
 
-def store_service_lookups(root):
-    """Count failed service lookups requested by known App Store clients only."""
-    folder = root / "private/var/log"
-    if not folder.is_dir() or not folder.resolve().is_relative_to(root.resolve()):
-        return "log directory unavailable"
-    pattern = re.compile(rb"failed lookup: name = ([A-Za-z0-9._-]+),[^\r\n]*requestor = "
-                         rb"(?:AppStore|amsaccountsd|appstored|itunesstored|jetpackassetd)\[")
-    names = ("amsaccountsd", "appstored", "itunesstored", "jetpackassetd", "storekitd",
-             "nsurlsessiond", "apsd", "accountsd", "appleaccountd", "akd", "amsengagementd",
-             "devicecheckd", "trustd", "networkd", "locationd", "cloudd", "fairplayd")
-    counts = Counter()
-    for log in folder.rglob("launchd.log"):
-        if not log.is_file() or log.is_symlink() or not log.resolve().is_relative_to(folder.resolve()):
-            continue
-        counts["files"] += 1
-        for line in event_lines(log):
-            hit = pattern.search(line)
-            if hit:
-                parts = hit[1].decode("ascii").split(".")
-                counts[next((s for s in names if s in parts), "other")] += 1
-    return sorted(counts.items()) or "launchd log unavailable"
+def store_service_lookups(root, events=None):
+    return iphone_services.failed_lookups(root, event_lines, events)
 
 
 def service_exits(events):
@@ -2776,10 +2768,15 @@ def boot(home, job, developer, offscreen, phase="standard"):
             print("Settings exit evidence", *(settings_events(events) or ("none",)))
             if compositor:
                 print("Store service diagnostics", store_error_signals(events) or "no recognized errors")
-                print("Store service lookup counts", store_service_lookups(root))
+                print("Store service lookup counts", store_service_lookups(root, events))
+            else:
+                print("Account service lookup counts",
+                      iphone_services.failed_lookups(root, event_lines, clients="account"))
             if camera is not None:
                 if trace_camera:
                     print("Camera  service diagnostics", camera_error_signals(events) or "no recognized errors")
+                    print("Camera  service lookup counts",
+                          iphone_services.failed_lookups(root, event_lines, events, "camera"))
                 print("Camera  provider event counts", camera_events(events) or "unavailable")
                 print("Camera  provider stages", *camera_stages(capture))
                 capture.unlink(missing_ok=True)
