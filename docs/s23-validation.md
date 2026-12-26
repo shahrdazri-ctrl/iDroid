@@ -289,6 +289,14 @@ range with its preview while pointing at a moving, well-lit subject.
 
 ## Package and runtime checks
 
+The S23 Lab fork uses `macos-26-intel` and Xcode 26.6 for automatic
+checks on pushes to `main` after repeated [runner allocation failures](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/51966159521).
+These runs cross-compile the ARM64 guest, compare with the recorded XNU
+reference and cannot publish a release or beta. Use **Run workflow**
+without **alternate_mac** for Xcode 27.2 and the live ARM64 Mac comparison.
+Set the repository variable `S23_XCODE27` to `true` to use that pool again
+for pushes, including signed betas. Release tags keep Xcode 27.2.
+
 The APK job checks the Android package and launcher, signature, ZIP alignment
 and final payload. The payload checker verifies ARM64 load segments, required
 files, executable names in nine guest bundles and matching graphics wire

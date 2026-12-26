@@ -61,14 +61,19 @@ permissions:
 env:
   RVG_COMMITTED_METALLIBS: 1
   NDK_VERSION: 29.0.14206865
-  # Keep alternate SDK products out of the regular caches and releases.
-  XCODE_VERSION: ${{ inputs.alternate_mac && '26.6' || '27.2' }}
+  # Automatic S23 Lab checks can use a hosted Intel Mac. Keep the regular
+  # SDK for release tags and for manual runs unless explicitly overridden.
+  XCODE_VERSION: >-
+    ${{ (inputs.alternate_mac || (github.repository == 'shahrdazri-ctrl/iDroid'
+    && github.event_name == 'push' && github.ref == 'refs/heads/main'
+    && vars.S23_XCODE27 != 'true')) && '26.6' || '27.2' }}
 
 jobs:
   ios-kept:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
+      xcode: ${{ env.XCODE_VERSION }}
       key: ${{ steps.key.outputs.key }}
       hit: ${{ steps.kept.outputs.cache-hit }}
     steps:
@@ -97,7 +102,7 @@ jobs:
   ios:
     needs: ios-kept
     if: needs.ios-kept.outputs.hit != 'true'
-    runs-on: ${{ inputs.alternate_mac && 'macos-26-intel' || 'xcode-27' }}
+    runs-on: ${{ needs.ios-kept.outputs.xcode == '26.6' && 'macos-26-intel' || 'xcode-27' }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
@@ -182,6 +187,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     outputs:
+      xcode: ${{ env.XCODE_VERSION }}
       signed: ${{ steps.key.outputs.signed }}
       version: ${{ steps.apk.outputs.version }}
     steps:
@@ -487,7 +493,7 @@ jobs:
   # before, and ios, skipped where its parts are kept, would skip them too.
   release:
     if: >-
-      !cancelled() && !inputs.alternate_mac && needs.build.result == 'success' && startsWith(github.ref, 'refs/tags/v')
+      !cancelled() && needs.build.outputs.xcode == '27.2' && needs.build.result == 'success' && startsWith(github.ref, 'refs/tags/v')
     needs: build
     runs-on: ubuntu-latest
     permissions:
@@ -525,7 +531,7 @@ jobs:
   # as a release's (UpdateCheck.notes), list main's commits since the latest release.
   beta:
     if: >-
-      !cancelled() && !inputs.alternate_mac && needs.build.result == 'success' && github.ref == 'refs/heads/main'
+      !cancelled() && needs.build.outputs.xcode == '27.2' && needs.build.result == 'success' && github.ref == 'refs/heads/main'
       && needs.build.outputs.signed == 'true'
     needs: build
     runs-on: ubuntu-latest

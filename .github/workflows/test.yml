@@ -86,7 +86,12 @@ permissions:
 env:
   NDK_VERSION: 29.0.14206865
   # Keep alternate SDK products out of the regular caches and releases.
-  XCODE_VERSION: ${{ inputs.alternate_mac && '26.6' || '27.2' }}
+  # Match apk.yml for automatic fork checks. Native XNU comparisons stay
+  # on the ARM64 workflow and the caches are isolated by SDK and host.
+  XCODE_VERSION: >-
+    ${{ (inputs.alternate_mac || (github.repository == 'shahrdazri-ctrl/iDroid'
+    && github.event_name == 'push' && github.ref == 'refs/heads/main'
+    && vars.S23_XCODE27 != 'true')) && '26.6' || '27.2' }}
   IPSW_URL: https://updates.cdn-apple.com/2026FallFCS/c88fcdd7-5c0b-4f57-81f3-42fc081327fc/iPhone14,7_27.2.1_24B156_Restore.ipsw
 
 jobs:
@@ -546,6 +551,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
+      xcode: ${{ env.XCODE_VERSION }}
       key: ${{ steps.key.outputs.key }}
       base: ${{ steps.key.outputs.base }}
       hit: ${{ steps.kept.outputs.cache-hit }}
@@ -570,7 +576,7 @@ jobs:
             fi
           fi
           [ -n "$INPUTS" ]
-          echo "key=guest-xcode-${XCODE_VERSION}${{ inputs.alternate_mac && '-intel' || '' }}-$(printf '%s\n' "$INPUTS" | sha256sum | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          echo "key=guest-xcode-${XCODE_VERSION}${{ env.XCODE_VERSION == '26.6' && '-intel' || '' }}-$(printf '%s\n' "$INPUTS" | sha256sum | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
       - uses: actions/cache/restore@v6
         id: kept
         with:
@@ -581,7 +587,7 @@ jobs:
   guest-build:
     needs: [plan, guest-kept]
     if: needs.plan.outputs.guest == 'true' && needs.guest-kept.outputs.hit != 'true'
-    runs-on: ${{ inputs.alternate_mac && 'macos-26-intel' || 'xcode-27' }}
+    runs-on: ${{ needs.guest-kept.outputs.xcode == '26.6' && 'macos-26-intel' || 'xcode-27' }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
@@ -595,7 +601,7 @@ jobs:
             tests/guest/installtxn.m -o build/host/install-transaction
           build/host/install-transaction
       - name: Check Metal tools for the alternate SDK
-        if: inputs.alternate_mac
+        if: env.XCODE_VERSION == '26.6'
         run: |
           if ! xcrun --sdk iphoneos metal -v >/dev/null 2>&1; then
             xcodebuild -downloadComponent MetalToolchain
@@ -603,7 +609,7 @@ jobs:
           echo "Intel cross-build. Guest ABI tests use the checked-in arm64 XNU reference. The native arm64 Mac comparison runs on the regular workflow." >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/cache/restore@v6
         id: base
-        if: inputs.alternate_mac && inputs.iphone_session
+        if: env.XCODE_VERSION == '26.6' && inputs.iphone_session
         with:
           path: build/guest
           key: ${{ needs.guest-kept.outputs.base }}
@@ -615,7 +621,7 @@ jobs:
       # Save before adding the session-only apps. No native Mac ABI test
       # binaries are required or shared by the Intel cross-build.
       - uses: actions/cache/save@v6
-        if: inputs.alternate_mac && inputs.iphone_session && steps.base.outputs.cache-hit != 'true'
+        if: env.XCODE_VERSION == '26.6' && inputs.iphone_session && steps.base.outputs.cache-hit != 'true'
         with:
           path: build/guest
           key: ${{ needs.guest-kept.outputs.base }}
@@ -640,11 +646,11 @@ jobs:
           smoke["build_ipa"](out, 1, session=True)
           smoke["build_developer"](out, session=True)
           smoke["build_camera"](out, session=True)
-          if "${{ inputs.ipa_lifecycle }}" == "true":
-              smoke["build_ipa"](out, 2)
-              for version in (1, 2):
-                  smoke["build_group"](out, version, session=True)
-              smoke["build_group"](out, 1, isolated=True, session=True)
+          # One complete session cache regardless of which checks run.
+          smoke["build_ipa"](out, 2)
+          for version in (1, 2):
+              smoke["build_group"](out, version, session=True)
+          smoke["build_group"](out, 1, isolated=True, session=True)
           PY
       # Restore the exact bundle set built in apk.yml, keyed to the same
       # Xcode version, upstream sources, shader data and fork patch series.
@@ -667,7 +673,7 @@ jobs:
         run: cp -R build/gpu/bundle/reims-graphics.bundle build/guest/
       # The same ABI tests on this Mac's own XNU: the kept records have to be what it answers.
       - name: ABI tests on XNU
-        if: ${{ !inputs.alternate_mac }}
+        if: env.XCODE_VERSION == '27.2'
         run: |
           sw_vers -productVersion; uname -m
           scripts/test-abi.sh xnu
