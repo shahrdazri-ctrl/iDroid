@@ -1,0 +1,91 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: shahrd Azri <shahrdazri@gmail.com>
+Date: Sat, 26 Dec 2026 14:13:52 -0400
+Subject: [PATCH] precompile: hand finished shader libraries to the cache
+ writer without a copy
+
+The completed compiler job already owns the buffer. Move it into the queue after a successful compile, avoiding an allocation and copy on the worker for every new library. Check that the writer gets the original 1 MiB buffer exactly once and that quarantined libraries stay excluded.
+
+Signed-off-by: shahrd Azri <shahrdazri@gmail.com>
+Upstream-Status: Pending
+---
+ crates/reims-vgpu/src/graphics.rs            |  2 +-
+ crates/reims-vgpu/src/graphics/precompile.rs | 40 ++++++++++++++++++--
+ 2 files changed, 38 insertions(+), 4 deletions(-)
+
+diff --git a/crates/reims-vgpu/src/graphics.rs b/crates/reims-vgpu/src/graphics.rs
+index 114b0a786b7faa7e77f15d2b7eb10740d20e0708..d6c3a141506ab940e5b2bb83b97332f4077f4792 100644
+--- a/crates/reims-vgpu/src/graphics.rs
++++ b/crates/reims-vgpu/src/graphics.rs
+@@ -7291,7 +7291,7 @@ impl<P: ApiPlatform> GraphicsControl<P> {
+             let made = match refusing(|| make_library::<P>(&self.device, &job)) {
+                 Ok(made) => {
+                     if let (None, Some(key)) = (made.refusal(), made.key()) {
+-                        precompile::note_library(key, &job.bytes);
++                        precompile::note_library(key, job.bytes);
+                     }
+                     made
+                 }
+diff --git a/crates/reims-vgpu/src/graphics/precompile.rs b/crates/reims-vgpu/src/graphics/precompile.rs
+index 9ac2f79ca7d483b26c5f23ec75be3f24a662caba..7accbbf9c02e87d91648a6941588f715ad40c5bd 100644
+--- a/crates/reims-vgpu/src/graphics/precompile.rs
++++ b/crates/reims-vgpu/src/graphics/precompile.rs
+@@ -326,14 +326,19 @@ fn write_all(
+     }
+ }
+ 
+-/// Keeps the bytes of the library made under `key`, once.
+-pub(crate) fn note_library(key: LibraryKey, bytes: &[u8]) {
++/// The compiler has finished borrowing the library. Hand its original buffer
++/// to the writer once, avoiding another full allocation in the compile pool.
++pub(crate) fn note_library(key: LibraryKey, bytes: Vec<u8>) {
+     let Some(store) = store() else { return };
++    queue_library(store, key, bytes);
++}
++
++fn queue_library(store: &Store, key: LibraryKey, bytes: Vec<u8>) {
+     if store.quarantine.libraries.contains(&key) {
+         return;
+     }
+     if lock(&store.index).blobs.insert(key) {
+-        let _ = store.writes.send(Write::Blob(key, bytes.to_vec()));
++        let _ = store.writes.send(Write::Blob(key, bytes));
+     }
+ }
+ 
+@@ -672,6 +677,35 @@ mod tests {
+         (hash, bytes)
+     }
+ 
++    #[test]
++    fn recording_hands_the_compile_buffer_to_the_writer_once() {
++        let (writes, queue) = channel();
++        let mut store = Store {
++            dir: PathBuf::new(),
++            started: Instant::now(),
++            quarantine: Quarantine::default(),
++            marker_stays: false,
++            index: Arc::new(Mutex::new(Index::default())),
++            writes,
++        };
++        let key = [1; 32];
++        let rejected = [2; 32];
++        store.quarantine.libraries.insert(rejected);
++        let bytes = vec![0xab; 1 << 20];
++        let original = bytes.as_ptr();
++        queue_library(&store, key, bytes);
++        queue_library(&store, key, vec![3]);
++        queue_library(&store, rejected, vec![4]);
++        let Write::Blob(recorded, buffer) = queue.try_recv().unwrap() else {
++            panic!("expected one library");
++        };
++        assert_eq!(recorded, key);
++        assert!(queue.try_recv().is_err());
++        assert_eq!(buffer.len(), 1 << 20);
++        assert!(buffer.iter().all(|b| *b == 0xab));
++        assert_eq!(buffer.as_ptr(), original, "copied a finished library");
++    }
++
+     #[test]
+     fn interrupted_scan_keeps_entries_for_a_later_boot() {
+         let dir = scratch("scan");
