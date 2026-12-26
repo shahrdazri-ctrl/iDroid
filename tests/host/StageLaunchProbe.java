@@ -11,6 +11,15 @@ import java.nio.file.Paths;
 /** Prepare our own LaunchProbe like the Android installer, without waking iOS yet. */
 public final class StageLaunchProbe {
     public static void main(String[] args) throws IOException {
+        if (args[0].equals("--phone")) {
+            Path root = Paths.get(args[1]);
+            String build = IpaPayload.plistString(root.resolve("System/Library/CoreServices/SystemVersion.plist"),
+                    "ProductBuildVersion");
+            if (!"24B156".equals(build) || !AppCryptex.present(root.resolve("private/preboot/Cryptexes/App").toFile()))
+                throw new IOException("Android could not verify the iPhone build and sign-in helper");
+            System.out.println("Android verified the iPhone build and sign-in helper");
+            return;
+        }
         if (args[0].equals("--events")) {
             // The same bounded, path-free categories shown in Settings. Never
             // echo arbitrary process names, exception payloads or guest text.

@@ -159,6 +159,15 @@ final class IpaPayload {
         }
     }
 
+    /** Read one string from a small system property list with the same XML and binary checks as an IPA. */
+    static String plistString(Path path, String key) {
+        byte[] data = readBounded(path, 64L << 10);
+        if (data == null) return null;
+        Map<String, String> strings = read(data);
+        String value = strings == null ? null : strings.get(key);
+        return value == null || value.trim().isEmpty() ? null : value.trim();
+    }
+
     /** The top-level dictionary of a property list, in either of the two formats. */
     private static Map<String, String> read(byte[] data) {
         byte[] binary = {'b', 'p', 'l', 'i', 's', 't', '0', '0'};

@@ -144,6 +144,46 @@ final class GuestFiles {
         }
     }
 
+    // Only offered after a running iPhone reports a missing sign-in helper.
+    // Serialize starting the worker with system changes, then release the
+    // switch lock for the entire download. Deletion uses the same backfill
+    // registry to cancel it. Installation remains a boot-time operation.
+    static AppCryptex.Repair prepareSignIn(Context c, int boot) {
+        BackfillTask task;
+        File staged;
+        synchronized (Kernel.class) {
+            Device phone = Device.PHONE;
+            if (boot != Kernel.generation() || Device.current(c) != phone || !phone.installed(c)
+                    || DownloadService.running()) return AppCryptex.Repair.UNAVAILABLE;
+            if (!phone.build.equals(phone.installedBuild(c))) return AppCryptex.Repair.WRONG_BUILD;
+            File home = phone.home(c);
+            File root = new File(home, "root");
+            File dir = new File(root, "private/preboot/Cryptexes");
+            File downloads = new File(dir, ".app-backfill");
+            String member = phone.appCryptex();
+            String key = rootKey(root);
+            synchronized (BACKFILL_LOCK) {
+                task = activeBackfills.get(key);
+            }
+            AppCryptex.Repair plan = AppCryptex.plan(dir, member, task != null, hasAppCryptexSpace(c, home),
+                    hasUnmeteredInternet(c));
+            if (plan != AppCryptex.Repair.JOIN && plan != AppCryptex.Repair.FETCH) return plan;
+            staged = new File(downloads, member);
+            if (plan == AppCryptex.Repair.FETCH)
+                task = startAppCryptexBackfill(key, root, dir, downloads, phone, member, staged);
+        }
+        try {
+            task.thread.join(APP_CRYPTEX_BG_DEADLINE_NS / 1_000_000L + 2_000L);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return AppCryptex.Repair.UNAVAILABLE;
+        }
+        if (boot != Kernel.generation() || Device.current(c) != Device.PHONE)
+            return AppCryptex.Repair.UNAVAILABLE;
+        return !task.thread.isAlive() && AppCryptex.prepared(staged)
+                ? AppCryptex.Repair.READY : AppCryptex.Repair.FAILED;
+    }
+
     /**
      * Roots installed before the App cryptex (141-08824-252.dmg) was unpacked lack
      * private/preboot/Cryptexes/App, leaving System/Cryptexes/App dangling. Without it,
@@ -178,6 +218,15 @@ final class GuestFiles {
             FirmwareInstall.deleteTree(old);
             return;
         }
+        // An imported iPhone root may use another firmware. Never install
+        // a component from our pinned IPSW on top of a different build.
+        if (device == Device.PHONE) {
+            String installed = device.installedBuild(c);
+            if (!device.build.equals(installed)) {
+                Log.w(TAG, "App cryptex skipped for an unknown or different iOS build");
+                return;
+            }
+        }
         // Recover interrupted extraction leftovers before any early returns.
         FirmwareInstall.deleteTree(old);
         File stagedDmg = new File(backfillDir, member);
@@ -194,8 +243,8 @@ final class GuestFiles {
         File home = root.getParentFile();
         File existing = FirmwareDownload.file(c, member);
         // A previously rejected cached image must not shadow its downloaded replacement.
-        File dmg = stagedDmg.isFile() ? stagedDmg
-                : (!active && existing.isFile() ? existing : null);
+        File dmg = AppCryptex.prepared(stagedDmg) ? stagedDmg
+                : (!active && AppCryptex.prepared(existing) ? existing : null);
         if (dmg == null) {
             if (!hasUnmeteredInternet(c)) return;
             if (!hasAppCryptexSpace(c, home)) return;
@@ -210,7 +259,7 @@ final class GuestFiles {
                 Log.i(TAG, "App cryptex download continuing in background for next boot");
                 return;
             }
-            if (!stagedDmg.isFile()) return;
+            if (!AppCryptex.prepared(stagedDmg)) return;
             dmg = stagedDmg;
         }
         // Check extraction space for cached, deferred, and newly downloaded images alike;
@@ -314,14 +363,15 @@ final class GuestFiles {
     private static boolean hasUnmeteredInternet(Context c) {
         try {
             android.net.ConnectivityManager cm = c.getSystemService(android.net.ConnectivityManager.class);
-            if (cm == null) return true;
+            if (cm == null) return false;
             android.net.Network network = cm.getActiveNetwork();
             android.net.NetworkCapabilities caps = cm.getNetworkCapabilities(network);
             return caps != null
                     && caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET)
                     && !cm.isActiveNetworkMetered();
         } catch (RuntimeException e) {
-            return true;
+            // Unknown cost must not trigger a firmware transfer over cellular.
+            return false;
         }
     }
 

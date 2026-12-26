@@ -723,8 +723,9 @@ jobs:
           build/host/fwprep job -root "$D/root"
           mkdir -p build/session-tools
           javac --release 8 -encoding UTF-8 -d build/session-tools \
-            app/src/dev/idroid/panel/{AppCrashes,InstallJobs,IpaExtraction,IpaPayload,IpaPreflight,IpaSpace}.java \
+            app/src/dev/idroid/panel/{AppCrashes,AppCryptex,InstallJobs,IpaExtraction,IpaPayload,IpaPreflight,IpaSpace}.java \
             tests/host/StageLaunchProbe.java
+          java -cp build/session-tools dev.idroid.panel.StageLaunchProbe --phone "$D/root"
           JDK="$(dirname "$(dirname "$(readlink -f "$(command -v javac)")")")"
           cc -O2 -Wall -Wextra -fPIC -shared -I"$JDK/include" -I"$JDK/include/linux" \
             app/jni/ipa.c -o build/session-tools/libidroidpanel.so

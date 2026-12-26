@@ -216,14 +216,7 @@ enum Device {
     String installedBuild(Context c) {
         File home = subdirectory == null ? c.getFilesDir() : new File(c.getFilesDir(), subdirectory);
         File plist = new File(home, "root/System/Library/CoreServices/SystemVersion.plist");
-        try {
-            String xml = new String(java.nio.file.Files.readAllBytes(plist.toPath()), java.nio.charset.StandardCharsets.UTF_8);
-            java.util.regex.Matcher m = java.util.regex.Pattern
-                    .compile("<key>ProductBuildVersion</key>\\s*<string>([^<]+)</string>").matcher(xml);
-            return m.find() ? m.group(1).trim() : null;
-        } catch (java.io.IOException | RuntimeException e) {
-            return null;
-        }
+        return IpaPayload.plistString(plist.toPath(), "ProductBuildVersion");
     }
 
     /** Resolve the same active panel for the settings preview and both guest renderers. */

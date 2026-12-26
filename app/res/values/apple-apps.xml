@@ -18,7 +18,7 @@
     <string name="apple_dns">Name lookup failed</string>
     <string name="apple_offline">iOS reports no connection</string>
     <string name="apple_redirect">Redirect received</string>
-    <string name="apple_agent_help">Connect to unmetered Wi-Fi and restart iOS to let S23 Lab restore the sign-in helper. A slow download may need a second restart.</string>
+    <string name="apple_agent_help">The sign-in helper is missing. Prepare a repair on unmetered Wi-Fi, then restart iOS when ready.</string>
     <string name="apple_store_help">Check iOS Settings for Screen Time restrictions on installing apps. If the store is still missing, restart iOS to refresh its app registrations.</string>
     <string name="apple_testflight_help">Open TestFlight from this menu to see its App Store page. On first use, finish the App Store welcome screen, then reopen the link. After installation, open your invitation in iOS.</string>
     <string name="apple_link">Open an App Store or TestFlight link</string>
@@ -29,4 +29,15 @@
     <string name="apple_path_report">TestFlight listing (US) · %1$s\n\niOS network status\nNetwork path · %2$s\nIP support · %3$s\nDNS · %4$s\nDefault route · %5$s\nAccount reachable · %6$s\nStore reachable · %7$s</string>
     <string name="apple_path_help">Some iOS services see no usable connection. Check the active Android network, wait for a network switch to finish, then run this check again. If only iOS still reports offline, restart iOS.</string>
     <string name="apple_connection_required">Connection required</string>
+    <string name="apple_repair">Repair sign-in helper</string>
+    <string name="apple_repair_explain">Prepare the original iPhone 14 component for this installation. If no local copy is ready, S23 Lab downloads about 9 MB from Apple on an unmetered network. Installation runs at the next iOS startup. This cannot authorize an Apple Account.</string>
+    <string name="apple_repair_prepare">Prepare</string>
+    <string name="apple_repair_running">Preparing the sign-in helper. You can close this window and check again later. Closing it leaves the transfer running.</string>
+    <string name="apple_repair_ready">The component is ready for the next startup. Save your work before restarting. Restarting iOS also closes a paired watch session. Run Check Apple services again after startup.</string>
+    <string name="apple_repair_restart">Restart iOS</string>
+    <string name="apple_repair_space">Free at least 64 MB of storage and retry the repair.</string>
+    <string name="apple_repair_network">Connect to unmetered Wi-Fi, then retry the repair.</string>
+    <string name="apple_repair_unavailable">The session changed or another installation is busy. Check Apple services again from the current iPhone session.</string>
+    <string name="apple_repair_failed">The component could not be prepared. Check your connection and storage, then try again. Interrupted transfers resume when possible.</string>
+    <string name="apple_repair_build">Unable to confirm that the installed iPhone firmware matches the repair component. Use the matching firmware for this installation.</string>
 </resources>

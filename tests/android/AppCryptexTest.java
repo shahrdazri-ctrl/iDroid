@@ -13,6 +13,34 @@ public class AppCryptexTest {
         File app = dir.resolve("App").toFile(), old = dir.resolve("App.old").toFile();
         File staging = dir.resolve("App.new").toFile();
         try {
+            File directory = dir.toFile();
+            Path member = dir.resolve(".app-backfill/member.dmg");
+            Files.createDirectories(member.getParent());
+            Files.write(member.resolveSibling("member.dmg.part"), new byte[8]);
+            if (AppCryptex.plan(directory, "member.dmg", false, true, false) != AppCryptex.Repair.NO_NETWORK ||
+                    AppCryptex.plan(directory, "member.dmg", false, false, true) != AppCryptex.Repair.NO_SPACE ||
+                    AppCryptex.plan(directory, "member.dmg", true, true, true) != AppCryptex.Repair.JOIN ||
+                    AppCryptex.plan(directory, "member.dmg", false, true, true) != AppCryptex.Repair.FETCH ||
+                    AppCryptex.plan(directory, null, false, true, true) != AppCryptex.Repair.UNAVAILABLE ||
+                    AppCryptex.plan(app, "member.dmg", false, true, true) != AppCryptex.Repair.FETCH)
+                throw new AssertionError("repair or interrupted download");
+            Files.createFile(member);
+            if (AppCryptex.plan(directory, "member.dmg", false, true, false) != AppCryptex.Repair.NO_NETWORK)
+                throw new AssertionError("empty repair");
+            Files.write(member, new byte[]{1});
+            if (AppCryptex.plan(directory, "member.dmg", false, true, true) != AppCryptex.Repair.FETCH ||
+                    AppCryptex.plan(member.toFile(), "member.dmg", false, true, true) != AppCryptex.Repair.UNAVAILABLE)
+                throw new AssertionError("truncated repair or invalid path");
+            try (java.io.RandomAccessFile dmg = new java.io.RandomAccessFile(member.toFile(), "rw")) {
+                dmg.setLength(16L << 20);
+            }
+            Path linked = member.resolveSibling("linked.dmg");
+            Files.createSymbolicLink(linked, member.getFileName());
+            if (AppCryptex.prepared(linked.toFile())) throw new AssertionError("linked repair");
+            if (AppCryptex.plan(directory, "member.dmg", false, true, false) != AppCryptex.Repair.READY ||
+                    AppCryptex.plan(directory, "member.dmg", false, false, true) != AppCryptex.Repair.NO_SPACE)
+                throw new AssertionError("offline repair needs extraction space");
+            Files.delete(member);
             if (!old.mkdir() || !AppCryptex.recover(app, old) || !app.isDirectory())
                 throw new AssertionError("interrupted move");
             Path file = staging.toPath().resolve("usr/libexec/AuthenticationServicesAgent");
@@ -38,6 +66,8 @@ public class AppCryptexTest {
             if (!AppCryptex.restoreBackup(app, staging, old) || !old.isDirectory())
                 throw new AssertionError("replaced a working agent");
             Files.write(app.toPath().resolve("usr/libexec/AuthenticationServicesAgent"), new byte[40]);
+            if (AppCryptex.plan(directory, "member.dmg", false, false, false) != AppCryptex.Repair.READY)
+                throw new AssertionError("missed local backup");
             if (!staging.mkdir() || AppCryptex.restoreBackup(app, staging, old)
                     || !AppCryptex.present(old) || !staging.delete())
                 throw new AssertionError("rollback clobbered an existing directory");

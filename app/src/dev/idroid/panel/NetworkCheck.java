@@ -31,6 +31,8 @@ final class NetworkCheck {
     private String unseen;
 
     private final boolean apple;
+    private final int boot = Kernel.generation();
+    private boolean missingHelper;
 
     private NetworkCheck(Device device, boolean apple) {
         this.device = device;
@@ -85,6 +87,7 @@ final class NetworkCheck {
         Dialogs.Builder dialog = Dialogs.builder(a).setTitle(apple ? R.string.apple_check : R.string.net_check)
                 .setNegativeButton(android.R.string.cancel, null);
         if (current != null && current.device == device && current.apple == apple) {
+            current.offerRepair(a, dialog);
             selectable(dialog.setMessage(a.getString(R.string.net_previous, current.unseen)).show());
             current = null;
             return;
@@ -131,6 +134,11 @@ final class NetworkCheck {
         if (text != null) text.setTextIsSelectable(true);
     }
 
+    private void offerRepair(Activity activity, Dialogs.Builder builder) {
+        if (apple && missingHelper && boot == Kernel.generation())
+            builder.setNeutralButton(R.string.apple_repair, (d, w) -> SignInRepair.confirm(activity, boot));
+    }
+
     private void finish(String message) {
         boolean shown = false;
         for (WeakReference<Dialogs.Modal> ref : dialogs) {
@@ -138,8 +146,16 @@ final class NetworkCheck {
             if (dialog == null || !dialog.isShowing()) continue;
             Activity a = dialog.getOwnerActivity();
             if (a == null || a.isDestroyed() || a.isFinishing()) continue;
-            dialog.setMessage(message);
-            selectable(dialog);
+            if (missingHelper && boot == Kernel.generation()) {
+                dialog.dismiss();
+                Dialogs.Builder builder = Dialogs.builder(a).setTitle(R.string.apple_check)
+                        .setMessage(message).setPositiveButton(android.R.string.ok, null);
+                offerRepair(a, builder);
+                selectable(builder.show());
+            } else {
+                dialog.setMessage(message);
+                selectable(dialog);
+            }
             shown = true;
         }
         dialogs.clear();
@@ -183,9 +199,10 @@ final class NetworkCheck {
                 status(c, stages.charAt(1)), status(c, stages.charAt(2)));
     }
 
-    private static String appleReport(Context c, String payload) {
+    private String appleReport(Context c, String payload) {
         String codes = NetworkReport.appleStages(payload);
         if (codes == null) return c.getString(R.string.net_unavailable);
+        missingHelper = codes.charAt(0) == '-';
         String details = c.getString(R.string.apple_report,
                 c.getString(codes.charAt(0) == '+' ? R.string.apple_agent_ok : R.string.apple_agent_missing),
                 registration(c, codes.charAt(1)), registration(c, codes.charAt(2)),

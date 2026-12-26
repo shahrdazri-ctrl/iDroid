@@ -12,6 +12,27 @@ import java.nio.ByteOrder;
 final class AppCryptex {
     private AppCryptex() {}
 
+    enum Repair { READY, JOIN, FETCH, NO_SPACE, NO_NETWORK, WRONG_BUILD, UNAVAILABLE, FAILED }
+
+    // Called off the UI thread. The running root must never be swapped out
+    // while launchd has the previous jobs. Only prepare input for next boot.
+    static Repair plan(File directory, String member, boolean downloading, boolean room, boolean unmetered) {
+        if (member == null || (directory.exists() && !directory.isDirectory())) return Repair.UNAVAILABLE;
+        if (present(new File(directory, "App")) || present(new File(directory, "App.old"))) return Repair.READY;
+        if (!room) return Repair.NO_SPACE;
+        if (downloading) return Repair.JOIN;
+        File file = new File(new File(directory, ".app-backfill"), member);
+        if (prepared(file)) return Repair.READY;
+        return unmetered ? Repair.FETCH : Repair.NO_NETWORK;
+    }
+
+    // The completed IPSW member is inflated before publication. The phone
+    // and tablet share the same image (appCryptexSize in fwprep/install.go).
+    static boolean prepared(File file) {
+        return java.nio.file.Files.isRegularFile(file.toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS)
+                && file.length() == (16L << 20);
+    }
+
     static boolean present(File app) {
         File agent = new File(app, "usr/libexec/AuthenticationServicesAgent");
         if (!agent.isFile()) return false;

@@ -18,7 +18,7 @@
     <string name="apple_dns">網域名稱查詢失敗</string>
     <string name="apple_offline">iOS 回報沒有網路連線</string>
     <string name="apple_redirect">收到重新導向</string>
-    <string name="apple_agent_help">連接到不計量的 Wi-Fi 並重新啟動 iOS，讓 S23 Lab 復原登入輔助程式。如果下載速度較慢，可能還需要重新啟動一次。</string>
+    <string name="apple_agent_help">缺少登入輔助程式。請在無流量限制的 Wi-Fi 環境中準備修復，再於方便時重新啟動 iOS。</string>
     <string name="apple_store_help">請檢查 iOS「設定」中「螢幕使用時間」對安裝 App 的限制。如果仍找不到商店，請重新啟動 iOS 來更新 App 註冊資訊。</string>
     <string name="apple_testflight_help">在此選單中打開 TestFlight，前往其 App Store 頁面。首次使用時，請先完成 App Store 歡迎畫面的設定，然後重新打開連結。安裝後，在 iOS 中打開邀請。</string>
     <string name="apple_link">打開 App Store 或 TestFlight 連結</string>
@@ -29,4 +29,15 @@
     <string name="apple_path_report">TestFlight 公開資訊（美國區） · %1$s\n\niOS 網路狀態\n網路路徑 · %2$s\n支援的 IP 協定 · %3$s\nDNS · %4$s\n預設路由 · %5$s\n帳號服務連線 · %6$s\n商店連線 · %7$s</string>
     <string name="apple_path_help">部分 iOS 服務偵測不到可用連線。請檢查 Android 目前使用的網路，在網路切換完成後重試。若只有 iOS 仍顯示離線，請重新啟動 iOS。</string>
     <string name="apple_connection_required">需要連線</string>
+    <string name="apple_repair">修復登入輔助程式</string>
+    <string name="apple_repair_explain">為此安裝準備 iPhone 14 的原始元件。如果沒有可用的本機副本，S23 Lab 會透過無流量限制的網路從 Apple 下載約 9 MB 資料。元件將在下次啟動 iOS 時安裝。此操作無法為 Apple 帳號授權。</string>
+    <string name="apple_repair_prepare">準備修復</string>
+    <string name="apple_repair_running">正在準備登入輔助程式。你可以關閉此視窗，稍後再檢查。關閉視窗不會中斷傳輸。</string>
+    <string name="apple_repair_ready">元件已備妥，將在下次啟動時安裝。請先儲存工作。重新啟動 iOS 也會關閉已配對的手錶工作階段。啟動後，請再次檢查 Apple 服務。</string>
+    <string name="apple_repair_restart">重新啟動 iOS</string>
+    <string name="apple_repair_space">請釋出至少 64 MB 儲存空間後再試一次。</string>
+    <string name="apple_repair_network">請連接無流量限制的 Wi-Fi 後再試一次。</string>
+    <string name="apple_repair_unavailable">工作階段已變更或有其他安裝工作正在進行。請在目前的 iPhone 工作階段中重新檢查 Apple 服務。</string>
+    <string name="apple_repair_failed">無法準備元件。請檢查網路和儲存空間後再試一次。中斷的傳輸會盡可能接續下載。</string>
+    <string name="apple_repair_build">無法確認已安裝的 iPhone 韌體是否與修復元件相符。請使用與目前安裝相符的韌體。</string>
 </resources>

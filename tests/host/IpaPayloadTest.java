@@ -117,6 +117,9 @@ public final class IpaPayloadTest {
                 write(new File(app, "Info.plist"), binary
                         ? IpaPayloadTest.binary("com.example.reader", "Reader")
                         : xml("com.example.reader", "Reader").getBytes(StandardCharsets.UTF_8));
+                check("Reader".equals(IpaPayload.plistString(new File(app, "Info.plist").toPath(),
+                        "CFBundleExecutable")));
+                check(IpaPayload.plistString(new File(app, "Info.plist").toPath(), "ProductBuildVersion") == null);
                 write(new File(app, "Reader"), "Mach-O");
                 check(IpaPayload.check(staging) == null);
                 check(IpaPayload.extensionWarning(staging).isEmpty());
