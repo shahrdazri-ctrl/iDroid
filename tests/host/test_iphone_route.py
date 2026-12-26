@@ -47,15 +47,34 @@ class RouteTest(unittest.TestCase):
         self.assertIsNone(route.ethernet_record([], [], []))
         self.assertIsNone(route.ethernet_record([self.selected], [self.default], [self.link] * 2))
 
+    def test_same_ipv4_dns_as_the_linux_host_including_local_stub(self):
+        self.assertEqual(route.ipv4_resolvers(
+            b"# nameserver 192.0.2.2\nsearch example.invalid\n nameserver\t127.0.0.53 # stub\n"
+            b"nameserver 127.0.0.53\nnameserver 192.0.2.5\nnameserver 192.0.2.6\n"
+            b"nameserver 192.0.2.7\nnameserver 192.0.2.8\n"),
+            b"127.0.0.53\n192.0.2.5\n192.0.2.6\n192.0.2.7\n")
+        for bad in (b"\x80", b"0.0.0.0", b"224.0.0.1", b"255.255.255.255", b"::1", b"bad"):
+            self.assertEqual(route.ipv4_resolvers(b"nameserver " + bad + b"\n"), b"")
+
+    def test_no_dns_is_detected_before_the_publisher_claims_the_lock(self):
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, IDROID_PUBLISH_ROUTE="1"), \
+                mock.patch.object(route, "current_route", return_value=self.record()), \
+                mock.patch.object(route, "current_dns", return_value=b""):
+            home = Path(tmp)
+            with self.assertRaisesRegex(RuntimeError, "IPv4 nameserver"), route.publish(home):
+                self.fail("accepted route with no resolvers")
+            self.assertEqual([], list(home.iterdir()))
+
     def test_publisher_only_holds_the_posix_lock_during_boot(self):
         output = io.StringIO()
         with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, IDROID_PUBLISH_ROUTE="1"), \
                 mock.patch.object(route, "current_route", return_value=self.record()), \
+                mock.patch.object(route, "current_dns", return_value=b"192.0.2.8\n"), \
                 contextlib.redirect_stdout(output):
             home = Path(tmp)
             with self.assertRaisesRegex(RuntimeError, "boot failure"), route.publish(home):
                 self.assertEqual((home / "network-v4").read_bytes(), self.record())
-                self.assertFalse((home / "network-dns").exists())
+                self.assertEqual((home / "network-dns").read_bytes(), b"192.0.2.8\n")
                 # Android and the kernel use process locks, not flock().
                 child = subprocess.run([sys.executable, "-c",
                     "import fcntl,sys\n"
@@ -70,7 +89,8 @@ class RouteTest(unittest.TestCase):
 
     def test_never_overwrite_or_delete_other_publishers(self):
         with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, IDROID_PUBLISH_ROUTE="1"), \
-                mock.patch.object(route, "current_route", return_value=self.record()) as sample:
+                mock.patch.object(route, "current_route", return_value=self.record()) as sample, \
+                mock.patch.object(route, "current_dns", return_value=b"192.0.2.8\n"):
             home = Path(tmp)
             with mock.patch.dict(os.environ, IDROID_PUBLISH_ROUTE="0"), route.publish(home):
                 self.assertEqual([], list(home.iterdir()))

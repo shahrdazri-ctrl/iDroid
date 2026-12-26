@@ -5,6 +5,7 @@ import fcntl
 from ipaddress import IPv4Address, IPv4Network
 import json
 import os
+from pathlib import Path
 import struct
 import subprocess
 
@@ -56,9 +57,32 @@ def current_route():
                            ip("-4", "route", "show", "default"), ip("addr", "show"))
 
 
+def ipv4_resolvers(config):
+    """Mirror Linux's IPv4 nameservers, including its local resolved stub."""
+    addresses = []
+    for line in config.splitlines():
+        fields = line.split()
+        if len(fields) < 2 or fields[0] != b"nameserver":
+            continue
+        try:
+            address = IPv4Address(fields[1].decode("ascii"))
+        except ValueError:
+            continue
+        if address.is_unspecified or address.is_multicast or address.is_reserved or address in addresses:
+            continue
+        addresses.append(address)
+        if len(addresses) == 4:
+            break
+    return b"".join(str(ip).encode("ascii") + b"\n" for ip in addresses)
+
+
+def current_dns():
+    return ipv4_resolvers(Path("/etc/resolv.conf").read_bytes())
+
+
 @contextlib.contextmanager
 def publish(home):
-    """Hold a publisher lock across one boot. No host DNS overrides."""
+    """Hold a publisher lock and publish the runner's own DNS for one boot."""
     if os.environ.get("IDROID_PUBLISH_ROUTE") != "1":
         yield
         return
@@ -67,8 +91,13 @@ def publish(home):
         raise RuntimeError("No unique IPv4 Ethernet route on this runner")
     if any(os.path.lexists(home / file) for file in ("network-v6", "network-dns", "network-path")):
         raise RuntimeError("Expected a clean runner without network overrides")
-    # No previous publisher may be present. Create and remove only our
-    # own two files. The kernel additionally checks the live socket source.
+    # A lock alone disables standalone Linux DNS by design. Unlike an
+    # Android phone the runner has no dnsproxyd. Explicitly carry over
+    # the runner's configured resolvers, never an external fallback.
+    dns = current_dns()
+    if not dns:
+        raise RuntimeError("No IPv4 nameserver for this Ethernet runner")
+    # The kernel additionally checks the live socket source.
     with contextlib.ExitStack() as cleanup:
         def create(name):
             path = home / name
@@ -85,8 +114,11 @@ def publish(home):
 
         lock = create("network-dns.lock")
         route = create("network-v4")
+        resolvers = create("network-dns")
         if len(record) != 16 or os.write(route, record) != len(record):
             raise RuntimeError("Incomplete IPv4 route publication")
+        if os.write(resolvers, dns) != len(dns):
+            raise RuntimeError("Incomplete IPv4 resolver publication")
         fcntl.lockf(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        print("Guest network  published the runner's IPv4 Ethernet route without DNS overrides")
+        print("Guest network  published the runner's IPv4 Ethernet route and system DNS")
         yield

@@ -377,9 +377,11 @@ requests may stall locationd and other apps. The comparison runs only
 in the manual guest test. No production firmware policy changes.
 
 The **ethernet** comparison publishes the runner's IPv4 source, subnet
-mask, default route and Ethernet interface type in the Android panel
-format for the duration of each boot. It leaves the system resolver in
-place. The check fails if there is no matching active Ethernet route.
+mask, default route, Ethernet interface type and system IPv4 nameservers
+in the Android panel format for the duration of each boot. The live
+publisher lock disables the standalone resolver fallback, so the test
+must also copy the runner's own DNS settings. It fails if there is no
+matching active Ethernet route or IPv4 nameserver.
 It never prints network addresses. The **standard** session publishes
 no Android route file.
 
