@@ -138,8 +138,8 @@ private struct ProbeView: View {
 }
 
 #if IDROID_SESSION_TEST
-// The disposable SwiftUI build exercises StoreKit 2 separately from the
-// legacy payment queue, without requesting a transaction, receipt or login.
+// The disposable SwiftUI build compares the two public storefront APIs
+// without requesting a transaction, receipt or login.
 // Each worker publishes only boolean results to its own app container.
 func sessionResult(_ name: String, _ checks: [Bool]) {
     guard let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first else { return }
@@ -209,9 +209,18 @@ private func exerciseDeveloperSession(launches: Int) {
     }
     monitor.start(queue: queue)
     queue.asyncAfter(deadline: .now() + 10) { monitor.cancel() }
-    Task.detached {
-        let storefront = await Storefront.current
-        sessionResult("store", [storefront != nil])
+    Task { @MainActor in
+        // Both checks must run in the same app and on the same boot.
+        // The payment queue can take time to publish its initial value.
+        // Never write the storefront, region or any account information.
+        let file = launches == 1 ? "storefront" : "restarted-storefront"
+        let queue = SKPaymentQueue.default()
+        let initial = queue.storefront != nil
+        let modern = await Storefront.current != nil
+        sessionResult("store", [modern])
+        let after = queue.storefront != nil
+        try? await Task.sleep(nanoseconds: 3_000_000_000)
+        sessionResult(file, [initial, modern, after, queue.storefront != nil])
     }
     Task.detached {
         // Verify actual pixels, keeping device discovery separate from

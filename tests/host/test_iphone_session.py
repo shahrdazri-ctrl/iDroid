@@ -269,6 +269,22 @@ class SessionTest(unittest.TestCase):
             (doc / "DevProbe-view").write_text("-")
             self.assertEqual(results(mobile), "?" * 11)
 
+    def test_storefront_comparison_never_reuses_a_previous_launch_or_prints_a_value(self):
+        sample = check["storefront_sample"]
+        with tempfile.TemporaryDirectory() as temp, mock.patch.dict(sample.__globals__, wait_for=lambda *_: None):
+            docs = Path(temp)
+            (docs / "DevProbe-storefront").write_text("-+-+")
+            (docs / "DevProbe-restarted-storefront").write_text("private")
+            first, second = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(first):
+                sample(None, docs, False)
+            with contextlib.redirect_stdout(second):
+                sample(None, docs, True)
+            self.assertIn("payment queue unavailable StoreKit 2 ok queue after unavailable queue after 3s ok",
+                          first.getvalue())
+            self.assertEqual(second.getvalue().count("unknown"), 4)
+            self.assertNotIn("private", second.getvalue())
+
     def test_phone_profile_outputs_flags_only_and_checks_each_display(self):
         report = check["app_platform"]
         with tempfile.TemporaryDirectory() as temp:

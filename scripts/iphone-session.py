@@ -1848,6 +1848,19 @@ def camera_session(proc, kernel, frames, camera):
     return passed
 
 
+def storefront_sample(proc, docs, reboot):
+    """Only the availability of the two APIs for this launch, never the storefront ID."""
+    name = "DevProbe-restarted-storefront" if reboot else "DevProbe-storefront"
+    def read():
+        return developer_states(docs / name, 4) if docs else "????"
+    if docs:
+        wait_for(proc, 8, lambda: "?" not in read())
+    initial, modern, after, settled = read()
+    print("DevProbe  storefront availability  payment queue", STATUS[initial],
+          "StoreKit 2", STATUS[modern], "queue after", STATUS[after],
+          "queue after 3s", STATUS[settled])
+
+
 def app_platform(docs, reboot):
     def read(name, length):
         return developer_states(docs / ("DevProbe-" + name), length) if docs else "?" * length
@@ -1879,7 +1892,9 @@ def reopen_developer(proc, kernel, frames):
     print("DevProbe  after reboot  registered app in foreground", opened)
     print("DevProbe  after reboot  app preferences", STATUS[flags[0]])
     print("DevProbe  after reboot  existing local Keychain marker", STATUS[flags[1]])
-    app_platform(developer_documents(var), True)
+    docs = developer_documents(var)
+    app_platform(docs, True)
+    storefront_sample(proc, docs, True)
     if not opened or flags != "++":
         raise RuntimeError("application registration, preferences or local Keychain lost on reboot")
 
@@ -1901,6 +1916,7 @@ def developer_session(proc, kernel, sock, frames, job):
     if docs:
         wait_for(proc, 12, lambda: developer_states(docs / "DevProbe-webkit", 4) != "????")
     app_platform(docs, False)
+    storefront_sample(proc, docs, False)
     resources = developer_states(docs / "DevProbe-resources", 5) if docs else "?????"
     for title, result in zip(("asset catalog present", "catalog @3x", "catalog @2x", "loose PNG @3x",
                               "unavailable image returns nil"), resources):
@@ -2291,8 +2307,11 @@ def store_sheet(proc, kernel, sock, frames, audio):
         raise RuntimeError("StoreKit comparison requires a disposable store compositor session")
     home = kernel.parent
     mobile = home / "root/private/var/mobile"
-    if list((mobile / "Containers/Data/Application").glob("*/Documents/LaunchTrials.json")):
+    folders = mobile / "Containers/Data/Application"
+    if any(next(folders.glob("*/Documents/" + name), None) for name in ("LaunchTrials.json", "DevProbe-view")):
         raise RuntimeError("StoreKit comparison requires a fresh test app")
+    print("StoreKit comparison  checking storefront availability after first-run setup")
+    developer_session(proc, kernel, sock, frames, stage_probe(home, "DevProbe.ipa"))
     print("StoreKit comparison  observing the public TestFlight product sheet")
     sideload(proc, kernel, sock, frames, stage_probe(home), audio)
     if not store_observation(mobile)[3]:

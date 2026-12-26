@@ -439,9 +439,9 @@ class StoreTest(unittest.TestCase):
         env = dict(GITHUB_EVENT_NAME="workflow_dispatch", IDROID_TARGET="local",
                    RUNNER_OS="Linux", RUNNER_ARCH="ARM64", IDROID_VERIFY_STORE="1",
                    IDROID_STORE_COMPOSITOR="1", IDROID_STORE_SHEET="1")
-        stage, sideload = mock.Mock(), mock.Mock()
+        stage, sideload, developer = mock.Mock(), mock.Mock(), mock.Mock()
         with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, env, clear=True), \
-                mock.patch.dict(observe.__globals__, stage_probe=stage, sideload=sideload,
+                mock.patch.dict(observe.__globals__, stage_probe=stage, sideload=sideload, developer_session=developer,
                                 store_observation=lambda *_: ("ok", "available", "loaded", True, "loaded"),
                                 foreground=lambda *args: args[-1] == b"L", processes=lambda *_: {"Runner"},
                                 read_panel=self.read), mock.patch.object(store, "request_get") as get, \
@@ -453,6 +453,8 @@ class StoreTest(unittest.TestCase):
                     observe(*args)
             stage.assert_not_called()
             observe(*args)
+            self.assertEqual(stage.call_args_list[:2], [mock.call(Path(tmp), "DevProbe.ipa"), mock.call(Path(tmp))])
+            developer.assert_called_once_with(*args[:4], stage.return_value)
             self.assertIn("TestFlight details visible, Get position confirmed", self.output.getvalue())
             self.read.return_value = page(self.product + [box("password", 200, 150)])
             observe(*args)
@@ -465,7 +467,11 @@ class StoreTest(unittest.TestCase):
             (document / "LaunchTrials.json").touch()
             with self.assertRaises(RuntimeError):
                 observe(*args)
+            (document / "LaunchTrials.json").rename(document / "DevProbe-view")
+            with self.assertRaises(RuntimeError):
+                observe(*args)
             self.assertEqual(sideload.call_count, 3)
+            self.assertEqual(developer.call_count, 3)
             get.assert_not_called()
             touch.assert_not_called()
 

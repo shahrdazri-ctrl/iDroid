@@ -73,7 +73,7 @@ on:
         default: false
       store_sheet:
         type: boolean
-        description: With store_compositor, also observe the TestFlight StoreKit sheet from LaunchProbe if the native catalog stays offline. No input on the sheet.
+        description: With store_compositor, compare StoreKit storefronts and observe the TestFlight sheet if the native catalog stays offline. No input on the sheet.
         default: false
       session_comparison:
         type: choice

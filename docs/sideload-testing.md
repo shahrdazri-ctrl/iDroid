@@ -379,11 +379,13 @@ and reports unknown services as other. Names mentioned in XPC errors are
 counted separately because the message can refer to a client or a server.
 
 Select **store_sheet** with **store_compositor** to compare StoreKit
-instead of opening the account shortcut after a persistent connection
-error. The test only installs the developer's LaunchProbe fixture for
-this comparison if no Get was sent and two screen readings confirm
-the offline catalog. It observes the TestFlight product controller
-without touching its controls. This preserves the native App Store
+after a persistent connection error. This takes the place of the account
+shortcut check. The comparison runs only if no Get was sent and two
+screen readings confirm the offline catalog. DevProbe checks whether
+the legacy payment queue has a storefront before and after the StoreKit 2
+query and three seconds later. It records only availability. LaunchProbe
+then presents the TestFlight product controller. The test observes the
+sheet without touching its controls. This preserves the native App Store
 browsing and installation results even when the sheet loads.
 
 Selecting **stock_store_job** under **session_comparison** with **store_compositor** runs a separate
