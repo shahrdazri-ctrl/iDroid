@@ -60,7 +60,8 @@ struct ThreadHost {
   uint32_t sigsuspend_temp_mask;
   uint8_t has_sigsuspend_restore;
   uint8_t on_altstack;
-  uint8_t _sig_pad[2];
+  uint8_t signals_disabled;  // XNU UT_NO_SIGMASK during pthread exit, read by peer threads
+  uint8_t _sig_pad;
   uint64_t altstack_sp;
   uint64_t altstack_size;
   int32_t altstack_flags;
@@ -224,6 +225,8 @@ int guest_sigsuspend(ThreadHost* th, uint32_t dmask);
 // __sigwait(set, sig): takes a pending signal of the set at `set_addr`, sleeping until one
 // comes, and writes its number to `sig_addr` (kernel/sigwait.h).
 int guest_sigwait(ThreadHost* th, uint64_t set_addr, uint64_t sig_addr);
+void guest_disable_threadsignal(ThreadHost* th);
+int guest_pthread_kill(uint32_t port, int dsig);
 int guest_masked_poll(ThreadHost* th, uint32_t dmask, pollfd* fds, nfds_t count, int timeout);
 int guest_sigaltstack(ThreadHost* th, uint64_t nss_addr, uint64_t oss_addr);
 bool guest_sigreturn(ThreadHost* th, ucontext_t* uc, uint64_t uctx_addr, int infostyle, int* err_out);

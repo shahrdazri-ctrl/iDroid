@@ -426,6 +426,13 @@ fpsimd_context* find_fpsimd(mcontext_t& m) {
   return nullptr;
 }
 
+// A thread leaving libpthread stops accepting asynchronous signals before
+// its port disappears. Keep its observable Darwin mask separate from the
+// effective Linux mask. Synchronous faults and ikernel signals stay usable.
+uint32_t delivery_mask(const ThreadHost* th, uint32_t dmask) {
+  return th && __atomic_load_n(&th->signals_disabled, __ATOMIC_RELAXED) ? UINT32_MAX : dmask;
+}
+
 void sync_host_sigmask(uint32_t dmask) {
   sigset_t add{}, del{};
   sigemptyset(&add);
@@ -546,9 +553,9 @@ bool deliver_guest_signal_frame(ThreadHost* th, ucontext_t* uc, int dsig, const 
     if (use_alt) th->on_altstack = 1;
   }
   if (from_host_signal) {
-    apply_darwin_mask_to_sigset(new_dmask, &uc->uc_sigmask);
+    apply_darwin_mask_to_sigset(delivery_mask(th, new_dmask), &uc->uc_sigmask);
   } else {
-    sync_host_sigmask(new_dmask);
+    sync_host_sigmask(delivery_mask(th, new_dmask));
   }
 
   const uint64_t orig_pc = m.pc;
@@ -609,7 +616,7 @@ __attribute__((noinline)) void deliver_pending_guest_signal(ThreadHost* th, ucon
   }
   if (!th) return;
   const bool from_sigsuspend = th->has_sigsuspend_restore != 0;
-  const uint32_t check_mask = from_sigsuspend ? th->sigsuspend_temp_mask : th->guest_sigmask;
+  const uint32_t check_mask = delivery_mask(th, from_sigsuspend ? th->sigsuspend_temp_mask : th->guest_sigmask);
   const uint32_t restore_mask = from_sigsuspend ? th->sigsuspend_restore_mask : th->guest_sigmask;
   const bool can_restart = th->can_restart != 0;
   th->can_restart = 0;
@@ -1317,6 +1324,7 @@ ThreadHost* thread_prepare() {
   th->stopped_uc = nullptr;
   th->call_state = 0;
   th->pending_sigs = 0;
+  th->signals_disabled = 0;
   th->sigsuspend_restore_mask = 0;
   th->sigsuspend_temp_mask = 0;
   th->has_sigsuspend_restore = 0;
@@ -2063,7 +2071,7 @@ extern "C" void idroid_signal_dispatch(int sig, siginfo_t* si, void* ctx) {
         call_leave(th, uc);
         // Linux rt_sigreturn restores uc_sigmask on return from SIGSYS; mirror the
         // thread's final Darwin mask so sigprocmask/sigreturn/signal delivery persist.
-        apply_darwin_mask_to_sigset(th->guest_sigmask, &uc->uc_sigmask);
+        apply_darwin_mask_to_sigset(delivery_mask(th, th->guest_sigmask), &uc->uc_sigmask);
       }
       return;
     }
@@ -2312,6 +2320,33 @@ int guest_sigaction(int dsig, uint64_t nsa_addr, uint64_t osa_addr) {
   return 0;
 }
 
+void guest_disable_threadsignal(ThreadHost* th) {
+  if (!th) return;
+  sync_host_sigmask(UINT32_MAX);
+  __atomic_store_n(&th->signals_disabled, 1, __ATOMIC_RELEASE);
+}
+
+int guest_pthread_kill(uint32_t port, int dsig) {
+  // As in XNU's __pthread_kill, look up the port first. Signal zero
+  // checks the same exit state as delivery. Never pass a guest-provided
+  // thread ID or an unmapped signal (including trap signals) to Linux.
+  struct Request { int sig, error; } request{dsig, 0};
+  bool found = thread_with_port(port, [](ThreadHost* target, void* p) {
+    auto& r = *static_cast<Request*>(p);
+    if (static_cast<unsigned>(r.sig) >= 32) r.error = d::EINVAL_;
+    else if (__atomic_load_n(&target->signals_disabled, __ATOMIC_ACQUIRE)) r.error = d::ESRCH_;
+    else if (r.sig) {
+      if (!is_deliverable_darwin_sig(r.sig)) {
+        r.error = d::ENOTSUP_;
+        return;
+      }
+      int sig = proc::darwin_signal_to_linux(r.sig);
+      if (syscall(SYS_tgkill, getpid(), target->host_tid, sig) != 0) r.error = d::err(errno);
+    }
+  }, &request);
+  return found ? request.error : d::ESRCH_;
+}
+
 int guest_sigprocmask(ThreadHost* th, int how, uint64_t set_addr, uint64_t oset_addr) {
   uint32_t dmask = 0;
   if (set_addr) {
@@ -2328,7 +2363,7 @@ int guest_sigprocmask(ThreadHost* th, int how, uint64_t set_addr, uint64_t oset_
     else if (how == 2 /*SIG_UNBLOCK*/) next = old & ~dmask;
     else next = dmask;
     if (th) th->guest_sigmask = next;
-    sync_host_sigmask(next);
+    sync_host_sigmask(delivery_mask(th, next));
   }
   return 0;
 }
@@ -2337,7 +2372,7 @@ int guest_sigprocmask(ThreadHost* th, int how, uint64_t set_addr, uint64_t oset_
 // and atomically switch the host mask when sleeping. A null array denotes
 // sigsuspend (pselect supplies its stack buffer even for zero descriptors).
 static int masked_wait(ThreadHost* th, uint32_t dmask, pollfd* fds, nfds_t count, int timeout) {
-  dmask &= ~kUncatchableDarwinMask;
+  dmask = delivery_mask(th, dmask & ~kUncatchableDarwinMask);
   const uint32_t old_dmask = th ? th->guest_sigmask : read_host_sigmask_darwin();
   // Block all deliverable host signals before checking pending bits so a signal arriving
   // right before the wait cannot be queued without waking the wait (lost wakeup).
@@ -2550,7 +2585,7 @@ bool guest_sigreturn(ThreadHost* th, ucontext_t* uc, uint64_t uctx_addr, int inf
     th->on_altstack = (duc.uc_onstack != 0) ? 1 : 0;
     th->guest_sigmask = restored_mask;
   }
-  sync_host_sigmask(restored_mask);
+  sync_host_sigmask(delivery_mask(th, restored_mask));
   return true;
 }
 
@@ -2561,7 +2596,7 @@ bool guest_signal_is_caught(int dsig) {
 }
 
 bool guest_signal_has_pending(ThreadHost* th) {
-  uint32_t mask = th ? th->guest_sigmask : 0;
+  uint32_t mask = th ? delivery_mask(th, th->guest_sigmask) : 0;
   uint32_t th_pend = th ? __atomic_load_n(&th->pending_sigs, __ATOMIC_ACQUIRE) : 0;
   uint32_t gl_pend = __atomic_load_n(&g_pending_guest_sigs, __ATOMIC_ACQUIRE);
   return ((th_pend | gl_pend) & ~mask) != 0;
@@ -2586,7 +2621,7 @@ bool guest_sigchld_autoreap() {
 void guest_signals_set_mask(ThreadHost* th, uint32_t dmask) {
   dmask &= ~kUncatchableDarwinMask;
   if (th) th->guest_sigmask = dmask;
-  sync_host_sigmask(dmask);
+  sync_host_sigmask(delivery_mask(th, dmask));
 }
 
 void guest_signals_reset_default(uint32_t dmask) {
@@ -2616,6 +2651,8 @@ void guest_signals_on_fork(ThreadHost* th) {
     th->can_restart = 0;
     th->thread_port_key = 0;
     th->pthread_made = 0;  // the child's one thread is its main thread
+    if (__atomic_exchange_n(&th->signals_disabled, 0, __ATOMIC_RELAXED))
+      sync_host_sigmask(th->guest_sigmask);
     // A sibling may have begun exec around the host fork. Its stop request
     // belongs to the parent and cannot be completed in this process.
     th->terminating = th->suspend_count = th->stopped = 0;
@@ -2658,6 +2695,8 @@ void guest_signals_on_exec(ThreadHost* th) {
     th->altstack_flags = kDarwinSsDisable;
     th->thread_port_key = 0;
     th->pthread_made = 0;  // the new image's main thread
+    if (__atomic_exchange_n(&th->signals_disabled, 0, __ATOMIC_RELAXED))
+      sync_host_sigmask(th->guest_sigmask);
     th->location_wait = nullptr;
     th->startup_lock = 0;
     th->unstarted = 0;

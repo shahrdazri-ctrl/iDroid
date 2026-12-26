@@ -4547,15 +4547,13 @@ Sys bsd(Ctx& c, int n, const uint64_t* a) {
       return err ? Sys::fail(err) : Sys::ok();
     }
     case B_kill: return proc::kill(c, a);
-    case B___pthread_kill:
-      // Signal zero only probes for a live thread. A joinable pthread can
-      // outlive its kernel thread, so check the port in the caller's task.
-      if (static_cast<int>(a[1]) == 0) {
-        const bool live = thread_with_port(static_cast<uint32_t>(a[0]), [](ThreadHost*, void*) {}, nullptr);
-        return live ? Sys::ok() : Sys::fail(d::ESRCH_);
-      }
-      ILOG(kMissing, "%s(%llu, %llu)", bsd_name(n), (unsigned long long)a[0], (unsigned long long)a[1]);
+    case B___disable_threadsignal:
+      guest_disable_threadsignal(c.th);
       return Sys::ok();
+    case B___pthread_kill: {
+      int err = guest_pthread_kill(static_cast<uint32_t>(a[0]), static_cast<int>(a[1]));
+      return err ? Sys::fail(err) : Sys::ok();
+    }
 
     case B_shared_region_check_np:
       // -1 (DYLD_VM_END_MWL): dyld is done with map_with_linking_np.

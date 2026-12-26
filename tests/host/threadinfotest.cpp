@@ -28,6 +28,7 @@
 #include "../../kernel/memobj.h"
 #include "../../kernel/mig.h"
 #include "../../kernel/memory_headroom.h"
+#include "../../kernel/darwin.h"
 #include "../../kernel/proc.h"
 #include "../../kernel/shm.h"
 #include "../../kernel/signals.h"
@@ -299,7 +300,7 @@ bool set_task_suppression_of_pid(int32_t pid, const TaskSuppressionPolicy& polic
   return true;
 }
 bool crash_report(int, int, uint64_t, uint64_t, uint64_t, uint64_t) { return false; }
-int darwin_signal_to_linux(int s) { return s; }
+int darwin_signal_to_linux(int s) { return s == 30 ? SIGUSR1 : s == 31 ? SIGUSR2 : s; }
 void note_exit(int) {}
 }  // namespace proc
 
@@ -493,6 +494,8 @@ struct PeerState {
   static constexpr uint32_t kPort = 0x5103;
   static constexpr uint64_t kTsd = 0x16f056780ull;
   std::atomic<bool> ready{false};
+  std::atomic<bool> finish_signals{false};
+  std::atomic<int> disabled{0};
   std::atomic<bool> stop{false};
   std::atomic<ThreadHost*> th{nullptr};
   std::atomic<int32_t> tid{0};
@@ -503,10 +506,25 @@ static void* peer_main(void* arg) {
   prctl(PR_SET_NAME, "peer ) worker", 0, 0, 0);
   ThreadHost* th = thread_prepare();
   th->tsd = PeerState::kTsd;
+  sigset_t block;
+  sigemptyset(&block);
+  sigaddset(&block, SIGUSR1);
+  pthread_sigmask(SIG_BLOCK, &block, nullptr);
   __atomic_store_n(&th->thread_port, PeerState::kPort, __ATOMIC_RELEASE);
   p->tid.store(th->host_tid, std::memory_order_release);
   p->th.store(th, std::memory_order_release);
   p->ready.store(true, std::memory_order_release);
+  while (!p->finish_signals.load(std::memory_order_acquire)) usleep(1000);
+  sigset_t pending{}, after{};
+  uint32_t mask = th->guest_sigmask;
+  guest_disable_threadsignal(th);
+  guest_disable_threadsignal(th);
+  sigpending(&pending);
+  pthread_sigmask(SIG_SETMASK, nullptr, &after);
+  bool got = sigismember(&pending, SIGUSR1) == 1 && sigismember(&after, SIGUSR2) == 1 &&
+             sigismember(&after, kDumpSignal) == 0 && sigismember(&after, kSuspendSignal) == 0 &&
+             th->guest_sigmask == mask;
+  p->disabled.store(got ? 1 : -1, std::memory_order_release);
   while (!p->stop.load(std::memory_order_acquire)) usleep(1000);
   thread_retire();
   return nullptr;
@@ -1211,6 +1229,13 @@ int main() {
     };
     check(find_with_port(kSelfPort) == self && find_with_port(0x5999) == pth && !find_with_port(0x5998),
           "thread_with_port resolves self and remapped thread_port_key, rejects unowned port");
+    check(!guest_pthread_kill(0x5999, 0) && guest_pthread_kill(0x5998, 0) == darwin::ESRCH_ &&
+              guest_pthread_kill(0x5999, -1) == darwin::EINVAL_ &&
+              guest_pthread_kill(0x5999, kSuspendSignal) == darwin::EINVAL_ &&
+              guest_pthread_kill(0x5998, 32) == darwin::ESRCH_ &&
+              guest_pthread_kill(0x5999, 12) == darwin::ENOTSUP_,
+          "pthread_kill validates thread rights and never forwards host trap signals");
+    check(!guest_pthread_kill(0x5999, 30), "pthread_kill addresses peer by remapped port");
 
     // Read through the remapped port as an audio client checking its
     // render thread. Only this test controls the peer's policy fields.
@@ -1532,6 +1557,14 @@ int main() {
     __atomic_store_n(&pth->thread_port_key, peer_saved, __ATOMIC_RELEASE);
   }
 
+  peer.finish_signals.store(true, std::memory_order_release);
+  while (!peer.disabled.load(std::memory_order_acquire)) usleep(1000);
+  check(peer.disabled.load() == 1, "pthread exit blocks async signals, preserves mask and internal signals");
+  check(guest_pthread_kill(PeerState::kPort, 0) == darwin::ESRCH_ &&
+            guest_pthread_kill(PeerState::kPort, 30) == darwin::ESRCH_ &&
+            guest_pthread_kill(PeerState::kPort, 32) == darwin::EINVAL_ &&
+            !guest_pthread_kill(kSelfPort, 0),
+        "pthread_kill refuses exiting peer before thread retirement, accepts self");
   peer.stop.store(true, std::memory_order_release);
   pthread_join(pt, nullptr);
 
