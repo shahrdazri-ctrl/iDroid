@@ -79,6 +79,13 @@ only the app ID to the native App Store. **Web page** opens the listing
 in Android. Selecting a region here has no effect on an Apple Account.
 Apple determines availability, price and installation in iOS.
 
+**App Finder** is an optional, separate iPhone app for browsing the same
+public listings inside iOS. Extract `AppFinder.ipa` from the **app-finder**
+artifact of the S23 Lab APK build and open it with S23 Lab. On the iPhone
+Home Screen choose **App Finder**. Select a chart or search for a name,
+then open a result for the Apple web page or the App Store. This app
+does not collect credentials, install apps or run protected executables.
+
 **Browse apps.apple.com in Android** opens Apple's public catalog in
 your Android browser, even while the iPhone is starting. Apple chooses
 the storefront. From a product page, use **Share → Send to iOS** to

@@ -162,3 +162,13 @@ of filesystem compression) or overflow extents and links leaving the bundle are
 unsupported.
 This does not mount the volume or run package installers. The firmware commands
 above still require APFS for disk images.
+
+## Optional App Finder
+
+On a Mac with Xcode, run `python3 guest/appfinder/build.py` to check the
+public catalog parser and build `build/appfinder/AppFinder.ipa`. The
+script runs the IPA preflight before it publishes the file. The APK
+workflow exposes it as the separate **app-finder** artifact. It uses
+public Apple software listings, the small icons from Apple's image
+service, Safari and StoreKit. It has no sign-in form, credentials or
+special entitlements. The app doesn't change the guest's store accounts.
