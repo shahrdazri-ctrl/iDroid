@@ -47,8 +47,9 @@ static NSString *errorCategory(NSError *error) {
 void sessionStoreCheck(UIViewController *presenter) {
   // Do not block UIKit on securityd. Write each result independently to
   // distinguish a stalled service from a failure in another one.
-  static SKStoreProductViewController *product;
-  NSMutableDictionary *record = [@{@"local": @"waiting", @"product": @"waiting", @"storefront": @"waiting"}
+  static SKStoreProductViewController *product, *garage;
+  NSMutableDictionary *record = [@{@"local": @"waiting", @"product": @"waiting", @"storefront": @"waiting",
+                                   @"garage": @"waiting"}
                                  mutableCopy];
   writeResult(record);
   dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
@@ -63,6 +64,17 @@ void sessionStoreCheck(UIViewController *presenter) {
   // Only availability, never a region, account or any other personal data.
   record[@"storefront"] = [SKPaymentQueue defaultQueue].storefront ? @"available" : @"unavailable";
   writeResult(record);
+  // Ask StoreKit to load GarageBand independently of the shared App Store
+  // link. A successful completion does not imply a download or launch.
+  garage = [SKStoreProductViewController new];
+  [garage loadProductWithParameters:@{SKStoreProductParameterITunesItemIdentifier: @408709785}
+                     completionBlock:^(BOOL loaded, NSError *error) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+      record[@"garage"] = loaded ? @"loaded" : errorCategory(error);
+      writeResult(record);
+      garage = nil;
+    });
+  }];
   product = [SKStoreProductViewController new];
   [product loadProductWithParameters:@{SKStoreProductParameterITunesItemIdentifier: @899247664}
                      completionBlock:^(BOOL loaded, NSError *error) {

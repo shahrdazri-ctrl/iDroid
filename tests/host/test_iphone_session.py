@@ -91,6 +91,31 @@ class SessionTest(unittest.TestCase):
                 sender.join(2)
                 self.assertFalse(sender.is_alive())
 
+    def test_stereo_separation_after_speaker_processing(self):
+        layout = check["stereo_layout"]
+        def synth(mix, bits=32):
+            pcm = bytearray()
+            for i in range(48000):
+                l, r = (math.sin(2 * math.pi * hz * i / 48000) * .18 for hz in (997, 1499))
+                x, y = mix(l, r)
+                if bits == 32:
+                    pcm.extend(struct.pack("<ff", x, y))
+                else:
+                    pcm.extend(struct.pack("<hh", int(x * 32768), int(y * 32768)))
+            return pcm
+        separate = synth(lambda l, r: (l, r))
+        self.assertTrue(layout(separate, 32).startswith("separated"))
+        self.assertTrue(layout(synth(lambda l, r: (r, l), 16), 16).startswith("reversed"))
+        self.assertTrue(layout(synth(lambda l, r: (l + r, l + r)), 32).startswith("equal levels"))
+        self.assertTrue(layout(synth(lambda l, r: (l + r / 2, r + l / 2)), 32).startswith("mixed"))
+        self.assertEqual(layout(synth(lambda l, r: (l, 0)), 32), "missing tone")
+        self.assertEqual(layout(separate[:1000], 32), "unavailable")
+        self.assertEqual(layout(struct.pack("<ff", math.inf, 0) + separate[8:], 32), "invalid")
+        first = synth(lambda l, r: (l, -.5 * l)) * 2
+        report = check["calibration_result"](bytes(8000) + first + bytes(24000 * 8) + separate * 2, 32)
+        self.assertTrue(report.startswith("ok  2.000 s  997.0 Hz"))
+        self.assertIn("independent tones separated", report)
+
     def test_audio_record_must_be_local_and_known(self):
         with tempfile.TemporaryDirectory() as temp:
             mobile = Path(temp)
@@ -102,6 +127,10 @@ class SessionTest(unittest.TestCase):
             self.assertEqual(stage(mobile), "unavailable")
             (doc / "LaunchTrials.json").touch()
             self.assertEqual(stage(mobile), "finished")
+            (doc / "AudioMix.txt").write_bytes(b"preserved")
+            self.assertEqual(stage(mobile, mixer=True), "preserved")
+            (doc / "AudioMix.txt").write_bytes(b"changed\nprivate")
+            self.assertEqual(stage(mobile, mixer=True), "unavailable")
             for sample in (b"file\nsecret", b"playing ", b"unknown", b"finished" + bytes(100)):
                 status.write_bytes(sample)
                 self.assertEqual(stage(mobile), "unavailable")
@@ -191,15 +220,18 @@ class SessionTest(unittest.TestCase):
             doc = mobile / "Containers/Data/Application/probe/Documents"
             doc.mkdir(parents=True)
             report = doc / "StoreProbe.json"
-            report.write_text('{"local":"ok","storefront":"available","product":"loaded","presented":true}')
+            report.write_text('{"local":"ok","storefront":"available","product":"loaded","presented":true,'
+                              '"garage":"SKErrorDomain 1"}')
             observe = check["store_observation"]
-            waiting = ("waiting", "waiting", "waiting", False)
+            waiting = ("waiting", "waiting", "waiting", False, "waiting")
             self.assertEqual(observe(mobile), waiting)
             (doc / "LaunchTrials.json").touch()
-            self.assertEqual(observe(mobile), ("ok", "available", "loaded", True))
-            report.write_text('{"local":"add -50","storefront":"unavailable","product":"NSURLErrorDomain -1001"}')
-            self.assertEqual(observe(mobile), ("add -50", "unavailable", "NSURLErrorDomain -1001", False))
+            self.assertEqual(observe(mobile), ("ok", "available", "loaded", True, "SKErrorDomain 1"))
+            report.write_text('{"local":"add -50","storefront":"unavailable","product":"NSURLErrorDomain -1001",'
+                              '"garage":"loaded"}')
+            self.assertEqual(observe(mobile), ("add -50", "unavailable", "NSURLErrorDomain -1001", False, "loaded"))
             for case in ('["lost"]', '{"local":"ok","storefront":"available","product":"unknown secret"}',
+                         '{"local":"ok","storefront":"available","product":"loaded","garage":"private"}',
                          '{"local":"ok","storefront":"available","product":"SKErrorDomain 23\\nsecret"}',
                          '{"local":"delete -50","storefront":"private","product":"loaded"}',
                          '{"local":[],"storefront":"waiting","product":"other"}', ' ' * 1025):
@@ -214,6 +246,9 @@ class SessionTest(unittest.TestCase):
         manual = [("sign", 220, 600, 80, 30, 95), ("in", 310, 600, 35, 30, 95),
                   ("manually", 355, 600, 200, 30, 95)]
         self.assertEqual(row(options, words, 800, 1600), (.45, .135))
+        self.assertEqual(row(("account", "settings-list"), words, 800, 1600), (.45, .135))
+        self.assertIsNone(row(("account",), words, 800, 1600))
+        self.assertIsNone(row(("account", "sign-in-choices"), manual, 800, 1600))
         self.assertEqual(row(choices, manual, 800, 1600), (387.5 / 800, 615 / 1600))
         copy = [(s, 40, 180, 100, 24, 90) for s in
                 "use another apple device enter email or phone number and password".split()]
@@ -238,6 +273,11 @@ class SessionTest(unittest.TestCase):
         new_items = [(w, 340, 150, 120, 35, 90) for w in news.split()]
         new_flags = check["screen_flags"](b"I", news)
         self.assertTrue(check["intro_flags"](new_flags, False))
+        target = check["store_intro_target"]
+        self.assertEqual(target(new_flags, new_items, 800, 1600), (None, "no-button"))
+        self.assertEqual(target(flags, items + [button], 800, 1600)[1], "informational")
+        self.assertEqual(target(flags, items + [button, ("agree", 100, 310, 70, 35, 90)], 800, 1600),
+                         (None, "interactive-text"))
         self.assertNotIn("welcome-text", new_flags)
         self.assertEqual(row(new_flags + ("continue-text",), new_items + [button], 800, 1600), (.5, 1317.5 / 1600))
         self.assertIsNone(row(new_flags + ("continue-text", "privacy-prompt"), new_items + [button], 800, 1600))

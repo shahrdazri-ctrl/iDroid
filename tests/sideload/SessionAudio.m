@@ -11,16 +11,29 @@ static void reportAudio(NSURL *directory, NSString *step) {
         atomically:YES encoding:NSUTF8StringEncoding error:nil];
 }
 
+static const AVAudioFrameCount tone = 2 * 48000, nextTone = 2 * 48000 + 24000;
+
+// A phase-sensitive stereo pair, half a second of silence, then a pair
+// with independent frequencies to distinguish speaker processing from mono.
+static void calibration(AVAudioFrameCount i, float *l, float *r) {
+  *l = *r = 0;
+  if (i < tone) {
+    *l = .18f * sin(2 * M_PI * 997 * i / 48000.);
+    *r = -.5f * (*l);
+  } else if (i >= nextTone) {
+    *l = .18f * sin(2 * M_PI * 997 * (i - nextTone) / 48000.);
+    *r = .18f * sin(2 * M_PI * 1499 * (i - nextTone) / 48000.);
+  }
+}
+
 static BOOL roundTrip(NSURL *file, AVAudioFormat *format) {
-  const AVAudioFrameCount count = 2 * 48000;
+  const AVAudioFrameCount count = nextTone + tone;
   @autoreleasepool {
     AVAudioPCMBuffer *source = [[AVAudioPCMBuffer alloc] initWithPCMFormat:format frameCapacity:count];
     if (!source.floatChannelData) return NO;
     source.frameLength = count;
     for (AVAudioFrameCount i = 0; i < count; i++) {
-      const float value = .18f * sin(2 * M_PI * 997 * i / 48000.);
-      source.floatChannelData[0][i] = value;
-      source.floatChannelData[1][i] = -.5f * value;
+      calibration(i, &source.floatChannelData[0][i], &source.floatChannelData[1][i]);
     }
     AVAudioFile *writer = [[AVAudioFile alloc] initForWriting:file settings:format.settings error:nil];
     if (![writer writeFromBuffer:source error:nil]) return NO;
@@ -32,8 +45,9 @@ static BOOL roundTrip(NSURL *file, AVAudioFormat *format) {
   if (![reader readIntoBuffer:copy error:nil] || copy.frameLength != count || !copy.floatChannelData) return NO;
   for (AVAudioFrameCount i = 0; i < count; i++) {
     float l = copy.floatChannelData[0][i], r = copy.floatChannelData[1][i];
-    if (!isfinite(l) || !isfinite(r) || fabs(l - .18 * sin(2 * M_PI * 997 * i / 48000.)) > .0001 ||
-        fabs(r + .5 * l) > .0001) return NO;
+    float left, right;
+    calibration(i, &left, &right);
+    if (!isfinite(l) || !isfinite(r) || fabs(l - left) > .0001 || fabs(r - right) > .0001) return NO;
   }
   return YES;
 }
@@ -47,12 +61,32 @@ static void render(NSURL *directory, NSURL *file) {
   if (![session setCategory:AVAudioSessionCategoryPlayback error:nil] || ![session setActive:YES error:nil]) return;
   AVAudioEngine *engine = [AVAudioEngine new];
   AVAudioPlayerNode *player = [AVAudioPlayerNode new];
+  __block unsigned samples = 0, matches = 0, result = 0;
+  BOOL tapped = NO;
   @try {
     reportAudio(directory, @"engine");
     AVAudioFile *audio = [[AVAudioFile alloc] initForReading:file error:nil];
     if (!audio) return;
     [engine attachNode:player];
     [engine connect:player to:engine.mainMixerNode format:audio.processingFormat];
+    // Inspect only our own app mixer before the system speaker processing.
+    // The render callback does no disk I/O and retains no buffers.
+    [engine.mainMixerNode installTapOnBus:0 bufferSize:2048 format:nil
+        block:^(AVAudioPCMBuffer *buffer, AVAudioTime *when) {
+      if (samples >= 48000 || !buffer.floatChannelData || buffer.format.channelCount != 2) return;
+      const float *l = buffer.floatChannelData[0], *r = buffer.floatChannelData[1];
+      const NSUInteger stride = buffer.stride;
+      for (AVAudioFrameCount i = 0; i < buffer.frameLength; i++) {
+        const float left = l[i * stride], right = r[i * stride];
+        if (fabs(left) < .01) continue;
+        if (fabs(right + .5 * left) < .06 * fabs(left)) matches++;
+        if (++samples == 48000) {
+          __atomic_store_n(&result, matches > 45600 ? 1u : 2u, __ATOMIC_RELEASE);
+          break;
+        }
+      }
+    }];
+    tapped = YES;
     if (![engine startAndReturnError:nil]) return;
     reportAudio(directory, @"playing");
     // Let the host attach to the speaker even on a cold audio service.
@@ -61,11 +95,16 @@ static void render(NSURL *directory, NSURL *file) {
     [player scheduleFile:audio atTime:nil completionCallbackType:AVAudioPlayerNodeCompletionDataPlayedBack
         completionHandler:^(AVAudioPlayerNodeCompletionCallbackType type) { dispatch_semaphore_signal(done); }];
     [player play];
-    if (dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 6 * NSEC_PER_SEC)) == 0)
+    if (dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 10 * NSEC_PER_SEC)) == 0)
       reportAudio(directory, @"finished");
   } @finally {
     [player stop];
     [engine stop];
+    if (tapped) [engine.mainMixerNode removeTapOnBus:0];
+    unsigned check = __atomic_load_n(&result, __ATOMIC_ACQUIRE);
+    NSString *stage = check == 1 ? @"preserved" : check == 2 ? @"changed" : @"unavailable";
+    [stage writeToURL:[directory URLByAppendingPathComponent:@"AudioMix.txt"]
+           atomically:YES encoding:NSUTF8StringEncoding error:nil];
     [session setActive:NO error:nil];
   }
 }

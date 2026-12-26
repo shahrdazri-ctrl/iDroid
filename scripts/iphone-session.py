@@ -282,7 +282,9 @@ def panel_flags(action, frame):
 
 def settings_row(flags, boxes, width, height):
     """Only the two navigation rows of a fresh signed-out Preferences screen."""
-    if "account" not in flags or "sign-in" not in flags or set(flags) - {
+    # On first boot Settings sometimes shows only "Apple Account" while
+    # loading its subtitle. Require the full Settings landmarks in that case.
+    if "account" not in flags or ("sign-in" not in flags and "settings-list" not in flags) or set(flags) - {
             "account", "sign-in", "settings-list", "sign-in-choices"}:
         return None
     if any(b[0].strip(".,:?!") in ("ok", "agree", "allow", "verify", "error", "code", "submit") for b in boxes):
@@ -331,21 +333,27 @@ def intro_flags(flags, button):
     return set(flags) in (expected | {"welcome-text"}, expected | {"whats-new-text"})
 
 
-def store_intro_row(flags, boxes, width, height):
+def store_intro_target(flags, boxes, width, height):
     # Match only the informational first launch. Never continue through a
     # prompt for consent, privacy choices, terms, login or installation.
     if not intro_flags(flags, True):
-        return None
+        return None, "no-button" if intro_flags(flags, False) else "other-screen"
     words = " " + " ".join(re.findall(r"[a-z0-9]+", " ".join(b[0] for b in boxes))) + " "
     titles = (" welcome to the app store ", " what s new in the app store ", " what s new in app store ")
     if not any(t in words for t in titles) or words.count(" continue ") != 1:
-        return None
+        return None, "title-or-label"
     if any((" " + phrase + " ") in words for phrase in (
             "terms", "agree", "accept", "by continuing", "consent", "subscribe", "authorize", "sign in",
             "allow", "tracking", "cancel", "decline", "turn on", "payment", "pay", "install", "buy", "get")):
-        return None
+        return None, "interactive-text"
     hits = list(row_positions(boxes, width, height, ("continue",), .62, .955))
-    return hits[0] if len(hits) == 1 and .40 < hits[0][0] < .60 else None
+    if len(hits) != 1 or not .40 < hits[0][0] < .60:
+        return None, "button-position-or-confidence"
+    return hits[0], "informational"
+
+
+def store_intro_row(flags, boxes, width, height):
+    return store_intro_target(flags, boxes, width, height)[0]
 
 
 def observe_screen(proc, kernel, sock, frames, name, action, target):
@@ -367,8 +375,11 @@ def observe_screen(proc, kernel, sock, frames, name, action, target):
         flags, boxes = read_panel(action, frame, "6" if attempt % 2 else "11")
         print(f"{name}  visible markers", *(flags or ("none-recognized",)))
         if action in (b"P", b"I") and frame:
-            picker = settings_row if action == b"P" else store_intro_row
-            row = picker(flags, boxes, *frame[:2])
+            if action == b"P":
+                row = settings_row(flags, boxes, *frame[:2])
+            else:
+                row, reason = store_intro_target(flags, boxes, *frame[:2])
+                print("AppStore  navigation check", reason)
             page = "store-welcome" if action == b"I" else (
                 "settings-list" if "settings-list" in flags else "sign-in-choices")
             if "whats-new-text" in flags and action == b"I":
@@ -382,7 +393,8 @@ def observe_screen(proc, kernel, sock, frames, name, action, target):
                                               ("continue", " continue ")) if text in labels))
             if not row and page not in tapped and attempt < 3 and (
                     intro_flags(flags, False) or intro_flags(flags, True)
-                    or "sign-in-choices" in flags and set(flags) <= {"sign-in-choices", "sign-in", "account"}):
+                    or "sign-in-choices" in flags and set(flags) <= {"sign-in-choices", "sign-in", "account"}
+                    or "settings-list" in flags and set(flags) <= {"settings-list", "sign-in", "account"}):
                 # A sparse page and a modal may segment differently. Re-read
                 # the next frame before giving up on a safe navigation row.
                 time.sleep(1)
@@ -469,27 +481,29 @@ def store_observation(mobile):
             continue
         if not isinstance(row, dict):
             continue
-        local, storefront, product = (row.get(k) for k in ("local", "storefront", "product"))
+        local, storefront, product, garage = (row.get(k) for k in ("local", "storefront", "product", "garage"))
+        allowed = (r"waiting|loaded|unavailable|other|(?:SKErrorDomain|NSURLErrorDomain|"
+                   r"NSPOSIXErrorDomain|NSOSStatusErrorDomain|ASDErrorDomain|AMSErrorDomain|"
+                   r"AKAuthenticationError) -?[0-9]{1,8}")
         if (not isinstance(local, str) or not re.fullmatch(r"ok|waiting|different|(?:add|read|delete) -?[0-9]{1,8}", local)
-                or storefront not in ("waiting", "available", "unavailable") or not isinstance(product, str)
-                or not re.fullmatch(r"waiting|loaded|unavailable|other|(?:SKErrorDomain|NSURLErrorDomain|"
-                                    r"NSPOSIXErrorDomain|NSOSStatusErrorDomain|ASDErrorDomain|AMSErrorDomain|"
-                                    r"AKAuthenticationError) -?[0-9]{1,8}", product)):
+                or storefront not in ("waiting", "available", "unavailable")
+                or any(not isinstance(s, str) or not re.fullmatch(allowed, s) for s in (product, garage))):
             continue
-        return local, storefront, product, row.get("presented") is True and product == "loaded"
-    return "waiting", "waiting", "waiting", False
+        return local, storefront, product, row.get("presented") is True and product == "loaded", garage
+    return "waiting", "waiting", "waiting", False, "waiting"
 
 
 def observe_product(proc, kernel, frames, mobile):
     def resolved():
-        local, storefront, product, presented = store_observation(mobile)
-        return ("waiting" not in (local, storefront, product) and (presented or product != "loaded")
+        local, storefront, product, presented, garage = store_observation(mobile)
+        return ("waiting" not in (local, storefront, product, garage) and (presented or product != "loaded")
                 or "Runner" not in processes(kernel))
     wait_for(proc, 50, resolved)
-    local, storefront, product, presented = store_observation(mobile)
+    local, storefront, product, presented, garage = store_observation(mobile)
     print("LaunchProbe  app-local Keychain", local)
     print("LaunchProbe  StoreKit storefront", storefront)
     print("LaunchProbe  StoreKit TestFlight product", product, "presented" if presented else "no-presentation")
+    print("LaunchProbe  StoreKit GarageBand product", garage)
     if presented and foreground(kernel, b"L"):
         time.sleep(4)
         flags = panel_flags(b"T", frames.last)
@@ -531,9 +545,64 @@ def audio_signal(pcm, bits):
             f"{breaks} gaps  stereo {stereo / loud:.1%}  {bits} bit")
 
 
+def stereo_layout(pcm, bits):
+    """Measure channel separation with the two independent, simultaneous test tones."""
+    size = bits // 4
+    if bits not in (16, 32) or len(pcm) % size or len(pcm) < 48000 * size:
+        return "unavailable"
+    # An exact one-second window excludes fades. Both tones have an integral
+    # number of cycles in the window, so their Fourier components are orthogonal.
+    middle = len(pcm) // size // 2
+    data = pcm[(middle - 24000) * size:(middle + 24000) * size]
+    pairs = list(struct.iter_unpack("<ff" if bits == 32 else "<hh", data))
+    scale = 1.0 if bits == 32 else 32768.0
+    if any(not math.isfinite(value) for frame in pairs for value in frame):
+        return "invalid"
+
+    def levels(hz):
+        a = b = 0j
+        for i, (left, right) in enumerate(pairs):
+            angle = (2 * math.pi * hz / 48000) * i
+            weight = complex(math.cos(angle), math.sin(angle))
+            a += weight * left
+            b += weight * right
+        return abs(a) / (scale * 24000), abs(b) / (scale * 24000)
+
+    ll, lr = levels(997)
+    rl, rr = levels(1499)
+    if min(max(ll, lr), max(rl, rr)) < .001:
+        return "missing tone"
+    left = 20 * math.log10(max(ll, 1e-8) / max(lr, 1e-8))
+    right = 20 * math.log10(max(rr, 1e-8) / max(rl, 1e-8))
+    if min(left, right) >= 12:
+        label = "separated"
+    elif max(left, right) <= -12:
+        label = "reversed"
+    elif max(abs(left), abs(right)) < 1:
+        label = "equal levels"
+    else:
+        label = "mixed"
+    return f"{label}  L {left:.1f} dB  R {right:.1f} dB"
+
+
+def calibration_result(pcm, bits):
+    """Read the two test sections independently without trimming a dropout."""
+    size = bits // 4
+    if bits not in (16, 32) or len(pcm) % size:
+        return "invalid"
+    scale = 1.0 if bits == 32 else 32768.0
+    frames = struct.iter_unpack("<ff" if bits == 32 else "<hh", pcm)
+    start = next((i for i, (l, _) in enumerate(frames) if abs(l) > .01 * scale), 0)
+    # Place the cut in the 500 ms silent interval. Leave enough room for
+    # the device's internal DSP to settle at both ends of the second tone.
+    first = pcm[:(start + 108000) * size]
+    second = pcm[(start + 120000) * size:(start + 216000) * size]
+    return audio_signal(first, bits) + "  independent tones " + stereo_layout(second, bits)
+
+
 def speaker(address):
     # Active only on a disposable test root. Never save audio.
-    deadline = time.monotonic() + 9
+    deadline = time.monotonic() + 14
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
         client.settimeout(1)
         while True:
@@ -549,7 +618,7 @@ def speaker(address):
         if (magic, rate, channels) != (panel.AUDIO, 48000, 2) or bits not in (16, 32):
             return "invalid format"
         pcm = bytearray()
-        limit = 4 * rate * channels * (bits // 8)
+        limit = 7 * rate * channels * (bits // 8)
         while len(pcm) < limit and time.monotonic() < deadline:
             client.settimeout(.8 if pcm else 5)
             try:
@@ -560,11 +629,14 @@ def speaker(address):
                 break
             pcm.extend(chunk)
         frame = bits // 4
-        return audio_signal(pcm[:len(pcm) // frame * frame], bits)
+        return calibration_result(pcm[:len(pcm) // frame * frame], bits)
 
 
-def audio_stage(mobile):
-    for path in (mobile / "Containers/Data/Application").glob("*/Documents/AudioProbe.txt"):
+def audio_stage(mobile, mixer=False):
+    name = "AudioMix.txt" if mixer else "AudioProbe.txt"
+    allowed = ((b"preserved", b"changed", b"unavailable") if mixer else
+               (b"file", b"session", b"engine", b"playing", b"finished"))
+    for path in (mobile / "Containers/Data/Application").glob("*/Documents/" + name):
         if not path.with_name("LaunchTrials.json").is_file() or path.is_symlink() or not path.is_file():
             continue
         try:
@@ -572,7 +644,7 @@ def audio_stage(mobile):
                 stage = stream.read(12)
         except OSError:
             continue
-        if stage in (b"file", b"session", b"engine", b"playing", b"finished"):
+        if stage in allowed:
             return stage.decode("ascii")
     return "unavailable"
 
@@ -694,6 +766,7 @@ def sideload(proc, kernel, sock, frames, job, audio):
             print("LaunchProbe  speaker", status)
         else:
             print("LaunchProbe  audio file and engine stage", audio_stage(mobile))
+            print("LaunchProbe  app mixer stereo", audio_stage(mobile, mixer=True))
     if probe_record(mobile).get("lateTap") is not True:
         raise RuntimeError("LaunchProbe did not confirm its late tap")
     print("LaunchProbe  displayed, recorded two taps, persisted data and stayed responsive after 30 seconds")
