@@ -271,6 +271,11 @@ public class TransportReplay {
         cm.vpn.onLinkPropertiesChanged(v,vp); expect(0x0825,0x0727);
         if (!new String(Files.readAllBytes(home.resolve("network-dns")),"UTF-8").equals("198.51.100.53\n"))
             throw new AssertionError("VPN DNS precedence");
+        vp.setDnsServers(Collections.emptyList());
+        cm.vpn.onLinkPropertiesChanged(v,vp); expect(0x0825,0x0727);
+        if (Files.size(home.resolve("network-dns")) != 0)
+            throw new AssertionError("full VPN inherited underlying resolvers");
+        vp.setDnsServers(Collections.singletonList(InetAddress.getByName("198.51.100.53")));
         vpn.metered=true; cm.vpn.onCapabilitiesChanged(v,vpn); expect(0x0865,0x0727);
         // Android may select a VPN with intentional reserved-space exclusions.
         // It is still published as defaultNetwork even without complete /0 coverage.
@@ -279,6 +284,33 @@ public class TransportReplay {
         select(cm,v); expect(0x0864);
         select(cm,a); expect(0x0727);
         cm.vpn.onLost(v); expect(0x0727);
+        // An IPv6 VPN can cover the entire space without a literal ::/0.
+        // Never promote partial coverage or combine unrelated next hops.
+        Network tunnel = new Network();
+        LinkProperties v6 = link("8","2001:db8:20::1","2001:db8:20::53");
+        cm.links.put(tunnel,v6); cm.caps.put(tunnel,vpn);
+        RouteInfo upper = new RouteInfo("8000::",1);
+        v6.routes = new java.util.ArrayList<>(java.util.Arrays.asList(upper, new RouteInfo("::",2),
+                new RouteInfo("::",3), new RouteInfo("4000::",3)));
+        cm.vpn.onAvailable(tunnel);
+        expectLink(0x0727,"192.0.2.1","192.0.2.53");
+        if (Files.exists(six)) throw new AssertionError("incomplete IPv6 VPN promoted");
+        v6.routes.add(new RouteInfo("6000::",3));
+        cm.vpn.onLinkPropertiesChanged(tunnel,v6);
+        expectV6(0x08e5,"2001:db8:20::1","::");
+        expectLink(0x0727,"192.0.2.1",InetAddress.getByName("2001:db8:20::53").getHostAddress());
+        upper.gateway = InetAddress.getByName("fe80::a");
+        cm.vpn.onLinkPropertiesChanged(tunnel,v6);
+        if (Files.exists(six)) throw new AssertionError("mixed IPv6 next hops");
+        expectLink(0x0727,"192.0.2.1","192.0.2.53");
+        v6.routes = java.util.Arrays.asList(new RouteInfo("::",1),new RouteInfo("8000::",1));
+        v6.setUsePrivateDns(true);
+        cm.vpn.onLinkPropertiesChanged(tunnel,v6);
+        expectV6(0x08e5,"2001:db8:20::1","::");
+        if (Files.size(home.resolve("network-dns")) != 0) throw new AssertionError("private VPN DNS");
+        cm.vpn.onLost(tunnel);
+        if (Files.exists(six)) throw new AssertionError("retained old IPv6 VPN");
+        expectLink(0x0727,"192.0.2.1","192.0.2.53");
         // Leave genuinely different callback capabilities cached for a before
         // selecting another default. Reselecting a must query its new Wi-Fi value.
         cell.temporary=false; cm.primary.onCapabilitiesChanged(a,cell); expect(0x076d);

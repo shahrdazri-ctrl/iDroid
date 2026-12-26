@@ -20,6 +20,7 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.RandomAccessFile;
+import java.math.BigInteger;
 import java.net.Inet4Address;
 import java.net.Inet6Address;
 import java.net.InetAddress;
@@ -33,6 +34,9 @@ import java.util.Arrays;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.TreeMap;
 
 /**
  * Publishes active IP prefixes, next-hop gateways, and DNS servers across both the underlying
@@ -230,12 +234,39 @@ final class NetworkLink extends ConnectivityManager.NetworkCallback {
     // A link-local address alone says nothing about Internet connectivity.
     // ikernel checks the effective path for this app before advertising it.
     private static RouteInfo defaultV6(LinkProperties lp) {
+        if (lp == null) return null;
+        boolean source = false;
+        for (LinkAddress item : lp.getLinkAddresses()) {
+            if (unicastV6(item.getAddress())) { source = true; break; }
+        }
+        if (!source) return null;
+        RouteInfo first = null;
         for (RouteInfo r : lp.getRoutes()) {
-            if (isUsableRoute(r) && r.isDefaultRoute()
-                    && r.getDestination().getAddress() instanceof Inet6Address) {
-                for (LinkAddress item : lp.getLinkAddresses())
-                    if (unicastV6(item.getAddress())) return r;
-            }
+            if (!isUsableRoute(r) || !(r.getDestination().getAddress() instanceof Inet6Address)) continue;
+            if (r.isDefaultRoute()) return r;
+            if (r.getDestination().getAddress().isAnyLocalAddress() && (first == null
+                    || r.getDestination().getPrefixLength() < first.getDestination().getPrefixLength())) first = r;
+        }
+        // A TUN interface can cover the entire space with ::/1 and
+        // 8000::/1 (or smaller prefixes). Do no range work on a normal
+        // Wi-Fi/cellular /0 or a local network lacking the zero prefix.
+        if (first == null) return null;
+        TreeMap<BigInteger, BigInteger> ranges = new TreeMap<>();
+        for (RouteInfo route : lp.getRoutes()) {
+            if (!isUsableRoute(route) || !Objects.equals(first.getGateway(), route.getGateway())) continue;
+            InetAddress addr = route.getDestination().getAddress();
+            if (!(addr instanceof Inet6Address)) continue;
+            int bits = route.getDestination().getPrefixLength();
+            if (bits < 1 || bits > 128) continue;
+            BigInteger start = new BigInteger(1, addr.getAddress());
+            BigInteger end = start.add(BigInteger.ONE.shiftLeft(128 - bits));
+            ranges.merge(start, end, BigInteger::max);
+        }
+        BigInteger covered = BigInteger.ZERO;
+        for (Map.Entry<BigInteger, BigInteger> range : ranges.entrySet()) {
+            if (range.getKey().compareTo(covered) > 0) return null;
+            covered = covered.max(range.getValue());
+            if (covered.testBit(128)) return first;
         }
         return null;
     }
@@ -268,7 +299,7 @@ final class NetworkLink extends ConnectivityManager.NetworkCallback {
     private List<LinkSnapshot> collectOrderedLinkProperties() {
         List<LinkSnapshot> out = new ArrayList<>();
         LinkedHashSet<Network> seen = new LinkedHashSet<>();
-        // Active full-tunnel IPv4 VPNs take precedence over the underlying physical default
+        // Active full-tunnel IPv4 or IPv6 VPNs take precedence over the underlying physical default
         // network so TUN addresses and VPN-scoped DNS resolvers lead without leaking to IMS/MMS.
         // Only record a VPN in seen when accepted, so an unpromoted split-tunnel VPN that is also
         // Android's defaultNetwork is still retained by the default-network branch below.
@@ -277,9 +308,11 @@ final class NetworkLink extends ConnectivityManager.NetworkCallback {
             try {
                 LinkProperties lp = vpn.equals(defaultNetwork)
                         ? defaultProperties : properties(vpn);
-                if (hasFullV4Default(lp)) {
+                if (lp == null) continue;
+                LinkSnapshot link = snapshot(vpn, lp);
+                if (link.full4 || link.ipv6 != null) {
                     seen.add(vpn);
-                    out.add(snapshot(vpn, lp));
+                    out.add(link);
                 }
             } catch (RuntimeException ignored) {
             }
@@ -294,11 +327,13 @@ final class NetworkLink extends ConnectivityManager.NetworkCallback {
     private static final class LinkSnapshot {
         final Network network;
         final LinkProperties properties;
+        final boolean full4;
         final RouteInfo ipv6;
         final int flags, mtu;
         LinkSnapshot(Network network, LinkProperties properties, int flags) {
             this.network = network;
             this.properties = properties;
+            full4 = hasFullV4Default(properties);
             ipv6 = defaultV6(properties);
             this.flags = ipv6 == null ? flags : flags | 128;
             mtu = Build.VERSION.SDK_INT >= 29 ? properties.getMtu() : 0;
@@ -434,7 +469,12 @@ final class NetworkLink extends ConnectivityManager.NetworkCallback {
     private void refreshAll() {
         List<LinkSnapshot> snapshots = collectOrderedLinkProperties();
         List<LinkProperties> allProps = new ArrayList<>();
-        for (LinkSnapshot snapshot : snapshots) allProps.add(snapshot.properties);
+        for (LinkSnapshot snapshot : snapshots) {
+            allProps.add(snapshot.properties);
+            // A full VPN with no exported resolvers must leave DNS to
+            // Android. Never publish the physical link's DNS in its place.
+            if (vpnNetworks.contains(snapshot.network)) break;
+        }
         File tmp = new File(file.getParentFile(), "network-v4.tmp");
         try {
             LinkedHashSet<Integer> writtenAddrs = new LinkedHashSet<>();
@@ -442,7 +482,7 @@ final class NetworkLink extends ConnectivityManager.NetworkCallback {
             try (DataOutputStream out = new DataOutputStream(bytes)) {
                 for (LinkSnapshot snapshot : snapshots) {
                     LinkProperties properties = snapshot.properties;
-                    boolean hasDefault = hasFullV4Default(properties);
+                    boolean hasDefault = snapshot.full4;
                     byte[] gateway = hasDefault ? selectDefaultGateway(properties.getRoutes()) : new byte[4];
                     for (LinkAddress a : properties.getLinkAddresses()) {
                         if (!(a.getAddress() instanceof Inet4Address)) continue;
@@ -498,9 +538,7 @@ final class NetworkLink extends ConnectivityManager.NetworkCallback {
                     if (!privateDnsActive(primary)) {
                         LinkedHashSet<String> v4Servers = new LinkedHashSet<>();
                         LinkedHashSet<String> v6Servers = new LinkedHashSet<>();
-                        // Use the leading (VPN or primary) network's resolvers alone whenever it
-                        // supplies any, falling back to the underlying network only for split VPNs
-                        // that carry no DNS servers of their own.
+                        // Use the first eligible network's resolvers alone.
                         for (LinkProperties lp : allProps) {
                             if (privateDnsActive(lp)) break;
                             for (InetAddress a : lp.getDnsServers()) {
