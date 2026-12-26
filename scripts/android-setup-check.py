@@ -111,6 +111,28 @@ def display_setting(key, target):
         raise RuntimeError(f"Emulator {key} is {effective}, requested {target}")
 
 
+def check_link_filters():
+    # Ask only which S23 Lab component is eligible. Never start a browser,
+    # resolve a real invitation or change the user's preferred link handler.
+    expected = PACKAGE + "/dev.idroid.panel.SendActivity"
+    for target, match in (
+            ("https://apps.apple.com/app/id899247664", True),
+            ("https://apps.apple.com/us/app/garageband/id408709785", True),
+            ("https://testflight.apple.com/join/ABcd0123", True),
+            ("https://apps.apple.com/account", False),
+            ("https://testflight.apple.com/app/id899247664", False),
+            ("https://apps.apple.com/join/ABcd0123", False),
+            ("https://account.apple.com/account", False),
+            ("http://testflight.apple.com/join/ABcd0123", False)):
+        lines = adb("shell", "cmd", "package", "query-activities", "--components",
+                    "-a", "android.intent.action.VIEW", "-c", "android.intent.category.BROWSABLE",
+                    "-d", target, "-p", PACKAGE).splitlines()
+        resolved = [line.strip() for line in lines if line.strip().startswith(PACKAGE + "/")]
+        if resolved != ([expected] if match else []):
+            raise RuntimeError("Unexpected installed App Store or TestFlight link routing")
+    print("Verified App Store and TestFlight browser filters on the installed APK")
+
+
 def main():
     if os.environ.get("GITHUB_ACTIONS") != "true" or os.environ.get("ANDROID_SERIAL") != "emulator-5588":
         raise SystemExit("Run this check in the manual APK workflow on a fresh emulator")
@@ -134,6 +156,7 @@ def main():
         adb("install", "-t", "build/apk/idroid.apk", timeout=120)
         installed = True
         print("Production APK installed on x86-64 Android with ARM64 translation")
+        check_link_filters()
         for w, h, dpi in ((720, 1544, 320), (1440, 3088, 640), (1080, 2316, 480)):
             # Don't launch in the transitory tablet configuration between
             # applying the display size and its density.

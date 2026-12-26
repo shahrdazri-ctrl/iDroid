@@ -46,6 +46,12 @@ public final class AppleLinkTest {
         if (!"https://apps.apple.com/app/id408709785".equals(share.take(labelled, 23)))
             throw new AssertionError("title leaked or listing lost");
         expect(product, null); // Raw commands still require a single URL.
+        if (AppleLink.fromView(product) != null || AppleLink.fromView(" https://apps.apple.com/app/id1") != null
+                || !"https://apps.apple.com/app/id408709785".equals(AppleLink.fromView(
+                    "https://apps.apple.com/us/app/garageband/id408709785?mt=8#reviews"))
+                || !"https://testflight.apple.com/join/XYZabc34".equals(AppleLink.fromView(
+                    "https://testflight.apple.com/join/XYZabc34?source=browser")))
+            throw new AssertionError("browser link normalization");
         String invite = share.offer("테스트 앱 – TestFlight\nhttps://testflight.apple.com/join/XYZabc34", 24);
         if (!"https://testflight.apple.com/join/XYZabc34".equals(share.take(invite, 24)))
             throw new AssertionError("titled invitation");
@@ -67,6 +73,7 @@ public final class AppleLinkTest {
                 "https://testflight.apple.com/join/12345678\nhttps://apps.apple.com/app/id1",
                 "https://apps.apple.com/app/id1?" + new String(new char[2048]).replace((char)0, 'a')}) {
             if (share.offer(link, 24) != null) throw new AssertionError("invalid share");
+            if (AppleLink.fromView(link) != null) throw new AssertionError("invalid VIEW");
             expect(link, null);
         }
         System.out.println("AppleLinkTest passed");

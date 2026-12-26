@@ -3,6 +3,7 @@
 package dev.idroid.panel;
 
 import android.app.Activity;
+import android.content.ClipData;
 import android.content.Intent;
 import android.net.Uri;
 import android.os.Bundle;
@@ -18,9 +19,9 @@ import java.io.OutputStream;
 import java.util.ArrayList;
 
 /**
- * "Send to iOS" in Android's share sheet, for files: they go to the "From Android" folder of
+ * "Send to iOS" in Android's share sheet. Files go to the "From Android" folder of
  * On My iPhone in iOS's Files app (IosFiles). Nothing of its own shows; a toast says what
- * happened. iOS need not be running: the Files app shows the files when it looks.
+ * happened. iOS need not be running. Apple product and invitation URLs go to panel review.
  */
 public final class SendActivity extends Activity {
     @Override
@@ -43,6 +44,16 @@ public final class SendActivity extends Activity {
             return;
         }
         Intent intent = getIntent();
+        // Never feed a browser link (including an explicitly targeted intent
+        // from another app) to the generic file sender or its content resolver.
+        if (intent != null && Intent.ACTION_VIEW.equals(intent.getAction())) {
+            String address = AppleLink.fromView(intent.getDataString());
+            if (address != null && unambiguous(intent)
+                    && Device.current(this) == Device.PHONE && Device.PHONE.installed(this))
+                GuestQuickActions.shareLink(this, address);
+            finish();
+            return;
+        }
         ArrayList<Uri> files = SharedFiles.files(intent);
         if (files.isEmpty()) {
             if (intent != null && Intent.ACTION_SEND.equals(intent.getAction())
@@ -80,6 +91,16 @@ public final class SendActivity extends Activity {
                 finish();
             });
         }, "send").start();
+    }
+
+    private static boolean unambiguous(Intent intent) {
+        if (intent.hasExtra(Intent.EXTRA_STREAM) || intent.hasExtra(Intent.EXTRA_TEXT)
+                || intent.hasExtra(Intent.EXTRA_HTML_TEXT)) return false;
+        ClipData clip = intent.getClipData();
+        if (clip == null) return true;
+        if (clip.getItemCount() != 1) return false;
+        ClipData.Item item = clip.getItemAt(0);
+        return intent.getData().equals(item.getUri()) && item.getIntent() == null && item.getText() == null;
     }
 
     private boolean copy(Uri u, File dir) {

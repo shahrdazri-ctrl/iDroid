@@ -41,6 +41,17 @@ final class AppleLink {
         return null;
     }
 
+    private String url() {
+        return (invitation ? "https://testflight.apple.com/join/" : "https://apps.apple.com/app/id") + id;
+    }
+
+    // A browser VIEW contains exactly one URI. Only text shares may carry a title.
+    static String fromView(String input) {
+        if (input == null || input.length() > 2048 || !input.equals(input.trim())) return null;
+        AppleLink link = parse(input);
+        return link == null ? null : link.url();
+    }
+
     // One atomic write, at most 19 bytes. Use only characters ignored by
     // older one-byte action readers, even if a beta code spells a command.
     static byte[] command(String input) {
@@ -94,7 +105,7 @@ final class AppleLink {
             if (!available(key, now)) return null;
             AppleLink link = pending;
             discard(key);
-            return (link.invitation ? "https://testflight.apple.com/join/" : "https://apps.apple.com/app/id") + link.id;
+            return link.url();
         }
     }
 }

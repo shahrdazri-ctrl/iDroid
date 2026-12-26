@@ -6,8 +6,10 @@ import static org.robolectric.Shadows.shadowOf;
 
 import android.app.Application;
 import android.app.Dialog;
+import android.content.ClipData;
 import android.content.Context;
 import android.content.Intent;
+import android.net.Uri;
 import android.os.Looper;
 import android.util.DisplayMetrics;
 import android.view.View;
@@ -201,14 +203,59 @@ public class AppleAppsTest {
     }
 
     private void reviewOnce(String address, String type, String expected) throws IOException {
-        prepare();
         Intent intent = new Intent(Intent.ACTION_SEND).setType(type).putExtra(Intent.EXTRA_TEXT, address);
+        reviewOnce(intent, expected);
+    }
+
+    private static Intent browser(String url) {
+        return new Intent(Intent.ACTION_VIEW, Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE);
+    }
+
+    @Test public void reviewBrowserProductOnce() throws IOException {
+        reviewOnce(browser("https://apps.apple.com/us/app/garageband/id408709785?source=browser#reviews"),
+                "https://apps.apple.com/app/id408709785");
+    }
+
+    @Test public void reviewBrowserInvitationOnce() throws IOException {
+        Intent link = browser("https://testflight.apple.com/join/ABcd0123?source=browser");
+        link.setClipData(ClipData.newRawUri("same", link.getData()));
+        reviewOnce(link, "https://testflight.apple.com/join/ABcd0123");
+    }
+
+    @Test public void rejectNonProductAndMixedViews() throws IOException {
+        prepare();
+        String valid = "https://apps.apple.com/app/id899247664";
+        Uri other = Uri.parse("content://other/doc");
+        Intent mixed = browser(valid);
+        mixed.setClipData(ClipData.newRawUri("other", other));
+        Intent two = browser(valid);
+        ClipData clips = ClipData.newRawUri("matching", two.getData());
+        clips.addItem(new ClipData.Item(other));
+        two.setClipData(clips);
+        for (Intent intent : new Intent[] {
+                browser("https://apps.apple.com.evil.example/app/id1"),
+                browser("https://apps.apple.com/us/account"),
+                browser("http://testflight.apple.com/join/ABcd0123"),
+                browser("content://other/doc"),
+                browser(valid).putExtra(Intent.EXTRA_STREAM, other),
+                browser(valid).putExtra(Intent.EXTRA_TEXT, valid),
+                mixed, two}) {
+            SendActivity activity = Robolectric.buildActivity(SendActivity.class, intent).create().get();
+            assertTrue(activity.isFinishing());
+            assertNull(shadowOf(activity).getNextStartedActivity());
+        }
+    }
+
+    private void reviewOnce(Intent intent, String expected) throws IOException {
+        prepare();
         SendActivity share = Robolectric.buildActivity(SendActivity.class, intent).create().get();
         assertTrue(share.isFinishing());
         Intent launch = shadowOf(share).getNextStartedActivity();
         assertNotNull(launch);
         assertEquals(GuestQuickActions.APPS, launch.getAction());
         assertNull(launch.getData());
+        assertNull(launch.getClipData());
+        assertEquals(1, launch.getExtras().size());
         assertFalse(launch.hasExtra(Intent.EXTRA_TEXT));
         assertFalse(launch.hasExtra(Intent.EXTRA_SUBJECT));
         String key = launch.getStringExtra(GuestQuickActions.APP_REFERENCE);

@@ -196,8 +196,9 @@ and their copies under `build/phone-ui`. These dependencies are test-only.
 
 Robolectric runs the compiled app code and resources on Android 16 and 17.
 The tests open the Apps dialogs, cancel requests during boot, check
-the service consent text and simulate a shared GarageBand listing. They
-also check that a request arriving before focus, resume or expansion
+the service consent text and simulate sharing and opening GarageBand and
+TestFlight links from Android. They reject mixed links and attachments,
+check one-time review and verify that a request arriving before focus, resume or expansion
 from picture-in-picture opens once. The simulated guest never receives
 a command. No Apple Account or guest files are needed.
 

@@ -55,6 +55,20 @@ class GuideTest(unittest.TestCase):
                        {"package": "com.android.systemui"}):
             self.assertIsNone(self.point(self.row, {**self.button, **update}))
 
+    def test_links_are_package_scoped_without_launching_the_handler(self):
+        check = guide["check_link_filters"]
+        handler = guide["PACKAGE"] + "/dev.idroid.panel.SendActivity"
+        query = mock.Mock(side_effect=[handler] * 3 + ["No activities found"] * 5)
+        with mock.patch.dict(check.__globals__, adb=query):
+            check()
+        for call in query.call_args_list:
+            self.assertEqual(("shell", "cmd", "package", "query-activities"), call.args[:4])
+            self.assertEqual(("-p", guide["PACKAGE"]), call.args[-2:])
+        for result in (handler, "", handler + "\n" + handler):
+            with mock.patch.dict(check.__globals__, adb=mock.Mock(return_value=result)):
+                with self.assertRaises(RuntimeError):
+                    check()
+
     def test_welcome_diagnostics_omit_unknown_values(self):
         value = guide["summary"]([self.row, self.button, {"package": guide["PACKAGE"], "text": "private"},
                                   {"package": "secret"}, {**self.button, "bounds": "private"}])

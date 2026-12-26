@@ -103,6 +103,12 @@ sign-in, setup, authorization and installation prompts.
 | `H` | Account management on account.apple.com |
 | `O` | iCloud.com |
 
+The Android panel accepts text shares and browser VIEW intents for HTTPS
+product links on apps.apple.com and invitations on testflight.apple.com.
+It strips queries and fragments. The exported activity passes a one-use
+reference, valid in that process for two minutes, to the review dialog.
+Browser links mixed with streams or unrelated clip items are rejected.
+
 After user review, a product link sends `[s` followed by 1–12 decimal
 digits with no leading zero and `]`. A TestFlight invitation sends `[t`
 followed by the 16 lowercase hexadecimal digits of an eight-character

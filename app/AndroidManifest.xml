@@ -205,6 +205,21 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="*/*" />
             </intent-filter>
+            <!-- Offer Open with when Android allows it. No domain verification
+                 or automatic forwarding. SendActivity reviews each URL. -->
+            <intent-filter android:label="@string/apple_link">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" android:host="apps.apple.com" android:pathPrefix="/app/" />
+                <data android:pathPattern="/../app/.*" />
+            </intent-filter>
+            <intent-filter android:label="@string/apple_link">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" android:host="testflight.apple.com" android:pathPrefix="/join/" />
+            </intent-filter>
         </activity>
         <!-- iOS's files in Android's Files app and file pickers (IosFiles). -->
         <provider
