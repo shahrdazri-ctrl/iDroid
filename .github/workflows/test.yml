@@ -63,6 +63,10 @@ on:
         type: boolean
         description: In the disposable iPhone session, verify category browsing and request only free TestFlight. Stop at any approval or login.
         default: false
+      store_compositor:
+        type: boolean
+        description: Store-only run at HD+ with Vulkan composition. Select iphone_session, iphone_gpu and verify_store. Leave camera_probe and ipa_lifecycle off.
+        default: false
       camera_probe:
         type: boolean
         description: With iphone_session and iphone_gpu, let the test IPA access only the software pattern on the disposable Linux guest.
@@ -77,7 +81,7 @@ on:
 # early, often still waiting for a Mac, it keeps none, so each pull request would wait for a Mac
 # to build the same ones. Pushes to main while one runs wait, the newest only.
 concurrency:
-  group: test-${{ github.ref }}${{ inputs.alternate_mac && '-alternate' || '' }}
+  group: test-${{ github.ref }}${{ inputs.alternate_mac && '-alternate' || '' }}${{ inputs.store_compositor && '-compositor' || '' }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 permissions:
@@ -109,6 +113,11 @@ jobs:
       gpu_perf: ${{ steps.filter.outputs.gpu_perf }}
       host_py: ${{ steps.filter.outputs.host_py }}
     steps:
+      - name: Validate the App Store compositor test options
+        if: inputs.store_compositor && (!inputs.iphone_session || !inputs.iphone_gpu || !inputs.verify_store || inputs.camera_probe || inputs.ipa_lifecycle)
+        run: |
+          echo "::error::Select iphone_session, iphone_gpu and verify_store with store_compositor. Leave camera_probe and ipa_lifecycle off."
+          exit 1
       - uses: actions/checkout@v7
         with:
           fetch-depth: 2
@@ -794,7 +803,7 @@ jobs:
           scripts/bench-compare.py --summary "$GITHUB_STEP_SUMMARY" "$IDROID_LOCAL_DIR/root" \
             build/android/ikernel-base build/android/ikernel
       # Keep the Android presentation path out of this Linux test. The
-      # session restricts Vulkan to the two native apps, camera and probe.
+      # store_compositor test also enables Vulkan for backboardd.
       - name: Select Mesa software Vulkan for the iPhone Metal test
         if: inputs.iphone_session && inputs.iphone_gpu
         run: |
@@ -823,6 +832,7 @@ jobs:
         timeout-minutes: 25
         env:
           IDROID_VERIFY_STORE: ${{ inputs.verify_store && '1' || '0' }}
+          IDROID_STORE_COMPOSITOR: ${{ inputs.store_compositor && '1' || '0' }}
           IDROID_CAMERA_PROBE: ${{ inputs.camera_probe && inputs.iphone_gpu && '1' || '0' }}
           IDROID_IPA_LIFECYCLE: ${{ inputs.ipa_lifecycle && '1' || '0' }}
         run: |

@@ -319,6 +319,17 @@ it requires iOS registration followed by a TestFlight foreground launch.
 An unverified step fails this optional check. No App Store account or
 download is exported from the runner.
 
+For a separate test of first launch at 720 × 1544, enable
+**store_compositor** along with **iphone_session**, **iphone_gpu** and
+**verify_store**. Leave **camera_probe** and **ipa_lifecycle** off. This
+mode opens the native App Store first on a fresh root. It requests Vulkan
+composition with the APK's vibrancy clamp and reads the resulting frames
+back through the panel link. It uses the same browsing and free TestFlight
+checks. The log counts swap, present and error events in the first 16 MiB
+of the temporary graphics log. This run omits the sideload and additional
+boot tests. Linux software Vulkan can help diagnose a missing button but
+does not measure Adreno performance.
+
 The SwiftUI probe also checks UIKit resolution of synthetic images at
 two scales from a compiled asset catalog. It loads a separate loose PNG
 and checks that a missing resource returns nil. These results only cover

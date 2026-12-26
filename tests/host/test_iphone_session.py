@@ -152,6 +152,49 @@ class SessionTest(unittest.TestCase):
             proc.terminate.assert_called_once()
             proc.wait.assert_called_once()
 
+    def test_store_only_composition_counts_events_without_printing_trace_data(self):
+        render, session = check["rendering_args"], check["gpu_session"]
+        args = render(True, True)
+        self.assertIn("CA_VIBRANT_CLAMP_LIMIT=1", args)
+        self.assertNotIn("CA_DISABLE_ASYNCHRONOUS=1", args)
+        self.assertIn("RB_DISABLE_GPU=1", args)
+        with tempfile.TemporaryDirectory() as work, mock.patch("subprocess.Popen") as launch, \
+                mock.patch("pathlib.Path.resolve", return_value=Path("/fixture/gpu-host")), \
+                mock.patch.dict(session.__wrapped__.__globals__, wait_for=lambda *args: True), \
+                contextlib.redirect_stdout(io.StringIO()) as output:
+            launch.return_value.poll.return_value = None
+            with session(work, True, True) as options:
+                self.assertEqual(options, ["--gpu", str(Path(work) / "gpu")])
+                self.assertIn("--trace-frames", launch.call_args.args[0])
+                with (Path(work) / "gpu.log").open("ab") as log:
+                    log.write(b"frame: op=swap surface=123456\nframe: op=present surface=234567\n"
+                              b"unrelated private text\npipeline refused: private\n")
+            self.assertIn("1 1 1 0", output.getvalue())
+            self.assertNotIn("private", output.getvalue())
+            self.assertNotIn("123456", output.getvalue())
+            launch.return_value.terminate.assert_called_once()
+
+    def test_store_compositor_requires_separate_consent_and_never_stages_a_probe(self):
+        main = check["main"]
+        with tempfile.TemporaryDirectory() as work, mock.patch("subprocess.run"), \
+                mock.patch.dict(os.environ, GITHUB_EVENT_NAME="workflow_dispatch", IDROID_TARGET="local",
+                                RUNNER_OS="Linux", RUNNER_ARCH="ARM64", IDROID_LOCAL_DIR=work,
+                                IDROID_STORE_COMPOSITOR="1", IDROID_SESSION_GPU="1", IDROID_VERIFY_STORE="1",
+                                IDROID_IPA_LIFECYCLE="0", IDROID_CAMERA_PROBE="0"):
+            boot, stage = mock.Mock(return_value=([], False)), mock.Mock()
+            with mock.patch.dict(main.__globals__, processes=lambda kernel: set(), boot=boot, stage_probe=stage):
+                for key, value in (("IDROID_VERIFY_STORE", "0"), ("IDROID_SESSION_GPU", "0"),
+                                   ("IDROID_IPA_LIFECYCLE", "1"), ("IDROID_CAMERA_PROBE", "1")):
+                    with mock.patch.dict(os.environ, {key: value}), self.assertRaises(SystemExit):
+                        main()
+                boot.assert_not_called()
+                main()
+                boot.assert_called_once_with(Path(work).resolve(), None, None, True, phase="store-gpu")
+                boot.return_value = (["category browsing"], False)
+                with self.assertRaisesRegex(RuntimeError, "category browsing"):
+                    main()
+                stage.assert_not_called()
+
     def test_offscreen_session_fails_and_stops_if_device_never_becomes_ready(self):
         session = check["gpu_session"]
         with tempfile.TemporaryDirectory() as work, mock.patch("subprocess.Popen") as launch, \

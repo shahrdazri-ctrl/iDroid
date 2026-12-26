@@ -1839,7 +1839,7 @@ def request_service_report(proc, home):
 
 
 def verify_store(proc, kernel, sock, frames, outcome):
-    """Manual check, only on the workflow's fresh unsigned-in second boot."""
+    """Manual check, only on the workflow's disposable signed-out guest."""
     home = kernel.parent
     state = home / "root/private/var/idroid"
     request = state / "session-check-testflight"
@@ -1951,8 +1951,11 @@ def inspect(proc, kernel, sock, address, job, developer, camera=None, phase="sta
         return lifecycle_checks(proc, kernel, sock, frames, 2), False
     if job is None:
         wide = phase == "wide"
+        compositor = phase == "store-gpu"
         failed = []
-        if wide:
+        if compositor:
+            print("Requesting the App Store first at 360 x 772 points with 2x backing")
+        elif wide:
             print("Requesting the App Store at 520 x 1116 points with 2x backing")
         else:
             reopen_developer(proc, kernel, frames)
@@ -1969,7 +1972,7 @@ def inspect(proc, kernel, sock, address, job, developer, camera=None, phase="sta
         system_resolver(home)
         if os.environ.get("IDROID_VERIFY_STORE") == "1":
             missing = verify_store(proc, kernel, sock, frames, outcome)
-            return failed + missing, not wide and wide_intro_check(missing, kernel, frames)
+            return failed + missing, not (wide or compositor) and wide_intro_check(missing, kernel, frames)
         return failed, False
     data = request_service_report(proc, home)
     account = launch(proc, kernel, sock, frames, "Preferences", b"P")
@@ -2128,12 +2131,12 @@ def settings_events(events):
     return sorted(observed)[:8]
 
 
-def rendering_args(accelerated_apps):
-    """Match the panel's CPU compositor and apps-only rendering options."""
+def rendering_args(accelerated_apps, compositor=False):
+    """Match the APK's CPU, apps-only or full composition environment."""
     # Kernel.java disables asynchronous layers when backboardd draws on
     # the CPU. In Gpu.addRenderingEnvironment the apps-only mode still
     # disables GPU RenderBox and compressed Core Animation image uploads.
-    args = ["CA_DISABLE_ASYNCHRONOUS=1"]
+    args = ["CA_VIBRANT_CLAMP_LIMIT=1"] if compositor else ["CA_DISABLE_ASYNCHRONOUS=1"]
     if accelerated_apps:
         args += ["CA_DISABLE_PRECOMPILED_PIPELINES=1", "CA_DISABLE_COMPRESSED_CG_IMAGES=1",
                  "RB_DISABLE_GPU=1", "CA_DISABLE_COMPUTE_BLUR=1", "CA_DISABLE_BACKDROP_COMPUTE=1",
@@ -2141,9 +2144,17 @@ def rendering_args(accelerated_apps):
     return [arg for entry in args for arg in ("--system-env", entry)]
 
 
+def display_events(log):
+    """Count display requests without retaining surface identifiers or log text."""
+    with log.open("rb") as events:
+        data = events.read(16 << 20)
+    return tuple(data.count(tag) for tag in (b"frame: op=swap ", b"frame: op=present ",
+                                              b"pipeline refused:", b"device's copy was not written"))
+
+
 @contextlib.contextmanager
-def gpu_session(work, enabled):
-    """Expose Vulkan to the apps under test and the camera service."""
+def gpu_session(work, enabled, compositor=False):
+    """Expose Vulkan to selected apps, or to the compositor in a store-only trial."""
     if not enabled:
         yield []
         return
@@ -2154,7 +2165,8 @@ def gpu_session(work, enabled):
     if os.getenv("VK_DRIVER_FILES"):
         env["VK_DRIVER_FILES"] = os.environ["VK_DRIVER_FILES"]
     with log.open("xb") as events:
-        proc = subprocess.Popen([str(host), "--surface-ram", "256", str(address)],
+        options = ["--trace-frames"] if compositor else ["--surface-ram", "256"]
+        proc = subprocess.Popen([str(host), *options, str(address)],
                                 cwd=work, env=env, start_new_session=True, stdin=subprocess.DEVNULL,
                                 stdout=subprocess.DEVNULL, stderr=events)
     try:
@@ -2171,8 +2183,14 @@ def gpu_session(work, enabled):
         programs = ("cameracaptured", "DevRunner", "Preferences", "AppStore", "Camera")
         if os.getenv("IDROID_CAMERA_PROBE") == "1":
             programs += ("CamRunner",)
-        print("Offscreen Vulkan host ready for", *programs)
-        yield ["--gpu", str(address), *(arg for name in programs for arg in ("--gpu-only", name))]
+        if compositor:
+            # The Linux GPU host has no Android window. ikernel waits on
+            # the render event and reads back the IOSurface on the panel link.
+            print("Offscreen Vulkan host ready for system composition")
+            yield ["--gpu", str(address)]
+        else:
+            print("Offscreen Vulkan host ready for", *programs)
+            yield ["--gpu", str(address), *(arg for name in programs for arg in ("--gpu-only", name))]
         if proc.poll() is not None:
             raise RuntimeError("offscreen GPU stopped during the iPhone session")
     finally:
@@ -2183,11 +2201,14 @@ def gpu_session(work, enabled):
             except subprocess.TimeoutExpired:
                 proc.kill()
                 proc.wait()
+        if compositor:
+            print("Display events  swaps, presents, pipeline refusals, failed downloads", *display_events(log))
 
 
 def boot(home, job, developer, offscreen, phase="standard"):
     kernel = home / "ikernel"
     root = home / "root"
+    compositor = phase == "store-gpu"
     capture = root / "private/var/idroid/session-capture"
     if offscreen:
         capture.parent.mkdir(mode=0o755, exist_ok=True)
@@ -2197,14 +2218,19 @@ def boot(home, job, developer, offscreen, phase="standard"):
     # negotiate its socket during boot and AVFoundation discovery too.
     bridge = iphone_camera.Camera(home / "camera.sock") if offscreen else contextlib.nullcontext()
     with tempfile.TemporaryDirectory() as work, socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock, \
-            gpu_session(work, offscreen) as gpu_args, bridge as camera:
+            gpu_session(work, offscreen, compositor) as gpu_args, bridge as camera:
         address = Path(work) / "panel"
         # The optional wide boot is the Android 520 pt width at the
         # S23 Ultra screen ratio and 2x quality. Keep iPhone identity.
-        display = "1040x2232@2" if phase == "wide" else "1080x2316@3" if job or phase == "relaunch" else "1170x2532@3"
+        if compositor:
+            display = "720x1544@2"
+        elif phase == "wide":
+            display = "1040x2232@2"
+        else:
+            display = "1080x2316@3" if job or phase == "relaunch" else "1170x2532@3"
         args = [str(kernel), "--root", str(root), "--panel-port", "0", "--panel-socket",
                 str(address), "--audio-socket", str(address.with_name("audio")),
-                "--phone-display", display, *gpu_args, *rendering_args(offscreen), "/sbin/launchd"]
+                "--phone-display", display, *gpu_args, *rendering_args(offscreen, compositor), "/sbin/launchd"]
         events = Path(work) / "events"
         with events.open("xb") as log:
             proc = subprocess.Popen(args, cwd=home, start_new_session=True, stdin=subprocess.DEVNULL,
@@ -2253,9 +2279,19 @@ def main():
     ready = var / "idroid/home-ready"
     if ready.exists() or processes(home / "ikernel"):
         sys.exit("Expected a fresh, stopped CI root.")
+    offscreen = os.getenv("IDROID_SESSION_GPU") == "1"
+    if os.getenv("IDROID_STORE_COMPOSITOR") == "1":
+        if (not offscreen or os.getenv("IDROID_VERIFY_STORE") != "1" or
+                os.getenv("IDROID_CAMERA_PROBE") == "1" or os.getenv("IDROID_IPA_LIFECYCLE") == "1"):
+            sys.exit("The store compositor test requires iphone_gpu and verify_store without other probes.")
+        subprocess.run(["build/host/fwprep", "locale", "-root", str(home / "root"),
+                        "-reducetransparency", "no"], check=True)
+        missing, _ = boot(home, None, None, True, phase="store-gpu")
+        if missing:
+            raise RuntimeError("unverified App Store compositor checks " + ", ".join(missing))
+        return
     job = stage_probe(home)
     developer = stage_probe(home, "DevProbe.ipa")
-    offscreen = os.getenv("IDROID_SESSION_GPU") == "1"
     problems, _ = boot(home, job, developer, offscreen)
     prepare_reboot(home, "--")
     if os.getenv("IDROID_IPA_LIFECYCLE") == "1":
