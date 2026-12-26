@@ -144,6 +144,29 @@ class StoreTest(unittest.TestCase):
             self.frames.closed = True
             self.assertFalse(check(missing, None, self.frames))
 
+    def test_product_link_gets_a_fresh_transition_only_from_a_confirmed_intro(self):
+        verify = session["verify_store"]
+        with tempfile.TemporaryDirectory() as work, mock.patch.dict(os.environ, {
+                "GITHUB_EVENT_NAME": "workflow_dispatch", "IDROID_TARGET": "local",
+                "IDROID_VERIFY_STORE": "1"}, clear=True):
+            kernel = Path(work) / "ikernel"
+            for success, intro in ((True, False), (False, False), (False, True)):
+                events = []
+                def home(*args):
+                    events.append("home")
+                def launch(*args):
+                    events.append(args[-1])
+                    return False
+                with mock.patch.dict(verify.__globals__, home_button=home, launch=launch,
+                        foreground=lambda *_: True, processes=lambda *_: {"AppStore"},
+                        confirmed_feature_list=lambda *_: intro), \
+                        mock.patch.object(store, "browse", return_value=success), \
+                        mock.patch.object(store, "request_get") as get:
+                    missing = verify(None, kernel, None, self.frames, "++-+++++")
+                    self.assertEqual(events, ["home", b"T"] if intro else [b"T"])
+                    self.assertIn("TestFlight Get", missing)
+                    get.assert_not_called()
+
     def test_no_implicit_install_and_no_action_on_sign_in(self):
         verify = session["verify_store"]
         with tempfile.TemporaryDirectory() as work:

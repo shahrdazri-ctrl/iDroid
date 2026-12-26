@@ -881,8 +881,12 @@ def observe_screen(proc, kernel, sock, frames, name, action, target, registratio
                     time.sleep(1)
                     continue
                 heading_candidate = None
-                if attempt < last and status in ("title-position-or-confidence", "feature-list-unconfirmed",
-                                             "multiple-titles", "other-controls"):
+                if attempt < last and (heading or status in ("title-position-or-confidence",
+                        "feature-list-unconfirmed", "multiple-titles", "other-controls")):
+                    if heading:
+                        # The sequence can change during the extra crops on
+                        # the first read. Keep both confirmations mandatory.
+                        print("AppStore  sheet changed while reading, waiting for a settled frame")
                     time.sleep(1)
                     continue
             if attempt == 0 and action == b"P" and "sign-in-choices" in flags:
@@ -1705,6 +1709,12 @@ def verify_store(proc, kernel, sock, frames, outcome):
     else:
         # A product can still open directly if the category navigation did
         # not load. Require an actual product page before deciding to tap.
+        if not browsed and active() and confirmed_feature_list(kernel, frames):
+            # A URL sent to the already-frontmost store can leave the
+            # framebuffer unchanged. Open the link from SpringBoard so
+            # the foreground and frame checks describe a fresh transition.
+            print("Store check  returning Home before the product link")
+            home_button(proc, kernel, sock)
         opened = launch(proc, kernel, sock, frames, "AppStore", b"T")
         if opened:
             sent = iphone_store.request_get(frames, active, read_panel, tap)
@@ -1738,14 +1748,20 @@ def verify_store(proc, kernel, sock, frames, outcome):
 
 def wide_intro_check(missing, kernel, frames):
     """Try a different supported display only while still behind a feature list."""
-    if ("category browsing" not in missing or "TestFlight Get" not in missing or
-            frames.closed or not frames.last or not foreground(kernel, b"I")):
+    return ("category browsing" in missing and "TestFlight Get" in missing
+            and confirmed_feature_list(kernel, frames))
+
+
+def confirmed_feature_list(kernel, frames):
+    if frames.closed or not frames.last or not foreground(kernel, b"I"):
         return False
     frame = frames.last
     for mode in ("11", "6"):
         flags, boxes = read_panel(b"I", frame, mode)
         # No payment, account, privacy decision, error, or ambiguous button.
-        if not store_intro_scroll(tuple(f for f in flags if f != "store-tabs"), boxes, frame):
+        eligible = store_intro_scroll(tuple(f for f in flags if f != "store-tabs"), boxes, frame)
+        print("Store check  informational list only", eligible)
+        if not eligible:
             return False
     return not frames.closed and frames.last == frame and foreground(kernel, b"I")
 

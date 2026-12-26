@@ -99,6 +99,15 @@ platform, touch and JavaScript. AuthenticationServices created an Apple
 ID request with no scopes. No authorization was requested. The camera
 test deferred Photographic Styles and saw Photo, with zero preview frames.
 
+The [first live install check](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/51962791823/job/160667926920)
+failed. Both boots resolved Apple's public TestFlight metadata. Settings
+showed the Apple Account identifier form and the sign-up form opened in
+Safari. App Store still displayed What's New after scrolling and reboot.
+The TestFlight URL sent to the foreground store produced no new frame
+within 45 seconds. The test did not verify two categories or send Get.
+TestFlight stayed uninstalled. The run recorded no pressure exit for the
+monitored account daemons. It saw an idle exit for devicecheckd.
+
 ### Public browsing from Android
 
 The **Browse apps.apple.com in Android** menu item opens the public site.
@@ -216,6 +225,14 @@ rotates and scales 32 rows at a time. At 4096 × 3072 its additional ARGB
 bitmap needs 512 KiB instead of 48 MiB. The source bitmap and NV12 output
 still require separate storage. All eight EXIF orientations were compared
 against a full-frame reference on Android, including partial final strips.
+
+The [Android 16 software camera run](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/51964829872/job/160669221664)
+used the APK's CameraLink with a separate test-only foreground activity.
+Both front and rear emulator cameras sent varying NV12 preview pixels,
+one still image and a second capture across pause and resume. That check
+ends at the private socket. In the iPhone run above, Apple's Camera app
+reached Photo mode and the provider created the camera device, but no
+video start reached the provider.
 
 The test used the production Java CameraLink with simulated Camera2 services
 and a local socket. A test reader checked announced dimensions, frame tags,
