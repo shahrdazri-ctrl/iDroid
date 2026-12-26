@@ -528,6 +528,12 @@ class SessionTest(unittest.TestCase):
         with mock.patch.dict(target.__globals__, {"recognize": recognize}):
             self.assertEqual(target(uncertain, 360, 800, frame), target(words, 360, 800))
             self.assertEqual(recognize.call_args.args[0:3], (b"P", 360, 27))
+            overlapping = [(*words[0][:3], 54, *words[0][4:]), *words[1:]]
+            self.assertIsNone(target(overlapping, 360, 800))
+            self.assertEqual(target(overlapping, 360, 800, frame), target(words, 360, 800))
+            self.assertIsNone(target([(*words[0][:3], 62, *words[0][4:]), *words[1:]], 360, 800, frame))
+            chevron = [*words[:-1], ("account?›", *words[-1][1:])]
+            self.assertEqual(target(chevron, 360, 800), target(words, 360, 800))
             for other in (crop[:-1], [*crop, ("next", *crop[-1][1:])], [(*crop[0][:5], 76), *crop[1:]],
                           [(s, x + 25, y, w, h, v) for s, x, y, w, h, v in crop]):
                 recognize.return_value = ((), other)
@@ -607,6 +613,10 @@ class SessionTest(unittest.TestCase):
         boxes = [(s, 143, 129, 55, 27, 98) for s in text.split()]
         boxes.append(("features", 120, 645, 92, 20, 86))
         self.assertEqual(title(flags, boxes, frame), (170.5/360, 142.5/800))
+        high = [boxes[0], ("new", 62, 67, 39, 12, 96), *boxes[2:]]
+        self.assertEqual(title(flags, high, frame), (81.5/360, 73/800))
+        self.assertIsNone(title(flags, [boxes[0], ("new", 62, 19, 39, 12, 96), *boxes[2:]], frame))
+        self.assertIsNone(title(flags, [boxes[0], ("new", 62, 67, 39, 8, 96), *boxes[2:]], frame))
         for added in ("privacy", "settings", "sign in", "continue", "allow", "redeem", "get",
                       "payment", "new", "buy", "agree", "next", "done", "offer"):
             self.assertIsNone(title(flags, boxes + [(added, *boxes[1][1:])], frame))

@@ -431,9 +431,13 @@ def store_regions(frame):
         yield label, coverage, *flags, *(s.replace(" ", "-") for s in extra)
 
 
+def question_text(token):
+    return token.replace("’", "'").removesuffix("›").removesuffix("?")
+
+
 def registration_link(boxes, width, height, frame=None):
     """A navigation link on the two-method sheet, never an account form."""
-    labels = [(b[0].replace("’", "'").removesuffix("?"), *b[1:]) for b in boxes]
+    labels = [(question_text(b[0]), *b[1:]) for b in boxes]
     lines = []
     for label in ("don't have an apple account", "don't have an account", "create a free apple account",
                   "create apple account", "create an apple account", "create new apple account"):
@@ -448,11 +452,21 @@ def registration_link(boxes, width, height, frame=None):
     # The apostrophe in the first word can lower full-page OCR confidence.
     # Never relax the final confidence requirement or act on the crop alone.
     target = next(row_positions(row, width, height, words, .46, .95, minimum=40), None)
-    if not target or not .3 < target[0] < .7:
-        return None
-    if min(b[5] for b in row) >= 80:
+    if target and .3 < target[0] < .7 and min(b[5] for b in row) >= 80:
         return target
     if not frame or frame[:2] != (width, height) or words[0] != "don't":
+        return None
+    if not target:
+        # Sparse OCR sometimes overlaps two adjacent blue words by
+        # a few pixels. Use this approximate location only to validate a
+        # separate full-width line reading. Never tap this estimate.
+        if (min(b[5] for b in row) < 40 or row[0][5] < 80 or
+                any(not (-.01 * width <= b[1] - a[1] - a[3] <= .07 * width and
+                         abs(b[2] - a[2]) <= .012 * height) for a, b in zip(row, row[1:]))):
+            return None
+        target = ((row[0][1] + row[-1][1] + row[-1][3]) / (2 * width),
+                  (row[0][2] + row[0][4] / 2) / height)
+    if not .3 < target[0] < .7 or not .46 < target[1] < .95:
         return None
     rgba = frame[3]
     if len(rgba) != 4 * width * height or len(rgba) > panel.MAX_FRAME_BYTES:
@@ -464,7 +478,7 @@ def registration_link(boxes, width, height, frame=None):
         return None
     gray = b"".join(rgba[4 * width * y:4 * width * (y + 1):4] for y in range(top, bottom))
     _, line = recognize(b"P", width, bottom - top, gray, "7")
-    check = [(b[0].replace("’", "'").removesuffix("?"), b[1], b[2] + top, *b[3:]) for b in line]
+    check = [(question_text(b[0]), b[1], b[2] + top, *b[3:]) for b in line]
     if tuple(b[0] for b in check) != words:
         return None
     second = next(row_positions(check, width, height, words, .46, .95, minimum=85), None)
@@ -639,26 +653,32 @@ def scroll_sheet(sock):
     panel.touch(sock, 2, .82, .33)
 
 
-def store_sheet_heading(flags, boxes, frame):
+def sheet_title_check(flags, boxes, frame):
     """Identify the heading of a read-only What's New sheet above visible store tabs."""
     if not frame or set(flags) != {"store-tabs", "store-text", "whats-new-text", "store-intro"}:
-        return None
+        return None, "other-screen"
     # The loaded tabs behind a sheet disqualify every button. Only allow
     # dragging the title of the familiar informational feature list.
     if not store_intro_scroll(tuple(f for f in flags if f != "store-tabs"), boxes, frame):
-        return None
+        return None, "feature-list-unconfirmed"
     words = intro_words(boxes)
     if any(" " + s + " " in words for s in ("account", "subscribe", "free trial", "purchase history",
                                               "redeem", "pre order", "price", "offer", "settings")):
-        return None
+        return None, "other-controls"
     width, height = frame[:2]
     hits = []
     for token, x, y, w, h, confidence in boxes:
-        if token == "new" and confidence >= 85 and .25 * width < x + w / 2 < .85 * width:
+        if token == "new" and confidence >= 85 and .12 * width < x + w / 2 < .88 * width:
             center = (y + h / 2) / height
-            if .115 < center < .31 and .016 < h / height < .064:
+            if .062 < center < .32 and .011 < h / height < .064:
                 hits.append(((x + w / 2) / width, center))
-    return hits[0] if len(hits) == 1 else None
+    if len(hits) == 1:
+        return hits[0], "identified"
+    return None, "title-position-or-confidence" if not hits else "multiple-titles"
+
+
+def store_sheet_heading(flags, boxes, frame):
+    return sheet_title_check(flags, boxes, frame)[0]
 
 
 def pull_sheet(sock, start):
@@ -721,8 +741,8 @@ def observe_screen(proc, kernel, sock, frames, name, action, target, registratio
             else:
                 scroll_candidate = None
             if action == b"I" and tapped <= {"scroll"} and "store-tabs" in flags and "store-intro" in flags:
-                heading = store_sheet_heading(flags, boxes, frame)
-                print("AppStore  informational sheet title", "identified" if heading else "unconfirmed")
+                heading, status = sheet_title_check(flags, boxes, frame)
+                print("AppStore  informational sheet title", status)
                 if heading and frames.last == frame:
                     confirmed = heading_candidate and heading_candidate[0] == frame and all(
                         abs(a - b) < .01 for a, b in zip(heading_candidate[1], heading))
@@ -738,6 +758,9 @@ def observe_screen(proc, kernel, sock, frames, name, action, target, registratio
                     time.sleep(1)
                     continue
                 heading_candidate = None
+                if attempt < 3 and status in ("title-position-or-confidence", "feature-list-unconfirmed"):
+                    time.sleep(1)
+                    continue
             if attempt == 0 and action == b"P" and "sign-in-choices" in flags:
                 # Only fixed UI variants. Do not output the underlying text.
                 labels = " " + " ".join(b[0].strip(".,:?!") for b in boxes) + " "
@@ -757,7 +780,10 @@ def observe_screen(proc, kernel, sock, frames, name, action, target, registratio
                         print("Settings registration label",
                               "ambiguous" if len(first) != 1 else
                               "outside link area" if not .46 < first[0][2] / frame[1] < .95 else
-                              "low confidence" if first[0][5] < 80 else "needs context")
+                              "low confidence" if first[0][5] < 80 else
+                              "other controls" if registration_link(boxes, *frame[:2], frame) else
+                              "line geometry" if next((b for b in boxes if question_text(b[0]) == "account"
+                                                       and b[2] > frame[1] * .46), None) else "word boundaries")
                     # Before navigating to the account setup screen, require
                     # two independent OCR passes on the same settled frame.
                     if row and frames.last == frame:
