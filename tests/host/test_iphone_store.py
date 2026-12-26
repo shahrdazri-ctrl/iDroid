@@ -229,9 +229,22 @@ class StoreTest(unittest.TestCase):
             path.write_bytes(b"ikernel:   write fd 2: private@example.com NSURLErrorDomain Code=-1003 \n"
                              b"ikernel: [pid 8 fd 2] AMSErrorDomain Code=-1202 http://example.invalid\n"
                              b"ikernel:   write fd 1: ASDErrorDomain\n"
+                             b"private payload ASDErrorDomain\n"
                              b"ikernel:   write fd 2: NSURLErrorDomain Code=-12020\n")
             self.assertEqual(session["store_error_signals"](path),
-                             [("AMSErrorDomain", 1), ("NSURLErrorDomain", 2), ("host not found", 1)])
+                             [("AMSErrorDomain", 1), ("ASDErrorDomain", 1), ("NSURLErrorDomain", 2),
+                              ("host not found", 1), ("stderr records", 3)])
+
+    def test_store_lookup_counts_exclude_unrelated_apps_and_unknown_names(self):
+        with tempfile.TemporaryDirectory() as work:
+            folder = Path(work) / "private/var/log"
+            folder.mkdir(parents=True)
+            log = folder / "launchd.log"
+            log.write_bytes(b"failed lookup: name = com.apple.xpc.amsaccountsd, requestor = AppStore[70]\n"
+                            b"failed lookup: name = com.apple.private, requestor = appstored[92]\n"
+                            b"failed lookup: name = com.apple.apsd, requestor = Unrelated[7]\n")
+            self.assertEqual(session["store_service_lookups"](Path(work)),
+                             [("amsaccountsd", 1), ("files", 1), ("other", 1)])
 
     def test_account_shortcut_after_two_stable_offline_readings_only(self):
         check = session["confirmed_store_error"]

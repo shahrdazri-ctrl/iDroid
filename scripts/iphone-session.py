@@ -38,6 +38,7 @@ from iphone_trials import trial_record as probe_record
 WATCH = frozenset(("launchd", "SpringBoard", "backboardd", "configd", "idroid-dns",
                    "idroid-installd", "lsd", "Preferences", "AppStore", "accountsd",
                    "akd", "appleaccountd", "amsaccountsd", "appstored", "itunesstored", "devicecheckd",
+                   "jetpackassetd", "amsengagementd", "apsd", "storekitd", "trustd", "nsurlsessiond",
                    "MobileSafari", "Runner", "DevRunner", "cameracaptured", "Camera", "Files", "TestFlight",
                    "DocumentsApp", "fileproviderd", "PhotosFileProvi", "com.apple.Docum"))
 STATUS = {"+": "ok", "-": "unavailable", "?": "unknown", "H": "HTTP error",
@@ -2317,7 +2318,14 @@ def store_error_signals(events):
                   b"no storefront", b"network unavailable", b"cannot connect", b"bag load failed",
                   b"invalid response", b"no such process", b"connection invalidated")
     for line in event_lines(events):
-        if b"write fd 2:" not in line and b" fd 2]" not in line:
+        # stderr can pass straight through to the file, or be mirrored
+        # by the guest's trap log. Ignore the separate stdout mirror.
+        if b"write fd 1:" in line or b" fd 1]" in line:
+            continue
+        if b"write fd 2:" in line or b" fd 2]" in line:
+            totals["stderr records"] += 1
+        if b"Error" not in line and b"error" not in line and b"fail" not in line and b"connect" not in line \
+                and b"invalid" not in line and b"no " not in line and b"unavailable" not in line:
             continue
         for code in url.findall(line):
             if code in errors:
@@ -2326,6 +2334,29 @@ def store_error_signals(events):
             if label in line:
                 totals[label.decode("ascii")] += 1
     return sorted(totals.items())
+
+
+def store_service_lookups(root):
+    """Count failed service lookups requested by known App Store clients only."""
+    folder = root / "private/var/log"
+    if not folder.is_dir() or not folder.resolve().is_relative_to(root.resolve()):
+        return "log directory unavailable"
+    pattern = re.compile(rb"failed lookup: name = ([A-Za-z0-9._-]+),[^\r\n]*requestor = "
+                         rb"(?:AppStore|amsaccountsd|appstored|itunesstored|jetpackassetd)\[")
+    names = ("amsaccountsd", "appstored", "itunesstored", "jetpackassetd", "storekitd",
+             "nsurlsessiond", "apsd", "accountsd", "appleaccountd", "akd", "amsengagementd",
+             "devicecheckd", "trustd", "networkd", "locationd", "cloudd", "fairplayd")
+    counts = Counter()
+    for log in folder.rglob("launchd.log"):
+        if not log.is_file() or log.is_symlink() or not log.resolve().is_relative_to(folder.resolve()):
+            continue
+        counts["files"] += 1
+        for line in event_lines(log):
+            hit = pattern.search(line)
+            if hit:
+                parts = hit[1].decode("ascii").split(".")
+                counts[next((s for s in names if s in parts), "other")] += 1
+    return sorted(counts.items()) or "launchd log unavailable"
 
 
 def service_exits(events):
@@ -2512,6 +2543,7 @@ def boot(home, job, developer, offscreen, phase="standard"):
             print("Settings exit evidence", *(settings_events(events) or ("none",)))
             if compositor:
                 print("Store service diagnostics", store_error_signals(events) or "no recognized errors")
+                print("Store service lookup counts", store_service_lookups(root))
             if camera is not None:
                 print("Camera  provider event counts", camera_events(events) or "unavailable")
                 print("Camera  provider stages", *camera_stages(capture))
