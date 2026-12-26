@@ -58,3 +58,4 @@ compile-cap-parallel-pipeline-builds-to-the-host-mem.patch
 precompile-stop-cache-scans-early-and-retire-replay-.patch
 display-sample-one-texel-in-unscaled-colour-passes.patch
 precompile-hand-finished-shader-libraries-to-the-cac.patch
+tests-synchronize-the-cached-surface-release-check-w.patch
