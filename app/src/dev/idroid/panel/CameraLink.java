@@ -42,6 +42,7 @@ import java.util.ArrayList;
 import java.util.List;
 import org.json.JSONObject;
 import org.json.JSONException;
+import dev.idroid.panel.CameraLensGeometry.S23Lens;
 import dev.idroid.panel.CameraSelection.Request;
 
 /** Foreground Android endpoint for the guest capture service's camera streams. */
@@ -498,9 +499,8 @@ final class CameraLink implements Closeable {
                         Float minFocus = optional(info, CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE);
                         cameraHasAutoFocus = minFocus != null && minFocus > 0f;
                         cameraHasFlash = hasFlash;
-                        float[] apertures = optional(info, CameraCharacteristics.LENS_INFO_AVAILABLE_APERTURES);
-                        cameraAperture = (apertures != null && apertures.length > 0 && apertures[0] > 0f)
-                                ? apertures[0] : 1.8f;
+                        float aperture = firstPositive(info, CameraCharacteristics.LENS_INFO_AVAILABLE_APERTURES);
+                        cameraAperture = aperture > 0 ? aperture : 1.8f;
                         cameraRotation = rotation;
                         baseZoomRatio = client.stream.useWideZoom() ? source.zoom : null;
                         if (!client.front) {
@@ -544,6 +544,10 @@ final class CameraLink implements Closeable {
             Log.w(TAG, "Optional camera metadata unavailable", unavailable);
             return null;
         }
+    }
+
+    private static float firstPositive(CameraCharacteristics info, CameraCharacteristics.Key<float[]> key) {
+        return CameraLensGeometry.firstPositive(optional(info, key));
     }
 
     private static Size[] yuvSizes(CameraCharacteristics info) {
@@ -775,71 +779,64 @@ final class CameraLink implements Closeable {
         boolean preferWide = Device.current(context) == Device.PHONE
                 && context.getSharedPreferences("panel", Context.MODE_PRIVATE).getBoolean(PREFER_WIDE, false);
         Source backFpsSource = CameraSelection.rearCapabilitySource(preferWide, cameras.back, cameras.wide);
-        if (cameras.front != null) lenses.put("Front Camera", describe(context, cameras.front, cameras.front));
-        if (cameras.back != null) lenses.put("Back Camera", describe(context, cameras.back, backFpsSource));
-        if (!noUltraWide && cameras.wide != null) try {
-            CameraCharacteristics info = cameras.wide.info;
-            Size still = cameras.wide.still;
-            float[] focal = info.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS);
-            Float zoom = cameras.wide.zoom;
-            // The logical camera's stream at its widest zoom: its size, and a focal length
-            // scaled by the ratio. Aperture, pixel size and focus are the ultra wide sensor's
-            // own where Camera2 names it (the widest of the physical cameras), else left out
-            // rather than taken from the wide lens.
-            JSONObject wide = new JSONObject();
-            wide.put("width", still.getWidth()).put("height", still.getHeight());
-            int maxFps = advertisedMaxFrameRate(context, cameras.wide);
-            if (maxFps > 30) wide.put("maxFrameRate", maxFps);
-            if (focal != null && focal.length > 0) wide.put("FocalLength", focal[0] * zoom);
-            CameraCharacteristics ultra = widestPhysical(manager, info);
-            if (ultra != null) {
-                float[] uApertures = ultra.get(CameraCharacteristics.LENS_INFO_AVAILABLE_APERTURES);
-                SizeF uPhysical = ultra.get(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE);
-                Float uFocus = ultra.get(CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE);
-                double uPixelSize = uPhysical == null ? 0.0 : CameraLensGeometry.effectivePixelSizeUm(
-                        uPhysical.getWidth(), uPhysical.getHeight(), still.getWidth(), still.getHeight());
-                if (uPixelSize > 0.0) wide.put("PixelSize", uPixelSize);
-                if (uApertures != null && uApertures.length > 0) wide.put("LensFNumber", uApertures[0]);
-                if (uFocus != null) wide.put("hasAutoFocus", uFocus > 0);
+        boolean s23 = PhonePerformance.isS23Ultra(Build.MANUFACTURER, Build.MODEL, Build.DEVICE);
+        if (cameras.front != null)
+            lenses.put("Front Camera", describe(context, cameras.front, cameras.front, cameras.front.info,
+                    s23 ? S23Lens.FRONT : null));
+        if (cameras.back != null)
+            lenses.put("Back Camera", describe(context, cameras.back, backFpsSource, cameras.back.info,
+                    s23 ? S23Lens.BACK : null));
+        if (!noUltraWide && cameras.wide != null) {
+            CameraCharacteristics physical = null;
+            try {
+                physical = widestPhysical(manager, cameras.wide.info);
+            } catch (RuntimeException unavailable) {
+                Log.w(TAG, "Cannot query physical ultrawide sensor", unavailable);
             }
-            lenses.put(ULTRA_WIDE, wide);
-        } catch (JSONException | RuntimeException e) {
-            Log.w(TAG, "Skipping optional ultrawide calibration", e);
-            lenses.put(ULTRA_WIDE, geometry(cameras.wide));
+            lenses.put(ULTRA_WIDE, describe(context, cameras.wide, cameras.wide, physical,
+                    s23 ? S23Lens.ULTRA_WIDE : null));
         }
         return lenses;
     }
 
-    private static JSONObject describe(Context context, Source source, Source fpsSource) throws JSONException {
-        try { return lens(context, source, fpsSource); }
-        catch (JSONException | RuntimeException e) {
-            Log.w(TAG, "Skipping optional camera calibration", e);
-            return geometry(source);
+    // A missing Camera2 key must not discard the other lens properties.
+    // iOS may enumerate such a stream yet fail to start its capture session.
+    private static JSONObject describe(Context context, Source source, Source fpsSource,
+                                       CameraCharacteristics physical, S23Lens nominal) throws JSONException {
+        Size still = source.still;
+        JSONObject lens = new JSONObject().put("width", still.getWidth()).put("height", still.getHeight());
+        try {
+            int maxFps = advertisedMaxFrameRate(context, fpsSource);
+            if (maxFps > 30) lens.put("maxFrameRate", maxFps);
+        } catch (RuntimeException unavailable) {
+            Log.w(TAG, "Frame duration metadata unavailable, keeping 30 fps", unavailable);
         }
-    }
 
-    private static JSONObject geometry(Source source) throws JSONException {
-        Size still = source.still;
-        return new JSONObject().put("width", still.getWidth()).put("height", still.getHeight());
-    }
-
-    private static JSONObject lens(Context context, Source source, Source fpsSource) throws JSONException {
-        CameraCharacteristics info = source.info;
-        Size still = source.still;
-        JSONObject lens = new JSONObject();
-        lens.put("width", still.getWidth()).put("height", still.getHeight());
-        int maxFps = advertisedMaxFrameRate(context, fpsSource);
-        if (maxFps > 30) lens.put("maxFrameRate", maxFps);
-        float[] focal = info.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS);
-        float[] apertures = info.get(CameraCharacteristics.LENS_INFO_AVAILABLE_APERTURES);
-        SizeF physical = info.get(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE);
-        double pixelSize = physical == null ? 0.0 : CameraLensGeometry.effectivePixelSizeUm(
-                physical.getWidth(), physical.getHeight(), still.getWidth(), still.getHeight());
-        if (pixelSize > 0.0) lens.put("PixelSize", pixelSize);
-        if (focal != null && focal.length > 0) lens.put("FocalLength", focal[0]);
-        if (apertures != null && apertures.length > 0) lens.put("LensFNumber", apertures[0]);
-        Float focus = info.get(CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE);
-        if (focus != null) lens.put("hasAutoFocus", focus > 0);
+        SizeF sensor = null;
+        double focal = 0, aperture = 0;
+        if (physical != null) {
+            sensor = optional(physical, CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE);
+            focal = firstPositive(physical, CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS);
+            aperture = firstPositive(physical, CameraCharacteristics.LENS_INFO_AVAILABLE_APERTURES);
+            Float focus = optional(physical, CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE);
+            if (focus != null && Float.isFinite(focus) && focus >= 0) lens.put("hasAutoFocus", focus > 0);
+        }
+        double width = sensor == null ? 0 : sensor.getWidth();
+        double height = sensor == null ? 0 : sensor.getHeight();
+        double pitch = CameraLensGeometry.effectivePixelSizeUm(width, height, still.getWidth(), still.getHeight());
+        if (nominal != null) {
+            if (pitch <= 0) pitch = nominal.nominalPixelSizeUm(still.getWidth(), still.getHeight());
+            if (focal <= 0) focal = nominal.nominalFocalLength(width, height);
+            if (aperture <= 0) aperture = nominal.aperture;
+        }
+        // Without physical metadata or a known profile, retain the logical
+        // camera's original zoom estimate for the ultra-wide stream.
+        if (focal <= 0 && physical != source.info && source.zoom != null)
+            focal = firstPositive(source.info, CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)
+                    * (double) source.zoom;
+        if (pitch > 0) lens.put("PixelSize", pitch);
+        if (focal > 0) lens.put("FocalLength", focal);
+        if (aperture > 0) lens.put("LensFNumber", aperture);
         return lens;
     }
 
@@ -850,15 +847,17 @@ final class CameraLink implements Closeable {
      */
     private static CameraCharacteristics widestPhysical(CameraManager manager, CameraCharacteristics logical) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return null;
-        float[] own = logical.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS);
-        float best = own != null && own.length > 0 ? own[0] : Float.MAX_VALUE;
+        if (!supportsMode(logical, CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES,
+                CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_LOGICAL_MULTI_CAMERA)) return null;
+        float own = firstPositive(logical, CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS);
+        float best = own > 0 ? own : Float.MAX_VALUE;
         CameraCharacteristics widest = null;
         for (String id : logical.getPhysicalCameraIds()) {
             try {
                 CameraCharacteristics c = manager.getCameraCharacteristics(id);
-                float[] f = c.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS);
-                if (f != null && f.length > 0 && f[0] < best) {
-                    best = f[0];
+                float focal = firstPositive(c, CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS);
+                if (focal > 0 && focal < best) {
+                    best = focal;
                     widest = c;
                 }
             } catch (CameraAccessException | RuntimeException e) {

@@ -344,6 +344,16 @@ connection. As with VGA, AVFoundation returned −11800 with OSStatus
 receive an output configuration or start a stream. Changing the
 resolution alone did not recover the preview.
 
+The [calibrated Full HD test](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/52011826440/job/160823105009)
+added pixel pitch, focal length, aperture and autofocus support to the
+three synthetic lenses. The provider then received an output
+configuration, opened a stream and delivered its first frame.
+CameraProbe confirmed a running session and 1920 × 1080 buffers. The
+host sent seven full frames. Some property requests still reported
+−12787, so those messages alone do not imply failure. This result
+covers the software video path. It does not establish that still photos,
+other apps or the physical lenses work.
+
 In [apps mode](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/51985971415/job/160738953956),
 LaunchProbe reached the foreground and created its local record. The
 first tap did not register, stopping the run before the video check.

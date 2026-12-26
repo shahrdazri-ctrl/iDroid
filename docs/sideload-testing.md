@@ -655,8 +655,11 @@ source and preset. Both modes keep the same synthetic permission guard.
 Choose **camera_lenses** for the same full HD test with synthetic
 calibration. It adds the four optional values that CameraLink can read
 from Camera2 for each lens, including the effective pixel size at the
-selected resolution. The values are test data. Android still reads its
-own camera characteristics.
+selected resolution. The values are test data. Choose **camera_s23** to
+have Java compute the same fallback optical fields as the S23 Ultra
+app when Camera2 gives only the resolution. It omits an autofocus
+override. Both comparisons use simulated images. See the
+[lens estimates](../guest/camera/README.md#lens-information-on-the-galaxy-s23-ultra).
 
 The test provider reports when iOS first queries the device clock,
 stream list, formats and controls, and when it configures a stream.

@@ -2,14 +2,20 @@
 package dev.idroid.panel;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertTrue;
 import static org.robolectric.Shadows.shadowOf;
 
 import android.app.ActivityManager;
 import android.content.Context;
 import android.graphics.ImageFormat;
 import android.hardware.camera2.CameraCharacteristics;
+import android.hardware.camera2.CameraManager;
+import android.util.Range;
 import android.util.Size;
+import android.util.SizeF;
+import org.json.JSONObject;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.RobolectricTestRunner;
@@ -37,6 +43,60 @@ public class CameraOptionsTest {
                 ClassParameter.from(Context.class, context),
                 ClassParameter.from(CameraCharacteristics.class, camera),
                 ClassParameter.from(Size[].class, FORMATS));
+    }
+
+    private CameraCharacteristics addSource(Context app, String id, int facing) {
+        CameraCharacteristics camera = ShadowCameraCharacteristics.newCameraCharacteristics();
+        shadowOf(camera).set(CameraCharacteristics.LENS_FACING, facing);
+        shadowOf(camera).set(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES,
+                new int[]{CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_BACKWARD_COMPATIBLE});
+        StreamConfigurationMapBuilder map = StreamConfigurationMapBuilder.newBuilder();
+        map.addOutputSize(ImageFormat.YUV_420_888, new Size(1920, 1080));
+        shadowOf(camera).set(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP, map.build());
+        shadowOf(app.getSystemService(CameraManager.class)).addCamera(id, camera);
+        return camera;
+    }
+
+    @Test public void s23LensInventorySurvivesMissingPhysicalCameraAccess() throws Exception {
+        Context app = RuntimeEnvironment.getApplication();
+        ShadowBuild.setManufacturer("samsung");
+        ShadowBuild.setDevice("dm3q");
+        ShadowBuild.setModel("SM-S918B");
+        CameraCharacteristics back = addSource(app, "0", CameraCharacteristics.LENS_FACING_BACK);
+        shadowOf(back).set(CameraCharacteristics.CONTROL_ZOOM_RATIO_RANGE, new Range<>(.6f, 30f));
+        addSource(app, "1", CameraCharacteristics.LENS_FACING_FRONT);
+        JSONObject lenses = CameraLink.capabilities(app);
+        assertEquals(3, lenses.length());
+        for (String name : new String[]{"Back Camera", "Front Camera", CameraLink.ULTRA_WIDE}) {
+            JSONObject lens = lenses.getJSONObject(name);
+            assertEquals(1920, lens.getInt("width"));
+            assertEquals(1080, lens.getInt("height"));
+            assertTrue(lens.getDouble("PixelSize") > 0);
+            assertTrue(lens.getDouble("FocalLength") > 0);
+            assertEquals("Back Camera".equals(name) ? 1.7 : 2.2, lens.getDouble("LensFNumber"), .001);
+            assertFalse(lens.has("hasAutoFocus"));
+        }
+        assertFalse(CameraLink.capabilities(app, true).has(CameraLink.ULTRA_WIDE));
+        ShadowBuild.setModel("SM-S911B");
+        ShadowBuild.setDevice("dm1q");
+        assertFalse(CameraLink.capabilities(app).getJSONObject("Back Camera").has("FocalLength"));
+    }
+
+    @Test public void malformedOptionalValueDoesNotEraseOtherLensData() throws Exception {
+        Context app = RuntimeEnvironment.getApplication();
+        ShadowBuild.setManufacturer("samsung");
+        ShadowBuild.setDevice("SC-52D");
+        ShadowBuild.setModel("SC-52D");
+        CameraCharacteristics camera = addSource(app, "0", CameraCharacteristics.LENS_FACING_BACK);
+        shadowOf(camera).set(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE, new SizeF(9.6f, 7.2f));
+        shadowOf(camera).set(CameraCharacteristics.LENS_INFO_AVAILABLE_APERTURES, new float[]{Float.NaN});
+        shadowOf(camera).set(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS, new float[]{6.25f});
+        shadowOf(camera).set(CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE, 0f);
+        JSONObject back = CameraLink.capabilities(app).getJSONObject("Back Camera");
+        assertEquals(6.25, back.getDouble("FocalLength"), .001);
+        assertEquals(5., back.getDouble("PixelSize"), .001);
+        assertEquals(1.7, back.getDouble("LensFNumber"), .001);
+        assertFalse(back.getBoolean("hasAutoFocus"));
     }
 
     @Test public void onlyOptInWithFreeMemory() {

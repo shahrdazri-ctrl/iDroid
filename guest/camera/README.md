@@ -17,6 +17,31 @@ as `[6, minFps, maxFps]` so video capture can switch Camera2's
 `CONTROL_AE_TARGET_FPS_RANGE` up to 60 fps on capable devices while keeping
 default 30 fps behavior for photo and 30 fps video modes.
 
+### Lens information on the Galaxy S23 Ultra
+
+An iOS app can enumerate the camera and still fail to start when the
+stream has no optical properties. The Android bridge reads sensor size,
+aperture, focal length and focus range independently. It keeps valid
+properties if another key is missing. The ultra-wide stream uses its
+own physical sensor when Camera2 makes that sensor available.
+
+For missing optical fields on a recognized S23 Ultra, the bridge estimates
+the stream geometry from [Samsung's camera specifications](https://news.samsung.com/global/take-your-passions-further-with-the-new-samsung-galaxy-s23-series-designed-for-a-premium-experience-today-and-beyond)
+and [published pixel pitches](https://www.gsmarena.com/samsung_galaxy_s23_ultra-12024.php).
+
+| Stream | Camera | Pitch | Diagonal field of view | Aperture |
+| --- | ---: | ---: | ---: | ---: |
+| Back | 200 MP | 0.60 µm | 85° | f/1.7 |
+| Ultra-wide | 12 MP | 1.40 µm | 120° | f/2.2 |
+| Front | 12 MP | 1.12 µm | 80° | f/2.2 |
+
+The estimate assumes a 4∶3 sensor, a centered crop and rectilinear
+projection. Effective pixel pitch depends on output resolution.
+Stabilization, distortion correction and sensor switching can change
+the actual field of view. Applications needing precise measurements
+should use a calibrated camera. The estimates do not create new lenses,
+enable autofocus or change Camera2 controls.
+
 ## If the viewfinder stays black on a Galaxy S23 Ultra
 
 1. Close any other camera or video call. In Android Quick Settings, check

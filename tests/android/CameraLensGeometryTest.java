@@ -10,6 +10,19 @@ public final class CameraLensGeometryTest {
     }
 
     public static void main(String[] args) {
+        CameraLensGeometry.S23Lens back = CameraLensGeometry.S23Lens.BACK;
+        CameraLensGeometry.S23Lens wide = CameraLensGeometry.S23Lens.ULTRA_WIDE;
+        CameraLensGeometry.S23Lens front = CameraLensGeometry.S23Lens.FRONT;
+        approx(back.nominalFocalLength(0, 0), 6.682872, 1e-5, "wide diagonal angle");
+        approx(back.nominalFocalLength(8, 6), 5 / Math.tan(Math.toRadians(42.5)), 1e-8, "reported size");
+        approx(wide.nominalFocalLength(Double.NaN, 0), 2.020726, 1e-5, "ultrawide diagonal angle");
+        approx(front.nominalFocalLength(0, 0), 3.33691, 1e-5, "front diagonal angle");
+        approx(back.nominalPixelSizeUm(1920, 1080), 5.10310, 1e-5, "nominal wide Full HD");
+        approx(wide.nominalPixelSizeUm(1080, 1920), 2.91667, 1e-5, "nominal ultrawide portrait");
+        approx(front.nominalPixelSizeUm(4000, 3000), 1.12, 1e-5, "nominal front full sensor");
+        approx(CameraLensGeometry.firstPositive(null), 0, 0, "no focal length");
+        approx(CameraLensGeometry.firstPositive(new float[]{-2f, Float.NaN, 0, Float.POSITIVE_INFINITY, 3, 5}),
+                3, 0, "first usable optical reading");
         // Mi 10 Pro rear: 9.6256 x 7.2192 mm (4:3) at 3264 x 2448 -> ~2.949 um.
         approx(CameraLensGeometry.effectivePixelSizeUm(9.6256, 7.2192, 3264, 2448),
                 2.9490196, 1e-5, "Mi 10 Pro 3264x2448");

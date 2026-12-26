@@ -85,6 +85,7 @@ on:
           - system_gpu
           - camera_1080p
           - camera_lenses
+          - camera_s23
           - store_after_reboot
           - store_after_storekit
           - store_quiet
@@ -154,7 +155,9 @@ jobs:
           echo "::error::Choose iphone_session without verify_store or store_compositor for web_catalog."
           exit 1
       - name: Require the synthetic camera for the full HD comparison
-        if: (inputs.session_comparison == 'camera_1080p' || inputs.session_comparison == 'camera_lenses') && (!inputs.iphone_session || !inputs.iphone_gpu || !inputs.camera_probe)
+        if: >-
+          contains(fromJSON('["camera_1080p","camera_lenses","camera_s23"]'), inputs.session_comparison)
+          && (!inputs.iphone_session || !inputs.iphone_gpu || !inputs.camera_probe)
         run: |
           echo "::error::Select iphone_session, iphone_gpu and camera_probe for the camera comparisons."
           exit 1
@@ -938,7 +941,8 @@ jobs:
           IDROID_PUBLISH_ROUTE: ${{ inputs.session_comparison == 'ethernet' && '1' || '0' }}
           IDROID_WEB_CATALOG: ${{ (inputs.session_comparison == 'web_catalog' || inputs.session_comparison == 'system_gpu') && '1' || '0' }}
           IDROID_CAMERA_PROBE: ${{ inputs.camera_probe && inputs.iphone_gpu && '1' || '0' }}
-          IDROID_CAMERA_FULL_HD: ${{ (inputs.session_comparison == 'camera_1080p' || inputs.session_comparison == 'camera_lenses') && '1' || '0' }}
+          IDROID_CAMERA_FULL_HD: ${{ contains(fromJSON('["camera_1080p","camera_lenses","camera_s23"]'), inputs.session_comparison) && '1' || '0' }}
+          IDROID_CAMERA_S23: ${{ inputs.session_comparison == 'camera_s23' && '1' || '0' }}
           IDROID_CAMERA_LENSES: ${{ inputs.session_comparison == 'camera_lenses' && '1' || '0' }}
           IDROID_IPA_LIFECYCLE: ${{ inputs.ipa_lifecycle && '1' || '0' }}
         run: |
@@ -962,7 +966,13 @@ jobs:
             -dark no -keyboards en_US -reducetransparency yes
           # Synthetic Camera2 inventory only. No Android camera or microphone
           # is present on the CI host. Test AVFoundation discovery in iOS.
-          if [ "${IDROID_CAMERA_LENSES:-0}" = 1 ]; then
+          if [ "${IDROID_CAMERA_S23:-0}" = 1 ]; then
+            echo "Using S23 Ultra fallback optics at 1920 x 1080, with no focus override"
+            mkdir -p build/session-tools
+            javac --release 8 -encoding UTF-8 -d build/session-tools \
+              app/src/dev/idroid/panel/CameraLensGeometry.java tests/host/S23LensInventory.java
+            java -cp build/session-tools dev.idroid.panel.S23LensInventory > "$D/cameras.json"
+          elif [ "${IDROID_CAMERA_LENSES:-0}" = 1 ]; then
           # Supply the optional properties CameraLink normally gets from
           # Camera2. All values are synthetic, including the effective
           # pixel sizes at this output resolution.
