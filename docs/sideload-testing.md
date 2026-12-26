@@ -474,6 +474,15 @@ two complete 64 × 64 pixel readbacks,
 one after a clear and one after compiling a shader and drawing a triangle.
 AVFoundation must find all three simulated cameras without capturing media.
 
+To check the same guest with the entire screen composed by Vulkan,
+select **system_gpu** under **session_comparison** with **iphone_session**
+and **iphone_gpu**. This includes the public web catalog check. Leave
+**verify_store** and **store_compositor** off. This restores system
+transparency, enables the GPU for Safari and the system compositor,
+and keeps the normal Settings and sign-up checks on both display sizes.
+It never requests a download. This session can take longer on software
+Vulkan than the default apps-only configuration.
+
 To test video delivery, also select **camera_probe**. This matches Android's
 apps mode, giving the media services and applications access to Vulkan
 while backboardd continues to use CPU composition. The test advertises
@@ -492,6 +501,9 @@ In this disposable build the fixture also observes capture errors,
 interruptions and start notifications. It records only status flags
 and numeric error codes. It starts before Apple's Camera app. A temporary
 capture service trace is reduced to counts of fixed diagnostic labels.
+The test provider reports when iOS first queries the device clock,
+stream list, formats and controls, and when it configures a stream.
+Each marker carries a single bit. No stream properties are recorded.
 The synthetic NV12 source listens on CameraLink's socket from boot. The
 session opens Camera and counts lens connections, complete frame writes
 and the two phases of a changing four-tile pattern in the viewfinder

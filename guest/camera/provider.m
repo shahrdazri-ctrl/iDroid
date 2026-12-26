@@ -375,6 +375,7 @@ static uint8_t flash_command_for_value(id value) {
 
 static int stream_copy(CFTypeRef o, CFStringRef k, CFAllocatorRef a,
                        CFTypeRef *out) {
+  CAMERA_STAGE(readStream);
   (void)a;
   *out = NULL;
   struct StreamState *state = CMBaseObjectGetDerivedStorage(o);
@@ -429,6 +430,7 @@ static int stream_copy(CFTypeRef o, CFStringRef k, CFAllocatorRef a,
     return 0;
   }
   if (CFEqual(k, CFSTR("SupportedPropertiesDictionary"))) {
+    CAMERA_STAGE(streamProperties);
     NSMutableDictionary *props = [NSMutableDictionary dictionary];
     for (NSString *name in values)
       props[name] = [NSDictionary dictionary];
@@ -453,6 +455,7 @@ static int stream_copy(CFTypeRef o, CFStringRef k, CFAllocatorRef a,
     return 0;
   }
   if (CFEqual(k, CFSTR("SupportedFormatsArray"))) {
+    CAMERA_STAGE(formats);
     CMFormatDescriptionRef fmt = NULL;
     CMVideoFormatDescriptionCreate(NULL, 0x34323076, state->width, state->height, NULL, &fmt);
     NSDictionary *output = @{
@@ -462,6 +465,7 @@ static int stream_copy(CFTypeRef o, CFStringRef k, CFAllocatorRef a,
                                      @(kCVPixelFormatType_420YpCbCr8BiPlanarFullRange) ]
     };
     if (fmt) {
+      CAMERA_STAGE(madeFormat);
       // Keep NV12 first and leave the JPEG/still branch's formats alone.
       NSMutableDictionary *video = [output mutableCopy];
       video[@"SupportedPixelFormats"] = [output[@"SupportedPixelFormats"]
@@ -627,8 +631,15 @@ static void send_metering(struct StreamState *state, CFStringRef key, id value) 
 }
 
 static int set(CFTypeRef o, CFStringRef k, CFTypeRef v) {
-  if (CFEqual(k, CFSTR("FormatIndex")))
-    return [(NSNumber *)v intValue] == 0 ? 0 : -12784;
+  CAMERA_STAGE(writeStream);
+  if (CFEqual(k, CFSTR("FormatIndex"))) {
+    if ([(NSNumber *)v intValue] == 0) {
+      CAMERA_STAGE(choseFormat);
+      return 0;
+    }
+    CAMERA_STAGE(rejectedFormat);
+    return -12784;
+  }
   struct StreamState *state = CMBaseObjectGetDerivedStorage(o);
   if (CFEqual(k, CFSTR("TorchLevel")))
     return torch_set_level(state, v);
@@ -753,6 +764,7 @@ static int stop_stream(CFTypeRef stream) {
 }
 
 static int invalidate_stream(CFTypeRef stream) {
+  CAMERA_STAGE(invalidatedStream);
   return stop_stream_internal(stream, true);
 }
 static bool scale_nv12(vImage_Buffer planes[2], uint8_t *bytes, size_t width, size_t height,
@@ -1190,6 +1202,7 @@ static void stream_dispose(CFTypeRef o) {
   }
 }
 static int stop(CFTypeRef o) {
+  CAMERA_STAGE(invalidatedDevice);
   (void)o;
   return 0;
 }
@@ -1213,15 +1226,19 @@ static int device_copy(CFTypeRef o, CFStringRef k, CFAllocatorRef a,
                        CFTypeRef *out) {
   (void)a;
   *out = NULL;
-  if (CFEqual(k, CFSTR("SupportedPropertiesDictionary")))
+  if (CFEqual(k, CFSTR("SupportedPropertiesDictionary"))) {
+    CAMERA_STAGE(deviceProperties);
     *out = CFRetain((CFTypeRef) @{
       @"StreamArray" : [NSDictionary dictionary],
       @"Clock" : [NSDictionary dictionary]
     });
-  else if (CFEqual(k, CFSTR("Clock")))
+  } else if (CFEqual(k, CFSTR("Clock"))) {
+    CAMERA_STAGE(clock);
     *out = CFRetain(CMClockGetHostTimeClock());
-  else if (CFEqual(k, CFSTR("StreamArray")))
+  } else if (CFEqual(k, CFSTR("StreamArray"))) {
+    CAMERA_STAGE(streamArray);
     *out = CFRetain(*(CFArrayRef *)CMBaseObjectGetDerivedStorage(o));
+  }
   return *out ? 0 : -12784;
 }
 static void dispose(CFTypeRef dev) {

@@ -77,11 +77,12 @@ on:
         default: false
       session_comparison:
         type: choice
-        description: Check the public web catalog, compare Ethernet or try one original service on demand. Service comparisons require store_compositor and may stall the guest.
+        description: Check the web catalog with normal or full GPU settings, compare Ethernet or try one original service. Service comparisons require store_compositor.
         options:
           - standard
           - ethernet
           - web_catalog
+          - system_gpu
           - commcenter
           - adprivacyd
           - stock_store_job
@@ -132,6 +133,11 @@ jobs:
       gpu_perf: ${{ steps.filter.outputs.gpu_perf }}
       host_py: ${{ steps.filter.outputs.host_py }}
     steps:
+      - name: Validate the full iPhone display comparison
+        if: inputs.session_comparison == 'system_gpu' && (!inputs.iphone_session || !inputs.iphone_gpu || inputs.store_compositor || inputs.verify_store)
+        run: |
+          echo "::error::Choose iphone_session and iphone_gpu without verify_store or store_compositor for system_gpu."
+          exit 1
       - name: Validate the public web catalog check
         if: inputs.session_comparison == 'web_catalog' && (!inputs.iphone_session || inputs.verify_store || inputs.store_compositor)
         run: |
@@ -866,15 +872,16 @@ jobs:
           key: ${{ steps.offscreen.outputs.cache-primary-key }}
       - name: Boot a disposable iPhone and check Apple apps and a sideload
         if: inputs.iphone_session
-        timeout-minutes: 25
+        timeout-minutes: ${{ inputs.session_comparison == 'system_gpu' && 40 || 25 }}
         env:
+          IDROID_SYSTEM_GPU: ${{ inputs.session_comparison == 'system_gpu' && '1' || '0' }}
           IDROID_VERIFY_STORE: ${{ inputs.verify_store && '1' || '0' }}
           IDROID_STORE_COMPOSITOR: ${{ inputs.store_compositor && '1' || '0' }}
           IDROID_STORE_FHD: ${{ inputs.store_compositor && inputs.store_fhd && '1' || '0' }}
           IDROID_STORE_SHEET: ${{ inputs.store_compositor && inputs.store_sheet && '1' || '0' }}
           IDROID_STOCK_STORE_JOB: ${{ inputs.store_compositor && inputs.session_comparison != 'ethernet' && inputs.session_comparison != 'standard' && inputs.session_comparison || '0' }}
           IDROID_PUBLISH_ROUTE: ${{ inputs.session_comparison == 'ethernet' && '1' || '0' }}
-          IDROID_WEB_CATALOG: ${{ inputs.session_comparison == 'web_catalog' && '1' || '0' }}
+          IDROID_WEB_CATALOG: ${{ (inputs.session_comparison == 'web_catalog' || inputs.session_comparison == 'system_gpu') && '1' || '0' }}
           IDROID_CAMERA_PROBE: ${{ inputs.camera_probe && inputs.iphone_gpu && '1' || '0' }}
           IDROID_IPA_LIFECYCLE: ${{ inputs.ipa_lifecycle && '1' || '0' }}
         run: |

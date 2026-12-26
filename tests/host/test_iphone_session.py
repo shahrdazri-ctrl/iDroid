@@ -207,6 +207,28 @@ class SessionTest(unittest.TestCase):
                 pixels, scale = spec.split("@")
                 self.assertEqual([int(side) / int(scale) for side in pixels.split("x")], [360, 772])
 
+    def test_full_display_mode_keeps_the_normal_session_and_no_store_verification(self):
+        main = check["main"]
+        with tempfile.TemporaryDirectory() as work, mock.patch("subprocess.run") as run, \
+                mock.patch.dict(os.environ, GITHUB_EVENT_NAME="workflow_dispatch", IDROID_TARGET="local",
+                                RUNNER_OS="Linux", RUNNER_ARCH="ARM64", IDROID_LOCAL_DIR=work,
+                                IDROID_SYSTEM_GPU="1", IDROID_SESSION_GPU="1", clear=True):
+            boot = mock.Mock(return_value=([], False))
+            with mock.patch.dict(main.__globals__, processes=lambda *_: set(), boot=boot,
+                                 stage_probe=mock.Mock(return_value="fixture"), prepare_reboot=mock.Mock()):
+                for key, value in (("IDROID_SESSION_GPU", "0"), ("IDROID_VERIFY_STORE", "1"),
+                                   ("IDROID_STORE_COMPOSITOR", "1")):
+                    with mock.patch.dict(os.environ, {key: value}), self.assertRaises(SystemExit):
+                        main()
+                boot.assert_not_called()
+                run.assert_not_called()
+                main()
+                home = Path(work).resolve()
+                run.assert_called_once_with(["build/host/fwprep", "locale", "-root", str(home / "root"),
+                                             "-reducetransparency", "no"], check=True)
+                self.assertEqual(boot.call_args_list, [mock.call(home, "fixture", "fixture", True),
+                                                       mock.call(home, None, None, True)])
+
     def test_store_compositor_requires_separate_consent_and_never_stages_a_probe(self):
         main = check["main"]
         with tempfile.TemporaryDirectory() as work, mock.patch("subprocess.run") as run, \
@@ -473,13 +495,17 @@ class SessionTest(unittest.TestCase):
             self.assertEqual(check["camera_events"](path), [("create", 2), ("open", 1), ("pending video", 1)])
             report = check["camera_stages"]
             self.assertEqual(report(path), ["unavailable"])
-            path.write_bytes(b"---------")
+            path.write_bytes(b"-" * len(check["CAPTURE_STAGES"]))
             self.assertEqual(report(path), ["no-marker"])
-            path.write_bytes(b"++++++---")
+            path.write_bytes(b"++++++---" + b"-" * 12)
             self.assertEqual(report(path),
                              ["loaded", "factory", "made-device", "configured", "requested", "missing-outputs"])
-            path.write_bytes(b"++++--+-+")
+            path.write_bytes(b"++++--+-+" + b"-" * 12)
             self.assertEqual(report(path)[-1], "first-frame")
+            path.write_bytes(b"-" * 9 + b"-++++++++-++")
+            self.assertEqual(report(path), ["clock", "stream-array", "read-stream", "stream-properties",
+                                            "formats", "made-format", "write-stream", "chose-format",
+                                            "invalidated-stream", "invalidated-device"])
             path.write_bytes(b"---unknown")
             self.assertEqual(report(path), ["unavailable"])
 

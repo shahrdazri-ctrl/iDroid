@@ -2660,7 +2660,9 @@ def camera_error_signals(events):
 
 
 CAPTURE_STAGES = ("loaded", "factory", "made-device", "configured", "requested",
-                  "missing-outputs", "opening", "opened", "first-frame")
+                  "missing-outputs", "opening", "opened", "first-frame", "device-properties",
+                  "clock", "stream-array", "read-stream", "stream-properties", "formats", "made-format",
+                  "write-stream", "chose-format", "rejected-format", "invalidated-stream", "invalidated-device")
 
 
 def camera_stages(result):
@@ -2806,7 +2808,7 @@ def display_events(log):
 
 @contextlib.contextmanager
 def gpu_session(work, enabled, compositor=False):
-    """Use a focused GPU set, Android's apps mode, or full store composition."""
+    """Use a focused GPU set, Android's apps mode, or full composition."""
     if not enabled:
         yield []
         return
@@ -2865,6 +2867,7 @@ def boot(home, job, developer, offscreen, phase="standard"):
     kernel = home / "ikernel"
     root = home / "root"
     compositor = phase == "store-gpu"
+    full_gpu = compositor or os.getenv("IDROID_SYSTEM_GPU") == "1"
     capture = root / "private/var/idroid/session-capture"
     if offscreen:
         capture.parent.mkdir(mode=0o755, exist_ok=True)
@@ -2874,7 +2877,7 @@ def boot(home, job, developer, offscreen, phase="standard"):
     # negotiate its socket during boot and AVFoundation discovery too.
     bridge = iphone_camera.Camera(home / "camera.sock") if offscreen else contextlib.nullcontext()
     with tempfile.TemporaryDirectory() as work, socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock, \
-            gpu_session(work, offscreen, compositor) as gpu_args, bridge as camera, iphone_route.publish(home):
+            gpu_session(work, offscreen, full_gpu) as gpu_args, bridge as camera, iphone_route.publish(home):
         address = Path(work) / "panel"
         # The optional wide boot is the Android 520 pt width at the
         # S23 Ultra screen ratio and 2x quality. Keep iPhone identity.
@@ -2886,7 +2889,7 @@ def boot(home, job, developer, offscreen, phase="standard"):
             display = "1080x2316@3" if job or phase == "relaunch" else "1170x2532@3"
         args = [str(kernel), "--root", str(root), "--panel-port", "0", "--panel-socket",
                 str(address), "--audio-socket", str(address.with_name("audio")),
-                "--phone-display", display, *gpu_args, *rendering_args(offscreen, compositor), "/sbin/launchd"]
+                "--phone-display", display, *gpu_args, *rendering_args(offscreen, full_gpu), "/sbin/launchd"]
         trace_camera = offscreen and not compositor and os.getenv("IDROID_CAMERA_PROBE") == "1"
         if compositor or trace_camera:
             # The guest has no account. This log stays inside the temporary
@@ -2954,6 +2957,11 @@ def main():
     if ready.exists() or processes(home / "ikernel"):
         sys.exit("Expected a fresh, stopped CI root.")
     offscreen = os.getenv("IDROID_SESSION_GPU") == "1"
+    if os.getenv("IDROID_SYSTEM_GPU") == "1":
+        if not offscreen or os.getenv("IDROID_STORE_COMPOSITOR") == "1" or os.getenv("IDROID_VERIFY_STORE") == "1":
+            sys.exit("Full iPhone composition requires iphone_gpu without the optional store checks.")
+        subprocess.run(["build/host/fwprep", "locale", "-root", str(home / "root"),
+                        "-reducetransparency", "no"], check=True)
     comparison = os.getenv("IDROID_STOCK_STORE_JOB", "0")
     if comparison not in {"0", "1", "stock_store_job", "commcenter", "adprivacyd"}:
         sys.exit("Unknown store comparison.")
