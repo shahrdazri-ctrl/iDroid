@@ -8,6 +8,10 @@ import SQLite3
 import WebKit
 import CoreData
 import Security
+#if IDROID_SESSION_TEST
+import StoreKit
+import AVFoundation
+#endif
 
 // Opt-in checks for a developer guest. No external URLs, accounts, sensor data
 // or media files. Keep each framework separate so a failing test is identifiable.
@@ -106,7 +110,13 @@ private struct ProbeView: View {
             }
             .navigationTitle("DevProbe")
             .onAppear {
-                if !appeared { launches += 1; appeared = true }
+                if !appeared {
+                    launches += 1
+                    appeared = true
+                    #if IDROID_SESSION_TEST
+                    exerciseDeveloperSession()
+                    #endif
+                }
             }
             .onChange(of: phase) { value in
                 if value != .active { cadence.cancel() }
@@ -117,6 +127,41 @@ private struct ProbeView: View {
         }
     }
 }
+
+#if IDROID_SESSION_TEST
+// The disposable SwiftUI build exercises StoreKit 2 separately from the
+// legacy payment queue, without requesting a transaction, receipt or login.
+// Each worker publishes only boolean results to its own app container.
+private func sessionResult(_ name: String, _ checks: [Bool]) {
+    guard let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first else { return }
+    let flags = checks.map { $0 ? "+" : "-" }.joined()
+    try? Data(flags.utf8).write(to: docs.appendingPathComponent("DevProbe-" + name), options: .atomic)
+}
+
+private func exerciseDeveloperSession() {
+    sessionResult("view", [true])
+    Task.detached {
+        let storefront = await Storefront.current
+        sessionResult("store", [storefront != nil])
+    }
+    Task.detached {
+        let storage = storageCheck().hasPrefix("Passed")
+        let records = coreDataCheck().hasPrefix("Passed")
+        let marker = markerCheck()
+        sessionResult("local", [storage, records, marker.hasPrefix("Marker created") || marker.hasPrefix("Existing marker")])
+    }
+    Task.detached {
+        // Ask only for published devices. No capture, prompts or media.
+        func found(_ lens: AVCaptureDevice.DeviceType, _ side: AVCaptureDevice.Position) -> Bool {
+            let scan = AVCaptureDevice.DiscoverySession(deviceTypes: [lens], mediaType: .video, position: side)
+            return !scan.devices.isEmpty
+        }
+        sessionResult("cameras", [found(.builtInWideAngleCamera, .back),
+                                  found(.builtInUltraWideCamera, .back),
+                                  found(.builtInWideAngleCamera, .front)])
+    }
+}
+#endif
 
 private func coreDataCheck() -> String {
     let field = NSAttributeDescription()

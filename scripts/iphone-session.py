@@ -4,8 +4,8 @@
 
 No account, purchases, downloads from the store or screenshots. Exercise the
 panel's public HTTPS checks, Settings, App Store, account creation page and
-public TestFlight listing. Touch only known navigation rows in signed-out
-Settings, an informational store welcome page and the local LaunchProbe.
+public TestFlight and GarageBand listings. Touch only known navigation rows in
+signed-out Settings, an informational store welcome page and the local LaunchProbe.
 Never enter text or act on permissions, terms, products or purchases. Report named
 processes, frame counts and fixed results, never screen contents.
 """
@@ -395,10 +395,12 @@ def launch(proc, kernel, sock, frames, name, action):
     return active and running and front and settled
 
 
-def stage_probe(home):
+def stage_probe(home, ipa="LaunchProbe-1.ipa"):
+    if ipa not in ("LaunchProbe-1.ipa", "DevProbe.ipa"):
+        raise ValueError("expected a test IPA")
     name = subprocess.check_output([
         "java", "-Xcheck:jni", "-Djava.library.path=build/session-tools", "-cp", "build/session-tools",
-        "dev.idroid.panel.StageLaunchProbe", str(home), "build/guest/LaunchProbe-1.ipa",
+        "dev.idroid.panel.StageLaunchProbe", str(home), "build/guest/" + ipa,
     ], text=True).strip()
     if not re.fullmatch(r"[0-9]{8}-[0-9]{6}-[0-9]{3}-[0-9a-f-]{36}", name):
         raise RuntimeError("invalid probe staging receipt")
@@ -541,7 +543,7 @@ def audio_stage(mobile):
     return "unavailable"
 
 
-def sideload(proc, kernel, sock, frames, job, audio):
+def install_probe(proc, kernel, job, name, bundle):
     var = kernel.parent / "root/private/var"
     inbox = var / "mobile/Media/iDroidInbox"
     (inbox / (job + ".part")).rename(inbox / job)
@@ -554,23 +556,70 @@ def sideload(proc, kernel, sock, frames, job, audio):
         except FileNotFoundError:
             return False
         if result.partition(b"\n")[0] in (b"failed", b"invalid", b"restored", b"recovery"):
-            raise RuntimeError("guest installer rejected LaunchProbe")
-        return result == b"installed\ndev.idroid.tests.launch"
+            raise RuntimeError("guest installer rejected " + name)
+        return result == b"installed\n" + bundle
     if not wait_for(proc, 60, installed):
-        raise RuntimeError("no LaunchProbe installation receipt")
-    print("LaunchProbe  installed through the iOS inbox")
-    apps = list((var / "containers/Bundle/Application").glob("*/LaunchProbe.app"))
+        raise RuntimeError("no installation receipt for " + name)
+    print(name, " installed through the iOS inbox")
+    apps = list((var / "containers/Bundle/Application").glob("*/" + name + ".app"))
     if len(apps) != 1:
-        raise RuntimeError("expected one installed LaunchProbe")
-    framework = apps[0] / "Frameworks/Current.dylib"
-    print(f"LaunchProbe  executable={(apps[0] / 'Runner').is_file()}  "
-          f"framework={framework.is_file()}  relative link={framework.is_symlink()}")
+        raise RuntimeError("expected one installed " + name)
+    return apps[0]
+
+
+def home_button(proc, kernel, sock):
     # Give SpringBoard its normal Home transition after a store product sheet.
     for down in (1, 0):
         sock.sendall(struct.pack("<5I", panel.KEY, 0x0C, 0x40, down, 0))
         time.sleep(0.08)
     wait_for(proc, 6, lambda: foreground(kernel, b"-"))
     time.sleep(1)
+
+
+def developer_results(mobile):
+    for view in (mobile / "Containers/Data/Application").glob("*/Documents/DevProbe-view"):
+        states = []
+        for key, length in (("view", 1), ("store", 1), ("local", 3), ("cameras", 3)):
+            path = view.with_name("DevProbe-" + key)
+            raw = b""
+            if path.is_file() and not path.is_symlink():
+                try:
+                    with path.open("rb") as stream:
+                        raw = stream.read(length + 1)
+                except OSError:
+                    pass
+            valid = len(raw) == length and all(c in b"+-" for c in raw)
+            states.append(raw.decode("ascii") if valid else "?" * length)
+        if states[0] == "+":
+            return "".join(states)
+    return "?" * 8
+
+
+def developer_session(proc, kernel, sock, frames, job):
+    var = kernel.parent / "root/private/var"
+    install_probe(proc, kernel, job, "DevProbe", b"dev.idroid.tests.developer")
+    home_button(proc, kernel, sock)
+    before = frames.count
+    (var / "idroid/session-dev").touch(exist_ok=False)
+    mobile = var / "mobile"
+    active = wait_for(proc, 45, lambda: foreground(kernel, b"D") and frames.count > before
+                      and developer_results(mobile).startswith("+"))
+    if active:
+        wait_for(proc, 30, lambda: "?" not in developer_results(mobile))
+    flags = developer_results(mobile)
+    print("DevProbe  SwiftUI foreground", active)
+    for title, code in zip(("first view", "StoreKit 2 storefront", "atomic file and SQLite", "Core Data",
+                            "local Keychain", "wide camera", "ultrawide camera", "front camera"), flags):
+        print(f"DevProbe  {title}  {STATUS[code]}")
+
+
+def sideload(proc, kernel, sock, frames, job, audio):
+    var = kernel.parent / "root/private/var"
+    app = install_probe(proc, kernel, job, "LaunchProbe", b"dev.idroid.tests.launch")
+    framework = app / "Frameworks/Current.dylib"
+    print(f"LaunchProbe  executable={(app / 'Runner').is_file()}  "
+          f"framework={framework.is_file()}  relative link={framework.is_symlink()}")
+    home_button(proc, kernel, sock)
     before = frames.count
     request = var / "idroid/session-probe"
     request.touch(exist_ok=False)
@@ -618,7 +667,7 @@ def sideload(proc, kernel, sock, frames, job, audio):
     observe_product(proc, kernel, frames, mobile)
 
 
-def inspect(proc, kernel, sock, address, job):
+def inspect(proc, kernel, sock, address, job, developer):
     home = kernel.parent
     ready = home / "root/private/var/idroid/home-ready"
     if not wait_for(proc, 30, address.is_socket):
@@ -657,6 +706,7 @@ def inspect(proc, kernel, sock, address, job):
     launch(proc, kernel, sock, frames, "AppStore", b"G")
     reachable = network_evidence(outcome)
     sideload(proc, kernel, sock, frames, job, address.with_name("audio"))
+    developer_session(proc, kernel, sock, frames, developer)
     # TestFlight is a separate download and should be absent from a clean root.
     # A response from a public page is not an authorization check.
     if not account or not store or not signup or not listing or outcome[:2] != "++":
@@ -706,6 +756,7 @@ def main():
     if (root / "private/var/idroid/home-ready").exists() or processes(kernel):
         sys.exit("Expected a fresh, stopped CI root.")
     job = stage_probe(home)
+    developer = stage_probe(home, "DevProbe.ipa")
     with tempfile.TemporaryDirectory() as work, socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
         address = Path(work) / "panel"
         args = [str(kernel), "--root", str(root), "--panel-port", "0", "--panel-socket",
@@ -717,7 +768,7 @@ def main():
                                     env={"PATH": os.defpath, "HOME": work, "TMPDIR": work, "LC_ALL": "C"},
                                     stdout=subprocess.DEVNULL, stderr=log)
         try:
-            inspect(proc, kernel, sock, address, job)
+            inspect(proc, kernel, sock, address, job, developer)
         finally:
             print("Guest processes observed at exit", *sorted(processes(kernel)))
             print("Settings exit evidence", *(settings_events(events) or ("none",)))

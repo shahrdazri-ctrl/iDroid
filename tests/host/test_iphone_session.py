@@ -20,6 +20,26 @@ with mock.patch.object(sys, "path", list(sys.path)):
 
 
 class SessionTest(unittest.TestCase):
+    def test_developer_session_reports_flags_only(self):
+        with tempfile.TemporaryDirectory() as temp:
+            mobile = Path(temp)
+            results = check["developer_results"]
+            with self.assertRaises(ValueError):
+                check["stage_probe"](mobile, "another.ipa")
+            doc = mobile / "Containers/Data/Application/probe/Documents"
+            doc.mkdir(parents=True)
+            for key, data in (("view", "+"), ("store", "-"), ("local", "+-+"), ("cameras", "+++")):
+                (doc / ("DevProbe-" + key)).write_text(data)
+            self.assertEqual(results(mobile), "+-+-++++")
+            (doc / "DevProbe-store").write_text("+extra")
+            (doc / "DevProbe-local").write_bytes(b"+\x00-")
+            (doc / "DevProbe-cameras").unlink()
+            (doc / "other").write_text("+++")
+            (doc / "DevProbe-cameras").symlink_to("other")
+            self.assertEqual(results(mobile), "+" + "?" * 7)
+            (doc / "DevProbe-view").write_text("-")
+            self.assertEqual(results(mobile), "?" * 8)
+
     def test_settings_exit_summary_never_reports_guest_text(self):
         with tempfile.TemporaryDirectory() as tmp:
             log = Path(tmp) / "events"

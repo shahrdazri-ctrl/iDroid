@@ -98,13 +98,17 @@ def build_group(out, build, isolated=False):
         (out / ipa.name).write_bytes(ipa.read_bytes())
 
 
-def build_developer(out):
+def build_developer(out, *, session=False):
     sdk = subprocess.check_output(["xcrun", "--sdk", "iphoneos", "--show-sdk-path"], text=True).strip()
     with tempfile.TemporaryDirectory() as tmp:
         app = Path(tmp) / "Payload/DevProbe.app"
         app.mkdir(parents=True)
-        (app / "Info.plist").write_bytes(plistlib.dumps(developer_metadata()))
-        subprocess.run(["xcrun", "--sdk", "iphoneos", "swiftc", "-parse-as-library", "-swift-version", "5",
+        info = developer_metadata()
+        if session:
+            info["NSCameraUsageDescription"] = "Check availability of test cameras without capturing images."
+        (app / "Info.plist").write_bytes(plistlib.dumps(info))
+        session_args = ["-D", "IDROID_SESSION_TEST"] if session else []
+        subprocess.run(["xcrun", "--sdk", "iphoneos", "swiftc", *session_args, "-parse-as-library", "-swift-version", "5",
                         "-target", "arm64-apple-ios16.0", "-sdk", sdk, "-O", "-module-name", "DevProbe",
                         SRC / "DevProbe.swift", "-Xlinker", "-rpath", "-Xlinker", "/usr/lib/swift",
                         "-o", app / "Runner"], check=True)

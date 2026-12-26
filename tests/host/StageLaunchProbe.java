@@ -32,7 +32,8 @@ public final class StageLaunchProbe {
         }
         System.loadLibrary("idroidpanel"); // require the same native preflight as the APK
         File home = new File(args[0]), ipa = new File(args[1]);
-        if (!"LaunchProbe-1.ipa".equals(ipa.getName())) throw new IOException("Expected LaunchProbe");
+        boolean launch = "LaunchProbe-1.ipa".equals(ipa.getName());
+        if (!launch && !"DevProbe.ipa".equals(ipa.getName())) throw new IOException("Expected a sideload probe");
         InstallJobs store = new InstallJobs(home);
         InstallJobs.Job job = new InstallJobs.Job(InstallJobs.newId(), ipa.getName());
         File part = new File(store.inbox, job.id + ".part");
@@ -45,11 +46,11 @@ public final class StageLaunchProbe {
                     () -> System.nanoTime() / 1_000_000L, (file, target) ->
                             Files.createSymbolicLink(file.toPath(), Paths.get(target)));
             if (status != 0 || IpaPayload.check(part, job) != null || job.bytes == 0)
-                throw new IOException("LaunchProbe failed Android validation");
+                throw new IOException("Sideload probe failed Android validation");
         }
         Path libs = part.toPath().resolve("Payload/LaunchProbe.app/Frameworks");
-        if (!Files.isSymbolicLink(libs.resolve("Current.dylib"))
-                || !Files.isSameFile(libs.resolve("Current.dylib"), libs.resolve("Version.dylib")))
+        if (launch && (!Files.isSymbolicLink(libs.resolve("Current.dylib"))
+                || !Files.isSameFile(libs.resolve("Current.dylib"), libs.resolve("Version.dylib"))))
             throw new IOException("Missing or invalid framework link");
         store.save(job, "waiting", IpaPayload.extensionWarning(part));
         System.out.println(job.id);
