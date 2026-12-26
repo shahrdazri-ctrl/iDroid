@@ -774,6 +774,9 @@ addresses, masks, gateways and default route presence to `network-v4` beside the
 The flags also describe the transport, cost, host interface index and availability
 of an IPv6 unicast address and default route on that link. A connected UDP socket
 supplies the effective IPv4 MTU, capped at the virtual Ethernet MTU of 1500.
+The optional [`network-v6` snapshot](contracts/links.md#s23-lab-network-snapshots)
+records IPv6 sources, prefix lengths and next hops independently. This lets
+the guest report a routed interface when a cellular network supplies only IPv6.
 If the active source is absent (for example on a stacked 464XLAT link), the kernel
 queries Linux for that address and its route. A directly connected default route
 identifies the link itself and has no IPv4 gateway.
@@ -789,8 +792,8 @@ the app's network access:
 - Outbound access is enabled by default for every guest app and background service,
   including daemons started before an app is opened.
 - An NECP descriptor is readable while any client has an unread path result.
-  The process's epoll thread watches the panel's atomic replacement of `network-v4`
-  through inotify and checks the effective IPv4 route again, even while clients are
+  The process's epoll thread watches the panel's route snapshots through
+  inotify and checks the effective route again, even while clients are
   waiting. Its timer thread also checks every three seconds while clients exist,
   as the file can outlive the panel. Changes to the source, gateway, MTU, transport,
   cost, supported address families or DNS make the results unread again. The last
@@ -813,9 +816,10 @@ the app's network access:
 - On a matching dual-stack path or a stacked 464XLAT link with an effective IPv4
   source, NECP checks IPv6 routing with a second datagram socket before reporting
   IPv6 to the guest. The check sends no traffic. A link-local IPv6 address alone is
-  insufficient. This path still depends on IPv4 connectivity for the configd lease.
+  insufficient. On IPv6-only networks a matching source and default route
+  let configd publish an IPv6 service without inventing an IPv4 lease.
 - The optional `idroid-dns` daemon uses Android's resolver for IPv4 lookups. A
-  satisfied dual-stack NECP path enables A and AAAA results from a single Android
+  satisfied IPv6-capable NECP path enables A and AAAA results from a single Android
   `getaddrinfo(AF_UNSPEC)` request for each DNS-SD lookup. This uses the app's
   network, including Private DNS. The older IPv4-only operation stays available.
   A negative Android response never falls through to plaintext DNS. The daemon answers

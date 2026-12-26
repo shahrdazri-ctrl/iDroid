@@ -12,7 +12,7 @@
 
 <p align="center">
   <a href="https://idroid.run/">Website</a> ·
-  <a href="https://github.com/tiann/iDroid/releases/latest">Download APK</a> ·
+  <a href="https://github.com/shahrdazri-ctrl/iDroid/actions/workflows/apk.yml?query=branch%3Amain">S23 Lab APK builds</a> ·
   <a href="https://youtube.com/shorts/Af5EwiU-crM">Demo Video</a> ·
   <a href="KNOWN-ISSUES.md">Known Issues</a> ·
   <a href="https://github.com/tiann/iDroid/discussions">Discussions</a>
@@ -28,6 +28,29 @@ Apple's other systems are built on the same kernel, so iDroid runs them too: see
 
 > **Work in progress.** Expect rough edges and missing features. iDroid contains no Apple
 > software: the app downloads the firmware directly from Apple's servers onto your device.
+
+## S23 Lab
+
+This fork targets the Galaxy S23 Ultra and keeps the iPhone 14 guest.
+Its Android package, `dev.shahrdazri.s23lab`, can coexist with
+[upstream iDroid](https://github.com/tiann/iDroid). Each installation
+has its own data. See the [validation record](docs/s23-validation.md)
+for the results of the Linux and ARM64 guest tests.
+
+In **S23 Lab → Settings → Apps → Apple Account and apps**, choose
+**Apple Account in Settings** to open the native sign-in flow. Apple also
+offers [account creation](https://account.apple.com/account) in Safari.
+Web sign-in and system sign-in are separate. **Check Apple services**
+tests helper files, registrations and connectivity from inside the guest.
+It cannot establish whether Apple will authorize a sign-in.
+
+For an App Store listing or a public TestFlight invitation, share the link
+to **Send to iOS**, review it and choose **Open in iOS**. The TestFlight
+shortcut opens its store page when TestFlight is absent. Initial setup,
+sign-in, invitations and downloads stay in Apple's interface. Native account
+authorization and iCloud sync are unverified. Protected App Store and
+TestFlight executables remain unsupported. Use a developer-supplied
+[unencrypted IPA or TIPA](docs/sideload-testing.md) for local testing.
 
 ## Demo
 
@@ -125,11 +148,11 @@ The in-app setup guide checks your device automatically. See
 
 ## Getting started
 
-1. Download the latest `iDroid-*.apk` from
-   [Releases](https://github.com/tiann/iDroid/releases/latest), install it, and open it.
-   Untested builds of the latest code, made at every change, are the
-   [beta](https://github.com/tiann/iDroid/releases/tag/beta) pre-release; turn on
-   **Settings → About and updates → Beta builds** to be offered them in the app.
+1. Open a successful [S23 Lab APK run on main](https://github.com/shahrdazri-ctrl/iDroid/actions/workflows/apk.yml?query=branch%3Amain)
+   and download its APK artifact while signed in to GitHub. Extract the
+   archive, verify the included checksum and install `iDroid-*.apk`.
+   Test builds may use different signing keys. Check the certificate before
+   updating. Uninstalling an existing build deletes its private guest data.
 2. Choose a system (iOS unless you pick another) and follow the first-run setup guide:
    - **Check device:** checks processor, kernel, memory, storage, and GPU.
    - **Allow processes:** lifts Android's child-process ("phantom process") limit

@@ -1,10 +1,52 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 # Galaxy S23 Ultra validation record
 
-This record covers the S23 Lab fork after merging upstream `28f0e57`. It
-separates Linux host results from checks that need a Samsung phone or Xcode.
+This record separates Linux host and ARM64 guest results from checks that
+need a Samsung phone. The earlier camera and archive tests used the fork
+after merging upstream `28f0e57`.
 For first setup, keeping an existing installation and running the guest apps,
 see [sideload testing](sideload-testing.md).
+
+## Apple Account and apps on ARM64 Linux
+
+The [first StoreKit run](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/51930166253)
+and [repeat run](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/51933178256)
+used a disposable iPhone 14 guest. Follow the
+[iPhone session instructions](sideload-testing.md#running-an-iphone-session-on-arm64-linux)
+to repeat the checks. No account, payment, invitation or private app data
+was supplied.
+
+| Check | Observed result | Still to verify |
+| --- | --- | --- |
+| Settings | Manual sign-in opened the Apple Account identifier form. | Authentication, two-factor approval, persistence, sign-out and iCloud services |
+| Safari | Apple's account creation and sign-in pages rendered. | Completing either web flow and syncing data |
+| App Store | The app opened to its introductory screen. | Browsing, Media & Purchases, downloading and running an app |
+| StoreKit | Apple's product controller reported success loading GarageBand and TestFlight. The TestFlight controller was presented. | The contents of the product sheets, beta installation and each app's launch |
+| Local apps | The Android extractor and the guest installer staged and launched two developer fixtures. The apps exercised UIKit, SwiftUI, SQLite, local Keychain and audio. | Compatibility with any particular third-party build |
+
+The [GarageBand listing](https://apps.apple.com/us/app/garageband/id408709785)
+is public. These runs had no GarageBand executable. Audio tests use the
+developer fixture's own generated tones. An app can pass its local file
+and stereo mixer checks even when the channels mix on the speaker path.
+Opening an Apple page, reading product metadata and writing a local
+Keychain item do not establish system sign-in. Protected executables
+remain unsupported.
+
+## Display and startup checks
+
+- The [S23 Ultra](https://news.samsung.com/global/take-your-passions-further-with-the-new-samsung-galaxy-s23-series-designed-for-a-premium-experience-today-and-beyond)
+  profile uses the active Android display mode. The narrow preset reduced
+  the automatic guest buffer from 1170 × 2508 to 1080 × 2316 in the test,
+  about 15% fewer pixels. Manual iPhone sizing remains available.
+- An unscaled 10-bit ramp exposed a wrong pixel at x = 3071 on Mesa
+  software Vulkan. The corrected shader passed at widths 720, 1080, 1440
+  and 3840 on two Mesa versions. The local reims-vgpu suite passed 1,923
+  tests, with 81 ignored. This measures rendering correctness on Linux.
+  Adreno performance and thermal headroom require device measurements.
+- On the synthetic 1,600-job launchd cache, `BenchmarkWarmLaunchd` went
+  from 3,726,502 bytes and 28,929 allocations to 407,528 bytes and 50
+  allocations per operation. It measures the warm configuration check
+  alone. It excludes firmware extraction, boot and application launch.
 
 ## Camera recovery
 
