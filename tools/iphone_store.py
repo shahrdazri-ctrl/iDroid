@@ -122,6 +122,22 @@ def other_public_tab(a, b, width, height):
     return None
 
 
+def search_tab(a, b, width, height):
+    """Search has its own feed. Require all five tabs on the same empty page."""
+    if not all(offline_catalog(*page) and not has_price(page[1]) for page in (a, b)):
+        return None
+    left, right = (tab_geometry(boxes, width, height) for _, boxes in (a, b))
+    for bar in (left, right):
+        if tuple(sorted(bar, key=bar.get)) != TABS or bar["search"][0] < .8:
+            return None
+    if not all(matching_point(left[key], right[key]) for key in TABS):
+        return None
+    if any(box[0] == "search" and center(box, width, height)[1] < .84
+           for _, boxes in (a, b) for box in boxes):
+        return None
+    return left["search"]
+
+
 def tabs(flags, boxes, width, height):
     """Feature copy that happens to mention the tabs is not a navigation bar."""
     if "store-tabs" not in flags or barrier(flags, boxes):

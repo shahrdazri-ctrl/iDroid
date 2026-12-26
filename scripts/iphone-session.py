@@ -2055,7 +2055,7 @@ def store_first_run(frames, active, read, tap):
             ("GITHUB_EVENT_NAME", "workflow_dispatch"), ("IDROID_TARGET", "local"),
             ("RUNNER_OS", "Linux"), ("RUNNER_ARCH", "ARM64"))):
         return False
-    declined = retried = switched = False
+    declined = retried = switched = searched = False
     intro_retry = False
     previous = None
     for attempt in range(22):
@@ -2120,10 +2120,22 @@ def store_first_run(frames, active, read, tap):
             if not iphone_store.offline_catalog(*other):
                 print("Store check  connection page unconfirmed")
                 return False
-            if switched:
-                print("Store check  another public category also reported a connection error")
-                return True
             pair = ((flags, boxes), other)
+            if switched:
+                if searched:
+                    print("Store check  connection error persists after selecting Search")
+                    return True
+                print("Store check  another public category also reported a connection error")
+                point = iphone_store.search_tab(*pair, *frame[:2])
+                if not point:
+                    return True
+                if frames.closed or not active() or frames.last != frame:
+                    continue
+                print("Store check  opening Search without entering any text")
+                tap(point)
+                searched = True
+                time.sleep(12)
+                continue
             retry = None
             if not retried:
                 points = [iphone_store.retry_point(*page, *frame[:2]) for page in pair]

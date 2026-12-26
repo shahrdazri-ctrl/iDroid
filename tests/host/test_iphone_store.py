@@ -225,10 +225,11 @@ class StoreTest(unittest.TestCase):
             self.assertTrue(check(self.frames, self.active, self.read, self.tap))
             self.tap.assert_called_once_with((.5, 811 / 1600))
             self.tap.reset_mock()
-            self.read.side_effect = [failed] * 6
+            self.read.side_effect = [failed] * 8
             self.assertTrue(check(self.frames, self.active, self.read, self.tap))
             self.assertEqual(self.tap.call_args_list, [mock.call((.5, 811/1600)),
-                                                       mock.call((370/800, 1462/1600))])
+                                                       mock.call((370/800, 1462/1600)),
+                                                       mock.call((660/800, 1462/1600))])
             self.tap.reset_mock()
             for unsafe in ("sign in", "agree", "cancel", "purchase", "payment", "apple account", "confirm",
                            "install", "retry", "verify", "get", "password", "continue", "download"):
@@ -251,6 +252,19 @@ class StoreTest(unittest.TestCase):
         for other in (page(error + tabs[:2]), category("apps"), page(tabs + error + [box("payment", 200, 130)]),
                       page(error + [box(t, x+20, y) for t, x, y, *_ in tabs])):
             self.assertIsNone(store.other_public_tab(failed, other, 800, 1600))
+
+    def test_search_requires_the_full_ordered_bar_on_an_empty_page(self):
+        tabs = category("today")[1][:5]
+        error = [box("cannot", 263, 600), box("connect", 342, 600), box("retry", 365, 799)]
+        failed = page(error + tabs)
+        self.assertEqual(store.search_tab(failed, failed, 800, 1600), (660/800, 1462/1600))
+        for boxes in (tabs[1:], tabs[:-1], tabs + [box("search", 35, 120)],
+                      tabs + [box("get", 240, 500)], tabs + [box("€1.99", 40, 410)],
+                      [box("games", 45, 1450), box("today", 190, 1450)] + tabs[2:],
+                      [box(t, x+20, y) for t, x, y, *_ in tabs]):
+            other = page(error + boxes)
+            self.assertIsNone(store.search_tab(failed, other, 800, 1600))
+            self.assertIsNone(store.search_tab(other, failed, 800, 1600))
 
     def test_store_service_error_signals_never_export_guest_text(self):
         with tempfile.TemporaryDirectory() as work:

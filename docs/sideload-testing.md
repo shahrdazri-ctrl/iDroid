@@ -346,15 +346,18 @@ title and button must still be present in two readings on an unchanged
 frame, with no other prompts, prices or interactive text.
 It can tap Retry once on an otherwise empty catalog with a connection
 error, after two matching screen reads. If the error persists, it can
-try another public tab once before checking for two loaded categories.
+try another public category once. If that also fails, it can select
+Search once on a confirmed five-tab bar without entering any text.
+Neither switching tabs nor a Search screen counts as a loaded category.
 It never retries authentication or a download. It can still check the
 TestFlight link when the public catalog fails. If the store still shows
 only the same connection error and no Get was sent, it requests the
 account shortcut and observes the result without interacting with it.
 The session counts known store error categories from a
 temporary trace of the App Store and three store services. The trace
-stays in the disposable runner's temporary directory. Only fixed names
-and counts go to the workflow output. After the initial load, the test
+stays in the disposable runner's temporary directory. Only fixed names,
+short numeric error codes for known domains and counts go to the
+workflow output. After a successful initial load, the test
 selects at most one more category and taps Get at most once.
 
 Select **store_sheet** with **store_compositor** to compare StoreKit
