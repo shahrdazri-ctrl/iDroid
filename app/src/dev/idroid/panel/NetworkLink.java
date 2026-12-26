@@ -35,7 +35,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 
 /**
- * Publishes active IPv4 prefixes, next-hop gateways, and DNS servers across both the underlying
+ * Publishes active IP prefixes, next-hop gateways, and DNS servers across both the underlying
  * default network and any active TUN VPN or 464XLAT CLAT link, which an app UID cannot read from
  * Linux's routing tables. Keeps one subscription across panel reconnections and activity recreation.
  */
@@ -222,25 +222,22 @@ final class NetworkLink extends ConnectivityManager.NetworkCallback {
         return Build.VERSION.SDK_INT < 33 || r.getType() == RouteInfo.RTN_UNICAST;
     }
 
+    private static boolean unicastV6(InetAddress ip) {
+        return ip instanceof Inet6Address && !ip.isAnyLocalAddress() && !ip.isLoopbackAddress()
+                && !ip.isLinkLocalAddress() && !ip.isMulticastAddress();
+    }
+
     // A link-local address alone says nothing about Internet connectivity.
-    // Mark only links with both an IPv6 unicast address and a default route.
     // ikernel checks the effective path for this app before advertising it.
-    private static boolean hasV6Default(LinkProperties lp) {
-        boolean address = false;
-        for (LinkAddress item : lp.getLinkAddresses()) {
-            InetAddress ip = item.getAddress();
-            if (ip instanceof Inet6Address && !ip.isAnyLocalAddress() && !ip.isLoopbackAddress()
-                    && !ip.isLinkLocalAddress() && !ip.isMulticastAddress()) {
-                address = true;
-                break;
-            }
-        }
-        if (!address) return false;
+    private static RouteInfo defaultV6(LinkProperties lp) {
         for (RouteInfo r : lp.getRoutes()) {
             if (isUsableRoute(r) && r.isDefaultRoute()
-                    && r.getDestination().getAddress() instanceof Inet6Address) return true;
+                    && r.getDestination().getAddress() instanceof Inet6Address) {
+                for (LinkAddress item : lp.getLinkAddresses())
+                    if (unicastV6(item.getAddress())) return r;
+            }
         }
-        return false;
+        return null;
     }
 
     // Usable IPv4 prefixes can describe a full default with /0, two /1s,
@@ -297,18 +294,19 @@ final class NetworkLink extends ConnectivityManager.NetworkCallback {
     private static final class LinkSnapshot {
         final Network network;
         final LinkProperties properties;
+        final RouteInfo ipv6;
         final int flags, mtu;
         LinkSnapshot(Network network, LinkProperties properties, int flags) {
             this.network = network;
             this.properties = properties;
-            this.flags = flags;
+            ipv6 = defaultV6(properties);
+            this.flags = ipv6 == null ? flags : flags | 128;
             mtu = Build.VERSION.SDK_INT >= 29 ? properties.getMtu() : 0;
         }
     }
 
     private LinkSnapshot snapshot(Network network, LinkProperties properties) {
         int value = indexBits(properties.getInterfaceName());
-        if (hasV6Default(properties)) value |= 128;
         // The delivered callback is authoritative; a synchronous query inside
         // that callback can still return the preceding capabilities.
         try { value |= flags(capabilities.containsKey(network)
@@ -389,6 +387,49 @@ final class NetworkLink extends ConnectivityManager.NetworkCallback {
         return halfGateway != null ? halfGateway : new byte[4];
     }
 
+    // Keep IPv6 independent of the old network-v4 format. Android can hand
+    // us a routed IPv6 link before 464XLAT starts, or without CLAT at all.
+    // Include temporary addresses so the host's exact source can be matched.
+    private void publishV6(List<LinkSnapshot> links) {
+        File dest = new File(file.getParentFile(), "network-v6");
+        File tmp = new File(file.getParentFile(), "network-v6.tmp");
+        try {
+            ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+            try (DataOutputStream out = new DataOutputStream(bytes)) {
+                for (LinkSnapshot link : links) {
+                    if (link.ipv6 == null) continue;
+                    InetAddress gw = link.ipv6.getGateway();
+                    byte[] gateway = gw instanceof Inet6Address ? gw.getAddress() : new byte[16];
+                    for (LinkAddress item : link.properties.getLinkAddresses()) {
+                        if (!unicastV6(item.getAddress())) continue;
+                        int prefix = item.getPrefixLength();
+                        if (prefix < 0 || prefix > 128) continue;
+                        out.writeBytes("IXN6");
+                        out.write(item.getAddress().getAddress());
+                        out.writeInt(Integer.reverseBytes(prefix));
+                        out.write(gateway);
+                        out.writeInt(Integer.reverseBytes(link.flags | 1));
+                    }
+                }
+            }
+            byte[] next = bytes.toByteArray();
+            if (next.length == 0) {
+                Files.deleteIfExists(dest.toPath());
+                return;
+            }
+            if (Files.isRegularFile(dest.toPath(), LinkOption.NOFOLLOW_LINKS)
+                    && dest.length() == next.length && Arrays.equals(next, Files.readAllBytes(dest.toPath()))) return;
+            try (FileOutputStream out = new FileOutputStream(tmp)) {
+                out.write(next);
+            }
+            if (!tmp.renameTo(dest)) throw new IOException("Cannot publish IPv6 routes");
+        } catch (IOException failure) {
+            tmp.delete();
+            dest.delete();
+            Log.w("iDroid", "Cannot update network-v6", failure);
+        }
+    }
+
     // 16-byte IPv4 records: address, mask, gateway, flags (bit 0: default), all network order.
     private void refreshAll() {
         List<LinkSnapshot> snapshots = collectOrderedLinkProperties();
@@ -427,6 +468,7 @@ final class NetworkLink extends ConnectivityManager.NetworkCallback {
             }
             // DNS policy can change independently, including enabling Private DNS.
             writeDns(allProps);
+            publishV6(snapshots);
             if (changed && !tmp.renameTo(file)) throw new IOException("Cannot publish IPv4 routes");
             publishedLinks = snapshots;
             WifiLink.refresh();
@@ -434,6 +476,7 @@ final class NetworkLink extends ConnectivityManager.NetworkCallback {
             publishedLinks = null;
             tmp.delete();
             file.delete();
+            new File(file.getParentFile(), "network-v6").delete();
             // No routes were published, so no DNS servers of this network either:
             // clear the previous network's list rather than leave it stale.
             writeDns(null);

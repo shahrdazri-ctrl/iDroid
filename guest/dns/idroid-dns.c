@@ -363,7 +363,7 @@ extern int necp_client_action(int necp_fd, uint32_t action, uint8_t* client_id,
 #include "service_state.h"
 #define PROXY_KEY "State:/Network/Global/Proxies"
 
-enum { kNetRtFlags = 2, kRtfGateway = 0x2, kRtaxDst = 0, kRtaxGateway = 1, kRtaxMax = 8 };
+enum { kNetRtFlags = 2, kRtfUp = 1, kRtfGateway = 2, kRtaxDst = 0, kRtaxGateway = 1, kRtaxMax = 8 };
 struct RouteMessage {
   uint16_t msglen;
   uint8_t version, type;
@@ -394,18 +394,34 @@ static int read_lease(struct Lease* lease) {
   struct ifaddrs* list = NULL;
   if (getifaddrs(&list) != 0) return -1;
   for (struct ifaddrs* i = list; i; i = i->ifa_next) {
-    if (strcmp(i->ifa_name, "en0") || !i->ifa_addr || i->ifa_addr->sa_family != AF_INET) continue;
+    if (strcmp(i->ifa_name, "en0") || !i->ifa_addr) continue;
+    if (i->ifa_addr->sa_family == AF_INET6 && i->ifa_netmask &&
+        i->ifa_addr->sa_len >= sizeof(struct sockaddr_in6) &&
+        i->ifa_netmask->sa_len >= sizeof(struct sockaddr_in6) && IN6_IS_ADDR_UNSPECIFIED(&lease->addr6)) {
+      // The host-selected source appears first. A real default route is also
+      // required below, so a local-only address cannot create a service.
+      const struct in6_addr* addr = &((struct sockaddr_in6*)i->ifa_addr)->sin6_addr;
+      if (IN6_IS_ADDR_UNSPECIFIED(addr) || IN6_IS_ADDR_LINKLOCAL(addr) || IN6_IS_ADDR_LOOPBACK(addr) ||
+          IN6_IS_ADDR_MULTICAST(addr) || IN6_IS_ADDR_V4MAPPED(addr)) continue;
+      int prefix = prefix_length6(&((struct sockaddr_in6*)i->ifa_netmask)->sin6_addr);
+      if (prefix < 0) continue;
+      lease->addr6 = *addr;
+      lease->prefix6 = prefix;
+    }
+    if (i->ifa_addr->sa_family != AF_INET) continue;
     lease->addr = ((struct sockaddr_in*)i->ifa_addr)->sin_addr;
     if (i->ifa_netmask) lease->mask = ((struct sockaddr_in*)i->ifa_netmask)->sin_addr;
     break;
   }
   freeifaddrs(list);
-  if (!lease->addr.s_addr) return 0;
+  const bool v6 = !lease->addr.s_addr;
+  if (v6 && IN6_IS_ADDR_UNSPECIFIED(&lease->addr6)) return 0;
   unsigned index = if_nametoindex("en0");
-  int mib[6] = {CTL_NET, PF_ROUTE, 0, AF_INET, kNetRtFlags, kRtfGateway};
+  int mib[6] = {CTL_NET, PF_ROUTE, 0, v6 ? AF_INET6 : AF_INET, kNetRtFlags, v6 ? kRtfUp : kRtfGateway};
   size_t size = 0;
   if (!index || sysctl(mib, 6, NULL, &size, NULL, 0) != 0) return -1;
-  if (!size) return 1;
+  if (!size) return v6 ? 0 : 1;
+  bool routed = !v6;
   char* table = malloc(size);
   if (!table || sysctl(mib, 6, table, &size, NULL, 0) != 0) {
     free(table);
@@ -427,7 +443,19 @@ static int read_lease(struct Lease* lease) {
     }
     struct sockaddr* dst = found[kRtaxDst];
     struct sockaddr* gw = found[kRtaxGateway];
-    if (rtm->index == index && dst && dst->sa_family == AF_INET && dst->sa_len >= 8 && gw &&
+    if (v6 && rtm->index == index && dst && dst->sa_family == AF_INET6 &&
+        dst->sa_len >= sizeof(struct sockaddr_in6) && gw &&
+        IN6_IS_ADDR_UNSPECIFIED(&((struct sockaddr_in6*)dst)->sin6_addr)) {
+      if (gw->sa_family == AF_INET6 && gw->sa_len >= sizeof(struct sockaddr_in6)) {
+        lease->router6 = ((struct sockaddr_in6*)gw)->sin6_addr;
+      } else if (gw->sa_family != AF_LINK || (rtm->flags & kRtfGateway)) {
+        at = end;
+        continue;
+      }
+      routed = true;
+      break;
+    }
+    if (!v6 && rtm->index == index && dst && dst->sa_family == AF_INET && dst->sa_len >= 8 && gw &&
         gw->sa_family == AF_INET && gw->sa_len >= 8 && !((struct sockaddr_in*)dst)->sin_addr.s_addr) {
       lease->router = ((struct sockaddr_in*)gw)->sin_addr;
       break;
@@ -435,7 +463,7 @@ static int read_lease(struct Lease* lease) {
     at = end;
   }
   free(table);
-  return 1;
+  return routed ? 1 : 0;
 }
 
 #if !defined(IDROID_DNS_MAC)
@@ -610,21 +638,25 @@ static int publish_proxy(SCDynamicStoreRef store) {
 
 // Whether the store still has both parts of en0's current lease.
 static bool still_published(SCDynamicStoreRef store, CFArrayRef keys, CFDictionaryRef expected) {
-  CFStringRef addr_key = CFSTR(SERVICE_KEY "IPv4"), dns_key = CFSTR(SERVICE_KEY "DNS");
+  CFStringRef ipv4_key = CFSTR(SERVICE_KEY "IPv4"), ipv6_key = CFSTR(SERVICE_KEY "IPv6");
+  CFStringRef dns_key = CFSTR(SERVICE_KEY "DNS");
   // Take both parts of the lease in one round trip where supported. Keep
   // the individual lookups for older stores and unavailable bulk reads.
   if (store_many) {
     CFDictionaryRef state = store_many(store, keys, NULL);
     if (state) {
-      bool match = service_matches(expected, CFDictionaryGetValue(state, addr_key),
+      bool match = service_matches(expected, CFDictionaryGetValue(state, ipv4_key),
+                                    CFDictionaryGetValue(state, ipv6_key),
                                     CFDictionaryGetValue(state, dns_key));
       CFRelease(state);
       return match;
     }
   }
-  CFPropertyListRef ipv4 = store_copy(store, addr_key), dns = store_copy(store, dns_key);
-  bool match = service_matches(expected, ipv4, dns);
+  CFPropertyListRef ipv4 = store_copy(store, ipv4_key), ipv6 = store_copy(store, ipv6_key);
+  CFPropertyListRef dns = store_copy(store, dns_key);
+  bool match = service_matches(expected, ipv4, ipv6, dns);
   if (ipv4) CFRelease(ipv4);
+  if (ipv6) CFRelease(ipv6);
   if (dns) CFRelease(dns);
   return match;
 }
@@ -634,8 +666,10 @@ static void publish_service(void) {
   // The session is the queue's: one that failed (configd gone, or back without it) is let go,
   // and the next look opens another and publishes again.
   // Process-lifetime key list for both checking and withdrawing our lease.
-  const void* names[] = {CFSTR(SERVICE_KEY "IPv4"), CFSTR(SERVICE_KEY "DNS")};
-  CFArrayRef keys = CFArrayCreate(NULL, names, 2, &kCFTypeArrayCallBacks);
+  const void* names[] = {CFSTR(SERVICE_KEY "IPv4"), CFSTR(SERVICE_KEY "IPv6"), CFSTR(SERVICE_KEY "DNS")};
+  CFArrayRef keys = CFArrayCreate(NULL, names, 3, &kCFTypeArrayCallBacks);
+  CFArrayRef drop4 = CFArrayCreate(NULL, names, 1, &kCFTypeArrayCallBacks);
+  CFArrayRef drop6 = CFArrayCreate(NULL, names + 1, 1, &kCFTypeArrayCallBacks);
   __block CFDictionaryRef expected = NULL;
   __block SCDynamicStoreRef store = NULL;
   __block struct Lease last;
@@ -658,7 +692,7 @@ static void publish_service(void) {
     if (up < 0) return;
     struct DnsServers dns;
     memset(&dns, 0, sizeof dns);
-    if (up) read_host_dns4(&dns);
+    if (up && now.addr.s_addr) read_host_dns4(&dns);
     if (up == have &&
         (!up || (!memcmp(&now, &last, sizeof now) && !memcmp(&dns, &last_dns, sizeof dns) &&
                  still_published(store, keys, expected)))) {
@@ -667,7 +701,9 @@ static void publish_service(void) {
     // Remembered only once the store has it, so a refused change is made again next time.
     if (expected) CFRelease(expected);
     expected = up ? service_state(&now, &dns) : NULL;
-    if (!store_set(store, expected, up ? NULL : keys, NULL)) {
+    // Remove the old address family in the very same write as its replacement.
+    CFArrayRef remove = !up ? keys : now.addr.s_addr ? drop6 : drop4;
+    if (!store_set(store, expected, remove, NULL)) {
       fprintf(stderr, "idroid-dns: cannot publish en0's service: %s\n", sc_error_string(sc_error()));
       if (expected) CFRelease(expected);
       expected = NULL;

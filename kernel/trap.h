@@ -56,7 +56,7 @@ void close_exec_pipes();
 
 // NECP result readiness and lifetime (bsd_net.cpp) and effective en0 IPv4 (bsd_if.cpp).
 uint32_t net_ipv4_source(uint32_t* mtu = nullptr);
-bool net_ipv6_usable();
+bool net_ipv6_source(uint8_t* addr = nullptr, uint32_t* mtu = nullptr);
 bool net_en0_ipv4(uint32_t* addr, uint32_t* mask);
 void necp_route_event();
 bool necp_has_route_watch();

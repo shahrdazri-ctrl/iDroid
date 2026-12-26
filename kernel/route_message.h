@@ -38,6 +38,31 @@ inline void ipv4(std::vector<uint8_t>& out, uint8_t type, uint16_t index,
   put_sin(a + 52, has_brd ? ip_be | ~mask_be : ip_be);
 }
 
+inline void put_sin6(uint8_t* dst, const uint8_t* addr, uint32_t index) {
+  memset(dst, 0, 28);
+  dst[0] = 28;
+  dst[1] = 30;  // Darwin AF_INET6
+  if (!addr) return;
+  memcpy(dst + 8, addr, 16);
+  if (addr[0] == 0xfe && (addr[1] & 0xc0) == 0x80) memcpy(dst + 24, &index, 4);
+}
+
+inline void ipv6(std::vector<uint8_t>& out, uint8_t type, uint16_t index,
+                 const uint8_t* ip, const uint8_t* mask) {
+  const uint16_t len = 20 + 2 * 28;
+  const size_t base = out.size();
+  out.resize(base + len, 0);
+  uint8_t* a = out.data() + base;
+  memcpy(a, &len, 2);
+  a[2] = 5;
+  a[3] = type;
+  int32_t addrs = 0x04 | 0x20;  // RTA_NETMASK | RTA_IFA
+  memcpy(a + 4, &addrs, 4);
+  memcpy(a + 12, &index, 2);
+  put_sin6(a + 20, mask, 0);
+  put_sin6(a + 48, ip, index);
+}
+
 // The caller can add interface statistics to the returned if_data.
 inline uint8_t* interface(std::vector<uint8_t>& out, bool v2, uint16_t index, const char* ifname,
                           uint8_t iftype, int32_t flags, uint32_t mtu, const uint8_t* mac, uint8_t mac_len) {
@@ -81,13 +106,17 @@ inline int32_t flags(uint32_t gateway) {
   return 0x1 | 0x40 | 0x800 | (gateway ? 0x2 : 0);  // UP, DONE, STATIC, [GATEWAY]
 }
 
-inline void default_route(std::vector<uint8_t>& out, uint8_t type, uint32_t gateway) {
-  const int32_t route_flags = flags(gateway);
+inline void append_default(std::vector<uint8_t>& out, uint8_t type, uint32_t gateway, const uint8_t* gateway6) {
+  constexpr uint8_t zero[16]{};
+  const bool via = gateway6 ? memcmp(gateway6, zero, sizeof zero) != 0 : gateway != 0;
+  const int32_t route_flags = flags(via);
   constexpr size_t kHdrLen = 92;
-  const size_t gwlen = gateway ? 16 : 20;  // sockaddr_in or sockaddr_dl
-  out.resize(kHdrLen + 16 + gwlen + 16, 0);
-  uint8_t* m = out.data();
-  uint16_t msglen16 = static_cast<uint16_t>(out.size());
+  const size_t iplen = gateway6 ? 28 : 16;
+  const size_t gwlen = via ? iplen : 20;  // sockaddr_in[6] or sockaddr_dl
+  uint16_t msglen16 = static_cast<uint16_t>(kHdrLen + 2 * iplen + gwlen);
+  size_t base = out.size();
+  out.resize(base + msglen16, 0);
+  uint8_t* m = out.data() + base;
   memcpy(m + 0, &msglen16, 2);
   m[2] = 5;                             // RTM_VERSION
   m[3] = type;
@@ -100,10 +129,17 @@ inline void default_route(std::vector<uint8_t>& out, uint8_t type, uint32_t gate
     int32_t refcnt = 1;
     memcpy(m + 16, &refcnt, 4);
   }
-  put_sin(m + kHdrLen + 0, 0);          // DST: 0.0.0.0
-  uint8_t* gw = m + kHdrLen + 16;
-  if (gateway) {
-    put_sin(gw, gateway);
+  uint8_t* gw = m + kHdrLen + iplen;
+  if (gateway6) {
+    put_sin6(m + kHdrLen, nullptr, 0);
+    put_sin6(gw + gwlen, nullptr, 0);
+  } else {
+    put_sin(m + kHdrLen, 0);
+    put_sin(gw + gwlen, 0);
+  }
+  if (via) {
+    if (gateway6) put_sin6(gw, gateway6, idx);
+    else put_sin(gw, gateway);
   } else {
     // A direct route names the link in RTA_GATEWAY without RTF_GATEWAY.
     gw[0] = static_cast<uint8_t>(gwlen);
@@ -111,6 +147,13 @@ inline void default_route(std::vector<uint8_t>& out, uint8_t type, uint32_t gate
     memcpy(gw + 2, &idx, 2);
     gw[4] = 6;   // IFT_ETHER
   }
-  put_sin(gw + gwlen, 0);              // NETMASK: 0.0.0.0
+}
+
+inline void default_route(std::vector<uint8_t>& out, uint8_t type, uint32_t gateway) {
+  append_default(out, type, gateway, nullptr);
+}
+
+inline void default_route6(std::vector<uint8_t>& out, uint8_t type, const uint8_t* gateway) {
+  append_default(out, type, 0, gateway);
 }
 }  // namespace idroid::trap::route_message

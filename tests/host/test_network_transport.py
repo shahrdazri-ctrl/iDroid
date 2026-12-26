@@ -65,7 +65,7 @@ STUBS.update({
     "android.net.LinkAddress": """
         public java.net.InetAddress address;
         public java.net.InetAddress getAddress() { return address; }
-        public int getPrefixLength() { return 24; }
+        public int getPrefixLength() { return address instanceof java.net.Inet6Address ? 64 : 24; }
     """,
     "android.net.IpPrefix": """
         private String address="0.0.0.0";
@@ -86,7 +86,8 @@ STUBS.update({
         public RouteInfo(String address, int bits) { prefix=new IpPrefix(address,bits); }
         public boolean isDefaultRoute() { return prefix.getPrefixLength()==0; }
         public IpPrefix getDestination() { return prefix; }
-        public java.net.InetAddress getGateway() { return null; }
+        public java.net.InetAddress gateway;
+        public java.net.InetAddress getGateway() { return gateway; }
     """,
     "android.system.Os": """
         public static int if_nametoindex(String name) {
@@ -143,8 +144,23 @@ public class TransportReplay {
     }
     static void expectNoLink() throws Exception {
         expect();
+        if (Files.exists(home.resolve("network-v6"))) throw new AssertionError("stale IPv6 service");
         if (Files.size(home.resolve("network-dns")) != 0)
             throw new AssertionError("published stale default DNS");
+    }
+    static void expectV6(int flags, String source, String gateway) throws Exception {
+        byte[] bytes=Files.readAllBytes(home.resolve("network-v6"));
+        ByteBuffer b=ByteBuffer.wrap(bytes);
+        if (bytes.length != 44 || b.getInt() != 0x49584e36) throw new AssertionError("IPv6 header");
+        byte[] ip = new byte[16], gw = new byte[16];
+        b.get(ip);
+        int prefix = b.order(java.nio.ByteOrder.LITTLE_ENDIAN).getInt();
+        b.get(gw);
+        if (prefix != 64 || b.getInt() != flags
+                || !InetAddress.getByAddress(ip).equals(InetAddress.getByName(source))
+                || !InetAddress.getByAddress(gw).equals(InetAddress.getByName(gateway)))
+            throw new AssertionError("IPv6 address, gateway, prefix or flags");
+        count++;
     }
     static void select(ConnectivityManager cm, Network network) {
         cm.active = network;
@@ -178,10 +194,33 @@ public class TransportReplay {
         p.extra.address=InetAddress.getByName("2001:db8:1::2");
         cm.primary.onLinkPropertiesChanged(a,p);
         expectLink(0x07a7,"192.0.2.1","192.0.2.53");
+        expectV6(0x07a7, "2001:db8:1::2", "::");
+        Path six = home.resolve("network-v6"), keep = home.resolve("previous-v6");
+        Files.createLink(keep, six);
+        cm.primary.onCapabilitiesChanged(a,wifi);
+        if (!Files.isSameFile(keep,six)) throw new AssertionError("duplicate IPv6 publication");
+        LinkProperties only = link("12","2001:db8:2::2","2001:db8:2::53");
+        only.routes.clear();
+        RouteInfo default6 = new RouteInfo("::",0);
+        default6.gateway = InetAddress.getByName("fe80::f");
+        only.routes.add(default6);
+        only.setUsePrivateDns(true);
+        cm.primary.onLinkPropertiesChanged(a,only);
+        expect();
+        expectV6(0x0ca7, "2001:db8:2::2", "fe80::f");
+        if (Files.isSameFile(keep,six) || Files.size(home.resolve("network-dns")) != 0)
+            throw new AssertionError("IPv6 switch missed or exposed Private DNS");
+        only.address.address = InetAddress.getByName("2001:db8:2::3");
+        cm.primary.onLinkPropertiesChanged(a,only);
+        expectV6(0x0ca7, "2001:db8:2::3", "fe80::f");
+        only.address.address = InetAddress.getByName("fe80::2");
+        cm.primary.onLinkPropertiesChanged(a,only);
+        expectNoLink();
         p.routes.remove(1);
         p.routes.add(new RouteInfo("2001:db8:1::",64));
         cm.primary.onLinkPropertiesChanged(a,p);
         expect(0x0727);  // local prefix, no default
+        if (Files.exists(six)) throw new AssertionError("IPv6 without a default route");
         p.routes.remove(1);
         p.extra=null;
         Path route = home.resolve("network-v4"), hold = home.resolve("previous-v4");

@@ -33,8 +33,13 @@ static NSString *checkApplePath(void) {
   }
   BOOL ready = monitor && !dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC));
   if (monitor) nw_path_monitor_cancel(monitor);
+  // Probe the active family. Asking for 0.0.0.0 on native IPv6 could report
+  // the network unavailable even when Apple's sites work through DNS64.
   struct sockaddr_in dest = {.sin_family = AF_INET, .sin_len = sizeof dest};
-  char route = reachability(SCNetworkReachabilityCreateWithAddress(NULL, (const struct sockaddr *)&dest));
+  struct sockaddr_in6 dest6 = {.sin6_family = AF_INET6, .sin6_len = sizeof dest6};
+  BOOL native6 = ready && [path characterAtIndex:1] == '-' && [path characterAtIndex:2] == '+';
+  const struct sockaddr *address = native6 ? (const struct sockaddr *)&dest6 : (const struct sockaddr *)&dest;
+  char route = reachability(SCNetworkReachabilityCreateWithAddress(NULL, address));
   char account = reachability(SCNetworkReachabilityCreateWithName(NULL, "account.apple.com"));
   char store = reachability(SCNetworkReachabilityCreateWithName(NULL, "apps.apple.com"));
   return [NSString stringWithFormat:@"%@%c%c%c", ready ? path : @"????", route, account, store];

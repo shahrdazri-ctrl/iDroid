@@ -314,8 +314,11 @@ bool query_dnsproxyd_stream(int fd, const char* name, size_t name_len, uint8_t* 
 int net_lo_closing(int fd);
 void net_lo_closed(int port);
 uint32_t dns_scope_id(const char* zone);
-bool net_ipv6_usable() {
+static const uint8_t source6[16] = {0x20, 1, 0xd, 0xb8, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 2};
+bool net_ipv6_source(uint8_t* addr, uint32_t* mtu) {
   ++ipv6_probes;
+  if (addr) memcpy(addr, source6, sizeof source6);
+  if (mtu) *mtu = route_mtu;
   return ipv6_usable;
 }
 uint32_t net_ipv4_source(uint32_t* mtu) {
@@ -1582,6 +1585,69 @@ static void necp_monitor() {
         change(mobile | 0x80, true) && (gmem[2053] & 12) == 12 && details(first, 5, 0x3401));
   check("NECP drops IPv6 after a return to an IPv4-only link",
         change(mobile, true) && (gmem[2053] & 12) == 4 && details(first, 5, 0x1401));
+  {
+    const std::string file = test_root + "/../network-v6";
+    auto opened = call(B_socket, {17 /* PF_ROUTE */, SOCK_RAW, 0});
+    int monitor = opened.err ? -1 : static_cast<int>(opened.v0);
+    auto record = [&](uint8_t type, ssize_t length) {
+      uint8_t data[192]{};
+      return recv(monitor, data, sizeof data, MSG_DONTWAIT) == length &&
+             data[0] == length && !data[1] && data[2] == 5 && data[3] == type &&
+             (length != 76 || (data[49] == 30 && !memcmp(data + 56, trap::source6, 16))) &&
+             (length != 176 || (data[93] == 30 && data[128] == 0xfe && data[144] == 4));
+    };
+    auto publish6 = [&](size_t len, uint8_t prefix, uint8_t last, uint8_t flags) {
+      uint8_t entry[44] = {'I', 'X', 'N', '6'};
+      memcpy(entry + 4, trap::source6, 16);
+      entry[19] = last;
+      entry[20] = prefix;
+      entry[24] = 0xfe;
+      entry[25] = 0x80;
+      entry[39] = 1;
+      entry[41] = 7;
+      entry[40] = flags;
+      int fd = open((file + ".tmp").c_str(), O_CREAT | O_WRONLY | O_TRUNC, 0600);
+      if (fd < 0) return false;
+      bool ok = write(fd, entry, len) == static_cast<ssize_t>(len);
+      close(fd);
+      if (!ok || rename((file + ".tmp").c_str(), file.c_str()) || !readable(route_source, 1000))
+        return false;
+      trap::necp_route_event();
+      return true;
+    };
+    route_addr = 0;
+    uint8_t cellular = (mobile | 0x80) & 0xff;
+    check("NECP rejects stale, truncated or nondefault IPv6 publications",
+          publish6(44, 64, 3, cellular) && !trap::network_route().routed() &&
+          publish6(43, 64, 2, cellular) && !trap::network_route().routed() &&
+          publish6(44, 129, 2, cellular) && !trap::network_route().routed() &&
+          publish6(44, 64, 2, cellular & ~1) && !trap::network_route().routed() &&
+          !readable(first) && !readable(second));
+    route_mtu = 1420;
+    check("NECP IPv6-only cellular reports only HAS_IPV6 and native link MTU",
+          publish6(44, 64, 2, cellular) && consume(first, true) && consume(first, true) &&
+          consume(second, true) && (gmem[2053] & 12) == 8 && details(first, 5, 0x2401));
+    check("native IPv6 scoped sockets use the published source interface",
+          trap::net_guest_ifindex_to_host(4) == 7);
+    check("PF_ROUTE withdraws IPv4 before announcing native IPv6",
+          record(2, 144) && record(0x0d, 68) && record(0x0e, 136) &&
+          record(0x0c, 76) && record(1, 176) && !readable(monitor));
+    check("NECP IPv6-only path is stable", publish6(44, 64, 2, cellular) &&
+          !readable(first) && !readable(second));
+    ipv6_usable = false;
+    check("IPv6 publication alone cannot bring a route up", !trap::network_route().routed());
+    route_mtu = 1500;
+    check("NECP reports only HAS_IPV4 after native IPv6 handoff",
+          change(mobile, true) && (gmem[2053] & 12) == 4 && details(first, 5, 0x1401));
+    check("PF_ROUTE withdraws native IPv6 before restoring IPv4",
+          record(2, 176) && record(0x0d, 76) && record(0x0e, 136) &&
+          record(0x0c, 68) && record(1, 144) && !readable(monitor));
+    if (monitor >= 0) {
+      trap::net_fd_closed(monitor);
+      close(monitor);
+    }
+    unlink(file.c_str());
+  }
   ipv6_usable = false;
   for (uint32_t mtu : {1380u, 1500u}) {
     route_mtu = mtu;

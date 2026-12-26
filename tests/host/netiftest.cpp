@@ -36,7 +36,7 @@ bool net_ioctl(int, uint32_t, uint64_t, Sys*);
 int main() {
   using namespace idroid::trap;
   fixture.addr = 1; fixture.mask = 0xffffff; fixture.published = true; fixture.flags = 0x0864;
-  const int name[] = {4,17,0,2,1,0};
+  int name[] = {4,17,0,2,1,0};
   unsigned char bytes[512] = {};
   auto dump = [&] {
     uint64_t size = sizeof bytes;
@@ -97,6 +97,27 @@ int main() {
       mtu("lo0", 0xc0206933u) != 16384) return 13;
   fixture.mtu = 1200;
   if (mtu("en0", 0xc030694cu) != 1280 || mtu("en0", 0xc0206933u) != fixture.mtu) return 14;
+  fixture = {};
+  fixture.published = fixture.ipv6 = true;
+  fixture.flags = 0x81;
+  fixture.native6.source = {0x20, 1, 0xd, 0xb8, 1, 2, 3, 4, 5};
+  fixture.native6.prefix = 61;
+  fixture.native6.gateway = {0xfe, 0x80};
+  fixture.native6.gateway[15] = 1;
+  if (!fixture.routed() || dump() != 0 || !(mtu("en0", 0xc0206911u) & 1)) return 15;
+  name[3] = 30;
+  if (dump() != 176 || bytes[93] != 30 || bytes[121] != 30 || bytes[149] != 30 ||
+      memcmp(bytes + 128, fixture.native6.gateway.data(), 16) || bytes[144] != 4) return 16;
+  fixture.native6.gateway = {};
+  if (dump() != 168 || (bytes[8] & 2) || bytes[121] != 18 || bytes[122] != 4) return 17;
+  for (int op : {3, 6}) {
+    const size_t start = (op == 3 ? 112 : 160) + 24;
+    name[4] = op;
+    name[5] = 4;
+    if (dump() != start + 76 || !(bytes[8] & 1) || bytes[start + 3] != 12 ||
+        bytes[start + 35] != 0xf8 || bytes[start + 36] != 0 || bytes[start + 49] != 30 ||
+        memcmp(bytes + start + 56, fixture.native6.source.data(), 16)) return 18;
+  }
   close(fd);
   puts("route interface replay: default and scoped addresses ok");
 }

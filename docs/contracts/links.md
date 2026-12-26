@@ -27,6 +27,33 @@ headers are the normative text; this table is the index. All integers are little
 | GPU | `--gpu SOCKET` | the GPU host | the Metal driver's calls, memory grants, swaps | `kernel/gpu_link.h`, [gpu.md](gpu.md) |
 | Display | none (abstract socket `idroid-display`) | the host backend | GPU frames as buffer handles, with fences and timing | `kernel/display_link.h`, [gpu.md](gpu.md) |
 
+### S23 Lab network snapshots
+
+The optional `network-v6` file beside the root contains one 44-byte `IXN6` record per
+routed IPv6 source. This fork uses the private range in L11. The host replaces the
+file atomically and removes it when it has no such addresses. See
+`kernel/network_route.h` and `NetworkLink.java`. Older hosts and guests can omit it.
+
+| Offset | Size | Meaning |
+| --- | --- | --- |
+| 0 | 4 | `IXN6` |
+| 4 | 16 | Source address in network byte order |
+| 20 | 4 | Little-endian prefix length from 0 through 128 |
+| 24 | 16 | Next hop in network byte order, all zero for a direct link |
+| 40 | 4 | Little-endian flags and host interface index |
+
+Flags follow the existing `network-v4` bit assignments. Bit 0 denotes a default route,
+bit 1 Wi-Fi, bit 2 known transport, bit 3 cellular, bit 4 Ethernet, bit 5 known cost,
+bit 6 metered and bit 7 an IPv6 route. Bits 8 through 31 hold the host index.
+`network-v4` keeps its original 16-byte format of four network-order words for address,
+mask, gateway and flags. A host can publish both files for a dual-stack link.
+
+Without a usable IPv4 source, the kernel accepts only a complete record with bits 0
+and 7 set while the publisher holds `network-dns.lock` and a host IPv6 socket selects
+the same source. The guest uses the loopback resolver on IPv6-only links. Switching
+families replaces the service address and withdraws the old one in a single store
+update. An old snapshot cannot authorize reading a previous network's DNS servers.
+
 ### What holds for every link
 
 - **L1. A link is optional.** `ikernel` boots with none. A link that is not given means the

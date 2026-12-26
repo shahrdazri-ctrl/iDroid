@@ -114,6 +114,27 @@ bool read_published_route(NetworkRoute& route) {
   return false;
 }
 
+// Never infer that a saved Android snapshot is still the default route.
+// A matching live source is required even if a publisher still holds the lock.
+void read_native_v6(NetworkRoute& route) {
+  char file[path::kMax + 32];
+  int len = snprintf(file, sizeof file, "%s/../network-v6", path::root());
+  if (len < 0 || static_cast<size_t>(len) >= sizeof file) return;
+  FILE* f = fopen(file, "rb");
+  if (!f) return;
+  IPv6Route::Address source;
+  uint32_t mtu = 1500;
+  uint8_t entry[NetworkRoute::v6_record_size];
+  if (net_ipv6_source(source.data(), &mtu)) {
+    while (fread(entry, 1, sizeof entry, f) == sizeof entry) {
+      if (!route.match_v6(entry, source)) continue;
+      route.mtu = mtu;
+      break;
+    }
+  }
+  fclose(f);
+}
+
 struct RouteSample {
   NetworkRoute route;
   bool current_dns = false;
@@ -122,7 +143,11 @@ struct RouteSample {
 RouteSample sample_route() {
   RouteSample sample;
   sample.route.addr = net_ipv4_source(&sample.route.mtu);
-  sample.current_dns = sample.route.addr && dns_publisher_alive() && read_published_route(sample.route);
+  if (!sample.route.addr && (errno == EMFILE || errno == ENFILE)) return sample;
+  if (dns_publisher_alive()) {
+    if (sample.route.addr) sample.current_dns = read_published_route(sample.route);
+    else read_native_v6(sample.route);
+  }
   return sample;
 }
 
@@ -1000,6 +1025,11 @@ uint32_t default_host_ifindex() {
   uint32_t best = 0, fallback_p2p = 0;
   const auto link = wifi::carplay_link();
   const uint32_t src4 = link ? link.local : net_ipv4_source();
+  if (!link && !src4 && dns_publisher_alive()) {
+    NetworkRoute active;
+    read_native_v6(active);
+    if (active.native6 && (active.flags >> 8) > 1) return active.flags >> 8;
+  }
   ifaddrs* list = nullptr;
   if (getifaddrs(&list) == 0 && list) {
     auto is_p2p_name = [&](const char* name) {
@@ -4670,7 +4700,8 @@ void start_route_watch() {
   int fd = -1;
   // A retry watch can exist before a usable route snapshot. Keep the existing
   // on-read fallback for its lifetime, including later snapshot withdrawals.
-  g_poll_route_reads = access((home + "/network-v4").c_str(), F_OK) != 0;
+  g_poll_route_reads = access((home + "/network-v4").c_str(), F_OK) != 0 &&
+                       access((home + "/network-v6").c_str(), F_OK) != 0;
   if (!g_poll_route_reads || access((home + "/network-dns").c_str(), F_OK) == 0) {
     // The timer and its lazy epoll descriptor take priority over a retry watch.
     if (g_poll_route_reads) kevent::watch_network(-1);
@@ -4748,7 +4779,7 @@ void notify_routes(const NetworkRoute& route) {
     int fd = pin_route_socket(listener);
     if (fd < 0) continue;  // descriptor pressure: retry on the next tick
     std::vector<uint8_t> message;
-    message.reserve(144);
+    message.reserve((before.native6 || route.native6) ? 176 : 144);
     bool delivered = false;
     auto emit = [&] {
       if (send(fd, message.data(), message.size(), MSG_DONTWAIT | MSG_NOSIGNAL) >= 0)
@@ -4756,6 +4787,17 @@ void notify_routes(const NetworkRoute& route) {
       message.clear();
     };
     const bool address = before.addr != route.addr || before.mask != route.mask;
+    const auto& old6 = before.native6;
+    const auto& new6 = route.native6;
+    const bool address6 = old6.source != new6.source || old6.prefix != new6.prefix;
+    if (old6 && !new6) {
+      route_message::default_route6(message, 0x02, old6.gateway.data());
+      emit();
+    }
+    if (address6 && old6) {
+      route_message::ipv6(message, 0x0d, en0, old6.source.data(), old6.mask().data());
+      emit();
+    }
     if (has_default(before) && !has_default(route)) {
       route_message::default_route(message, 0x02 /* RTM_DELETE */, before.gateway);
       emit();
@@ -4766,10 +4808,18 @@ void notify_routes(const NetworkRoute& route) {
       emit();
     }
     // Transport and cost can change with an unchanged address and gateway.
-    const bool up = route.addr || (wifi::enabled() && wifi::powered());
+    const bool up = route.routed() || (wifi::enabled() && wifi::powered());
     route_message::interface(message, false, en0, "en0", 6, up ? 0x8863 : 0x8822,
                              route.mtu, device_id::mac_wifi(), 6);
     emit();
+    if (address6 && new6) {
+      route_message::ipv6(message, 0x0c, en0, new6.source.data(), new6.mask().data());
+      emit();
+    }
+    if (new6 && old6 != new6) {
+      route_message::default_route6(message, old6 ? 0x03 : 0x01, new6.gateway.data());
+      emit();
+    }
     if (address && route.addr) {
       route_message::ipv4(message, 0x0c /* RTM_NEWADDR */, en0, route.addr,
                           route.mask, route.mask != UINT32_MAX);
@@ -4792,25 +4842,25 @@ void refresh_route() {
   auto& route = sample.route;
   // A later open can consume the probe's last slot. Only the optional
   // retry watch yields; resample before applying the existing route grace.
-  if (!route.addr && g_retry_route_watch && g_route_source >= 0 && (errno == EMFILE || errno == ENFILE)) {
+  if (!route.routed() && g_retry_route_watch && g_route_source >= 0 && (errno == EMFILE || errno == ENFILE)) {
     close(g_route_source);
     g_route_source = -1;
     g_retry_route_watch = false;
     sample = sample_route();
   }
   const uint64_t now = commpage::absolute_time();
-  if (route.addr) {
+  if (route.routed()) {
     // Only probe on a dual-stack publication or on stacked CLAT, where
     // LinkProperties belongs to the IPv6 parent and network-v4 is empty.
     // Do not probe extra sockets on IPv4-only networks.
     if (sample.current_dns && (!route.published || (route.flags & 0x80)))
-      route.ipv6 = net_ipv6_usable();
+      route.ipv6 = net_ipv6_source();
     g_route_seen_up = true;
     g_route_last_up = now;
     g_route_last = route;
   } else if (g_route_seen_up) {
     const bool recent = now >= g_route_last_up && now - g_route_last_up < kRouteGraceTicks;
-    ILOG(kMissing, "necp: no IPv4 route%s", recent ? ", seen recently: still up" : "");
+    ILOG(kMissing, "necp: no IP route%s", recent ? ", seen recently: still up" : "");
     if (recent) route = g_route_last;
     else {
       g_route_seen_up = false;
@@ -4938,7 +4988,7 @@ size_t necp_result(const uint8_t* id, const NetworkRoute& route, uint32_t genera
   };
   auto put32 = [&](uint8_t type, uint32_t value) { put(type, &value, 4); };
   // XNU bsd/net/necp.h: HAS_IPV4 (4), HAS_IPV6 (8), SATISFIED and IS_GLOBAL_INTERNET.
-  put32(7, up ? (0x100024u | (route.ipv6 ? 8u : 0u)) : 0u);
+  put32(7, up ? (0x100020u | (route.addr ? 4u : 0u) | (route.ipv6 ? 8u : 0u)) : 0u);
   put(1, id, 16);             // CLIENT_ID
   put32(2, 1);                // POLICY_RESULT: pass
   if (up) {
@@ -5090,7 +5140,8 @@ Sys necp_action(const uint64_t* a) {
       if (!state.nclients || g_route_source < 0) refresh_route();
       shm::Hold hold(state.lock);
       const bool cp = static_cast<bool>(wifi::carplay_link());
-      uint32_t flags = (cp || state.route.routed()) ? 0x1400u : 0u;
+      uint32_t flags = (cp || state.route.routed()) ? 0x0400u : 0u;
+      if (cp || state.route.addr) flags |= 0x1000;  // NECP_INTERFACE_FLAG_IPV4_ROUTABLE
       if (!cp && state.route.ipv6) flags |= 0x2000;  // NECP_INTERFACE_FLAG_IPV6_ROUTABLE
       if (!cp && state.route.expensive()) flags |= 1;
       uint32_t ftype = cp ? 3u : state.route.functional_type();
@@ -5474,7 +5525,8 @@ void necp_route_event() {
   for (ssize_t pos = 0; pos < n;) {
     const auto* e = reinterpret_cast<const inotify_event*>(buf + pos);
     if ((e->mask & IN_Q_OVERFLOW) ||
-        (e->len && (!strcmp(e->name, "network-v4") || !strcmp(e->name, "network-dns")))) {
+        (e->len && (!strcmp(e->name, "network-v4") || !strcmp(e->name, "network-v6") ||
+                    !strcmp(e->name, "network-dns")))) {
       refresh_route();
       break;
     }
