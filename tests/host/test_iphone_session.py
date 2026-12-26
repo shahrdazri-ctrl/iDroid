@@ -38,12 +38,31 @@ class SessionTest(unittest.TestCase):
             path.unlink()
             os.mkfifo(path, 0o600)
             with open(path, "rb", buffering=0, opener=lambda p, flags: os.open(p, flags | os.O_NONBLOCK)) as reader:
-                for value in (b"K", b"P", b"I"):
+                for value in (b"K", b"P", b"I", b"T", b"U"):
                     check["command"](path.parent, value)
                     self.assertEqual(reader.read(1), value)
-                for invalid in (b"", b"U", b"PI", b"T", b"[s1]"):
+                for invalid in (b"", b"A", b"PI", b"L", b"[s1]"):
                     with self.assertRaises(ValueError):
                         check["command"](path.parent, invalid)
+
+    def test_foreground_and_record_are_exact(self):
+        with tempfile.TemporaryDirectory() as temp:
+            kernel = Path(temp) / "ikernel"
+            front = Path(temp) / "root/private/var/idroid/session-front"
+            front.parent.mkdir(parents=True)
+            self.assertFalse(check["foreground"](kernel, b"L"))
+            front.write_bytes(b"Load")
+            self.assertFalse(check["foreground"](kernel, b"L"))
+            front.write_bytes(b"L")
+            self.assertTrue(check["foreground"](kernel, b"L"))
+            mobile = Path(temp) / "root/private/var/mobile"
+            record = mobile / "Containers/Data/Application/sample/Documents/LaunchTrials.json"
+            record.parent.mkdir(parents=True)
+            for invalid in ("[", "null", "[]", "[{}]", '[{"build":2}]', " " * 4096 + '[{"build":1}]'):
+                record.write_text(invalid)
+                self.assertEqual(check["probe_record"](mobile), {})
+            record.write_text('[{"build":1,"taps":1}]')
+            self.assertEqual(check["probe_record"](mobile)["taps"], 1)
 
     def test_not_run_on_device(self):
         with mock.patch.dict(os.environ, {"IDROID_TARGET": "app"}, clear=True):

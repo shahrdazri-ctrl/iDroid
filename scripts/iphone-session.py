@@ -2,13 +2,15 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Exercise the iPhone launch services on a fresh, disposable ARM64 CI root.
 
-No account, user input, purchases, downloads or screenshots. The only direct
-network requests made by the test are the panel's four public HTTPS checks.
-Only activity for named processes, frame counts and fixed result codes leaves
-this process. The guest may do its normal network setup during boot.
+No account, purchases, downloads from the store or screenshots. Exercise the
+panel's public HTTPS checks, Settings, App Store, account creation page and
+TestFlight listing. Only the locally built LaunchProbe gets touch input.
+Report named processes, frame counts and fixed results, never screen contents.
 """
+import json
 import os
 from pathlib import Path
+import re
 import socket
 import stat
 import struct
@@ -22,7 +24,8 @@ import panel
 
 WATCH = frozenset(("launchd", "SpringBoard", "backboardd", "configd", "idroid-dns",
                    "idroid-installd", "lsd", "Preferences", "AppStore", "accountsd",
-                   "akd", "appleaccountd", "amsaccountsd", "appstored", "itunesstored"))
+                   "akd", "appleaccountd", "amsaccountsd", "appstored", "itunesstored",
+                   "MobileSafari", "Runner"))
 STATUS = {"+": "ok", "-": "unavailable", "?": "unknown", "H": "HTTP error",
           "R": "redirect", "D": "DNS error", "N": "offline", "T": "timeout", "S": "TLS error"}
 
@@ -44,9 +47,13 @@ def processes(kernel):
 
 
 def command(directory, value):
-    if value not in (b"P", b"I", b"K"):
+    if value not in (b"P", b"I", b"K", b"U", b"T"):
         raise ValueError("unexpected session action")
-    fd = os.open(directory / "quick-actions.fifo", os.O_NONBLOCK | os.O_WRONLY | os.O_NOFOLLOW)
+    signal_fifo(directory / "quick-actions.fifo", value)
+
+
+def signal_fifo(path, value):
+    fd = os.open(path, os.O_NONBLOCK | os.O_WRONLY | os.O_NOFOLLOW)
     try:
         if not stat.S_ISFIFO(os.fstat(fd).st_mode) or os.write(fd, value) != 1:
             raise RuntimeError("quick action unavailable")
@@ -77,19 +84,95 @@ def wait_for(proc, seconds, condition):
     return False
 
 
+def foreground(kernel, target):
+    marker = kernel.parent / "root/private/var/idroid/session-front"
+    try:
+        with marker.open("rb") as stream:
+            return stream.read(2) == target
+    except FileNotFoundError:
+        return False
+
+
 def launch(proc, kernel, frames, name, action):
     before = frames.count
     already = name in processes(kernel)
     command(kernel.parent, action)
-    active = wait_for(proc, 45, lambda: name in processes(kernel) and frames.count > before)
+    target = b"I" if action == b"T" else action
+    active = wait_for(proc, 45, lambda: foreground(kernel, target) and name in processes(kernel)
+                      and frames.count > before)
     if active:
         time.sleep(5)
-        active = name in processes(kernel) and not frames.closed
-    print(f"{name}  pre-existing={already}  running={active}  new panel frames={frames.count - before}")
-    return active
+    running = name in processes(kernel)
+    front = foreground(kernel, target)
+    print(f"{name}  pre-existing={already}  running={running}  foreground={front}  new panel frames={frames.count - before}")
+    return active and running and front and not frames.closed
 
 
-def inspect(proc, kernel, sock, address):
+def stage_probe(home):
+    name = subprocess.check_output([
+        "java", "-Xcheck:jni", "-Djava.library.path=build/session-tools", "-cp", "build/session-tools",
+        "dev.idroid.panel.StageLaunchProbe", str(home), "build/guest/LaunchProbe-1.ipa",
+    ], text=True).strip()
+    if not re.fullmatch(r"[0-9]{8}-[0-9]{6}-[0-9]{3}-[0-9a-f-]{36}", name):
+        raise RuntimeError("invalid probe staging receipt")
+    return name
+
+
+def probe_record(mobile):
+    data = mobile / "Containers/Data/Application"
+    for trial in data.glob("*/Documents/LaunchTrials.json"):
+        if trial.is_symlink() or not trial.is_file() or trial.stat().st_size > 4096:
+            continue
+        try:
+            runs = json.loads(trial.read_bytes())
+        except (OSError, ValueError):
+            continue
+        if isinstance(runs, list) and len(runs) == 1 and isinstance(runs[0], dict) and runs[0].get("build") == 1:
+            return runs[0]
+    return {}
+
+
+def sideload(proc, kernel, sock, frames, job):
+    var = kernel.parent / "root/private/var"
+    inbox = var / "mobile/Media/iDroidInbox"
+    (inbox / (job + ".part")).rename(inbox / job)
+    signal_fifo(inbox / ".wake", b"\n")
+    receipt = inbox / ".results" / job
+    def installed():
+        try:
+            with receipt.open("rb") as f:
+                result = f.read(128)
+        except FileNotFoundError:
+            return False
+        if result.partition(b"\n")[0] in (b"failed", b"invalid", b"restored", b"recovery"):
+            raise RuntimeError("guest installer rejected LaunchProbe")
+        return result == b"installed\ndev.idroid.tests.launch"
+    if not wait_for(proc, 60, installed):
+        raise RuntimeError("no LaunchProbe installation receipt")
+    print("LaunchProbe  installed through the iOS inbox")
+    before = frames.count
+    (var / "idroid/session-probe").touch(exist_ok=False)
+    mobile = var / "mobile"
+    if not wait_for(proc, 45, lambda: foreground(kernel, b"L") and frames.count > before
+                    and probe_record(mobile)):
+        raise RuntimeError("LaunchProbe did not display its first view")
+    for late in (False, True):
+        if late and not wait_for(proc, 45, lambda: probe_record(mobile).get("seconds", 0) >= 30):
+            raise RuntimeError("LaunchProbe lifecycle timer stalled")
+        time.sleep(1)
+        if not foreground(kernel, b"L") or "Runner" not in processes(kernel) or frames.closed:
+            raise RuntimeError("LaunchProbe is no longer in front")
+        panel.touch(sock, 0, 0.5, 0.5)
+        time.sleep(0.08)
+        panel.touch(sock, 2, 0.5, 0.5)
+        if not wait_for(proc, 8, lambda: probe_record(mobile).get("taps", 0) >= (2 if late else 1)):
+            raise RuntimeError("LaunchProbe did not receive a tap")
+    if probe_record(mobile).get("lateTap") is not True:
+        raise RuntimeError("LaunchProbe did not confirm its late tap")
+    print("LaunchProbe  displayed, recorded two taps, persisted data and stayed responsive after 30 seconds")
+
+
+def inspect(proc, kernel, sock, address, job):
     home = kernel.parent
     ready = home / "root/private/var/idroid/home-ready"
     if not wait_for(proc, 30, address.is_socket):
@@ -119,9 +202,13 @@ def inspect(proc, kernel, sock, address):
     account = launch(proc, kernel, frames, "Preferences", b"P")
     store = launch(proc, kernel, frames, "AppStore", b"I")
     outcome = report(data)
+    signup = launch(proc, kernel, frames, "MobileSafari", b"U")
+    print("Requesting the TestFlight listing on a fresh iPhone")
+    listing = launch(proc, kernel, frames, "AppStore", b"T")
+    sideload(proc, kernel, sock, frames, job)
     # TestFlight is a separate download and should be absent from a clean root.
     # A response from a public page is not an authorization check.
-    if not account or not store or outcome[:2] != "++":
+    if not account or not store or not signup or not listing or outcome[:2] != "++":
         raise RuntimeError("a guest prerequisite or application startup failed")
     if any(c not in "+R" for c in outcome[3:5]):
         raise RuntimeError("account or store HTTPS unavailable from this guest")
@@ -136,6 +223,7 @@ def main():
     root = home / "root"
     if (root / "private/var/idroid/home-ready").exists() or processes(kernel):
         sys.exit("Expected a fresh, stopped CI root.")
+    job = stage_probe(home)
     with tempfile.TemporaryDirectory() as work, socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
         address = Path(work) / "panel"
         args = [str(kernel), "--root", str(root), "--panel-port", "0", "--panel-socket",
@@ -144,7 +232,7 @@ def main():
                                 env={"PATH": os.defpath, "HOME": work, "TMPDIR": work, "LC_ALL": "C"},
                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         try:
-            inspect(proc, kernel, sock, address)
+            inspect(proc, kernel, sock, address, job)
         finally:
             print("Guest processes observed at exit", *sorted(processes(kernel)))
             if proc.poll() is None:
