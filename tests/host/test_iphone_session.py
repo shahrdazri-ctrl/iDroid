@@ -356,6 +356,15 @@ class SessionTest(unittest.TestCase):
                         self.assertEqual(run.call_args.args[0][-2], "^TestDisposableStoreJob$")
                 with mock.patch.dict(os.environ, IDROID_STOCK_STORE_JOB="other"), self.assertRaises(SystemExit):
                     main()
+                with mock.patch.dict(os.environ, IDROID_STOCK_STORE_JOB="stock_store_job", IDROID_STORE_PRODUCT="1"):
+                    boot.reset_mock()
+                    main()
+                    boot.assert_called_once_with(Path(work).resolve(), None, None, True, phase="store-gpu")
+                    self.assertEqual(run.call_args.args[0][-2], "^TestDisposableStoreJob$")
+                    for key, value in (("IDROID_STORE_REBOOT", "1"), ("IDROID_STORE_SETTINGS", "1"),
+                                       ("IDROID_STOCK_STORE_JOB", "commcenter"), ("IDROID_STORE_SEARCH", "1")):
+                        with mock.patch.dict(os.environ, {key: value}), self.assertRaises(SystemExit):
+                            main()
                 with mock.patch.dict(os.environ, IDROID_STORE_OVERLAY="1"), self.assertRaises(SystemExit):
                     main()
                 with mock.patch.dict(os.environ, IDROID_STORE_TRANSFER="1"), self.assertRaises(SystemExit):

@@ -572,9 +572,20 @@ points with 3× backing, matching the Android iPhone 14 display preset.
 This comparison takes precedence over **store_fhd**. Neither option
 changes the device model, the guest's account or its authorization.
 
-On **store_product**, the temporary trace includes the four store
+**store_settings** follows the same product link after opening manual
+sign-in in Settings. Two readings must confirm the empty identifier
+form. The test enters no data and returns Home before opening the
+App Store. **store_product_job** follows the same link on a fresh guest
+with the original on-demand service described under **stock_store_job**
+below. Each comparison changes one condition from **store_product**.
+
+On these three product runs the temporary trace includes the four store
 processes, nsurlsessiond, storekitd, akd, appleaccountd and jetpackassetd.
 The additional `--log services` flag groups hardware queries by result.
+For a property lookup it records the starting branch. For an unresolved
+path under IOResources it checks whether the first child’s name or
+class exists anywhere on the service plane. A match elsewhere leaves
+the original request unchanged.
 An absent property can be an optional capability check. No hardware
 value, identifier, dictionary or property name appears in the report.
 For TCP samples on port 443 the kernel compares the peer to the last

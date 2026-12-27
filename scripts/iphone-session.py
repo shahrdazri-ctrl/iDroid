@@ -3911,7 +3911,11 @@ def main():
         sys.exit("The Settings comparison requires the TestFlight product link.")
     if os.getenv("IDROID_STORE_TRANSFER") == "1" and (not first or os.getenv("IDROID_STORE_OVERLAY") == "1"):
         sys.exit("The transfer comparison requires the storefront query without a recommendation.")
-    comparisons = (stock, warm, first, quiet, *(os.getenv(key) == "1" for key in STORE_LINKS),
+    # Hold the product link and trace constant while changing only the
+    # original firmware job. Keep the Settings-first experiment separate.
+    stock_product = (comparison == "stock_store_job" and os.getenv("IDROID_STORE_PRODUCT") == "1"
+                     and os.getenv("IDROID_STORE_SETTINGS") != "1")
+    comparisons = (stock and not stock_product, warm, first, quiet, *(os.getenv(key) == "1" for key in STORE_LINKS),
                    os.getenv("IDROID_STORE_IPHONE14") == "1")
     if sum(comparisons) > 1:
         sys.exit("Choose only one store comparison.")
