@@ -204,6 +204,17 @@ static void check(const char *labels, int type, const char *expected, int lookup
     assert(size == q.len + 12 + len && response[q.len + 3] == type && response[q.len + 11] == len);
     assert(!memcmp(response + q.len + 12, ip, len));
 }
+static int fwd_calls;
+static size_t mock_forward(const uint8_t *q, size_t qlen, uint8_t *out, size_t cap) {
+    ++fwd_calls;
+    if (qlen < 12 || qlen + 12 > cap) return 0;
+    memcpy(out, q, qlen);
+    out[2] = 0x81;
+    out[3] = 0x80;
+    out[7] = 1; // 1 synthetic answer RR
+    memset(out + qlen, 0, 12);
+    return qlen + 12;
+}
 int main(void) {
     assert(localhost_name("localhost", 9));
     const char escaped[] = "app\\.localhost";
@@ -213,6 +224,31 @@ int main(void) {
     check("\011localhost", 65, NULL, 0);
     check("\014notlocalhost", 1, "192.0.2.11", 1);
     check("\011localhost\007example", 28, NULL, 0);
+    // Forward hook must handle non-local SRV (33), TXT (16), and HTTPS (65),
+    // but must never run for localhost or A/AAAA queries.
+    g_forward_udp = mock_forward;
+    fwd_calls = 0;
+    check("\011localhost", 33, NULL, 0);
+    assert(fwd_calls == 0);
+    check("\014notlocalhost", 1, "192.0.2.11", 1);
+    assert(fwd_calls == 0);
+    for (int t = 0; t < 3; ++t) {
+        const int types[3] = {16, 33, 65};
+        struct Query fq = {.len = 12};
+        fq.packet[0] = 0x12; fq.packet[1] = (uint8_t)(0x30 + t);
+        fq.packet[5] = 1;
+        const char *lbl = "\004push\005apple\003com";
+        memcpy(fq.packet + fq.len, lbl, strlen(lbl) + 1);
+        fq.len += strlen(lbl) + 1;
+        fq.packet[fq.len + 1] = types[t];
+        fq.packet[fq.len + 3] = 1;
+        fq.len += 4;
+        size = 0;
+        reply(&fq);
+        assert(size == fq.len + 12 && response[0] == 0x12 && response[7] == 1);
+    }
+    assert(fwd_calls == 3);
+    g_forward_udp = NULL;
     uint8_t tlvs[16]={1,2,0,0,0,0,0,7,4,0,0,0,0x2c};
     observe_path(tlvs, sizeof tlvs);
     check("\003app\011localhost", 28, "::1", 0);
