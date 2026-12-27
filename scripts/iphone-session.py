@@ -3899,7 +3899,8 @@ def main():
         subprocess.run(["build/host/fwprep", "locale", "-root", str(home / "root"),
                         "-reducetransparency", "no"], check=True)
     comparison = os.getenv("IDROID_STOCK_STORE_JOB", "0")
-    if comparison not in {"0", "1", "stock_store_job", "commcenter", "adprivacyd", "networkserviceproxy", "symptomsd"}:
+    if comparison not in {"0", "1", "stock_store_job", "store_product_firmware", "commcenter",
+                          "adprivacyd", "networkserviceproxy", "symptomsd"}:
         sys.exit("Unknown store comparison.")
     stock = comparison != "0"
     warm = os.getenv("IDROID_STORE_REBOOT") == "1"
@@ -3913,8 +3914,10 @@ def main():
         sys.exit("The transfer comparison requires the storefront query without a recommendation.")
     # Hold the product link and trace constant while changing only the
     # original firmware job. Keep the Settings-first experiment separate.
-    stock_product = (comparison == "stock_store_job" and os.getenv("IDROID_STORE_PRODUCT") == "1"
+    stock_product = (comparison in {"stock_store_job", "store_product_firmware"} and os.getenv("IDROID_STORE_PRODUCT") == "1"
                      and os.getenv("IDROID_STORE_SETTINGS") != "1")
+    if comparison == "store_product_firmware" and not stock_product:
+        sys.exit("The original startup policy comparison requires the TestFlight product link alone.")
     comparisons = (stock and not stock_product, warm, first, quiet, *(os.getenv(key) == "1" for key in STORE_LINKS),
                    os.getenv("IDROID_STORE_IPHONE14") == "1")
     if sum(comparisons) > 1:

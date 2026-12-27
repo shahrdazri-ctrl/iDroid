@@ -84,15 +84,16 @@ func sessionPlist(t *testing.T, root, name string) map[string]any {
 }
 
 // A controlled comparison, only in a fresh, stopped ARM64 test guest.
-// Launch the original Apple service on demand with its own hardware
-// requirements and permissions. On devices without SEP this can hang
+// Launch the original Apple service with its own hardware requirements
+// and permissions. On devices without SEP this can hang
 // locationd. Do not apply this to an APK or to an existing iPhone.
 func TestDisposableStoreJob(t *testing.T) {
 	var label string
-	switch os.Getenv("IDROID_STOCK_STORE_JOB") {
+	mode := os.Getenv("IDROID_STOCK_STORE_JOB")
+	switch mode {
 	case "", "0":
 		t.Skip("only for the manual native store comparison")
-	case "1", "stock_store_job":
+	case "1", "stock_store_job", "store_product_firmware":
 		label = "com.apple.fairplayd.H2"
 	case "commcenter":
 		label = "com.apple.CommCenter"
@@ -120,15 +121,20 @@ func TestDisposableStoreJob(t *testing.T) {
 	if _, err := os.Lstat(filepath.Join(root, "private/var/idroid/home-ready")); !os.IsNotExist(err) {
 		t.Fatal("the guest must not have been booted")
 	}
-	compareStoreService(t, root, label)
+	originalStartup := mode == "store_product_firmware"
+	if originalStartup && (os.Getenv("IDROID_STORE_PRODUCT") != "1" || os.Getenv("IDROID_VERIFY_STORE") != "1") {
+		t.Fatal("original startup is limited to the native product check")
+	}
+	compareStoreService(t, root, label, originalStartup)
 }
 
-func compareStoreService(t *testing.T, root, label string) {
+func compareStoreService(t *testing.T, root, label string, originalStartup bool) {
 	t.Helper()
 	const cache = "System/Library/xpc/launchd.plist"
 	const db = "private/var/db/com.apple.xpc.launchd"
 	original := sessionPlist(t, root, cache+".orig")["LaunchDaemons"].(map[string]any)
-	before := sessionPlist(t, root, cache)["LaunchDaemons"].(map[string]any)
+	doc := sessionPlist(t, root, cache)
+	before := doc["LaunchDaemons"].(map[string]any)
 	disabled := sessionPlist(t, root, db+"/disabled.plist")
 	if disabled[label] != true {
 		t.Fatal("expected that service to be disabled on a fresh root")
@@ -143,7 +149,9 @@ func compareStoreService(t *testing.T, root, label string) {
 			}
 			count++
 			endpoints = endpoints || job["MachServices"] != nil
-			restoredOnDemand(job)
+			if !originalStartup {
+				restoredOnDemand(job)
+			}
 			before[name] = job
 		}
 	}
@@ -151,28 +159,39 @@ func compareStoreService(t *testing.T, root, label string) {
 		t.Fatal("this firmware does not supply the service and its endpoints")
 	}
 	restored := map[string]bool{label: true}
-	if err := syncRestoredJobs(root, restored); err != nil {
+	if originalStartup {
+		// Copy the complete launchd definition. The regular restoration
+		// path intentionally removes boot events and keep-alive rules.
+		raw, err := plist.Marshal(doc, plist.BinaryFormat)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := writeLaunchdCache(filepath.Join(root, cache), raw); err != nil {
+			t.Fatal(err)
+		}
+	} else if err := syncRestoredJobs(root, restored); err != nil {
 		t.Fatal(err)
 	}
 	if err := disableDaemonsBut(filepath.Join(root, db), false, false, restored); err != nil {
 		t.Fatal(err)
 	}
 	delete(disabled, label)
-	if !reflect.DeepEqual(before, sessionPlist(t, root, cache)["LaunchDaemons"]) ||
+	if !reflect.DeepEqual(doc, sessionPlist(t, root, cache)) ||
 		!reflect.DeepEqual(disabled, sessionPlist(t, root, db+"/disabled.plist")) {
-		t.Fatal("the only change should be the original service restored on demand")
+		t.Fatal("only the selected firmware service may change")
 	}
-	t.Logf("registered %d original job(s) for %s on demand in the disposable guest", count, label)
+	t.Logf("registered %d firmware job(s) for %s in the disposable guest, original startup: %t", count, label, originalStartup)
 }
 
 func TestStoreServiceComparisonPreservesRequirements(t *testing.T) {
 	for _, label := range []string{"com.apple.fairplayd.H2", "com.apple.CommCenter", "com.apple.ap.adprivacyd",
 		"com.apple.networkserviceproxy", "com.apple.symptomsd"} {
-		t.Run(label, func(t *testing.T) { checkStoreServiceRequirements(t, label) })
+		t.Run(label, func(t *testing.T) { checkStoreServiceRequirements(t, label, false) })
 	}
+	t.Run("original startup", func(t *testing.T) { checkStoreServiceRequirements(t, "com.apple.fairplayd.H2", true) })
 }
 
-func checkStoreServiceRequirements(t *testing.T, label string) {
+func checkStoreServiceRequirements(t *testing.T, label string, originalStartup bool) {
 	t.Helper()
 	root := t.TempDir()
 	cache := filepath.Join(root, "System/Library/xpc/launchd.plist")
@@ -182,6 +201,8 @@ func checkStoreServiceRequirements(t *testing.T, label string) {
 	other := map[string]any{"Label": "other"}
 	job := map[string]any{"Label": label, "Program": "/fixture",
 		"MachServices": map[string]any{"example": true}, "RunAtLoad": true,
+		"KeepAlive":              map[string]any{"SuccessfulExit": false},
+		"LaunchEvents":           map[string]any{"example": map[string]any{"wake": true}},
 		"_LimitLoadToDeviceTree": []any{"required-hardware"}, "UserName": "example"}
 	jobs := map[string]any{"other": other, "fixture": job}
 	if label == "com.apple.CommCenter" {
@@ -202,11 +223,18 @@ func checkStoreServiceRequirements(t *testing.T, label string) {
 	if err := disableDaemonsBut(filepath.Join(root, "private/var/db/com.apple.xpc.launchd"), false, false, nil); err != nil {
 		t.Fatal(err)
 	}
-	compareStoreService(t, root, label)
-	delete(job, "RunAtLoad")
+	compareStoreService(t, root, label, originalStartup)
+	if !reflect.DeepEqual(jobs, sessionPlist(t, root, "System/Library/xpc/launchd.plist.orig")["LaunchDaemons"]) {
+		t.Fatal("comparison changed the recovery copy")
+	}
+	if !originalStartup {
+		delete(job, "RunAtLoad")
+		delete(job, "KeepAlive")
+		delete(job, "LaunchEvents")
+	}
 	after := sessionPlist(t, root, "System/Library/xpc/launchd.plist")["LaunchDaemons"].(map[string]any)
 	if !reflect.DeepEqual(after["fixture"], job) {
-		t.Fatal("on-demand comparison changed service requirements")
+		t.Fatal("comparison changed service requirements or startup policy")
 	}
 	if variant, ok := jobs["alternate"].(map[string]any); ok {
 		delete(variant, "KeepAlive")

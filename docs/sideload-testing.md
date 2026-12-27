@@ -577,9 +577,13 @@ sign-in in Settings. Two readings must confirm the empty identifier
 form. The test enters no data and returns Home before opening the
 App Store. **store_product_job** follows the same link on a fresh guest
 with the original on-demand service described under **stock_store_job**
-below. Each comparison changes one condition from **store_product**.
+below. **store_product_firmware** keeps the same service’s original
+startup events and keep-alive policy too. Check the two service runs
+against **store_product** on the same revision. These choices affect
+only the fresh test guest. They preserve the firmware’s device
+requirements and access controls.
 
-On these three product runs the temporary trace includes the four store
+On these product runs the temporary trace includes the four store
 processes, nsurlsessiond, storekitd, akd, appleaccountd and jetpackassetd.
 The additional `--log services` flag groups hardware queries by result.
 For a property lookup it records the starting branch. For an unresolved

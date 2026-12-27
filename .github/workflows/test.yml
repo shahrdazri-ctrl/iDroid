@@ -102,6 +102,7 @@ on:
           - store_search
           - store_product
           - store_product_job
+          - store_product_firmware
           - store_settings
           - store_apps
           - store_iphone14
@@ -191,7 +192,7 @@ jobs:
       - name: Validate the optional App Store comparisons
         if: >-
           (inputs.store_sheet ||
-          contains(fromJSON('["stock_store_job","commcenter","adprivacyd","networkserviceproxy","symptomsd","store_after_reboot","store_after_storekit","store_transfer","store_overlay","store_quiet","store_search","store_product","store_product_job","store_settings","store_apps","store_iphone14"]'),
+          contains(fromJSON('["stock_store_job","commcenter","adprivacyd","networkserviceproxy","symptomsd","store_after_reboot","store_after_storekit","store_transfer","store_overlay","store_quiet","store_search","store_product","store_product_job","store_product_firmware","store_settings","store_apps","store_iphone14"]'),
           inputs.session_comparison)) && !inputs.store_compositor
         run: |
           echo "::error::Select store_compositor for store_sheet and the App Store comparisons."
@@ -974,7 +975,7 @@ jobs:
           IDROID_STORE_SHEET: ${{ inputs.store_compositor && inputs.store_sheet && '1' || '0' }}
           IDROID_STOCK_STORE_JOB: >-
             ${{ inputs.store_compositor && (inputs.session_comparison == 'store_product_job' && 'stock_store_job' ||
-              contains(fromJSON('["stock_store_job","commcenter","adprivacyd","networkserviceproxy","symptomsd"]'), inputs.session_comparison) &&
+              contains(fromJSON('["stock_store_job","store_product_firmware","commcenter","adprivacyd","networkserviceproxy","symptomsd"]'), inputs.session_comparison) &&
               inputs.session_comparison) || '0' }}
           IDROID_STORE_REBOOT: ${{ inputs.session_comparison == 'store_after_reboot' && '1' || '0' }}
           IDROID_STORE_AFTER_STOREKIT: ${{ contains(fromJSON('["store_after_storekit","store_transfer","store_overlay"]'), inputs.session_comparison) && '1' || '0' }}
@@ -986,7 +987,7 @@ jobs:
           IDROID_APP_FINDER_WEB: ${{ inputs.session_comparison == 'app_finder_web' && '1' || '0' }}
           IDROID_APP_FINDER_NATIVE: ${{ inputs.session_comparison == 'app_finder_native' && '1' || '0' }}
           IDROID_APP_FINDER_SHEET: ${{ inputs.session_comparison == 'app_finder_sheet' && '1' || '0' }}
-          IDROID_STORE_PRODUCT: ${{ contains(fromJSON('["store_product","store_product_job","store_settings"]'), inputs.session_comparison) && '1' || '0' }}
+          IDROID_STORE_PRODUCT: ${{ contains(fromJSON('["store_product","store_product_job","store_product_firmware","store_settings"]'), inputs.session_comparison) && '1' || '0' }}
           IDROID_STORE_SETTINGS: ${{ inputs.session_comparison == 'store_settings' && '1' || '0' }}
           IDROID_STORE_APPS: ${{ inputs.session_comparison == 'store_apps' && '1' || '0' }}
           IDROID_STORE_IPHONE14: ${{ inputs.session_comparison == 'store_iphone14' && '1' || '0' }}
