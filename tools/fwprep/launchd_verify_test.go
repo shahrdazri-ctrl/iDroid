@@ -85,6 +85,90 @@ func TestAccountJobsRespectOfflineRoots(t *testing.T) {
 	}
 }
 
+func TestNativeStoreDownloadJobs(t *testing.T) {
+	const event = "com.apple.nsurlsessiond-events"
+	events := map[string]any{"fixture.completion": map[string]any{"UserInitiated": true}}
+	services := map[string]any{"fixture.store": map[string]any{"ResetAtClose": true}}
+	for _, label := range []string{"com.apple.appstored", "com.apple.itunesstored", "com.apple.jetpackassetd",
+		"com.apple.storekitd", "com.apple.nsurlsessiond", "com.apple.installcoordinationd", "com.apple.mobile.installd"} {
+		t.Run(label, func(t *testing.T) {
+			root := t.TempDir()
+			xpc := filepath.Join(root, "System/Library/xpc")
+			if err := os.MkdirAll(xpc, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			job := map[string]any{"Label": label, "Program": "/usr/libexec/fixture", "MachServices": services,
+				"RunAtLoad": true, "KeepAlive": true, "_LimitLoadToDeviceTree": "fixture.hardware",
+				"LaunchEvents": map[string]any{event: events, "com.apple.xpc.activity": map[string]any{"other": true}}}
+			cache := filepath.Join(xpc, "launchd.plist")
+			original := map[string]any{"service": job, "other": map[string]any{"Label": "fixture.other"}}
+			if err := writePlist(cache, map[string]any{"LaunchDaemons": original}); err != nil {
+				t.Fatal(err)
+			}
+			if err := pruneLaunchdCache(root); err != nil {
+				t.Fatal(err)
+			}
+			live, _ := binaryLaunchdJobs(cache)
+			want := map[string]any{"Label": label, "Program": job["Program"], "MachServices": services,
+				"_LimitLoadToDeviceTree": "fixture.hardware"}
+			switch label {
+			case "com.apple.appstored", "com.apple.itunesstored", "com.apple.jetpackassetd", "com.apple.storekitd":
+				want["LaunchEvents"] = map[string]any{event: events}
+			}
+			if !reflect.DeepEqual(live["service"], want) {
+				t.Error("native completion policy or original requirements lost")
+			}
+			// A valid plist on the next boot can still be missing the
+			// callback or the transfer and installation service itself.
+			if want["LaunchEvents"] != nil {
+				delete(live["service"].(map[string]any), "LaunchEvents")
+			} else {
+				delete(live, "service")
+			}
+			if err := writePlist(cache, map[string]any{"LaunchDaemons": live}); err != nil {
+				t.Fatal(err)
+			}
+			for range 2 {
+				if err := pruneLaunchdCache(root); err != nil {
+					t.Fatal(err)
+				}
+				got, _ := binaryLaunchdJobs(cache)
+				if !reflect.DeepEqual(got["service"], want) {
+					t.Fatal("incomplete transfer job not repaired from the original")
+				}
+			}
+			if got, _ := binaryLaunchdJobs(cache + ".orig"); !reflect.DeepEqual(got, original) {
+				t.Fatal("changed the recovery table")
+			}
+		})
+	}
+}
+
+func TestNativeStoreDownloadScope(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		watch, tv bool
+		label     string
+		events    any
+	}{
+		{"watch", true, false, "com.apple.appstored", map[string]any{"example": true}},
+		{"tv", false, true, "com.apple.appstored", map[string]any{"example": true}},
+		{"other", false, false, "example.other", map[string]any{"example": true}},
+		{"empty", false, false, "com.apple.storekitd", map[string]any{}},
+		{"malformed", false, false, "com.apple.itunesstored", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			job := map[string]any{"Label": tc.label, "LaunchEvents": map[string]any{
+				"com.apple.nsurlsessiond-events": tc.events}}
+			jobs := map[string]any{"fixture": job}
+			pruneLaunchdDocWith(map[string]any{"LaunchDaemons": jobs}, tc.watch, true, tc.tv)
+			if jobs["fixture"] != nil && job["LaunchEvents"] != nil {
+				t.Fatal("unexpected download wakeup")
+			}
+		})
+	}
+}
+
 // Exercise the same warm path as fwprep job on a generated table. No firmware
 // entries, device keys or account data are needed for the benchmark.
 func BenchmarkWarmLaunchd(b *testing.B) {

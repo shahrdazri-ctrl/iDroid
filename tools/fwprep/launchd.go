@@ -22,7 +22,7 @@ import (
 
 // Bump whenever the pruning rules change so existing roots automatically re-prune from
 // launchd.plist.orig on the next `fwprep data`.
-const launchdPruneVersion = "p1-2-v42-s23-4\n"
+const launchdPruneVersion = "p1-2-v42-s23-5\n"
 
 // Daemons backed by the App cryptex (141-08824-252.dmg). When a root lacks
 // private/preboot/Cryptexes/App (e.g. an older root booting offline before backfill, or a
@@ -710,6 +710,29 @@ func jobProgram(job map[string]any) string {
 	return ""
 }
 
+// Let the original clients wake for a completed background URL session.
+// Do not invent a session, keep them alive or schedule unrelated work.
+var storeDownloadClients = []string{
+	"com.apple.appstored", "com.apple.itunesstored", "com.apple.jetpackassetd", "com.apple.storekitd",
+}
+
+// These jobs serve transfers, staging and installation. Keep their
+// original startup policy and check their XPC endpoints on recovery.
+var storeDownloadServices = []string{
+	"com.apple.nsurlsessiond", "com.apple.installcoordinationd", "com.apple.mobile.installd",
+}
+
+const downloadEvents = "com.apple.nsurlsessiond-events"
+
+func storeLaunchEvents(job map[string]any) map[string]any {
+	events, _ := job["LaunchEvents"].(map[string]any)
+	sessions, _ := events[downloadEvents].(map[string]any)
+	if len(sessions) == 0 {
+		return nil
+	}
+	return map[string]any{downloadEvents: sessions}
+}
+
 // A binary plist can decode successfully after losing a complete job or just
 // its XPC endpoints. Check the account and store jobs the firmware supplies.
 // Nothing absent from that image is added. An old offline root legitimately
@@ -722,19 +745,23 @@ func intactAccountJobs(live, original map[string]any, appCryptex bool) bool {
 		if !appCryptex && strings.HasPrefix(program, appCryptexPrefix) {
 			continue
 		}
-		switch label {
-		case "com.apple.accountsd", "com.apple.amsaccountsd", "com.apple.appstored",
-			"com.apple.itunesstored", "com.apple.jetpackassetd":
-		default:
-			if !slices.Contains(accountServiceLabels, label) && !slices.Contains(iosAccountClients, label) &&
-				!strings.HasSuffix(program, "/AuthenticationServicesAgent") {
-				continue
-			}
+		client := slices.Contains(storeDownloadClients, label)
+		if !client && !slices.Contains(storeDownloadServices, label) &&
+			label != "com.apple.accountsd" && label != "com.apple.amsaccountsd" &&
+			!slices.Contains(accountServiceLabels, label) && !slices.Contains(iosAccountClients, label) &&
+			!strings.HasSuffix(program, "/AuthenticationServicesAgent") {
+			continue
 		}
 		job, _ := live[key].(map[string]any)
 		if job["Label"] != label || jobProgram(job) != program ||
 			!reflect.DeepEqual(job["MachServices"], source["MachServices"]) {
 			return false
+		}
+		if client {
+			events, _ := job["LaunchEvents"].(map[string]any)
+			if !reflect.DeepEqual(events, storeLaunchEvents(source)) {
+				return false
+			}
 		}
 	}
 	return true
@@ -981,7 +1008,13 @@ func pruneLaunchdDocWith(doc map[string]any, watch, appCryptex, tv bool) {
 			}
 			// On iOS, weatherd relies on the firmware's XPC activity and background
 			// URL session events to wake before Weather opens.
-			if watch || label != "com.apple.weatherd" {
+			if !watch && !tv && slices.Contains(storeDownloadClients, label) {
+				if events := storeLaunchEvents(job); events != nil {
+					job["LaunchEvents"] = events
+				} else {
+					delete(job, "LaunchEvents")
+				}
+			} else if watch || label != "com.apple.weatherd" {
 				delete(job, "LaunchEvents")
 			}
 			// registry.go strips filesystems:e-apfs so usermanagerd boots on the single Data

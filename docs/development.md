@@ -243,6 +243,13 @@ host scripts. To add a new patch to the shared cache:
   `/System/Library/xpc/launchd.plist`. A plist dropped into `LaunchDaemons` is ignored. To
   add a permanent iDroid daemon, use `fwprep job`; to inject a temporary job for one test
   boot, see `scripts/test-audio.sh`.
+- **App Store transfers.** On an iPhone or iPad the cache keeps any
+  background URL session completions the firmware declares for the
+  store, StoreKit and catalog asset services. It removes unrelated
+  scheduled work. A damaged cache is checked against the original
+  transfer and installation jobs as well as the account services.
+  The `TestInstalledAccountServices` check reports which jobs and
+  completion registrations the tested image actually supplied.
 - **Wireless CarPlay.** On a regular iPhone boot, unless `ikernel.args` has `--no-carplay`, the app
   installs the display encoder and supplies `-carplay` to `fwprep job`.
   This restores `carkitd` and `caraccessoryd` from the saved job cache and

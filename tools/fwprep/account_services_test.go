@@ -229,8 +229,8 @@ func TestInstalledAccountServices(t *testing.T) {
 	after := sessionPlist(t, root, cache)["LaunchDaemons"].(map[string]any)
 	overrides := sessionPlist(t, root, "private/var/db/com.apple.xpc.launchd/disabled.plist")
 	expected := map[string]bool{}
-	for _, group := range [][]string{accountServiceLabels, iosAccountClients,
-		{"com.apple.accountsd", "com.apple.amsaccountsd", "com.apple.appstored", "com.apple.itunesstored", "com.apple.jetpackassetd"}} {
+	for _, group := range [][]string{accountServiceLabels, iosAccountClients, storeDownloadClients, storeDownloadServices,
+		{"com.apple.accountsd", "com.apple.amsaccountsd"}} {
 		for _, label := range group {
 			expected[label] = true
 		}
@@ -248,6 +248,14 @@ func TestInstalledAccountServices(t *testing.T) {
 			!reflect.DeepEqual(job["MachServices"], source["MachServices"]) {
 			t.Errorf("%s missing, disabled or changed", label)
 		}
+		if slices.Contains(storeDownloadClients, label) {
+			events, _ := job["LaunchEvents"].(map[string]any)
+			want := storeLaunchEvents(source)
+			if !reflect.DeepEqual(events, want) {
+				t.Errorf("%s background session registrations differ", label)
+			}
+			t.Logf("%s declares background transfer events: %t", label, want != nil)
+		}
 		if slices.Contains(iosAccountClients, label) {
 			for _, key := range []string{"RunAtLoad", "KeepAlive", "LaunchEvents", "StartInterval",
 				"StartCalendarInterval", "StartOnMount", "WatchPaths", "QueueDirectories"} {
@@ -263,6 +271,9 @@ func TestInstalledAccountServices(t *testing.T) {
 		}
 	}
 	t.Logf("checked %d account and store jobs", len(seen))
+	for _, label := range append(slices.Clone(storeDownloadClients), storeDownloadServices...) {
+		t.Logf("native download dependency %s present: %t", label, seen[label])
+	}
 	for _, label := range iosAccountClients {
 		if !seen[label] {
 			t.Logf("%s is absent from this image", label)
