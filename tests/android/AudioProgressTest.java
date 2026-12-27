@@ -22,6 +22,13 @@ public final class AudioProgressTest {
         check(AudioProgress.leadingFrames(576, 480, 1024) == 32, "1024-frame mix reduces silence");
         check(AudioProgress.leadingFrames(576, 480, 1056) == 0, "full first read has no additional silence");
         check(AudioProgress.leadingFrames(576, 480, 1) == 576, "one frame still primes the track");
+        check(AudioProgress.activeReadFrames(480, 1056, 2880, 1200, 1600) == 1056, "room for current mix");
+        check(AudioProgress.activeReadFrames(480, 1056, 2880, 1200, 1824) == 1056, "exact fit");
+        check(AudioProgress.activeReadFrames(480, 1056, 2880, 1200, 1825) == 480, "crowded track");
+        check(AudioProgress.activeReadFrames(480, 1056, 2200, 1100, 0) == 1056, "recovery fits");
+        check(AudioProgress.activeReadFrames(480, 1056, 2100, 1050, 0) == 480, "recovery would not fit");
+        check(AudioProgress.activeReadFrames(480, 480, 2880, 1200, 0) == 480, "normal and recovered");
+        check(AudioProgress.activeReadFrames(480, 1056, 2880, 1200, 1L << 35) == 480, "long stream");
         long written = 1L << 34;
         for (int frame : new int[]{2, 4, 8}) {
             long limit = 5760 * frame;
@@ -55,6 +62,14 @@ public final class AudioProgressTest {
                 check(prime > 0 && prime <= recovery && recovery <= size / 2, "bounded cushion");
                 int packet = rate / 100;
                 int maximum = AudioProgress.firstReadFrames(packet, prime, size, true);
+                for (int queued = -1; queued < size * 2; queued += 7) {
+                    int read = AudioProgress.activeReadFrames(packet, maximum, size, recovery, queued);
+                    check(read == maximum || read == packet, "bounded socket read");
+                    if (read > packet) {
+                        check(queued + read <= size, "mix fits before playback advances");
+                        check(recovery + read <= size, "mix fits after possible underrun");
+                    }
+                }
                 for (int count = 1; count <= maximum; count++) {
                     int leading = AudioProgress.leadingFrames(prime, packet, count);
                     check(leading >= 0 && leading <= prime, "bounded leading silence");

@@ -888,6 +888,14 @@ their normal cushion. After starvation the player restores a 1,200-frame
 cushion, subject to track capacity. These figures describe software buffering.
 Android controls scheduling privileges and the physical audio route.
 
+During playback, music mode can now read the whole mix when the output
+queue has room. It keeps the short read on crowded tracks and after a
+starvation event. A Java replay of 1,000 ready 1,024-frame blocks took
+1,000 reads instead of 3,000 for both stereo PCM16 and Float32. Blocks
+of 256 or 480 frames still required one read each. Randomly split reads
+and partial writes preserved all 51,840,000 bytes across five block sizes.
+This counts calls on an in-memory stream. Real socket reads may be partial.
+
 An ARM64 Linux test counted Linux `SO_TYPE` calls inside the guest
 write path's descriptor check. Before recording a new bridge's type,
 1,024 checks each on a stream, a record socket and a pipe needed 3,072

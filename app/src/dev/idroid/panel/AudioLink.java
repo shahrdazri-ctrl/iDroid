@@ -509,10 +509,10 @@ final class AudioLink {
                 attempt = 0;
                 int maxLagBytes = Math.max(bufBytes, rate * MAX_LAG_MS / 1000 * frame);
                 int keepBytes = (target + rate * 15 / 1000) * frame;
-                int packetFrames = rate / 100;  // up to 10 ms during playback
+                int packetFrames = rate / 100;  // regular 10 ms read
                 int packetBytes = packetFrames * frame;
-                int firstBytes = AudioProgress.firstReadFrames(packetFrames, target, bufFrames, music) * frame;
-                byte[] buf = new byte[firstBytes];
+                int burst = AudioProgress.firstReadFrames(packetFrames, target, bufFrames, music);
+                byte[] buf = new byte[burst * frame];
                 byte[] cushion = new byte[recovery * frame];
                 // AudioTrack's byte[] overload rejects PCM_FLOAT. Reuse one native buffer for both formats.
                 ByteBuffer pcm = ByteBuffer.allocateDirect(Math.max(buf.length, cushion.length));
@@ -571,7 +571,11 @@ final class AudioLink {
                     int n = joined;
                     if (n == 0) {
                         try {
-                            n = in.read(buf, carry, (trackActive ? packetBytes : firstBytes) - carry);
+                            // When space permits, take a ready 1024-frame
+                            // iPhone mix in one read instead of 480+480+64.
+                            int limit = trackActive ? AudioProgress.activeReadFrames(packetFrames, burst,
+                                    bufFrames, recovery, written - played) : burst;
+                            n = in.read(buf, carry, limit * frame - carry);
                         } catch (SocketTimeoutException e) {
                             n = 0;
                         }
@@ -734,7 +738,7 @@ final class AudioLink {
                             // Keep the longer cushion for the rest of this
                             // connection after a starvation event.
                             target = recovery;
-                            firstBytes = packetBytes;
+                            burst = packetFrames;
                             keepBytes = (target + rate * 15 / 1000) * frame;
                             if (stats != null) ++stats.recoveries;
                             int cw = AudioProgress.write(sink, pcm, cushion, cushion.length);

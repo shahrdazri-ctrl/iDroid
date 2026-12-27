@@ -57,6 +57,14 @@ final class AudioProgress {
         return music && packet + target <= capacity / 2 ? packet + target : packet;
     }
 
+    // A socket read can return less than this limit. Never wait for a whole
+    // mix. The prior head position bounds the queued frames from above.
+    // If the track drained since then, the read and recovery silence must
+    // still fit together. Non-music and recovered routes set burst = packet.
+    static int activeReadFrames(int packet, int burst, int capacity, int recovery, long queued) {
+        return burst > packet && Math.max(queued, recovery) <= capacity - burst ? burst : packet;
+    }
+
     // Only complete PCM frames beyond the usual first packet replace
     // silence. A short clip retains its full cushion and startup threshold.
     static int leadingFrames(int target, int packet, int received) {

@@ -60,6 +60,12 @@ final class AudioSession {
                         Thread.sleep(2);
                     if (link.outputLatencyMs() == 0)
                         throw new AssertionError("No AudioTrack start at step " + step);
+                    // The first mix has already started. Supply three more
+                    // complete mixes to the running 16- or 32-bit track. Keep
+                    // the total below the backlog threshold even if coalesced.
+                    if (longer) {
+                        for (int i = 0; i < 3; i++) out.write(silence);
+                    }
                     while ((link.outputLatencyMs() != 0 || link.playing()) && SystemClock.elapsedRealtime() < until)
                         Thread.sleep(5);
                     if (link.outputLatencyMs() != 0 || link.playing())
