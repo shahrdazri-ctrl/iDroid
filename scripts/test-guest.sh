@@ -42,6 +42,16 @@ for t in $TESTS; do
   else
     echo "FAILED  $t"
     if [ "$t" = swiftapp ]; then printf '%s\n' "$guest_out" | tail -40; fi
+    if [ "$t" = workgroup ]; then
+      printf '%s\n' "$guest_out" | LC_ALL=C grep -Ex 'workgroup (port checks passed|check failed at line [0-9]{1,4})' || :
+      # For the disposable CI guest only, compare libdispatch's call
+      # sizes to the raw cases. Never print thread IDs, ports or pointers.
+      if [ "${IDROID_TARGET:-}" = local ] && [ "${GITHUB_ACTIONS:-}" = true ]; then
+        IDROID_PREPARE=skip scripts/run.sh --log trap /usr/local/bin/workgroup 2>&1 |
+          LC_ALL=C sed -nE 's/^.* work_interval_ctl\((0|0x[0-9a-f]{1,2}), [0-9xa-f]+, [0-9xa-f]+, (0|0x[0-9a-f]{1,3})\) = ((errno )?(0|0x[0-9a-f]{1,3}))$/work interval op \1 size \2 result \3/p' |
+          head -80
+      fi
+    fi
     failed=1
   fi
 done

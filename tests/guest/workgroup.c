@@ -20,10 +20,12 @@ extern os_workgroup_t os_workgroup_interval_create_with_workload_id(const char* 
                                                                     os_clockid_t clock, os_workgroup_attr_t attr);
 
 static int bad;
-static void check(int ok, const char* what) {
+static void check_at(int ok, const char* what, int line) {
   printf("  %s: %s\n", what, ok ? "ok" : "WRONG");
+  if (!ok) fprintf(stderr, "workgroup check failed at line %d\n", line);
   bad += !ok;
 }
+#define check(ok, what) check_at((ok), (what), __LINE__)
 
 // Exercise Darwin's work_interval_ctl validation without libdispatch
 // turning an invalid join into a client crash. Operation numbers and
@@ -99,6 +101,8 @@ static void* member(void* p) {
 
 int main(void) {
   invalid_groups();
+  if (!bad) puts("workgroup port checks passed");
+  fflush(stdout);
   os_workgroup_t wg = os_workgroup_interval_create_with_workload_id("test", "com.apple.coreaudio.hal.iothread",
                                                                     OS_CLOCK_MACH_ABSOLUTE_TIME, NULL);
   check(wg != NULL, "work group with a workload id");
