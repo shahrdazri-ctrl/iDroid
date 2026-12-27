@@ -151,13 +151,16 @@ def transport_sample(line):
     return f"{sample} DNS match {group}" if group else None
 
 
-# Names in these two expressions are the complete vocabulary emitted by
+# Names in these expressions are the complete vocabulary emitted by
 # kernel/profile_log.h. Never surface a free-form query or its answer.
 SYSTEM_QUERY = re.compile(
     rb"\[profile ([1-9])\] sysctl (model|release|memory|feature|cluster[01]?|cores|clock|cpu|cache|other) ([0-9]{1,3})\n")
-REGISTRY_QUERY = re.compile(
-    rb"\[profile ([1-9])\] (match|property|path|copy-from|copy-to) (model|platform|network|storage|power|display|graphics|"
-    rb"agx|resources|resource-child|input|diagnostics|service|root|relative|chosen|cpu|options|peripheral|tree|other) ([01])\n")
+REGISTRY_GROUP = (rb"(model|platform|network|storage|power|display|graphics|agx|resources|resource-child|"
+                  rb"input|diagnostics|service|root|relative|chosen|cpu|options|peripheral|tree|other)")
+REGISTRY_QUERY = re.compile(rb"\[profile ([1-9])\] (match|property|path|copy-from|copy-to) " + REGISTRY_GROUP +
+                            rb" ([01])\n")
+PROPERTY_QUERY = re.compile(rb"\[profile ([1-9])\] (property|bytes) " + REGISTRY_GROUP +
+                            rb" ([01]) on " + REGISTRY_GROUP + rb"\n")
 
 
 def profile_sample(line):
@@ -166,8 +169,10 @@ def profile_sample(line):
     if hit := SYSTEM_QUERY.fullmatch(line):
         result = {0: "ok", 2: "absent", 12: "short", 14: "fault"}.get(int(hit[3]), "error")
         return f"{SERVICE_CLIENTS[int(hit[1])-1]} sysctl {hit[2].decode('ascii')} {result}"
-    if hit := REGISTRY_QUERY.fullmatch(line):
+    if hit := REGISTRY_QUERY.fullmatch(line) or PROPERTY_QUERY.fullmatch(line):
         result = "present" if hit[4] == b"1" else "absent"
+        if hit.re is PROPERTY_QUERY:
+            result += " on " + hit[5].decode("ascii")
         return f"{SERVICE_CLIENTS[int(hit[1])-1]} registry {hit[2].decode('ascii')} {hit[3].decode('ascii')} {result}"
     return None
 

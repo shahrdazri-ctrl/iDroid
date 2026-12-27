@@ -55,6 +55,16 @@ inline const char* registry_group(std::string_view key) {
   return "other";
 }
 
+inline const char* tree_group(std::string_view name) {
+  if (name == "chosen") return "chosen";
+  if (name == "product") return "model";
+  if (name == "cpus") return "cpu";
+  if (name == "options") return "options";
+  if (name == "wlan") return "network";
+  if (name == "arm-io") return "peripheral";
+  return "tree";
+}
+
 inline const char* path_group(std::string_view path) {
   if (path.starts_with("IOPower:")) return "power";
   if (path.starts_with("IOService:")) {
@@ -82,20 +92,27 @@ inline const char* path_group(std::string_view path) {
   path.remove_prefix(sizeof("IODeviceTree:") - 1);
   if (path.empty() || path == "/") return "root";
   if (!path.starts_with('/')) return "relative";
-  auto first = path.substr(0, path.find('/', 1));
-  if (first == "/chosen") return "chosen";
-  if (first == "/product") return "model";
-  if (first == "/cpus") return "cpu";
-  if (first == "/options") return "options";
-  if (first == "/wlan") return "network";
-  if (first == "/arm-io") return "peripheral";
-  return "tree";
+  return tree_group(path.substr(1, path.find('/', 1) - 1));
 }
 
 inline void registry(const char* operation, std::string_view key, bool present) {
   std::string_view op(operation);
   auto group = op == "path" || op == "copy-from" || op == "copy-to" ? path_group(key) : registry_group(key);
   logf("[profile %u] %s %s %u", g_log_selector, operation, group, present ? 1u : 0u);
+}
+
+// Identify where the query started, including for misses. The entry's
+// name, class and the property name all come from untrusted sources.
+inline const char* entry_group(std::string_view name, std::string_view cls, bool tree) {
+  if (!tree) return registry_group(cls);
+  if (name == "device-tree") return "root";
+  return tree_group(name);
+}
+
+inline void property(std::string_view key, bool present, std::string_view name,
+                     std::string_view cls, bool tree, bool bytes = false) {
+  logf("[profile %u] %s %s %u on %s", g_log_selector, bytes ? "bytes" : "property",
+       registry_group(key), present ? 1u : 0u, entry_group(name, cls, tree));
 }
 
 }  // namespace idroid::profile_log

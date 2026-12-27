@@ -6564,6 +6564,8 @@ bool serve(Kobj kind, const Request& rq, ReplySpec& out) {
       const Value* v = node_properties(node, snapshot, &object_generation,
                                        nm == "PerformanceStatistics")
                            .get(nm.c_str());
+      if (log_services())
+        profile_log::property(nm, v != nullptr, g_nodes[node].name, g_nodes[node].cls, g_nodes[node].planes & 2, true);
       if (!v) { out.ret = kIOReturnNoResources; return true; }
       std::string bytes;
       if (!prop_bytes(*v, &bytes)) { out.ret = kIOReturnBadArgument; return true; }
@@ -6613,7 +6615,8 @@ bool serve(Kobj kind, const Request& rq, ReplySpec& out) {
           }
         }
       }
-      if (log_services()) profile_log::registry("property", nm, v != nullptr);
+      if (log_services())
+        profile_log::property(nm, v != nullptr, g_nodes[node].name, g_nodes[node].cls, g_nodes[node].planes & 2);
       // Once a process for each: the compositor asks its display for two of them (underrun,
       // IdleState) every few frames.
       if (log_on(Log::kMissing) &&

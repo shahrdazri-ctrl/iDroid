@@ -176,6 +176,9 @@ static void test_log_init_and_is_log_file() {
   profile_log::registry("path", "IOService:/AppleARMPE/private.example", false);
   profile_log::registry("copy-from", "IOService:/AppleARMPE/private.example", true);
   profile_log::registry("copy-to", "IODeviceTree:/chosen/private.example", true);
+  profile_log::property("private.example", false, "chosen", "IOService", true);
+  profile_log::property("model", true, "private.example", "AppleARMPE", false, true);
+  profile_log::property("secret", false, "private.example", "other.example", false);
   profile_log::registry("match", "AGXAccelerator", false);
   profile_log::registry("match", "IOAcceleratorES", true);
   profile_log::sysctl("hw.perflevel1.physicalcpu", 2);
@@ -186,6 +189,8 @@ static void test_log_init_and_is_log_file() {
                           "[profile 4] path power 1\n[profile 4] path input 0\n[profile 4] path resource-child 0\n"
                           "[profile 4] path service 0\n[profile 4] path platform 0\n"
                           "[profile 4] copy-from platform 1\n[profile 4] copy-to chosen 1\n"
+                          "[profile 4] property other 0 on chosen\n[profile 4] bytes model 1 on platform\n"
+                          "[profile 4] property other 0 on other\n"
                           "[profile 4] match agx 0\n[profile 4] match graphics 1\n[profile 4] sysctl cluster1 2\n";
   check(pn == sizeof expected - 1 && !memcmp(pbuf, expected, sizeof expected - 1),
         "profile log omits private query names and all values");
