@@ -305,6 +305,7 @@ private func sessionResources() {
 @MainActor
 private func exerciseDeveloperSession(launches: Int) {
     sessionResult("view", [true])
+    if launches == 1 { Task { await awaitTransferCheck() } }
     checkAppPlatform()
     sessionResources()
     exerciseDocuments(firstLaunch: launches == 1)

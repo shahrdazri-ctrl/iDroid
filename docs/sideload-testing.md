@@ -571,6 +571,16 @@ from a change in storefront availability. With **store_sheet** enabled,
 the test reuses the earlier DevProbe results and runs LaunchProbe only
 if the store still shows the connection error.
 
+Use **store_transfer** to add a foreground and a background
+URLSession download before the native launch. The disposable DevProbe
+requests the same public US TestFlight JSON record twice, once per
+session. It checks for HTTP 200 at the original URL, a readable
+temporary file of at most 64 KiB and one matching free TestFlight
+record. The test reports only fixed flags and leaves temporary file
+cleanup to iOS. These checks exercise file delivery in an app. The App
+Store still has to load categories, offer Get, register and launch
+TestFlight independently.
+
 Use **store_overlay** with **store_compositor** to add Apple's
 [StoreKit recommendation](https://developer.apple.com/documentation/storekit/skoverlay)
 to the same prelaunch check. Once both storefront APIs return a region,

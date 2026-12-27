@@ -2735,6 +2735,50 @@ def store_recommendation(proc, kernel, frames):
         marker.unlink(missing_ok=True)
 
 
+TRANSFER_FIELDS = ("progress", "HTTP 200", "temporary file", "TestFlight record", "completed",
+                   "too large", "timeout", "cancelled", "offline", "DNS", "connection", "TLS",
+                   "background interrupted", "session setup", "file error")
+
+
+def transfer_summary(flags):
+    if len(flags) != len(TRANSFER_FIELDS) or not set(flags) <= {"+", "-"}:
+        return "unconfirmed"
+    if flags[1:5] == "++++" and "+" not in flags[5:]:
+        return "verified file"
+    stages = [label for label, flag in zip(TRANSFER_FIELDS, flags) if flag == "+"]
+    return "incomplete " + (", ".join(stages) or "no recognized stage")
+
+
+def store_transfers(proc, kernel, frames):
+    """Compare file transfers in a test app. Neither is an App Store install."""
+    if (not disposable_store() or os.getenv("IDROID_STORE_TRANSFER") != "1"
+            or os.getenv("IDROID_STORE_AFTER_STOREKIT") != "1" or os.getenv("IDROID_STORE_OVERLAY") == "1"):
+        raise RuntimeError("The file transfer comparison needs its own disposable StoreKit launch")
+
+    def active():
+        return not frames.closed and foreground(kernel, b"D") and "DevRunner" in processes(kernel)
+
+    docs = developer_documents(kernel.parent / "root/private/var")
+    if not docs or not active():
+        raise RuntimeError("The file transfer comparison needs the foreground developer app")
+    marker = docs / "DevProbe-transfer-request"
+    reports = {mode: docs / ("DevProbe-transfer-" + mode) for mode in ("foreground", "background")}
+    if any(p.exists() or p.is_symlink() for p in (marker, *reports.values())):
+        raise RuntimeError("The file transfer comparison needs a fresh fixture")
+    print("DevProbe  public Apple JSON file transfer comparison")
+    count = len(TRANSFER_FIELDS)
+    marker.touch(exist_ok=False)
+    try:
+        wait_for(proc, 45, lambda: not active() or all(
+            "?" not in developer_states(path, count) for path in reports.values()))
+        consumed = not marker.exists() and not marker.is_symlink() and active()
+        for mode, path in reports.items():
+            state = developer_states(path, count) if consumed else ""
+            print("DevProbe  public JSON", mode, transfer_summary(state))
+    finally:
+        marker.unlink(missing_ok=True)
+
+
 def storekit_first(proc, kernel, sock, frames):
     """Compare a fresh launch after the public storefront queries in DevProbe."""
     if not disposable_store() or os.getenv("IDROID_STORE_AFTER_STOREKIT") != "1":
@@ -2748,6 +2792,8 @@ def storekit_first(proc, kernel, sock, frames):
     developer_session(proc, kernel, sock, frames, stage_probe(kernel.parent, "DevProbe.ipa"))
     if not completed_storefront_query(var) or frames.closed or not foreground(kernel, b"D"):
         raise RuntimeError("StoreKit comparison could not confirm the initial storefront queries")
+    if os.getenv("IDROID_STORE_TRANSFER") == "1":
+        store_transfers(proc, kernel, frames)
     if os.getenv("IDROID_STORE_OVERLAY") == "1":
         store_recommendation(proc, kernel, frames)
         home_button(proc, kernel, sock, 20)
@@ -3545,7 +3591,8 @@ def boot(home, job, developer, offscreen, phase="standard"):
             # Keep the same stderr collection for media errors during
             # product launches. Also count the store, account and
             # background transfer clients' system queries.
-            services = compositor and os.getenv("IDROID_STORE_PRODUCT") == "1"
+            services = compositor and (os.getenv("IDROID_STORE_PRODUCT") == "1"
+                                       or os.getenv("IDROID_STORE_TRANSFER") == "1")
             selected = iphone_services.SERVICE_CLIENTS if services else iphone_services.STORE_TRACE_CLIENTS
             clients = "cameracaptured,CamRunner" if trace_camera else ",".join(selected)
             args[-1:-1] = ["--only", clients,
@@ -3668,6 +3715,8 @@ def main():
     quiet = os.getenv("IDROID_STORE_QUIET") == "1"
     if os.getenv("IDROID_STORE_OVERLAY") == "1" and not first:
         sys.exit("The StoreKit recommendation requires the storefront query before store launch.")
+    if os.getenv("IDROID_STORE_TRANSFER") == "1" and (not first or os.getenv("IDROID_STORE_OVERLAY") == "1"):
+        sys.exit("The transfer comparison requires the storefront query without a recommendation.")
     comparisons = (stock, warm, first, quiet, *(os.getenv(key) == "1" for key in STORE_LINKS),
                    os.getenv("IDROID_STORE_IPHONE14") == "1")
     if sum(comparisons) > 1:

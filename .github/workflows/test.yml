@@ -94,6 +94,7 @@ on:
           - store_after_reboot
           - store_after_storekit
           - store_overlay
+          - store_transfer
           - store_quiet
           - store_search
           - store_product
@@ -178,7 +179,7 @@ jobs:
       - name: Validate the optional App Store comparisons
         if: >-
           (inputs.store_sheet ||
-          contains(fromJSON('["stock_store_job","commcenter","adprivacyd","networkserviceproxy","symptomsd","store_after_reboot","store_after_storekit","store_overlay","store_quiet","store_search","store_product","store_apps","store_iphone14"]'),
+          contains(fromJSON('["stock_store_job","commcenter","adprivacyd","networkserviceproxy","symptomsd","store_after_reboot","store_after_storekit","store_transfer","store_overlay","store_quiet","store_search","store_product","store_apps","store_iphone14"]'),
           inputs.session_comparison)) && !inputs.store_compositor
         run: |
           echo "::error::Select store_compositor for store_sheet and the App Store comparisons."
@@ -648,7 +649,7 @@ jobs:
             scripts/build-guest.sh scripts/test-abi.sh scripts/abi-compare.py)
           echo "base=iphone-base-intel-${XCODE_VERSION}-$(printf '%s\n' "$INPUTS" | sha256sum | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
           if [ "${{ inputs.iphone_session }}" = true ]; then
-            EXTRA=$(git ls-files -s -- guest kernel/host_resolution.h scripts/build-dns.sh scripts/build-audio.sh \
+            EXTRA=$(git ls-files -s -- guest kernel/host_resolution.h kernel/service_domains.h scripts/build-dns.sh scripts/build-audio.sh \
               scripts/build-camera.sh scripts/ipa-smoke.py scripts/ipa-preflight.py tests/sideload)
             if [ "${{ startsWith(inputs.session_comparison, 'app_finder') }}" = true ]; then
               EXTRA=$(printf '%s\nfinder\n%s' "$EXTRA" "$(git ls-files -s -- tests/host/appfindertest.swift)")
@@ -953,8 +954,9 @@ jobs:
           IDROID_STORE_SHEET: ${{ inputs.store_compositor && inputs.store_sheet && '1' || '0' }}
           IDROID_STOCK_STORE_JOB: ${{ inputs.store_compositor && contains(fromJSON('["stock_store_job","commcenter","adprivacyd","networkserviceproxy","symptomsd"]'), inputs.session_comparison) && inputs.session_comparison || '0' }}
           IDROID_STORE_REBOOT: ${{ inputs.session_comparison == 'store_after_reboot' && '1' || '0' }}
-          IDROID_STORE_AFTER_STOREKIT: ${{ contains(fromJSON('["store_after_storekit","store_overlay"]'), inputs.session_comparison) && '1' || '0' }}
+          IDROID_STORE_AFTER_STOREKIT: ${{ contains(fromJSON('["store_after_storekit","store_transfer","store_overlay"]'), inputs.session_comparison) && '1' || '0' }}
           IDROID_STORE_OVERLAY: ${{ inputs.session_comparison == 'store_overlay' && '1' || '0' }}
+          IDROID_STORE_TRANSFER: ${{ inputs.session_comparison == 'store_transfer' && '1' || '0' }}
           IDROID_STORE_QUIET: ${{ inputs.session_comparison == 'store_quiet' && '1' || '0' }}
           IDROID_STORE_SEARCH: ${{ inputs.session_comparison == 'store_search' && '1' || '0' }}
           IDROID_APP_FINDER: ${{ startsWith(inputs.session_comparison, 'app_finder') && '1' || '0' }}

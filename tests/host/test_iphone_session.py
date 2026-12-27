@@ -277,7 +277,12 @@ class SessionTest(unittest.TestCase):
                     main()
                 with mock.patch.dict(os.environ, IDROID_STORE_OVERLAY="1"), self.assertRaises(SystemExit):
                     main()
+                with mock.patch.dict(os.environ, IDROID_STORE_TRANSFER="1"), self.assertRaises(SystemExit):
+                    main()
                 with mock.patch.dict(os.environ, IDROID_STORE_AFTER_STOREKIT="1"):
+                    with mock.patch.dict(os.environ, IDROID_STORE_OVERLAY="1", IDROID_STORE_TRANSFER="1"), \
+                            self.assertRaises(SystemExit):
+                        main()
                     for key, value in (("IDROID_STORE_COMPOSITOR", "0"), ("IDROID_STOCK_STORE_JOB", "adprivacyd"),
                                        ("IDROID_STORE_REBOOT", "1")):
                         with mock.patch.dict(os.environ, {key: value}), self.assertRaises(SystemExit):

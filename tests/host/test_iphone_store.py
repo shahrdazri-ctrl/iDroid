@@ -942,6 +942,75 @@ class StoreTest(unittest.TestCase):
                     self.assertIn("TestFlight Get", missing)
                     get.assert_not_called()
 
+    def test_store_transfer_files_require_consumption_and_independent_exact_reports(self):
+        run = session["store_transfers"]
+        env = dict(GITHUB_EVENT_NAME="workflow_dispatch", IDROID_TARGET="local",
+                   RUNNER_OS="Linux", RUNNER_ARCH="ARM64", IDROID_VERIFY_STORE="1",
+                   IDROID_STORE_COMPOSITOR="1", IDROID_STORE_AFTER_STOREKIT="1", IDROID_STORE_TRANSFER="1")
+        foreground, wait_for = mock.Mock(return_value=True), mock.Mock()
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, env, clear=True), \
+                mock.patch.dict(run.__globals__, foreground=foreground, wait_for=wait_for,
+                                processes=lambda *_: {"DevRunner"}):
+            kernel = Path(tmp) / "ikernel"
+            doc = kernel.parent / "root/private/var/mobile/Containers/Data/Application/app/Documents"
+            doc.mkdir(parents=True)
+            (doc / "DevProbe-view").write_bytes(b"+")
+            marker = doc / "DevProbe-transfer-request"
+            front = doc / "DevProbe-transfer-foreground"
+            back = doc / "DevProbe-transfer-background"
+            args = (None, kernel, self.frames)
+            for key in env:
+                with mock.patch.dict(os.environ, {key: ""}), self.assertRaises(RuntimeError):
+                    run(*args)
+            with mock.patch.dict(os.environ, IDROID_STORE_OVERLAY="1"), self.assertRaises(RuntimeError):
+                run(*args)
+            foreground.return_value = False
+            with self.assertRaises(RuntimeError):
+                run(*args)
+            foreground.return_value = True
+            wait_for.assert_not_called()
+            front.symlink_to(doc / "missing")
+            with self.assertRaisesRegex(RuntimeError, "fresh"):
+                run(*args)
+            front.unlink()
+            consume = False
+
+            def report(proc, timeout, ready):
+                self.assertTrue(marker.is_file())
+                self.assertFalse(ready())
+                if consume:
+                    marker.unlink()
+                front.write_bytes(b"+++++----------")
+                self.assertFalse(ready())
+                back.write_bytes(b"------------+--")
+                self.assertTrue(ready())
+                return True
+            wait_for.side_effect = report
+            with contextlib.redirect_stdout(io.StringIO()) as first:
+                run(*args)
+            self.assertNotIn("verified", first.getvalue())
+            self.assertFalse(marker.exists())
+            with self.assertRaisesRegex(RuntimeError, "fresh"):
+                run(*args)
+            front.unlink()
+            back.unlink()
+            consume = True
+            with contextlib.redirect_stdout(io.StringIO()) as second:
+                run(*args)
+            self.assertIn("foreground verified file", second.getvalue())
+            self.assertIn("background incomplete background interrupted", second.getvalue())
+            self.assertNotIn("Store result", second.getvalue())
+
+    def test_public_transfer_verification_requires_file_record_and_completion(self):
+        summary = session["transfer_summary"]
+        self.assertEqual(summary("-++++----------"), "verified file")
+        for i in range(1, 15):
+            flags = list("+++++----------")
+            flags[i] = "-" if flags[i] == "+" else "+"
+            self.assertNotIn("verified", summary("".join(flags)))
+        for invalid in ("private.example", "+++++", "?" * 15, "+++++----------x"):
+            self.assertEqual(summary(invalid), "unconfirmed")
+
     def test_storekit_first_requires_a_fresh_query_and_return_to_home(self):
         query = session["storekit_first"]
         env = dict(GITHUB_EVENT_NAME="workflow_dispatch", IDROID_TARGET="local",
