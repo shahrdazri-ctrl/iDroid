@@ -132,6 +132,25 @@ class FinderTest(unittest.TestCase):
         self.tap.assert_not_called()
 
     @mock.patch("time.sleep")
+    def test_loading_discards_the_pair_and_never_hides_a_prompt(self, _):
+        loading = screen(self.header + self.rows + [label("loading", 321, 773)])
+        self.assertIn("loading", loading[0])
+        read = mock.Mock(side_effect=[self.chart, loading, self.chart, self.chart])
+        self.assertTrue(finder.check_page(self.frames, self.active, read, self.tap, "free", self.names))
+        self.assertEqual(read.call_count, 4)
+        self.tap.assert_called_once_with((424/800, 317/1600))
+        self.tap.reset_mock()
+        read = mock.Mock(return_value=loading)
+        self.assertFalse(finder.check_page(self.frames, self.active, read, self.tap, "free", self.names))
+        self.assertEqual(read.call_count, 10)
+        for flag, word in (("privacy-prompt", "loading"), ("loading", "password"), ("retry", "loading")):
+            blocked = (["loading", flag], loading[1] + [label(word, 361, 830)])
+            read = mock.Mock(side_effect=[blocked, self.chart, self.chart])
+            self.assertFalse(finder.check_page(self.frames, self.active, read, self.tap, "free", self.names))
+            self.assertEqual(read.call_count, 1)
+        self.tap.assert_not_called()
+
+    @mock.patch("time.sleep")
     def test_no_input_on_a_mixed_page_or_after_losing_foreground(self, _):
         for other in (self.header + self.rows[:2], self.rows, self.header + self.rows + [label("paid", 365, 308)],
                       self.header + self.rows + [label("confirm", 345, 598)],

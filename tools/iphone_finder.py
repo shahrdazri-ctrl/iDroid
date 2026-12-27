@@ -208,9 +208,15 @@ def check_page(frames, active, read, tap, page, names, recognize=None):
             flags, boxes = read(b"A", frame, mode)
             # The read-only detail footer explains that Apple handles
             # sign-in. No control can ever be returned on that page.
-            if page not in ("details", "web-today") and store.barrier(flags, boxes):
-                print("App Finder  observation stopped at a prompt or error")
-                return False
+            if page not in ("details", "web-today"):
+                # A chart can switch to the progress view between the two
+                # reads. Only wait through loading if nothing else blocks
+                # the screen. Discard both reads and never act on this frame.
+                if store.barrier((f for f in flags if f != "loading"), boxes):
+                    print("App Finder  observation stopped at a prompt or error")
+                    return False
+                if "loading" in flags:
+                    break
             target = locate(page, boxes, *frame[:2], names)
             if not target and names and recognize and attempt >= 2:
                 rows = read_rows(frame, mode, recognize)
