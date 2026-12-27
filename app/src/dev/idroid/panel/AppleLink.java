@@ -43,12 +43,18 @@ final class AppleLink {
         URI uri;
         try { uri = new URI(input.trim()); }
         catch (URISyntaxException invalid) { return null; }
-        if (!"https".equalsIgnoreCase(uri.getScheme()) || uri.getRawPath() == null) return null;
+        String scheme = uri.getScheme();
+        if (scheme == null || uri.getRawPath() == null) return null;
+        boolean https = "https".equalsIgnoreCase(scheme);
+        boolean storeScheme = https || "itms-apps".equalsIgnoreCase(scheme) || "itms-appss".equalsIgnoreCase(scheme);
+        boolean betaScheme = https || "itms-beta".equalsIgnoreCase(scheme);
         // Require the whole authority. No user info, alternate host or port.
-        if ("apps.apple.com".equalsIgnoreCase(uri.getRawAuthority())) {
+        String authority = uri.getRawAuthority();
+        if (storeScheme && ("apps.apple.com".equalsIgnoreCase(authority)
+                || "itunes.apple.com".equalsIgnoreCase(authority))) {
             Matcher m = STORE.matcher(uri.getRawPath());
             if (m.matches()) return new AppleLink(false, m.group(1));
-        } else if ("testflight.apple.com".equalsIgnoreCase(uri.getRawAuthority())) {
+        } else if (betaScheme && "testflight.apple.com".equalsIgnoreCase(authority)) {
             Matcher m = TEST.matcher(uri.getRawPath());
             if (m.matches()) return new AppleLink(true, m.group(1));
         }

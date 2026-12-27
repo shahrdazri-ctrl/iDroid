@@ -213,6 +213,9 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="https" android:host="apps.apple.com" android:pathPrefix="/app/" />
+                <data android:scheme="itms-apps" />
+                <data android:scheme="itms-appss" />
+                <data android:host="itunes.apple.com" />
                 <data android:pathPattern="/../app/.*" />
             </intent-filter>
             <intent-filter android:label="@string/apple_link">
@@ -220,6 +223,7 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="https" android:host="testflight.apple.com" android:pathPrefix="/join/" />
+                <data android:scheme="itms-beta" />
             </intent-filter>
         </activity>
         <!-- iOS's files in Android's Files app and file pickers (IosFiles). -->

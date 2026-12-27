@@ -989,7 +989,7 @@ static void watchControls(void) {
           } else if (page) {
             dlopen("/System/Library/Frameworks/CoreServices.framework/CoreServices", RTLD_LAZY);
             LSApplicationWorkspace *ws = [NSClassFromString(@"LSApplicationWorkspace") defaultWorkspace];
-            if (!openGuestPage(ws, page)) alert(@"Apple services", @"iOS could not open this link.");
+            if (!openAppleLink(ws, page)) alert(@"Apple services", @"iOS could not open this link.");
           }
         }
       }

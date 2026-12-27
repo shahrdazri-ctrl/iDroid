@@ -804,6 +804,16 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
             if (hasExternal) trackpadDrawn = false;
         }
         if (!hasExternal) {
+            if (DisplayLink.LOADED && !DisplayLink.hasLayer(this)) {
+                android.view.Surface surface = holder.getSurface();
+                if (surface != null && surface.isValid()) {
+                    DisplayLink.surface(this, surface);
+                    color.target(this);
+                    syncCursorLayer();
+                    placeLayer();
+                    applyRateNow();
+                }
+            }
             if (!watch && !mac && getWidth() > 0 && getHeight() > 0) layoutScreen(getWidth(), getHeight());
             else layoutScreen(width, height);
         }
