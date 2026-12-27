@@ -3282,9 +3282,23 @@ int main() {
     for (auto& [key, value] : branch.dict)
       if (key == "props") value.dict.emplace_back("WalkOrder", Val("child"));
     sibling.dict.emplace_back("props", Val::dictOf({{"WalkOrder", Val("sibling")}}));
+    // fwprep's service() records the provider but serializes the object
+    // alongside IOResources. Keep the distinct registry name and class.
+    Val power = Val::dictOf({
+        {"name", Val("IOPMrootDomain")}, {"class", Val("IOPMrootDomain")}, {"id", Val(96)}, {"planes", Val(1)},
+        {"chain", Val::arrOf({Val("IOPMrootDomain"), Val("IOService")})},
+        {"props", Val::dictOf({{"IOProviderClass", Val("IOResources")}})},
+    });
+    Val diagnostics = power;
+    for (auto& [key, value] : diagnostics.dict) {
+      if (key == "class") value = Val("TestDiagnosticService");
+      if (key == "name") value = Val("Diagnostic");
+      if (key == "id") value = Val(97);
+      if (key == "chain") value = Val::arrOf({Val("TestDiagnosticService"), Val("IOService")});
+    }
     Val expert = platform;
     for (auto& [key, value] : expert.dict)
-      if (key == "children") value = Val::arrOf({sibling, branch});
+      if (key == "children") value = Val::arrOf({sibling, power, branch, diagnostics});
     Val fw = rootVal;
     for (auto& [key, value] : fw.dict)
       if (key == "children") value = Val::arrOf({expert, dtRoot});
@@ -3323,6 +3337,15 @@ int main() {
       expect("saved resource path", by_path("IOService:/D27AP/IOResources") == res, 1);
       verify("IOHIDSystem", "IOService:/IOResources/IOHIDSystem", res);
       auto surface = verify("IOSurfaceRoot", "IOService:/D27AP/IOSurfaceRoot", arm);
+      auto pm = verify("IOPMrootDomain", "IOService:/IOResources/IOPMrootDomain", res);
+      auto diag = verify("TestDiagnosticService", "IOService:/IOResources/Diagnostic", res);
+      expect("saved board service path", by_path("IOService:/D27AP/IOPMrootDomain") == pm, 1);
+      expect("saved board path by class", by_path("IOService:/AppleARMPE/TestDiagnosticService") == diag, 1);
+      expect("power plane reaches same object", by_path("IOPower:/IOPowerConnection/IOPMrootDomain") == pm, 1);
+      expect("do not move a board-only service", by_path("IOService:/IOResources/IOSurfaceRoot") == ~0ull, 1);
+      expect("do not invent a board alias for a native resource child",
+             by_path("IOService:/D27AP/IOHIDSystem") == ~0ull, 1);
+      expect("do not cross into other trees", by_path("IODeviceTree:/IOResources/IOPMrootDomain") == ~0ull, 1);
       expect("device tree excludes resources", by_path("IODeviceTree:/IOResources") == ~0ull, 1);
       expect("service plane excludes product", by_path("IOService:/product") == ~0ull, 1);
       auto product_node = by_path("IODeviceTree:/product");
@@ -3335,6 +3358,13 @@ int main() {
       expect("unknown plane does not open services", by_path("OtherPlane:/IOResources") == ~0ull, 1);
       expect("cannot build path across planes", ask(2826, arm, tree), bad_plane);
       expect("cannot build path in unknown plane", ask(2826, arm, unknown), bad_plane);
+      auto in_plane = [&](uint64_t node, const std::string& request) {
+        std::string bytes;
+        return ask(2829, node, request, &bytes) == 0 && bytes.size() == 4 && u32At(bytes, 0);
+      };
+      expect("board in service plane only", in_plane(arm, plane) && !in_plane(arm, tree), 1);
+      expect("platform in both planes", in_plane(ped, plane) && in_plane(ped, tree), 1);
+      expect("any-plane query", in_plane(product_node, empty) && in_plane(arm, empty) && !in_plane(0, empty), 1);
       auto next = [](uint64_t it) { return ask_port(2802, mig::Kobj::kIoIterator, it); };
       auto parent = [&](uint64_t node, const std::string& request) {
         return next(ask_port(2814, mig::Kobj::kIoObject, node, request));

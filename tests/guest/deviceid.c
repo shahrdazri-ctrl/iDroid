@@ -92,10 +92,23 @@ static void check_model(io_registry_entry_t entry) {
   check(matches_hw(entry, CFSTR("compatible"), "hw.model"), "registry board matches hw.model");
 }
 
+static void check_resource(const char* path, const char* cls) {
+  io_registry_entry_t entry = IORegistryEntryFromPath(0, path);
+  io_service_t service = IOServiceGetMatchingService(0, IOServiceMatching(cls));
+  uint64_t from_path = 0, from_class = 0;
+  check(entry && service && !IORegistryEntryGetRegistryEntryID(entry, &from_path) &&
+        !IORegistryEntryGetRegistryEntryID(service, &from_class) && from_path == from_class, path);
+  if (service) IOObjectRelease(service);
+  if (entry) IOObjectRelease(entry);
+}
+
 int main(void) {
   io_registry_entry_t resources = IORegistryEntryFromPath(0, "IOService:/IOResources");
   check(resources != 0, "IOService:/IOResources found");
   if (resources) IOObjectRelease(resources);
+  check_resource("IOService:/IOResources/IOPMrootDomain", "IOPMrootDomain");
+  check_resource("IOService:/IOResources/IOKitDiagnostics", "IOKitDiagnostics");
+  check_resource("IOService:/IOResources/IOCoreSurfaceRoot", "IOSurfaceRoot");
   io_service_t platform = IOServiceGetMatchingService(0, IOServiceMatching("AppleARMPE"));
   check(platform != 0, "AppleARMPE found");
   if (platform) {

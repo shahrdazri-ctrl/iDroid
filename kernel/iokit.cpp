@@ -543,6 +543,7 @@ struct Node {
   int gamepad = -1;
   bool car_touch = false;
   bool car_controls = false;
+  bool moved_from_board = false;  // also recognize a saved path through AppleARMPE
   bool hotplug() const { return car_touch || car_controls || keyboard >= 0 || mouse >= 0 || gamepad >= 0; }
   std::vector<int> children;
   std::string socket;  // a package's service (iokit_package.h): where its daemon listens
@@ -721,14 +722,30 @@ void link_service_plane() {
   roots = {g_dt_root};
   g_nodes[arm].parent = g_dt_root;
   children.push_back(arm);
+  int resources = -1;
   for (auto it = services.begin(); it != services.end(); ++it) {
     Node& child = g_nodes[*it];
     if (child.cls != "IOResources" || child.planes != 1) continue;
+    resources = *it;
     child.parent = g_dt_root;
     children.push_back(*it);
     services.erase(it);
     break;
   }
+  if (resources < 0) return;
+  // fwprep's service() records the provider in IOProviderClass but
+  // serializes resource clients as siblings of IOResources. Correct only
+  // the declared direct clients, leaving other board drivers in place.
+  std::erase_if(services, [resources](int i) {
+    Node& child = g_nodes[i];
+    const Value* provider = child.props.get("IOProviderClass");
+    if (child.planes != 1 || child.cls == "IOResources" || !provider ||
+        provider->t != Value::kString || provider->s != "IOResources") return false;
+    child.parent = resources;
+    child.moved_from_board = true;
+    g_nodes[resources].children.push_back(i);
+    return true;
+  });
 }
 
 // The Apple Credential Manager, the kext that holds the authentication contexts (what
@@ -2305,11 +2322,22 @@ int from_path(const std::string& path) {
     int found = -1;
     for (int c : children_in(cur, bit))
       if (name_matches(g_nodes[c], comp) || g_nodes[c].cls == comp) { found = c; break; }
-    // Older guests may have saved an IOResources path under the board.
-    if (found < 0 && bit == 1 && comp == "IOResources" && g_nodes[cur].cls == "AppleARMPE" &&
+    // Older guests may have saved paths to IOResources and its clients
+    // directly under the board. Do not alias services that never moved.
+    if (found < 0 && bit == 1 && g_nodes[cur].cls == "AppleARMPE" &&
         g_dt_root > 0 && g_nodes[cur].parent == g_dt_root) {
-      for (int c : children_in(g_dt_root, bit))
-        if (g_nodes[c].cls == comp) { found = c; break; }
+      for (int res : g_nodes[g_dt_root].children) {
+        if (g_nodes[res].cls != "IOResources" || !published(g_nodes[res])) continue;
+        if (comp == "IOResources") { found = res; break; }
+        for (int c : g_nodes[res].children) {
+          const Node& child = g_nodes[c];
+          if (child.moved_from_board && (child.cls == comp || name_matches(child, comp)) && published(child)) {
+            found = c;
+            break;
+          }
+        }
+        break;
+      }
     }
     if (found < 0) return -1;
     cur = found;
