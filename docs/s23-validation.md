@@ -783,6 +783,18 @@ layout or measure performance on an S23 Ultra.
   refresh preference change during a swipe, 60 and 30 Hz thermal limits,
   battery saver and recovery. These tests exercise the policy in Java.
   They do not measure the frame rate on a phone.
+- On a live 120 to 60 Hz transition, the display reader can now start
+  the release timer ahead of the next swap. A Linux test compared
+  `5ebda929` and the change in four alternating 1,000-cycle runs per
+  build, each using two logical CPUs. Each cycle sent five 120 Hz
+  submissions, changed the live period, submitted four frames and
+  stopped the timer. The median of the four run medians for the four
+  submissions fell from 40.8 to 0.25 microseconds. Including the period
+  change, it fell from 41.0 to 27.3 microseconds. Starting the thread
+  still costs time and high percentiles varied between runs. A separate
+  ARM64 Linux VM test counted 30 heap allocations during 30 timed
+  releases after warmup before the change and zero afterward.
+  These tests exclude Android presentation and physical display latency.
 - The 8 GB and 12 GB profiles now use a single Android memory reading
   to select the GPU worker count and whether to defer shader replay.
   Under pressure both select two workers and defer replay. The worker

@@ -689,7 +689,7 @@ class DisplayOut {
         HeldAhb released_ahb = {};
         int released_ahb_fence = -1;
         {
-          std::lock_guard<std::mutex> hold(lock_);
+          std::unique_lock<std::mutex> hold(lock_);
           if (released) {
             auto it = held_.find(p.a);
             if (it != held_.end()) {
@@ -751,6 +751,8 @@ class DisplayOut {
             int64_t period_ns = 0;
             if (display_parse_refresh_packet(&p, &period_ns) &&
                 display_period_ns_.exchange(period_ns, std::memory_order_relaxed) != period_ns) {
+              // Starting a pacing timer must not hold up buffer delivery.
+              hold.unlock();
               pace_.set_period(period_ns);
               say_("the display: live refresh %.1f Hz (%lld ns)", 1e9 / static_cast<double>(period_ns),
                    static_cast<long long>(period_ns));

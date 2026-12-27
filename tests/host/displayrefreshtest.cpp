@@ -324,11 +324,17 @@ void test_display_pace() {
   pace.set_period(k60Hz);
   {
     const auto t0 = std::chrono::steady_clock::now();
-    check(!pace.defer_release(k120Hz, 10, 1), "first throttled frame releases immediately");
-    check(pace.defer_release(k120Hz, 10, 2), "second throttled frame defers release");
-    check(pace.defer_release(k120Hz, 10, 3), "third throttled frame defers release");
-    check(pace.defer_release(k120Hz, 10, 4), "fourth throttled frame defers release");
-    check(ms_since(t0) < 15, "defer_release does not block caller thread");
+    // Measure the four submissions without including diagnostic I/O.
+    const bool first = pace.defer_release(k120Hz, 10, 1);
+    const bool second = pace.defer_release(k120Hz, 10, 2);
+    const bool third = pace.defer_release(k120Hz, 10, 3);
+    const bool fourth = pace.defer_release(k120Hz, 10, 4);
+    const auto elapsed = ms_since(t0);
+    check(!first, "first throttled frame releases immediately");
+    check(second, "second throttled frame defers release");
+    check(third, "third throttled frame defers release");
+    check(fourth, "fourth throttled frame defers release");
+    check(elapsed < 15, "defer_release does not block caller thread");
     const bool fired = sink.wait_count(3, 300);
     check(fired, "three deferred 60 Hz releases fire");
     const auto ev = sink.snapshot();
