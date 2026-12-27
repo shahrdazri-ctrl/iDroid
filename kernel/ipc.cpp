@@ -3781,6 +3781,9 @@ int port_destruct(uint32_t name, int32_t srdelta, uint64_t) {
 }
 
 bool fixed_kobj(const Port& p) {
+  // CALENDAR_CLOCK's name is no fixed one, as SYSTEM_CLOCK's kClockName is: it goes with the
+  // task's last send right. The port itself stays (no handle_object), as on XNU.
+  if (p.kobj == mig::Kobj::kClock && p.kobj_data != 0) return false;
   return p.kind == Kind::kKobj && p.kobj != mig::Kobj::kThread && p.kobj != mig::Kobj::kSemaphore &&
          p.kobj != mig::Kobj::kTaskName && !handle_object(p.kobj);
 }

@@ -2076,6 +2076,32 @@ static void exception_ports_lifecycle() {
   check(ipc::port_destruct(h3, 0, 0) == 0, "exception_ports: destroy h3");
 }
 
+// CALENDAR_CLOCK's service is a send right like any other: each lookup adds a reference to one
+// name, and the name goes with the last of them. The port is the system's and stays, also when
+// nobody holds a right to it.
+static void calendar_clock_right() {
+  const int me = ipc::current_task();
+  auto refs = [&](uint32_t name) {
+    uint32_t n = 0;
+    return ipc::port_get_refs(me, name, 0, &n) ? UINT32_MAX : n;  // UINT32_MAX: no such name
+  };
+  auto clock = [&](uint32_t name) {
+    uint64_t data = 0;
+    return ipc::kobject_of(name, &data) == mig::Kobj::kClock && data == 1;
+  };
+  for (int way = 0; way < 3; ++way) {
+    const uint32_t name = ipc::calendar_clock_port();
+    check(clock(name) && refs(name) == 1, "calendar clock: a lookup gives the service");
+    check(ipc::calendar_clock_port() == name && refs(name) == 2, "calendar clock: a second lookup, the same name");
+    const int kr = way == 0 ? ipc::port_deallocate(name) | ipc::port_deallocate(name)
+                 : way == 1 ? ipc::port_mod_refs(name, 0, -2)
+                            : ipc::port_destroy(me, name);
+    check(kr == 0 && refs(name) == UINT32_MAX, "calendar clock: the name goes with its last reference");
+  }
+  check(ipc::port_deallocate(ipc::kClockName) == 0 && refs(ipc::kClockName) == 1,
+        "SYSTEM_CLOCK's fixed name stays");
+}
+
 // mach_port_mod_refs: a right the name does not hold is KERN_INVALID_RIGHT, a count below zero or a
 // delta past MACH_PORT_UREFS_MAX KERN_INVALID_VALUE, and nothing changes; a count stops at the
 // maximum. A task that asks for 2^31 references must not keep the IPC lock when it ends.
@@ -2348,6 +2374,7 @@ int main(int argc, char** argv) {
   descriptor_validation(port);
   receive_copyout_failure();
   mod_refs_bounds();
+  calendar_clock_right();
   deallocate_port_set();
   receive_rights_in_circles();
 
