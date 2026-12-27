@@ -3291,14 +3291,23 @@ int main() {
     });
     Val diagnostics = power;
     for (auto& [key, value] : diagnostics.dict) {
-      if (key == "class") value = Val("TestDiagnosticService");
+      if (key == "class") value = Val("IOKitDiagnostics");
       if (key == "name") value = Val("Diagnostic");
       if (key == "id") value = Val(97);
-      if (key == "chain") value = Val::arrOf({Val("TestDiagnosticService"), Val("IOService")});
+      if (key == "chain") value = Val::arrOf({Val("IOKitDiagnostics"), Val("IOService")});
+    }
+    // service() sets IOProviderClass to IOResources by default, even
+    // for the board's devices. That alone cannot change their parent.
+    Val camera = power;
+    for (auto& [key, value] : camera.dict) {
+      if (key == "class") value = Val("AppleCamera");
+      if (key == "name") value = Val("iDroidCamera");
+      if (key == "id") value = Val(98);
+      if (key == "chain") value = Val::arrOf({Val("AppleCamera"), Val("IOService")});
     }
     Val expert = platform;
     for (auto& [key, value] : expert.dict)
-      if (key == "children") value = Val::arrOf({sibling, power, branch, diagnostics});
+      if (key == "children") value = Val::arrOf({sibling, power, branch, diagnostics, camera});
     Val fw = rootVal;
     for (auto& [key, value] : fw.dict)
       if (key == "children") value = Val::arrOf({expert, dtRoot});
@@ -3308,6 +3317,8 @@ int main() {
     fflush(stdout);
     pid_t boot = fork();
     if (boot == 0) {
+      gpu::available = true;
+      gpu::hosted = true;
       auto by_path = [](const char* path) {
         std::string req;
         putCStr(req, path);
@@ -3338,9 +3349,12 @@ int main() {
       verify("IOHIDSystem", "IOService:/IOResources/IOHIDSystem", res);
       auto surface = verify("IOSurfaceRoot", "IOService:/D27AP/IOSurfaceRoot", arm);
       auto pm = verify("IOPMrootDomain", "IOService:/IOResources/IOPMrootDomain", res);
-      auto diag = verify("TestDiagnosticService", "IOService:/IOResources/Diagnostic", res);
+      auto diag = verify("IOKitDiagnostics", "IOService:/IOResources/Diagnostic", res);
+      verify("AppleCamera", "IOService:/D27AP/iDroidCamera", arm);
+      expect("no resource alias for a board device with default metadata",
+             by_path("IOService:/IOResources/iDroidCamera") == ~0ull, 1);
       expect("saved board service path", by_path("IOService:/D27AP/IOPMrootDomain") == pm, 1);
-      expect("saved board path by class", by_path("IOService:/AppleARMPE/TestDiagnosticService") == diag, 1);
+      expect("saved board path by class", by_path("IOService:/AppleARMPE/IOKitDiagnostics") == diag, 1);
       expect("power plane reaches same object", by_path("IOPower:/IOPowerConnection/IOPMrootDomain") == pm, 1);
       expect("do not move a board-only service", by_path("IOService:/IOResources/IOSurfaceRoot") == ~0ull, 1);
       expect("do not invent a board alias for a native resource child",

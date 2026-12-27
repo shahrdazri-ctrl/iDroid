@@ -733,13 +733,16 @@ void link_service_plane() {
     break;
   }
   if (resources < 0) return;
-  // fwprep's service() records the provider in IOProviderClass but
-  // serializes resource clients as siblings of IOResources. Correct only
-  // the declared direct clients, leaving other board drivers in place.
+  // service() in fwprep uses IOResources as a default even for board
+  // devices such as the camera. Limit the migration to the three system
+  // resources checked by fwprep. A default property alone must not
+  // change the path or parent observed by an existing device client.
   std::erase_if(services, [resources](int i) {
     Node& child = g_nodes[i];
+    if (child.cls != "IOPMrootDomain" && child.cls != "IOKitDiagnostics" &&
+        child.cls != "IOSurfaceRoot") return false;
     const Value* provider = child.props.get("IOProviderClass");
-    if (child.planes != 1 || child.cls == "IOResources" || !provider ||
+    if (child.planes != 1 || !provider ||
         provider->t != Value::kString || provider->s != "IOResources") return false;
     child.parent = resources;
     child.moved_from_board = true;
