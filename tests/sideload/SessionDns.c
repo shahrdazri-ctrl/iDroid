@@ -15,6 +15,7 @@ static char sessionDnsClient(const char *path) {
   if (!base || !base[1]) return '?';
   ++base;
   if (!strcmp(base, "AppStore")) return 'I';
+  if (!strcmp(base, "AppFinder")) return 'F';
   if (!strcmp(base, "appstored")) return 'S';
   if (!strcmp(base, "itunesstored")) return 'T';
   if (!strcmp(base, "amsaccountsd")) return 'M';
@@ -30,6 +31,7 @@ static char sessionDnsClient(const char *path) {
 static char sessionDnsService(const char *name) {
   static const struct { const char *host; char group; } destinations[] = {
     {"apps.apple.com", 'p'}, {"itunes.apple.com", 'l'}, {"testflight.apple.com", 't'},
+    {"rss.marketingtools.apple.com", 'r'},
     {"account.apple.com", 'a'}, {"idmsa.apple.com", 'a'}, {"appleid.cdn-apple.com", 'a'},
     {"gsa.apple.com", 'a'}, {".apps.apple.com", 'c'}, {".itunes.apple.com", 'i'},
     {".mzstatic.com", 'm'}, {".icloud.com", 'u'}, {".cdn-apple.com", 'd'}, {".apple.com", 'o'},

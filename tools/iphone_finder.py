@@ -39,13 +39,40 @@ def chart_names(kind):
         return set()
 
 
-def locate(page, boxes, width, height, names):
+def read_rows(frame, mode, recognize):
+    """Read listing titles separately from rank numbers and icons. Never locate controls here."""
+    width, height, _, rgba = frame
+    if width < 320 or height < 600 or len(rgba) != width * height * 4:
+        return ()
+    left, right = int(width * .266), int(width * .952)
+    top, bottom = int(height * .229), int(height * .97)
+    channel = 0 if mode == "red" else 1
+    crop = b"".join(rgba[4 * (width * y + left) + channel:4 * (width * y + right):4]
+                    for y in range(top, bottom))
+    _, boxes = recognize(b"A", right - left, bottom - top, crop, "6" if channel == 0 else "11")
+    return [(word, x + left, y + top, w, h, conf) for word, x, y, w, h, conf in boxes]
+
+
+def report(page, mode, boxes, width, height, names):
+    """Only print counts and fixed labels. Do not report titles or arbitrary UI text."""
+    body = [b for b in boxes if .24 < store.center(b, width, height)[1] < .97]
+    text = " " + words(b[0] for b in boxes if b[5] >= 55) + " "
+    print("App Finder  waiting for", page, "pass", mode, "body words", len(body),
+          "confident", sum(b[5] >= 55 for b in body), "chart matches",
+          sum(" " + name + " " in text for name in names),
+          *(key.replace(" ", "-") for key in (
+              "app finder", "free", "paid", "search", "quick searches", "us",
+              "testflight", "garageband", "apple", "details", "requires", "loading",
+              "try again", "couldn t load", "connection", "version") if " " + key + " " in text))
+
+
+def locate(page, boxes, width, height, names, rows=None):
     """Require content unique to the expected screen before resolving any control."""
     def center(box):
         return store.center(box, width, height)
 
-    def zone(top, bottom):
-        return " " + words(b[0] for b in boxes if b[5] >= 55 and top < center(b)[1] < bottom) + " "
+    def zone(top, bottom, source=boxes):
+        return " " + words(b[0] for b in source if b[5] >= 55 and top < center(b)[1] < bottom) + " "
 
     def button(label, left, right, top, bottom):
         matches = [b for b in boxes if b[0] == label and b[5] >= 82
@@ -61,7 +88,7 @@ def locate(page, boxes, width, height, names):
     if " app finder " not in header or " app details " in header:
         return None
     if page in ("free", "paid"):
-        body = zone(.21, .97)
+        body = zone(.21, .97, rows if rows is not None else boxes)
         if sum(" " + name + " " in body for name in names) < 3:
             return None
         if page == "free":
@@ -79,7 +106,7 @@ def locate(page, boxes, width, height, names):
     return None
 
 
-def check_page(frames, active, read, tap, page, names):
+def check_page(frames, active, read, tap, page, names, recognize=None):
     """Require two reads and the same frame and process before any touch."""
     for attempt in range(10):
         if attempt:
@@ -96,15 +123,20 @@ def check_page(frames, active, read, tap, page, names):
                 print("App Finder  observation stopped at a prompt or error")
                 return False
             target = locate(page, boxes, *frame[:2], names)
+            if not target and names and recognize and attempt >= 2:
+                rows = read_rows(frame, mode, recognize)
+                if store.barrier((), rows):
+                    print("App Finder  observation stopped at a prompt or error")
+                    return False
+                # Controls must still come from the full screen and the same
+                # read. Do not combine partial evidence from two title reads.
+                target = locate(page, boxes, *frame[:2], names, rows)
+                if not target and attempt in (2, 9):
+                    report(page, mode + "-rows", rows, *frame[:2], names)
             if not target:
                 if attempt in (2, 9):
-                    text = " " + words(b[0] for b in boxes if b[5] >= 55) + " "
-                    print("App Finder  waiting for", page, "chart matches",
-                          sum(" " + name + " " in text for name in names),
-                          *(key.replace(" ", "-") for key in (
-                              "app finder", "top free", "top paid", "search", "quick searches",
-                              "testflight", "garageband", "apple", "details", "requires", "loading",
-                              "try again", "couldn t load", "version") if " " + key + " " in text))
+                    report(page, mode, boxes, *frame[:2], names)
+                    continue
                 break
             points.append(target)
         if len(points) != 2 or frames.last != frame or frames.closed or not active():
@@ -118,7 +150,7 @@ def check_page(frames, active, read, tap, page, names):
     return False
 
 
-def browse(frames, active, read, tap):
+def browse(frames, active, read, tap, recognize=None):
     before = -1
     for page in ("free", "paid", "suggestions", "results", "details"):
         names = chart_names(page) if page in ("free", "paid") else set()
@@ -133,7 +165,7 @@ def browse(frames, active, read, tap):
             print("App Finder  no new frame for", page)
             return False
         before = frames.count
-        ok = check_page(frames, active, read, tap, page, names)
+        ok = check_page(frames, active, read, tap, page, names, recognize)
         print("App Finder ", page, "verified" if ok else "unconfirmed")
         if not ok:
             return False

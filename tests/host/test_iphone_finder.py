@@ -61,6 +61,28 @@ class FinderTest(unittest.TestCase):
         self.assertNotIn("reader", self.output.getvalue())
 
     @mock.patch("time.sleep")
+    def test_chart_crop_can_read_titles_but_never_provide_controls(self, _):
+        width, height = self.frame[:2]
+        self.frames.last = (width, height, 0, bytes([19, 31, 0, 255]) * width * height)
+        full = mock.Mock(return_value=screen(self.header))
+        def recognize(action, w, h, pixels, mode):
+            self.assertEqual(action, b"A")
+            self.assertEqual(len(pixels), w * h)
+            self.assertEqual(pixels[0], 31 if mode == "11" else 19)
+            return screen([label(name, 21, 180 + i * 50) for i, name in enumerate(self.names)]
+                          + [label("paid", 185, 19)])
+        self.assertTrue(finder.check_page(self.frames, self.active, full, self.tap, "free", self.names, recognize))
+        self.tap.assert_called_once_with((424/800, 317/1600))
+        self.tap.reset_mock()
+        full.return_value = screen([b for b in self.header if b[0] != "paid"])
+        self.assertFalse(finder.check_page(self.frames, self.active, full, self.tap, "free", self.names, recognize))
+        self.tap.assert_not_called()
+        self.assertNotIn("reader", self.output.getvalue())
+        full.return_value = screen(self.header + [label("password", 323, 766)])
+        self.assertFalse(finder.check_page(self.frames, self.active, full, self.tap, "free", self.names, recognize))
+        self.tap.assert_not_called()
+
+    @mock.patch("time.sleep")
     def test_no_input_on_a_mixed_page_or_after_losing_foreground(self, _):
         for other in (self.header + self.rows[:2], self.rows, self.header + self.rows + [label("paid", 365, 308)],
                       self.header + self.rows + [label("confirm", 345, 598)],

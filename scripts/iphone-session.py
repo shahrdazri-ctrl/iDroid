@@ -2989,7 +2989,7 @@ def finder_session(proc, kernel, sock, frames, job):
                     and active() and frames.count > before):
         raise RuntimeError("App Finder did not reach the foreground")
     print("App Finder  installed and launched in iOS")
-    return iphone_finder.browse(frames, active, read_panel, tap)
+    return iphone_finder.browse(frames, active, read_panel, tap, recognize)
 
 
 def inspect(proc, kernel, sock, address, job, developer, camera=None, phase="standard", checkpoint=lambda _: None):
@@ -3013,6 +3013,7 @@ def inspect(proc, kernel, sock, address, job, developer, camera=None, phase="sta
     lifecycle = os.getenv("IDROID_IPA_LIFECYCLE") == "1"
     if phase == "finder":
         wait_for(proc, 25, lambda: (ready.parent / "session-content").is_file())
+        store_transport(home)
         return ([] if finder_session(proc, kernel, sock, frames, job) else ["App Finder browsing"]), False
     if phase == "store-prep":
         # Let the system finish the initial app migration and check
@@ -3468,7 +3469,8 @@ def boot(home, job, developer, offscreen, phase="standard"):
     compositor = phase in ("store-prep", "store-gpu")
     full_gpu = compositor or phase == "finder" or os.getenv("IDROID_SYSTEM_GPU") == "1"
     capture = root / "private/var/idroid/session-capture"
-    dns = root / "private/var/idroid/session-dns" if compositor and os.getenv("IDROID_STORE_QUIET") != "1" else None
+    observe_dns = phase == "finder" or (compositor and os.getenv("IDROID_STORE_QUIET") != "1")
+    dns = root / "private/var/idroid/session-dns" if observe_dns else None
     if offscreen:
         capture.parent.mkdir(mode=0o755, exist_ok=True)
         with capture.open("xb") as result:
@@ -3529,6 +3531,9 @@ def boot(home, job, developer, offscreen, phase="standard"):
                 if dns:
                     print("Store DNS-SD replies", store_dns(dns))
                     dns.unlink(missing_ok=True)
+            elif phase == "finder":
+                print("App Finder  DNS-SD replies", store_dns(dns))
+                dns.unlink(missing_ok=True)
             else:
                 print("Account service lookup counts",
                       iphone_services.failed_lookups(root, event_lines, clients="account"))

@@ -10,10 +10,10 @@ import re
 # transport checks made by the test helper.
 DNS_CLIENTS = {"I": "AppStore", "S": "appstored", "T": "itunesstored", "M": "amsaccountsd",
                "K": "StoreKit services", "A": "account services", "P": "helper", "D": "fixture",
-               "?": "unknown client"}
+               "F": "AppFinder", "?": "unknown client"}
 DNS_SERVICES = {"p": "apps", "l": "itunes", "t": "TestFlight", "a": "account",
                 "c": "apps subdomain", "i": "itunes subdomain", "m": "assets", "u": "iCloud",
-                "d": "CDN", "o": "other Apple", "x": "other"}
+                "d": "CDN", "r": "charts", "o": "other Apple", "x": "other"}
 DNS_FAMILIES = {"b": "dual", "4": "IPv4", "6": "IPv6", "-": "no answers"}
 
 

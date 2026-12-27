@@ -669,6 +669,8 @@ class StoreTest(unittest.TestCase):
             self.assertEqual(read(result), [("AppStore apps subdomain IPv4", 2),
                                             ("appstored account no answers", 1),
                                             ("helper itunes dual", 1), ("unknown client other IPv6", 1)])
+            result.write_bytes(b"Fr4Fm4")
+            self.assertEqual(read(result), [("AppFinder assets IPv4", 1), ("AppFinder charts IPv4", 1)])
             link = result.with_suffix(".link")
             link.symlink_to(result)
             self.assertEqual(read(link), "unavailable")

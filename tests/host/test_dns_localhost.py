@@ -15,12 +15,16 @@ class LocalhostTest(unittest.TestCase):
 #include "SessionDns.c"
 int main(void) {
     assert(sessionDnsClient("/Applications/AppStore.app/AppStore") == 'I');
+    assert(sessionDnsClient("/Example/AppFinder.app/AppFinder") == 'F');
+    assert(!sessionDnsClient("/Example/AppFinder.app/AppFinderExtra"));
     assert(sessionDnsClient("/usr/libexec/appstored") == 'S');
     assert(sessionDnsClient("/usr/libexec/idroid-installd") == 'P');
     assert(!sessionDnsClient("/private/AppStoreExtra"));
     assert(sessionDnsClient("") == '?');
     assert(sessionDnsService("apps.apple.com.") == 'p');
     assert(sessionDnsService("itunes.apple.com") == 'l');
+    assert(sessionDnsService("rss.marketingtools.apple.com.") == 'r');
+    assert(sessionDnsService("rss.marketingtools.apple.com.invalid") == 'x');
     assert(sessionDnsService("testflight.apple.com") == 't');
     assert(sessionDnsService("GSA.APPLE.COM.") == 'a');
     assert(sessionDnsService("amp-api-edge.apps.apple.com") == 'c');
