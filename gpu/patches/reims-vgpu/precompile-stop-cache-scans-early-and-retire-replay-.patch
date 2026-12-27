@@ -12,10 +12,10 @@ Upstream-Status: Pending
  2 files changed, 69 insertions(+), 11 deletions(-)
 
 diff --git a/crates/reims-vgpu/src/graphics.rs b/crates/reims-vgpu/src/graphics.rs
-index 45213abb912de3e24c1eca7717c5fc23ef9bb4f9..114b0a786b7faa7e77f15d2b7eb10740d20e0708 100644
+index 10a2b2f93ad8b089699026fcae814d7d1a55cfac..4d85038f6b9ff7853d8b29cabb76e885b452c5dd 100644
 --- a/crates/reims-vgpu/src/graphics.rs
 +++ b/crates/reims-vgpu/src/graphics.rs
-@@ -6322,7 +6322,11 @@ impl<P: ApiPlatform> GraphicsControl<P> {
+@@ -6348,7 +6348,11 @@ impl<P: ApiPlatform> GraphicsControl<P> {
          const BATCH: usize = 32;
          // Publish admission before scanning a large cache.
          precompile::progress("running", 0, 0, 0);
@@ -28,7 +28,7 @@ index 45213abb912de3e24c1eca7717c5fc23ef9bb4f9..114b0a786b7faa7e77f15d2b7eb10740
          let total = entries.len();
          log::warn!(target: "reims_vgpu::graphics", "precompile: {total} entries");
          let started = Instant::now();
-@@ -6332,7 +6336,9 @@ impl<P: ApiPlatform> GraphicsControl<P> {
+@@ -6358,7 +6362,9 @@ impl<P: ApiPlatform> GraphicsControl<P> {
          let base = u64::from(precompile::CONTEXT) << RGFX_CONTEXT_OBJ_ID_SHIFT;
          let mut stopped = false;
          precompile::progress("running", 0, total, 0);
@@ -39,7 +39,7 @@ index 45213abb912de3e24c1eca7717c5fc23ef9bb4f9..114b0a786b7faa7e77f15d2b7eb10740
              if matches!(precompile::take_request(), Some(precompile::Request::Stop)) {
                  stopped = true;
                  break;
-@@ -6351,7 +6357,7 @@ impl<P: ApiPlatform> GraphicsControl<P> {
+@@ -6377,7 +6383,7 @@ impl<P: ApiPlatform> GraphicsControl<P> {
                  let decoder = me
                      .decoders
                      .sender(Some(precompile::CONTEXT), Sinks::default());

@@ -14,10 +14,10 @@ Upstream-Status: Pending
  2 files changed, 38 insertions(+), 4 deletions(-)
 
 diff --git a/crates/reims-vgpu/src/graphics.rs b/crates/reims-vgpu/src/graphics.rs
-index 114b0a786b7faa7e77f15d2b7eb10740d20e0708..d6c3a141506ab940e5b2bb83b97332f4077f4792 100644
+index 4d85038f6b9ff7853d8b29cabb76e885b452c5dd..bdffafa4b55900a06e0823e98f40b4f4c91235c7 100644
 --- a/crates/reims-vgpu/src/graphics.rs
 +++ b/crates/reims-vgpu/src/graphics.rs
-@@ -7291,7 +7291,7 @@ impl<P: ApiPlatform> GraphicsControl<P> {
+@@ -7317,7 +7317,7 @@ impl<P: ApiPlatform> GraphicsControl<P> {
              let made = match refusing(|| make_library::<P>(&self.device, &job)) {
                  Ok(made) => {
                      if let (None, Some(key)) = (made.refusal(), made.key()) {
