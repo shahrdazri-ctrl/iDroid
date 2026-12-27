@@ -719,6 +719,14 @@ static void check_clock_services() {
   check(service(1, reply) == 40 && reply[7] == ipc::kTestCalendarName, "CALENDAR_CLOCK service");
   for (int32_t bad : {-1, 2})
     check(service(bad, reply) == 36 && reply[8] == kKernInvalidArgument, "no such clock");
+  uint32_t len = 0;
+  int32_t requested = 1;
+  check(call(mig::Kobj::kHost, 0, kGetClockService, nullptr, 0, reply, &len) && len == 36 &&
+            int32_t(reply[8]) == -304, "a truncated clock request does not select uptime");
+  check(call(mig::Kobj::kTask, 0, kGetClockService, &requested, 4, reply, &len) && len == 36 &&
+            reply[8] == kKernInvalidArgument, "clock lookup needs a host");
+  check(call(mig::Kobj::kHost, 1, kClockGetTime, nullptr, 0, reply, &len) && len == 36 &&
+            reply[8] == kKernInvalidArgument, "only a clock port answers a time request");
   for (uint64_t clock : {0, 1}) {
     uint32_t size = 0;
     timespec now{};
@@ -728,6 +736,27 @@ static void check_clock_services() {
     clock_gettime(clock ? CLOCK_REALTIME : CLOCK_MONOTONIC, &now);
     check(static_cast<uint32_t>(now.tv_sec) - reply[9] <= 5,
           clock ? "CALENDAR_CLOCK tells the time of day" : "SYSTEM_CLOCK tells the uptime");
+    check(reply[10] < 1'000'000'000, "normalized clock fraction");
+    // XNU osfmk/mach/clock.defs and clock_types.h. One resolution
+    // value follows the output count for each of these flavors.
+    constexpr uint32_t kGetAttributes = 1001;
+    uint32_t attr[2] = {1, 1};
+    auto query = [&] { return call(mig::Kobj::kClock, clock, kGetAttributes, attr, sizeof attr, reply, &len); };
+    for (uint32_t flavor : {1, 3, 4, 5}) {
+      attr[0] = flavor;
+      const uint32_t resolution = (clock && flavor != 1) ? 0 : 10'000'000;
+      check(query() && len == 44 && reply[8] == 0 && reply[9] == 1 && reply[10] == resolution,
+            "clock read and alarm resolutions");
+    }
+    attr[0] = 2;
+    check(query() && len == 36 && reply[8] == 18, "unknown clock attribute");
+    attr[0] = 1;
+    for (uint32_t size : {0, 2}) {
+      attr[1] = size;
+      check(query() && len == 36 && reply[8] == kKernFailure, "clock attribute needs exactly one word");
+    }
+    check(call(mig::Kobj::kClock, clock, kGetAttributes, attr, 4, reply, &len) && len == 36 &&
+              int32_t(reply[8]) == -304, "short clock attributes request");
   }
 }
 

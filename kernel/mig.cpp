@@ -1058,6 +1058,14 @@ uint64_t serve(trap::Ctx& c, Kobj kind, const Request& rq, uint8_t* out, uint32_
       return 0;
     }
     case gen::MIG_host_get_clock_service: {
+      if ((rq.bits & MACH_MSGH_BITS_COMPLEX) || rq.data_size != 4) {
+        n = r.simple(-304 /*MIG_BAD_ARGUMENTS*/);
+        return 0;
+      }
+      if (kind != Kobj::kHost && kind != Kobj::kHostPriv) {
+        n = r.simple(KERN_INVALID_ARGUMENT);
+        return 0;
+      }
       uint32_t name = ipc::kClockName, disp = MACH_MSG_TYPE_COPY_SEND;
       int32_t id = arg<int32_t>(rq, 0);
       if (id == 1 /* CALENDAR_CLOCK */) {
@@ -2027,10 +2035,37 @@ uint64_t serve(trap::Ctx& c, Kobj kind, const Request& rq, uint8_t* out, uint32_
     case gen::MIG_host_request_notification:  // calendar changes: never sent here
       n = r.simple(KERN_SUCCESS);
       return 0;
+    case gen::MIG_clock_get_attributes:
     case gen::MIG_clock_get_time: {
+      const bool attributes = rq.id == gen::MIG_clock_get_attributes;
+      if ((rq.bits & MACH_MSGH_BITS_COMPLEX) || (attributes ? rq.data_size != 8 : rq.size != 24)) {
+        n = r.simple(-304 /*MIG_BAD_ARGUMENTS*/);
+        return 0;
+      }
+      if (kind != Kobj::kClock || rq.kobj_data > 1) {
+        n = r.simple(KERN_INVALID_ARGUMENT);
+        return 0;
+      }
+      if (attributes) {
+        // XNU osfmk/mach/{clock.defs,clock_types.h} and kern/clock_oldops.c.
+        // Both clocks advertise 10 ms. Only uptime supports alarms.
+        const int32_t flavor = arg<int32_t>(rq, 0);
+        if (arg<uint32_t>(rq, 4) != 1) {
+          n = r.simple(KERN_FAILURE);
+        } else if (flavor != 1 && (flavor < 3 || flavor > 5)) {
+          n = r.simple(18 /*KERN_INVALID_VALUE*/);
+        } else {
+          const uint32_t result[] = {1, rq.kobj_data && flavor != 1 ? 0u : 10'000'000u};
+          n = r.simple(KERN_SUCCESS, result, sizeof result);
+        }
+        return 0;
+      }
       struct timespec ts;
       // The service's id: 0 SYSTEM_CLOCK (uptime), 1 CALENDAR_CLOCK (time since 1970).
-      clock_gettime(rq.kobj_data == 1 ? CLOCK_REALTIME : CLOCK_MONOTONIC, &ts);
+      if (clock_gettime(rq.kobj_data == 1 ? CLOCK_REALTIME : CLOCK_MONOTONIC, &ts) != 0) {
+        n = r.simple(KERN_FAILURE);
+        return 0;
+      }
       uint32_t v[2] = {static_cast<uint32_t>(ts.tv_sec), static_cast<uint32_t>(ts.tv_nsec)};
       n = r.simple(KERN_SUCCESS, v, 8);
       return 0;
