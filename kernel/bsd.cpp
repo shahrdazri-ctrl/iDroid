@@ -103,6 +103,7 @@ void net_lo_closed(int port);
 bool local_dgram(int fd);
 void net_note_non_dgram(int fd);
 Sys net_dgram_write(int fd, iovec* iov, int count);
+bool net_tcp_unconnected(int fd);
 bool net_route_fd(int fd);
 Sys net_route_write(int fd, uint64_t buf, size_t len);
 bool net_ctl_fd(int fd);
@@ -344,7 +345,10 @@ Sys open_bridge(int flags, const char* name, uint8_t stream, unsigned decoder = 
       }
     }
   }
-  if ((flags & O_NONBLOCK) && fcntl(fd, F_SETFL, O_NONBLOCK) != 0) {
+  // Bridge sockets stand in for host devices (AVC decoder, camera): a disconnected
+  // host must report EPIPE instead of killing the media daemon with SIGPIPE.
+  int fl = fcntl(fd, F_GETFL);
+  if (fl < 0 || fcntl(fd, F_SETFL, fl | O_NOATIME | ((flags & O_NONBLOCK) ? O_NONBLOCK : 0)) != 0) {
     const int err = errno;
     close(fd);
     return Sys::fail(d::err(err));
@@ -1510,7 +1514,7 @@ Sys duplicated(int from, int to, bool clofork = false) {
   return host(to);
 }
 
-// All three read-modify-write paths (F_SETFL, F_SETNOSIGPIPE and FIONBIO)
+// All four read-modify-write paths (F_SETFL, F_SETNOSIGPIPE, SO_NOSIGPIPE and FIONBIO)
 // share this lock across fork and descriptor passing. Never hold it over a write.
 shm::Lock* g_status_lock;
 
@@ -1519,14 +1523,14 @@ bool anonymous_pipe(int fd) {
   return fstatfs(fd, &fs) == 0 && fs.f_type == PIPEFS_MAGIC;
 }
 
-// F_SETNOSIGPIPE belongs to the open file description. A Linux flag hidden from
-// Darwin (O_NOATIME) keeps the bit across dup, fork and descriptor passing, and
-// drops it on last close. That works for pipes and for FIFOs that have a name:
-// neither has an access time that matters. (Linux lets only a file's owner set
-// the flag; the guest's files are all of the user ikernel runs as.)
-bool pipe_or_fifo(int fd) {
+// F_SETNOSIGPIPE and SO_NOSIGPIPE belong to the open file description. A Linux
+// flag hidden from Darwin (O_NOATIME) keeps the bit across dup, fork and
+// descriptor passing, and drops it on last close. That works for pipes, named
+// FIFOs, and sockets: none has an access time that matters, and every guest
+// pipe, FIFO, or socket inode is owned by the host user ikernel runs as.
+bool nosigpipe_fd(int fd) {
   struct stat st;
-  return fstat(fd, &st) == 0 && S_ISFIFO(st.st_mode);
+  return fstat(fd, &st) == 0 && (S_ISFIFO(st.st_mode) || S_ISSOCK(st.st_mode));
 }
 
 // Guest exec replaces the image without a host execve, so Linux never honors
@@ -1606,13 +1610,28 @@ int set_fd_flags(int fd, int flags) {
   return result;
 }
 
-// A broken pipe still reports EPIPE. Block SIGPIPE only for this writer and
-// consume only a newly pending signal before restoring the thread's mask.
-template <typename Write, typename ShortWrite>
-ssize_t pipe_write(int fd, Write op, ShortWrite short_write) {
+// A broken pipe, FIFO, or socket still reports EPIPE. On sockets, send/sendmsg
+// with MSG_NOSIGNAL avoids generating SIGPIPE at all; on pipes and FIFOs, block
+// SIGPIPE only for this writer and consume only a newly pending signal before
+// restoring the thread's mask.
+template <typename Write, typename SockWrite, typename ShortWrite>
+ssize_t nosigpipe_write(int fd, Write op, SockWrite sock_op, ShortWrite short_write) {
   int flags = fcntl(fd, F_GETFL);
   const bool may_block = flags >= 0 && !(flags & O_NONBLOCK);
-  if (flags < 0 || !(flags & O_NOATIME) || !pipe_or_fifo(fd)) {
+  if (flags < 0 || !(flags & O_NOATIME)) {
+    threads::BlockingGuard bg(may_block);
+    return op();
+  }
+  struct stat st;
+  if (fstat(fd, &st) != 0) {
+    threads::BlockingGuard bg(may_block);
+    return op();
+  }
+  if (S_ISSOCK(st.st_mode)) {
+    threads::BlockingGuard bg(may_block);
+    return sock_op();
+  }
+  if (!S_ISFIFO(st.st_mode)) {
     threads::BlockingGuard bg(may_block);
     return op();
   }
@@ -1699,9 +1718,10 @@ Sys do_fcntl(const uint64_t* a) {
       shm::Hold hold(*g_status_lock);
       int flags = fcntl(fd, F_GETFL);
       if (flags < 0) return host(flags);
-      if (!pipe_or_fifo(fd)) return Sys::fail(d::EINVAL_);
+      if (!nosigpipe_fd(fd)) return Sys::fail(d::EINVAL_);
       if (cmd == 74) return Sys::ok((flags & O_NOATIME) != 0);
-      return host(fcntl(fd, F_SETFL, arg ? flags | O_NOATIME : flags & ~O_NOATIME));
+      const bool on = static_cast<int>(arg) != 0;
+      return host(fcntl(fd, F_SETFL, on ? flags | O_NOATIME : flags & ~O_NOATIME));
     }
     case 0: return duplicated(fd, fcntl(fd, F_DUPFD, static_cast<int>(arg)));
     case 67: {
@@ -1734,7 +1754,7 @@ Sys do_fcntl(const uint64_t* a) {
       // A kqueue's eventfd is drained under the kevent lock. Keep the host
       // descriptor nonblocking even when a guest clears its status flags.
       if ((cur & O_NONBLOCK) && !(next & O_NONBLOCK) && kevent::is_kqueue(fd)) next |= O_NONBLOCK;
-      next |= cur & O_NOATIME;  // Keep the pipe's F_SETNOSIGPIPE bit.
+      next |= cur & O_NOATIME;  // Keep the F_SETNOSIGPIPE / SO_NOSIGPIPE bit.
       // Preserve Linux's O_DIRECT packet-mode flag on pipes (e.g. /dev/idroid-torch one-way opens).
       if (cur & O_DIRECT) {
         struct stat st;
@@ -3053,6 +3073,19 @@ void init_status_lock() {
   g_open_mode_lock = new (shm::alloc(sizeof(shm::Lock))) shm::Lock();
 }
 
+Sys set_fd_nosigpipe(int fd, bool on) {
+  auto update = [&] {
+    int flags = fcntl(fd, F_GETFL);
+    if (flags < 0) return Sys::fail(d::err(errno));
+    if (fcntl(fd, F_SETFL, on ? flags | O_NOATIME : flags & ~O_NOATIME) < 0)
+      return Sys::fail(d::err(errno));
+    return Sys::ok();
+  };
+  if (!g_status_lock) return update();
+  shm::Hold hold(*g_status_lock);
+  return update();
+}
+
 void reset_sync_after_fork() {
   bsd_aio::reset();
   memobj::reset_lock_after_fork();
@@ -3918,8 +3951,11 @@ Sys bsd(Ctx& c, int n, const uint64_t* a) {
         iovec iov{buf, len};
         return net_dgram_write(fd, &iov, 1);
       }
-      long r = pipe_write(fd, [&] { return write(fd, buf, len); },
-                          [len](size_t written) { return written < len; });
+      if (net_tcp_unconnected(fd)) return Sys::fail(d::err(ENOTCONN));
+      long r = nosigpipe_write(
+          fd, [&] { return write(fd, buf, len); },
+          [&] { return send(fd, buf, len, MSG_NOSIGNAL); },
+          [len](size_t written) { return written < len; });
       if (!guarded && r < 0 && errno == EBADF && (fd == 1 || fd == 2) && len > 0) {
         // stdout/stderr closed by the guest's setup: keep the text in the kernel log.
         char t[900];
@@ -4020,6 +4056,7 @@ Sys bsd(Ctx& c, int n, const uint64_t* a) {
         }
       }
       if (dgram) return net_dgram_write(fd, iovs, count);
+      if (net_tcp_unconnected(fd)) return Sys::fail(d::err(ENOTCONN));
       auto short_write = [&](size_t written) {
         for (int i = 0; i < count; ++i) {
           if (iovs[i].iov_len > written) return true;
@@ -4027,7 +4064,17 @@ Sys bsd(Ctx& c, int n, const uint64_t* a) {
         }
         return false;
       };
-      return transfer(fd, true, host(pipe_write(fd, [&] { return writev(fd, iovs, count); }, short_write)));
+      return transfer(
+          fd, true,
+          host(nosigpipe_write(
+              fd, [&] { return writev(fd, iovs, count); },
+              [&] {
+                msghdr msg{};
+                msg.msg_iov = iovs;
+                msg.msg_iovlen = static_cast<size_t>(count);
+                return sendmsg(fd, &msg, MSG_NOSIGNAL);
+              },
+              short_write)));
     }
     case B_sendfile: {
       off_t sent = 0;

@@ -429,7 +429,8 @@ uint64_t keep(int fd) {
   return key;
 }
 
-int copy(uint64_t key) {
+int copy(uint64_t key, bool* duplicated) {
+  if (duplicated) *duplicated = false;
   std::lock_guard<std::mutex> lock(local_lock);
   auto finish = [](int fd) {
     if (fd >= 0 && trap::record_exec_cloexec) trap::record_exec_cloexec(fd);
@@ -464,6 +465,7 @@ int copy(uint64_t key) {
   if (fd >= 0) {
     kevent::fd_duplicated(e.fd, fd);
     trap::necp_duplicated(e.fd, fd);
+    if (duplicated) *duplicated = true;
   }
   return finish(fd);
 }

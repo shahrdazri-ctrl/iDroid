@@ -37,7 +37,7 @@ class ExecCloexecTest(unittest.TestCase):
 
         # Extract the real ExecCloseFd table + helper bodies from kernel/bsd.cpp.
         exec_block_start = bsd.index("struct ExecCloseFd {")
-        exec_block_end = bsd.index("// A broken pipe still reports EPIPE.", exec_block_start)
+        exec_block_end = bsd.index("// A broken pipe, FIFO, or socket still reports EPIPE.", exec_block_start)
         exec_block = bsd[exec_block_start:exec_block_end]
 
         reconcile_block = "\n".join([
