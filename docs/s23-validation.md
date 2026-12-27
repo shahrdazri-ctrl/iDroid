@@ -438,6 +438,16 @@ eligible in the critical tier. The [ARM64 runner](https://github.com/shahrdazri-
 also passed the host and guest suites. These tests use simulated pressure
 and do not involve an Apple Account.
 
+### Public browsing from iOS
+
+The [App Finder chart test](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/52028702817/job/160874743459)
+installed the regular, unencrypted App Finder IPA through the iPhone
+inbox. Both Top Free and Top Paid showed at least three names from the
+corresponding public Apple feed in two reads of each page. Search showed
+the TestFlight and GarageBand suggestions. The test did not confirm a
+tap on a suggestion, results or product details. This separate app cannot
+confirm sign-in or install apps from the App Store.
+
 ### Public browsing from Android
 
 The **Browse apps.apple.com in Android** menu item opens the public site.

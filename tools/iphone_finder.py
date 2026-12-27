@@ -63,7 +63,14 @@ def report(page, mode, boxes, width, height, names):
           *(key.replace(" ", "-") for key in (
               "app finder", "free", "paid", "search", "quick searches", "us",
               "testflight", "garageband", "apple", "details", "requires", "loading",
-              "try again", "couldn t load", "connection", "version") if " " + key + " " in text))
+              "try again", "couldn t load", "connection", "version", "category", "size",
+              "app store", "open in app store") if " " + key + " " in text))
+    if page in ("suggestions", "results"):
+        for name in ("testflight", "garageband", "apple", "free"):
+            positions = [(int(10 * x), int(10 * y), int(b[5] // 10)) for b in boxes if words([b[0]]) == name
+                         for x, y in [store.center(b, width, height)]]
+            if positions:
+                print("App Finder  layout", name, "column, row, confidence in tenths", positions[:4])
 
 
 def locate(page, boxes, width, height, names, rows=None):
@@ -83,8 +90,8 @@ def locate(page, boxes, width, height, names, rows=None):
     if page == "details":
         # A final read is observation only. No target on any product page.
         text = zone(.05, .98)
-        return all(f" {s} " in text for s in
-                   ("app details", "testflight", "apple", "free", "open in app store", "version", "requires"))
+        return (all(f" {s} " in text for s in ("app details", "testflight", "apple", "free", "version", "requires"))
+                and (" open in app store " in text or (" category " in text and " size " in text)))
     if " app finder " not in header or " app details " in header:
         return None
     if page in ("free", "paid"):
@@ -95,14 +102,31 @@ def locate(page, boxes, width, height, names, rows=None):
             return button("paid", .36, .64, .10, .31)
         return button("search", .68, .96, .10, .31)
     body = zone(.17, .97)
-    if page == "suggestions" and " quick searches " in body and " garageband " in body:
-        return button("testflight", .08, .72, .24, .67)
-    if page == "results" and " quick searches " not in body and " free " in body:
-        # The field and the first product row must both contain the app name.
-        title = button("testflight", .19, .70, .29, .6)
-        if (title and body.split().count("testflight") >= 2 and " apple " in zone(title[1], title[1] + .065)
-                and title[1] > .04 + min(center(b)[1] for b in boxes if b[0] == "testflight")):
-            return title
+    def labels(name, top, bottom):
+        return sorted([center(b) for b in boxes if b[5] >= 55 and words([b[0]]) == name
+                       and top < center(b)[1] < bottom], key=lambda p: p[1])
+
+    titles = labels("testflight", .17, .70)
+    if page == "suggestions" and len(titles) == 1:
+        # The magnifier may join its caption in a single OCR token.
+        # Require both fixed suggestions below the Quick Searches heading,
+        # aligned as consecutive rows. No arbitrary search text is entered.
+        x, y = titles[0]
+        second = labels("garageband", .24, .81)
+        if (.08 < x < .72 and .24 < y < .67 and len(second) == 1
+                and abs(x - second[0][0]) < .10 and .04 < second[0][1] - y < .14
+                and " quick searches " in zone(.17, y - .01)):
+            return x, y
+    if page == "results" and " quick searches " not in body and len(titles) == 2:
+        # The field can extend into the results band. Distinguish it
+        # from the first row by requiring the publisher below that row
+        # and its price to the right, never the 'Top Free' control.
+        field, (x, y) = titles
+        prices = labels("free", y - .035, y + .065)
+        if (.19 < x < .70 and .29 < y < .60 and .04 < y - field[1] < .19
+                and " apple " in zone(y, y + .065) and len(prices) == 1
+                and prices[0][0] > max(.6, x + .1)):
+            return x, y
     return None
 
 

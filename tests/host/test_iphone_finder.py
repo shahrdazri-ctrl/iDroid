@@ -61,6 +61,24 @@ class FinderTest(unittest.TestCase):
         self.assertNotIn("reader", self.output.getvalue())
 
     @mock.patch("time.sleep")
+    def test_quick_search_needs_both_aligned_labels_and_product_price_is_row_local(self, _):
+        intro = self.header + [label("quick", 80, 532), label("searches", 175, 532)]
+        hint = ("⌕testflight", 170, 677, 180, 32, 68)
+        sibling = label("garageband", 232, 805)
+        def find(page, entries):
+            return finder.locate(page, entries, *self.frame[:2], set())
+        self.assertEqual(find("suggestions", intro + [hint, sibling]), (260/800, 693/1600))
+        for invalid in ([hint], [hint, sibling, hint], [hint, label("garageband", 492, 805)],
+                        [hint, label("garageband", 232, 622)], [label("testflight1", 170, 677), sibling]):
+            self.assertIsNone(find("suggestions", intro + invalid))
+        rows = self.header + [label("testflight", 90, 478), label("testflight", 220, 633),
+                              label("apple", 216, 682)]
+        self.assertIsNone(find("results", rows))
+        self.assertIsNone(find("results", rows + [label("free", 590, 850)]))
+        self.assertIsNone(find("results", rows + [label("free", 390, 641)]))
+        self.assertEqual(find("results", rows + [label("free", 590, 641)]), (264/800, 647/1600))
+
+    @mock.patch("time.sleep")
     def test_chart_crop_can_read_titles_but_never_provide_controls(self, _):
         width, height = self.frame[:2]
         self.frames.last = (width, height, 0, bytes([19, 31, 0, 255]) * width * height)
