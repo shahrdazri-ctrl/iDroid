@@ -53,6 +53,7 @@ guest-support-opaque-pointees-and-note-argument-bind.patch
 gpu-resolve-real-host-VkDeviceAddress-for-unpinned-b.patch
 graphics-the-precompile-replay-s-marker-covers-its-l.patch
 guest-reclaim-idle-queue-buffers-on-region-exhaustio.patch
+Android-present-directly-via-AHardwareBuffer-and-SYN.patch
 precompile-yield-to-pressure-during-foreground-compi.patch
 compile-cap-parallel-pipeline-builds-to-the-host-mem.patch
 precompile-stop-cache-scans-early-and-retire-replay-.patch

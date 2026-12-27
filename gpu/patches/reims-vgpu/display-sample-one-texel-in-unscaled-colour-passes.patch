@@ -504,7 +504,7 @@ index 3950db017b5d2cb14bfb0f8a2758aa4e9da2cbef..bde49c077ab144882eb6ef1e2e867c4d
      return float4(lut.read(uint2(k.r, 0)).r, lut.read(uint2(k.g, 0)).g, lut.read(uint2(k.b, 0)).b,
                    1.0f);
 diff --git a/crates/reims-vgpu/src/graphics/sink.rs b/crates/reims-vgpu/src/graphics/sink.rs
-index 39b717c187e06971812137fee24d47575059ed17..86d6c97d38b0cca224a29aa4f10dfa23eb527afc 100644
+index 3df57dc3c3b28438bc63a4d58fb058624dc1c36c..87b405942e09e6e5b5a396c34d9c8a9aa3964bf0 100644
 --- a/crates/reims-vgpu/src/graphics/sink.rs
 +++ b/crates/reims-vgpu/src/graphics/sink.rs
 @@ -80,7 +80,8 @@
@@ -562,7 +562,7 @@ index 39b717c187e06971812137fee24d47575059ed17..86d6c97d38b0cca224a29aa4f10dfa23
  ];
  /// The drawables' pixel formats a colour's table is drawn in: `MTLPixelFormatRGBA8Unorm` and
  /// `MTLPixelFormatBGRA8Unorm`, whose bytes a draw reads back as it wrote them.
-@@ -1747,6 +1752,7 @@ impl<P: ApiPlatform> ScanoutDraw<P> {
+@@ -1808,6 +1813,7 @@ impl<P: ApiPlatform> ScanoutDraw<P> {
                      function(COLOR_FRAGMENTS[1])?,
                      function(COLOR_FRAGMENTS[2])?,
                      function(COLOR_FRAGMENTS[3])?,
@@ -570,7 +570,7 @@ index 39b717c187e06971812137fee24d47575059ed17..86d6c97d38b0cca224a29aa4f10dfa23
                  ])
              },
          )?;
-@@ -2094,6 +2100,13 @@ impl<P: ApiPlatform> ScanoutDraw<P> {
+@@ -2155,6 +2161,13 @@ impl<P: ApiPlatform> ScanoutDraw<P> {
          let at = place.image();
          let converter = self.converter()?;
          let source = match (read, table) {
@@ -584,7 +584,7 @@ index 39b717c187e06971812137fee24d47575059ed17..86d6c97d38b0cca224a29aa4f10dfa23
              (Read::Surface(_), None) => ColorSource::Surface,
              (Read::Scanout(_), None) => ColorSource::Scanout,
              (Read::Surface(_), Some(_)) => ColorSource::SurfaceTable,
-@@ -3668,7 +3681,7 @@ mod tests {
+@@ -3730,7 +3743,7 @@ mod tests {
              .filter(|c| c.sel == NAMED)
              .map(|c| c.args[0].clone())
              .collect();
@@ -593,7 +593,7 @@ index 39b717c187e06971812137fee24d47575059ed17..86d6c97d38b0cca224a29aa4f10dfa23
          assert!(
              named.ends_with(&COLOR_FRAGMENTS.map(|f| Arg::Str(f.to_owned()))),
              "{named:?}"
-@@ -5099,20 +5112,26 @@ mod tests {
+@@ -5161,20 +5174,26 @@ mod tests {
  
      /// `on_vulkan_the_table_draws_what_the_pass_draws`, on `platform`.
      fn the_table_draws_what_the_pass_draws<P: ApiPlatform>(platform: Arc<P>) {
