@@ -517,6 +517,13 @@ feed. The check uses Quick Searches to look up TestFlight and verify
 the details screen. It sends no input on that screen. This measures
 in-guest access to public listings independently of the App Store.
 
+The **app_finder_native** comparison checks the free US TestFlight
+listing first, then selects **Open in App Store** inside App Finder.
+It checks that the iOS App Store reaches the foreground and looks for
+Apple’s TestFlight product page. A successful handoff can still lead
+to an introduction or error. The check requires the product page to
+pass and sends no input to the App Store.
+
 The separate **app_finder_sheet** run also checks Apple's public US price
 and publisher for TestFlight. After the same browsing checks, it selects
 **Preview with StoreKit** on the TestFlight details screen. The guest

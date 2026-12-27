@@ -62,10 +62,12 @@ struct Artwork: View {
 
 struct ListingView: View {
     let summary: Listing
+    @Environment(\.openURL) private var openURL
     @State private var metadata: Listing?
     @State private var retry = 0
     @State private var failed = false
     @State private var showPage = false
+    @State private var storeLinkFailed = false
     @StateObject private var card = StoreCard()
     @StateObject private var sheet = StoreSheet()
 
@@ -88,12 +90,21 @@ struct ListingView: View {
                             }
                         }
                     }
-                    Link(destination: entry.webURL) {
+                    Button {
+                        storeLinkFailed = false
+                        openURL(entry.storeURL) { accepted in
+                            storeLinkFailed = !accepted
+                        }
+                    } label: {
                         Label("Open in App Store", systemImage: "arrow.up.right.square")
                             .font(.headline).frame(maxWidth: .infinity, minHeight: 32)
                     }
                     .buttonStyle(.borderedProminent)
                     .disabled(sheet.busy)
+                    if storeLinkFailed {
+                        Text("iOS couldn’t open the App Store. Try Preview with StoreKit or view Apple’s web page.")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
                     sheetAction
                 }.padding(.vertical, 8)
             } footer: {

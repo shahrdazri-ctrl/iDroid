@@ -122,7 +122,8 @@ minimum iOS version and size in the selected region. Search results
 already include those fields when available. Links to Apple's web page
 and the App Store remain available if a details request fails.
 **Preview with StoreKit** asks iOS to show Apple's own product sheet
-inside App Finder. **Open in App Store** opens the separate store app.
+inside App Finder. **Open in App Store** sends the app ID to the native
+store. Sharing or viewing the web page keeps the selected chart region.
 The sheet and optional recommendation card can fail even when the public
 page loads. App Finder does not collect credentials, install other apps or
 run protected executables.

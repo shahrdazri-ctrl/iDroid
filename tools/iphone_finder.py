@@ -191,10 +191,9 @@ def locate(page, boxes, width, height, names, rows=None):
         text = zone(.05, .98)
         return (all(f" {s} " in text for s in ("app details", "testflight", "apple", "free", "version", "requires"))
                 and (" open in app store " in text or (" category " in text and " size " in text)))
-    if page == "preview":
-        # Separate opt-in comparison. Only App Finder's own, fully
-        # identified TestFlight preview row can receive a tap. No input
-        # of any kind after requesting Apple's product controller.
+    if page in ("preview", "open-store"):
+        # Separate opt-in comparisons. Tap only the identified control
+        # inside App Finder. No input once the system owns the page.
         if (" app details " not in header or " open in app store " not in zone(.18, .54)
                 or " preview with storekit " not in zone(.25, .65)
                 or any(b[0] in ("get", "ad", "sponsored", "garageband") for b in boxes)
@@ -202,12 +201,27 @@ def locate(page, boxes, width, height, names, rows=None):
             return None
         title = button("testflight", .24, .82, .11, .34)
         free = button("free", .24, .82, .14, .40)
+        if not title or not free or not (.05 < free[1] - title[1] < .17 and " apple " in zone(title[1], free[1])):
+            return None
+        if page == "open-store":
+            start = button("open", .10, .65, .18, .54)
+            if not start or not .035 < start[1] - free[1] < .18 or store.has_price(boxes):
+                return None
+            row = sorted((b for b in boxes if abs(center(b)[1] - start[1]) < .018),
+                         key=lambda b: center(b)[0])
+            if [b[0] for b in row] != ["open", "in", "app", "store"] or min(b[5] for b in row) < 82:
+                return None
+            x = [center(b)[0] for b in row]
+            middle = (x[1] + x[2]) / 2
+            if (.35 < middle < .66 and .17 < x[3] - x[0] < .59
+                    and " preview with storekit " in zone(start[1] + .025, start[1] + .18)):
+                return middle, start[1]
+            return None
         points = [button(s, .13, .90, .25, .65) for s in ("preview", "with", "storekit")]
-        if not title or not free or not all(points):
+        if not all(points):
             return None
         (x, y), (u, v), (w, z) = points
-        if not (.05 < free[1] - title[1] < .17 and " apple " in zone(title[1], free[1])
-                and .075 < v - free[1] < .30 and .32 < u < .72 and x < u < w and .15 < w-x < .59
+        if not (.075 < v - free[1] < .30 and .32 < u < .72 and x < u < w and .15 < w-x < .59
                 and max(y, v, z) - min(y, v, z) < .015):
             return None
         if (store.has_price([b for b in boxes if center(b)[1] < v])

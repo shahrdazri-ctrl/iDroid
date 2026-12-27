@@ -18,6 +18,7 @@ struct Listing: Identifiable, Equatable {
     let minimumOS: String?
     let size: Int64?
     let webURL: URL
+    let storeURL: URL
     let artwork: URL?
     let details: CatalogQuery?
 }
@@ -155,10 +156,12 @@ struct CatalogQuery: Hashable {
               link.hasPrefix("https://apps.apple.com/\(region)/app/"),
               let address = URLComponents(string: link), address.host == "apps.apple.com",
               address.path.hasSuffix("/id\(id)"), address.fragment == nil,
-              let canonical = URL(string: "https://apps.apple.com/\(region)/app/id\(id)") else { return nil }
+              let canonical = URL(string: "https://apps.apple.com/\(region)/app/id\(id)"),
+              let store = URL(string: "itms-apps://apps.apple.com/app/id\(id)") else { return nil }
 
-        // Discard the supplied URL and any tracking parameters. Optional
-        // fields come only from the selected regional software search.
+        // Share the regional page, but give the system store just the
+        // verified numeric ID. The selected chart never sets the user's
+        // storefront. Neither URL inherits tracking parameters.
         let data = search ? row : [:]
         var price: String?
         if let amount = data["price"] as? NSNumber, CFGetTypeID(amount) != CFBooleanGetTypeID(),
@@ -170,7 +173,7 @@ struct CatalogQuery: Hashable {
                        genre: Self.label(data["primaryGenreName"]), version: Self.version(data["version"]),
                        minimumOS: Self.version(data["minimumOsVersion"]),
                        size: Self.decimal(data["fileSizeBytes"] as? String ?? ""), webURL: canonical,
-                       artwork: Self.artwork(row["artworkUrl100"]),
+                       storeURL: store, artwork: Self.artwork(row["artworkUrl100"]),
                        details: search ? nil : CatalogQuery(region: region, lookupID: id))
     }
 

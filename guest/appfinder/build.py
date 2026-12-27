@@ -17,7 +17,7 @@ ROOT = HERE.parents[1]
 def metadata():
     return dict(CFBundleIdentifier="dev.shahrdazri.s23lab.appfinder", CFBundleExecutable="AppFinder",
                 CFBundleName="App Finder", CFBundleDisplayName="App Finder", CFBundlePackageType="APPL",
-                CFBundleVersion="6", CFBundleShortVersionString="1.0.5", CFBundleSupportedPlatforms=["iPhoneOS"],
+                CFBundleVersion="7", CFBundleShortVersionString="1.0.6", CFBundleSupportedPlatforms=["iPhoneOS"],
                 UIDeviceFamily=[1], MinimumOSVersion="16.0", LSRequiresIPhoneOS=True, UILaunchScreen={},
                 CFBundleIcons={"CFBundlePrimaryIcon": {"CFBundleIconFiles": ["Finder60"]}},
                 UIApplicationSceneManifest={"UIApplicationSupportsMultipleScenes": False, "UISceneConfigurations": {}})

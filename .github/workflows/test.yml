@@ -83,6 +83,7 @@ on:
           - ethernet
           - web_catalog
           - app_finder
+          - app_finder_native
           - app_finder_sheet
           - app_finder_web
           - system_gpu
@@ -978,6 +979,7 @@ jobs:
           IDROID_STORE_SEARCH: ${{ inputs.session_comparison == 'store_search' && '1' || '0' }}
           IDROID_APP_FINDER: ${{ startsWith(inputs.session_comparison, 'app_finder') && '1' || '0' }}
           IDROID_APP_FINDER_WEB: ${{ inputs.session_comparison == 'app_finder_web' && '1' || '0' }}
+          IDROID_APP_FINDER_NATIVE: ${{ inputs.session_comparison == 'app_finder_native' && '1' || '0' }}
           IDROID_APP_FINDER_SHEET: ${{ inputs.session_comparison == 'app_finder_sheet' && '1' || '0' }}
           IDROID_STORE_PRODUCT: ${{ inputs.session_comparison == 'store_product' && '1' || '0' }}
           IDROID_STORE_APPS: ${{ inputs.session_comparison == 'store_apps' && '1' || '0' }}

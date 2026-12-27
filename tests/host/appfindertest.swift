@@ -34,6 +34,7 @@ struct AppFinderTests {
         precondition(results.count == 1)
         let product = results[0]
         precondition(product.id == 12345 && product.webURL.absoluteString == "https://apps.apple.com/us/app/id12345")
+        precondition(product.storeURL.absoluteString == "itms-apps://apps.apple.com/app/id12345")
         precondition(product.developer == "Studio" && product.name == "Travel" && product.version == "1.4.1")
         precondition(product.price == "Free" && product.size == 40000 && product.minimumOS == "17.0")
         precondition(product.details == nil)
@@ -63,6 +64,7 @@ struct AppFinderTests {
                 "https://rss.marketingtools.apple.com/api/v2/jp/apps/top-\(path)/25/apps.json")
             let apps = try source.parse(data)
             precondition(apps.count == 1 && apps[0].id == 97 && apps[0].price == nil)
+            precondition(apps[0].storeURL.absoluteString == "itms-apps://apps.apple.com/app/id97")
             guard let lookup = apps[0].details else { preconditionFailure("missing item lookup") }
             precondition(lookup.url.absoluteString == "https://itunes.apple.com/lookup?entity=software&id=97&country=jp")
             let detail = row.replacingOccurrences(of: "12345", with: "97").replacingOccurrences(of: "/us/", with: "/jp/")
@@ -70,7 +72,7 @@ struct AppFinderTests {
                 try lookup.parse(Data(#"{"resultCount":\#(count),"results":[\#(rows)]}"#.utf8))
             }
             let found = try resolve(detail)
-            precondition(found.count == 1 && found[0].webURL == apps[0].webURL &&
+            precondition(found.count == 1 && found[0].webURL == apps[0].webURL && found[0].storeURL == apps[0].storeURL &&
                          found[0].price == "Free" && found[0].details == nil)
             precondition((try? resolve(detail.replacingOccurrences(of: "/jp/", with: "/us/"))) == nil)
             precondition((try? resolve(detail.replacingOccurrences(of: "97", with: "98"))) == nil)

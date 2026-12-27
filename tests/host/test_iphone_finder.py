@@ -61,6 +61,38 @@ class FinderTest(unittest.TestCase):
         self.assertNotIn("reader", self.output.getvalue())
 
     @mock.patch("time.sleep")
+    def test_only_the_open_row_of_the_verified_free_product_can_launch_the_store(self, _):
+        def line(words, x, y):
+            return [label(t, x + 110*i, y) for i, t in enumerate(words.split())]
+        title = line("app details", 273, 120) + [
+            label("testflight", 330, 230), label("apple", 320, 292), label("free", 296, 354)]
+        row = line("open in app store", 177, 464)
+        preview = line("preview with storekit", 267, 575)
+        page = title + row + preview
+        read = mock.Mock(return_value=screen(page))
+
+        def choose():
+            return finder.check_page(self.frames, self.active, read, self.tap, "open-store", set())
+
+        self.assertTrue(choose())
+        self.tap.assert_called_once()
+        x, y = self.tap.call_args.args[0]
+        self.assertAlmostEqual(x, 386/800)
+        self.assertAlmostEqual(y, 478/1600)
+        self.tap.reset_mock()
+        for invalid in (title + preview, title + row, page + row[:1], page + [label("$1.99", 360, 330)],
+                        title + row[:3] + line("store", 507, 524) + preview,
+                        title + row[1:] + preview, title[:-1] + row + preview, page + [label("help", 390, 464)]):
+            read.return_value = screen(invalid)
+            self.assertFalse(choose())
+        for text in ("sign in", "get", "confirm", "install", "agree", "password", "terms", "garageband"):
+            read.return_value = screen(page + line(text, 107, 672))
+            self.assertFalse(choose())
+        read.side_effect = [screen(page), screen(page + line("confirm", 220, 530))]
+        self.assertFalse(choose())
+        self.tap.assert_not_called()
+
+    @mock.patch("time.sleep")
     def test_opt_in_preview_only_targets_the_local_testflight_button(self, _):
         def line(words, x, y):
             return [label(t, x + 110*i, y) for i, t in enumerate(words.split())]
@@ -257,6 +289,50 @@ class FinderTest(unittest.TestCase):
         self.active.return_value = False
         self.assertFalse(finder.check_page(self.frames, self.active, change, self.tap, "free", self.names))
         self.tap.assert_not_called()
+
+    def test_native_handoff_needs_the_store_in_front_and_its_own_product_page(self):
+        run = session["finder_session"]
+        env = dict(GITHUB_EVENT_NAME="workflow_dispatch", IDROID_TARGET="local", RUNNER_OS="Linux",
+                   RUNNER_ARCH="ARM64", IDROID_APP_FINDER="1", IDROID_SESSION_GPU="1",
+                   IDROID_APP_FINDER_NATIVE="1")
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, env, clear=True):
+            root = Path(tmp)
+            state = root / "root/private/var/idroid"
+            state.mkdir(parents=True)
+            front = state / "session-front"
+            proc, controller = mock.Mock(), mock.Mock()
+            product = mock.Mock(return_value=False)
+            active = set()
+
+            def wait(_, seconds, ready):
+                if (state / "session-finder").exists():
+                    (state / "session-finder").unlink()
+                    (state / "session-finder-launch").write_text("++")
+                    active.add("AppFinder")
+                    front.write_bytes(b"A")
+                else:
+                    active.add("AppStore")
+                    front.write_bytes(target)
+                self.frames.count += 1
+                return ready()
+
+            with mock.patch.dict(run.__globals__, install_probe=mock.Mock(), wait_for=wait,
+                                 processes=lambda _: active, observe_store_sheet=product), \
+                    mock.patch.object(finder, "browse", return_value=True), \
+                    mock.patch.object(finder, "check_page", return_value=True) as control, \
+                    mock.patch.object(finder.store, "free_listing", return_value=True):
+                for target in (b"U", b"I"):
+                    active.clear()
+                    (state / "session-finder-launch").unlink(missing_ok=True)
+                    self.assertFalse(run(proc, root / "ikernel", controller, self.frames, "AppFinder.ipa"))
+                    self.assertEqual(control.call_args.args[4], "open-store")
+                    if target == b"U":
+                        product.assert_not_called()
+                product.assert_called_once_with(self.frames, mock.ANY, from_finder=True, native=True)
+                self.assertTrue(product.call_args.args[1]())
+                front.write_bytes(b"A")
+                self.assertFalse(product.call_args.args[1]())
+                controller.sendall.assert_not_called()
 
     def test_finder_and_store_checks_run_separately(self):
         main = session["main"]

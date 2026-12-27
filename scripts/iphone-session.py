@@ -2659,14 +2659,16 @@ def completed_storefront_query(var):
     return docs is not None and "?" not in developer_states(docs / "DevProbe-storefront", 4)
 
 
-def observe_store_sheet(frames, active, *, from_finder=False):
+def observe_store_sheet(frames, active, *, from_finder=False, native=False):
+    label = "App Store handoff" if native else "StoreKit comparison"
+
     def inspect(action, frame, mode):
         flags, boxes = read_panel(action, frame, mode)
         if "welcome-text" in flags and active() and frames.last == frame:
             _, second = read_panel(action, frame, "red")
             shared = set(iphone_store.sheet_markers(boxes)).intersection(iphone_store.sheet_markers(second))
             if not frames.closed and active() and frames.last == frame:
-                print("StoreKit comparison  welcome page", *(sorted(shared) or ["unconfirmed"]))
+                print(label, " welcome page", *(sorted(shared) or ["unconfirmed"]))
         return flags, boxes
 
     def product(*readings):
@@ -2684,11 +2686,11 @@ def observe_store_sheet(frames, active, *, from_finder=False):
     # No input on this sheet, even if both reads see a Get button.
     result = iphone_store.read_twice(frames, active, inspect, b"T", product, 10)
     if not result:
-        print("StoreKit comparison  TestFlight details unconfirmed")
+        print(label, " TestFlight details unconfirmed")
         return False
     _, screens = result
     points = [iphone_store.get_point(*s) for s in screens]
-    print("StoreKit comparison  TestFlight details visible, Get position",
+    print(label, " TestFlight details visible, Get position",
           "confirmed" if iphone_store.matching_point(*points) else "unconfirmed")
     return True
 
@@ -3113,16 +3115,28 @@ def finder_session(proc, kernel, sock, frames, job):
                     and active() and frames.count > before):
         raise RuntimeError("App Finder did not reach the foreground")
     print("App Finder  installed and launched in iOS")
-    if os.getenv("IDROID_APP_FINDER_SHEET") == "1":
-        if os.getenv("IDROID_APP_FINDER_WEB") == "1" or not iphone_store.free_listing():
+    sheet = os.getenv("IDROID_APP_FINDER_SHEET") == "1"
+    native = os.getenv("IDROID_APP_FINDER_NATIVE") == "1"
+    if sheet or native:
+        if (sheet and native) or os.getenv("IDROID_APP_FINDER_WEB") == "1" or not iphone_store.free_listing():
             print("App Finder  need a separate run and a verified free TestFlight product")
             return False
         if not iphone_finder.browse(frames, active, read_panel, tap, recognize):
             return False
         before = frames.count
-        if not iphone_finder.check_page(frames, active, read_panel, tap, "preview", set()):
-            print("App Finder  preview control unconfirmed")
+        control = "open-store" if native else "preview"
+        if not iphone_finder.check_page(frames, active, read_panel, tap, control, set()):
+            print("App Finder ", control, "control unconfirmed")
             return False
+        if native:
+            def in_store():
+                return not frames.closed and foreground(kernel, b"I") and "AppStore" in processes(kernel)
+
+            if not wait_for(proc, 45, lambda: frames.count > before and in_store()):
+                print("App Finder  native store foreground unconfirmed")
+                return False
+            print("App Finder  App Store reached the foreground, observation only")
+            return observe_store_sheet(frames, in_store, from_finder=True, native=True)
         print("App Finder  requested the TestFlight sheet, observation only")
         if not wait_for(proc, 15, lambda: frames.count > before and active()):
             return False
