@@ -84,12 +84,60 @@ class FinderTest(unittest.TestCase):
     def test_reference_uses_visible_text_only_and_limits_work(self):
         ref = finder.TodayText()
         ref.feed('<html><head><title>Outside of the story</title></head><body>'
-                 '<script>skip this script</script><style>skip this style</style>'
-                 '<p id="some other text">Test the headline</p><p>Apple App Store</p>'
-                 '<p>One word</p></body></html>')
+                 '<p class="title">Unrelated navigation text</p>'
+                 '<a href="https://elsewhere.example/us/iphone/story/id25"><span class="title">Other news site</span></a>'
+                 '<a href="https://apps.apple.com/us/iphone/story/id123"><p class="badge">Apps we love</p>'
+                 '<span class="title other"><script>skip this script</script><style>skip this style</style>'
+                 '<svg><style>inside another tag</style>no title here</svg>Test the headline</span>'
+                 '<p class="description">Apple App Store</p><span class="title">One word</span></a></body></html>')
         self.assertEqual(ref.phrases, {"test the headline"})
-        ref.feed("<body>" + "".join(f"<span>Another current story {i}</span>" for i in range(200)) + "</body>")
+        ref.feed('<body><a href="/us/iphone/story/id9"><p class="description">A sample news story with a long title</p></a>')
+        self.assertEqual(ref.phrases, {"test the headline", "a sample news story", "with a long title"})
+        ref.feed("".join(f'<a href="/us/iphone/story/id9"><span class="title">Another current story {i}</span></a>'
+                         for i in range(200)) + "</body>")
         self.assertEqual(len(ref.phrases), 90)
+
+    @mock.patch("time.sleep")
+    def test_safari_story_crop_cannot_supply_the_site_or_request_input(self, _):
+        width, height = self.frame[:2]
+        self.frames.last = (width, height, 0, bytes([66, 98, 0, 255]) * width * height)
+        header = [label("apps.apple.com", 350, 129), label("today", 340, 288)]
+        headline = [label(s, 40 + i*150, 119) for i, s in enumerate(("find", "new", "headlines"))]
+        full = mock.Mock(return_value=screen(header))
+        crop = mock.Mock(return_value=screen(headline))
+        names = {"find new headlines"}
+        def check():
+            return finder.check_page(self.frames, self.active, full, self.tap, "web-today", names, crop)
+        self.assertTrue(check())
+        self.assertEqual([c.args[3][0] for c in crop.call_args_list], [98, 66])
+        crop.return_value = screen(header + headline)
+        full.return_value = screen(header[1:])
+        self.assertFalse(check())
+        full.return_value = screen(header + self.header)
+        self.assertFalse(check())
+        full.return_value = screen(header + headline)
+        crop.return_value = screen([])
+        self.assertFalse(check())  # A title in the browser toolbar is not a story.
+        self.tap.assert_not_called()
+        self.assertNotIn("headlines", self.output.getvalue())
+
+    def test_mobile_story_reference_requires_the_expected_apple_page(self):
+        url = "https://apps.apple.com/us/iphone/today"
+        with mock.patch.object(finder, "build_opener") as client:
+            opener = client.return_value.open
+            response = opener.return_value.__enter__.return_value
+            response.status, response.url = 200, url
+            response.read.return_value = (b'<body><a href="/us/iphone/story/id7">'
+                                          b'<span class="title">Find new headlines</span></a></body>')
+            self.assertEqual(finder.today_phrases(), {"find new headlines"})
+            request = opener.call_args.args[0]
+            self.assertEqual(request.full_url, url)
+            self.assertIn("iPhone", request.get_header("User-agent"))
+            self.assertIsNone(request.get_header("Cookie"))
+            response.url = "https://example.invalid/"
+            self.assertFalse(finder.today_phrases())
+            response.url, response.status = url, 404
+            self.assertFalse(finder.today_phrases())
 
     @mock.patch("time.sleep")
     def test_quick_search_needs_both_aligned_labels_and_product_price_is_row_local(self, _):

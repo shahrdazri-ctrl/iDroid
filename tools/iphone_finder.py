@@ -5,7 +5,7 @@ from html.parser import HTMLParser
 import json
 import re
 import time
-from urllib.request import build_opener
+from urllib.request import Request, build_opener
 
 import iphone_store as store
 
@@ -15,39 +15,62 @@ def words(lines):
 
 
 class TodayText(HTMLParser):
-    """Keep short phrases from the public page's first stories, never scripts or attributes."""
+    """Use text inside the US iPhone story links, never the site navigation or app lists."""
     def __init__(self):
         super().__init__()
-        self.body = self.hidden = False
+        self.body = self.story = False
+        self.copy_tag = None
+        self.hidden = 0
         self.phrases = set()
 
     def handle_starttag(self, tag, attrs):
         if tag == "body":
             self.body = True
+        if tag == "a":
+            href = dict(attrs).get("href") or ""
+            self.story = bool(re.fullmatch(r"(?:https://apps\.apple\.com)?/us/iphone/story/id[1-9][0-9]{0,11}", href))
+            self.copy_tag = None
+        if self.story and tag in ("p", "span") and {"title", "description"}.intersection(
+                (dict(attrs).get("class") or "").split()):
+            self.copy_tag = tag
         if tag in ("script", "style", "noscript", "svg"):
-            self.hidden = True
+            self.hidden += 1
 
     def handle_endtag(self, tag):
         if tag == "body":
-            self.body = False
+            self.body = self.story = False
+        if tag == "a":
+            self.story = False
+        if tag in ("a", "body", self.copy_tag):
+            self.copy_tag = None
         if tag in ("script", "style", "noscript", "svg"):
-            self.hidden = False
+            self.hidden = max(0, self.hidden - 1)
 
     def handle_data(self, data):
-        if not self.body or self.hidden or len(self.phrases) >= 90 or len(data) > 175:
+        if not self.body or not self.copy_tag or self.hidden or len(self.phrases) >= 90 or len(data) > 175:
             return
         parts = words([data]).split()
         if len(parts) >= 3 and not set(parts).intersection(("apple", "iphone", "store", "copyright", "privacy")):
-            phrase = " ".join(parts[:4])
-            if len(phrase) >= 12:
-                self.phrases.add(phrase)
+            # Safari can wrap or crop the top of a card. Keep each phrase
+            # whole and in order, never collect matches across cards.
+            for chunk in (parts[:4], parts[-4:]):
+                phrase = " ".join(chunk)
+                if len(phrase) >= 12 and len(self.phrases) < 90:
+                    self.phrases.add(phrase)
 
 
 def today_phrases():
     """An independent comparison. Do not save the page, cookies or titles."""
     url = "https://apps.apple.com/us/iphone/today"
+    # Ask for Apple's iPhone layout. Desktop and mobile can feature
+    # different lead stories at the same URL.
+    request = Request(url, headers={
+        "User-Agent": ("Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X) AppleWebKit/605.1.15 "
+                       "(KHTML, like Gecko) Version/26.0 Mobile/15E148 Safari/604.1"),
+        "Accept-Language": "en-US,en;q=0.9",
+    })
     try:
-        with build_opener(store.NoRedirects()).open(url, timeout=15) as reply:
+        with build_opener(store.NoRedirects()).open(request, timeout=15) as reply:
             limit = 4 * 1024 * 1024
             data = reply.read(limit + 1)
             if reply.status != 200 or reply.url != url or len(data) > limit:
@@ -100,6 +123,18 @@ def read_rows(frame, mode, recognize):
     return [(word, x + left, y + top, w, h, conf) for word, x, y, w, h, conf in boxes]
 
 
+def read_story(frame, mode, recognize):
+    """Read card copy separately from Safari's address bar. Never supply tap coordinates."""
+    width, height, _, rgba = frame
+    if width < 320 or height < 600 or len(rgba) != width * height * 4:
+        return ()
+    top, bottom = int(height * .22), int(height * .92)
+    channel = 0 if mode == "red" else 1
+    crop = rgba[4 * width * top + channel:4 * width * bottom:4]
+    _, boxes = recognize(b"A", width, bottom - top, crop, "6")
+    return [(word, x, y + top, w, h, conf) for word, x, y, w, h, conf in boxes]
+
+
 def report(page, mode, boxes, width, height, names):
     """Only print counts and fixed labels. Do not report titles or arbitrary UI text."""
     body = [b for b in boxes if .24 < store.center(b, width, height)[1] < .97]
@@ -138,8 +173,9 @@ def locate(page, boxes, width, height, names, rows=None):
     if page == "web-today":
         # No input under any circumstance once Safari has been requested.
         text = zone(.01, .99)
+        cards = zone(.19, .95, boxes if rows is None else rows)
         return (" apps apple com " in text and " today " in text and " app finder " not in text and
-                any(" " + phrase + " " in text for phrase in names))
+                any(" " + phrase + " " in cards for phrase in names))
     if page == "web-menu":
         if " iphone catalog " not in zone(0, .56):
             return None
@@ -219,8 +255,8 @@ def check_page(frames, active, read, tap, page, names, recognize=None):
                     break
             target = locate(page, boxes, *frame[:2], names)
             if not target and names and recognize and attempt >= 2:
-                rows = read_rows(frame, mode, recognize)
-                if store.barrier((), rows):
+                rows = (read_story if page == "web-today" else read_rows)(frame, mode, recognize)
+                if page != "web-today" and store.barrier((), rows):
                     print("App Finder  observation stopped at a prompt or error")
                     return False
                 # Controls must still come from the full screen and the same
@@ -271,7 +307,7 @@ def visit(frames, active, read, tap, recognize, pages):
             print("App Finder  no new frame for", page)
             return False
         before = frames.count
-        ok = check_page(frames, active, read, tap, page, names, None if page == "web-today" else recognize)
+        ok = check_page(frames, active, read, tap, page, names, recognize)
         print("App Finder ", page, "verified" if ok else "unconfirmed")
         if not ok:
             return False
