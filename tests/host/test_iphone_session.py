@@ -804,10 +804,13 @@ class SessionTest(unittest.TestCase):
                 "ikernel: pid 37 (/usr/libexec/powerd, host 43) ended by pid 1 (launchd): signal 9\n"
                 "ikernel: app exit (pid 38 /usr/libexec/runningboardd) status 0x6 private text\n"
                 "ikernel: app exit (pid 39 /usr/libexec/other) status 0xb\n")
-            self.assertEqual(check["service_exits"](events), [
+            expected = [
                 (("SpringBoard", "guest signal 11"), 1), (("backboardd", "guest signal 6"), 1),
                 (("backboardd", "host signal 11"), 2), (("backboardd", "host signal 9"), 1),
-                (("powerd", "launchd kill"), 1)])
+                (("powerd", "launchd kill"), 1)]
+            self.assertEqual(check["service_exits"](events), expected)
+            # Full boots pass the kernel even for signals without a trace.
+            self.assertEqual(check["service_exits"](events, Path(temp) / "ikernel"), expected)
 
     def test_display_host_fault_only_reports_checked_in_kernel_locations(self):
         with tempfile.TemporaryDirectory() as temp:

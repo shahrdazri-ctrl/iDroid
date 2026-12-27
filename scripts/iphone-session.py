@@ -3563,8 +3563,8 @@ def service_exits(events, kernel=None):
         detail = match[2]
         if closing := re.fullmatch(rb"ended by pid [0-9]+ \((launchd|runningboardd|SpringBoard)\): signal 9", detail):
             reason = closing[1].decode("ascii") + " kill"
-        elif fault := re.fullmatch(rb"ended without notice: host signal ([1-9][0-9]?)", detail):
-            reason = "host signal " + fault[1].decode("ascii")
+        elif signal_exit := re.fullmatch(rb"ended without notice: host signal ([1-9][0-9]?)", detail):
+            reason = "host signal " + signal_exit[1].decode("ascii")
         elif detail.startswith(b"ended without notice: host signal "):
             reason = "host signal"
         elif detail.startswith(b"ended without notice: exit status "):
