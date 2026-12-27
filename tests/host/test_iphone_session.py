@@ -1162,7 +1162,7 @@ class SessionTest(unittest.TestCase):
             recognize.assert_not_called()
 
     def test_registration_result_is_read_only_and_requires_two_matching_readings(self):
-        observe = check["observe_registration"]
+        observe = check["observe_account_page"]
         classify = check["registration_page"]
         def page(text):
             return check["screen_flags"](b"P", text), [(w,) for w in text.lower().split()]
@@ -1183,16 +1183,37 @@ class SessionTest(unittest.TestCase):
         with mock.patch("time.sleep"), mock.patch.object(check["panel"], "touch") as tap, \
                 mock.patch.dict(observe.__globals__, read_panel=read, foreground=lambda *_: True,
                                 processes=lambda _: {"Preferences"}), contextlib.redirect_stdout(output):
-            observe(None, frames, frame)
+            observe(None, frames, frame, registration=True)
             read.assert_not_called()
             read.side_effect = [birthday, page("Age Range")] * 10
-            observe(None, frames, None)
+            observe(None, frames, None, registration=True)
             self.assertNotIn("result  account-name-form", output.getvalue())
             read.side_effect = None
-            observe(None, frames, None)
+            observe(None, frames, None, registration=True)
             tap.assert_not_called()
         self.assertIn("result  account-name-form", output.getvalue())
         self.assertNotIn("private", output.getvalue())
+
+    def test_manual_sign_in_observes_delayed_sheet_without_another_tap(self):
+        observe = check["observe_screen"]
+        choices = ("account", "sign-in", "sign-in-choices")
+        manual = [(s, x, 600, w, 30, 95) for s, x, w in (
+            ("sign", 220, 80), ("in", 310, 35), ("manually", 355, 200))]
+        initial = (800, 1600, 0, b"choices")
+        frames = mock.Mock(last=initial, closed=False)
+        def touch(_, state, *_args):
+            if state == 2:
+                frames.last = (800, 1600, 1, b"transition")
+        form = (("account", "sign-in", "identifier-form"),
+                [("private@example.invalid", 80, 200, 250, 30, 97)])
+        read = mock.Mock(side_effect=[(choices, manual)] * 3 + [form, form])
+        with mock.patch("time.sleep"), mock.patch.object(check["panel"], "touch", side_effect=touch) as tap, \
+                mock.patch.dict(observe.__globals__, read_panel=read, foreground=lambda *_: True,
+                                processes=lambda _: {"Preferences"}), contextlib.redirect_stdout(io.StringIO()) as log:
+            observe(None, None, None, frames, "Preferences", b"P", b"P")
+            self.assertEqual([c.args[1] for c in tap.call_args_list], [0, 2])
+        self.assertIn("manual sign-in result  identifier-form", log.getvalue())
+        self.assertNotIn("private", log.getvalue())
 
     def test_registration_link_needs_two_confirmations_before_navigation(self):
         observe = check["observe_screen"]

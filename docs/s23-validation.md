@@ -95,6 +95,30 @@ validated the iPhone model and board against both registry planes,
 the account and store job definitions, and the guest network and
 sysctl tests on revision `7227b532`.
 
+The [fresh store test](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/52060461666/job/160977034096)
+with device-tree alias support reached the five tabs and then
+**Cannot Connect**. The seven AppStore model queries succeeded.
+The trace recorded nine error 12 entries mentioning both “Failed to
+fetch hardware info” and “Mescal failed”. This run included the
+personalization choice and TestFlight link. It did not repeat the
+two other steps in the table, so the lower total cannot establish
+an improvement. The guest passed all eight TLS checks.
+
+In the [StoreKit comparison](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/52062275131/job/160982703934),
+StoreKit 2 returned a storefront before the first App Store launch.
+DevProbe retained it while requesting the TestFlight sheet. That
+sheet showed the welcome screen. The sheet in LaunchProbe after the
+native Store test also showed the welcome screen. No input was sent
+to either sheet. Native browsing and the TestFlight Get button remained
+unverified. This test ran before the service path change.
+
+In a separate ARM64 VM test, the registry built in the firmware layout
+could find IOResources by class but missed its standard path. With the
+service tree attached to the common platform root, the path, parent,
+child and reverse lookups passed. Seven damaged firmware fixtures
+that previously passed the version check were repaired on the next
+refresh. A second refresh left each repaired registry unchanged.
+
 ## Apple Account and apps on ARM64 Linux
 
 The [first StoreKit run](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/51930166253)
@@ -104,6 +128,15 @@ used a disposable iPhone 14 guest. Follow the
 to repeat the checks. No account, payment, invitation or private app data
 was supplied.
 
+In the [three-boot session on 10fbc64e](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/52061874283/job/160977537100),
+Settings displayed sign-in choices and reached the age question for
+registration after a reboot. The manual sign-in row did not lead to
+a confirmed identifier field in this run. TestFlight was absent. The
+StoreKit callbacks for GarageBand and TestFlight succeeded. Neither
+application ran. CameraProbe processed, encoded and decoded a simulated
+still. The Metal draw, 16-track export and stereo file checks passed.
+LaunchProbe retained its data across relaunch and update. The 256-frame
+speaker test recorded five silent intervals, the longest 48 ms.
 One [later GPU session](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/51952577707)
 lost Safari in the foreground during registration. Reopening the account
 site and iCloud worked. The same run recognized the App Store introduction

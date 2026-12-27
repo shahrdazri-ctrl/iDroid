@@ -1027,25 +1027,26 @@ def registration_page(flags, boxes):
     return "unconfirmed"
 
 
-def observe_registration(kernel, frames, before):
-    """The question is the last input. Do not choose an age, enter data or advance."""
+def observe_account_page(kernel, frames, before, *, registration):
+    """No input after the signed-out choice. Never select an age or enter account data."""
+    label = "Settings registration" if registration else "Settings manual sign-in"
     for attempt in range(10):
         if attempt:
             time.sleep(3)
         if frames.closed or not foreground(kernel, b"P") or "Preferences" not in processes(kernel):
-            print("Settings registration result  no longer in front")
+            print(label, "result  no longer in front")
             return
         frame = frames.last
         if not frame or frame == before:
             continue
         first = registration_page(*read_panel(b"P", frame, "11"))
         second = registration_page(*read_panel(b"P", frame, "red" if attempt % 2 else "6"))
-        print("Settings registration observation ", first, second)
+        print(label, "observation ", first, second)
         if (first == second and first not in ("unconfirmed", "loading", "sign-in-choices")
                 and frames.last == frame and not frames.closed and foreground(kernel, b"P")):
-            print("Settings registration result ", first)
+            print(label, "result ", first)
             return
-    print("Settings registration result  unconfirmed")
+    print(label, "result  unconfirmed")
 
 
 def store_launch_copy(flags, boxes, width, height):
@@ -1261,8 +1262,8 @@ def observe_screen(proc, kernel, sock, frames, name, action, target, registratio
                         same = (after[:2] == frame[:2] and
                                 memoryview(after[3])[offset:] == memoryview(frame[3])[offset:])
                         print("AppStore  sheet five seconds after Continue", "unchanged" if same else "changed")
-                    if action == b"P" and registration and page == "registration-link":
-                        observe_registration(kernel, frames, frame)
+                    if action == b"P" and page == ("registration-link" if registration else "sign-in-choices"):
+                        observe_account_page(kernel, frames, frame, registration=registration)
                         return
                     button_candidate = None
                 else:
