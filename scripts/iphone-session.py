@@ -3470,7 +3470,33 @@ def store_dns(path):
     return "unavailable"
 
 
-def service_exits(events):
+def kernel_fault_locations(kernel, faults):
+    """Symbolize only our own static ikernel. No addresses, binaries or source paths leave the runner."""
+    if not faults:
+        return
+    sites = dict.fromkeys(site for _, trace in faults for site in trace if site > 0)
+    if not sites:
+        return
+    try:
+        result = subprocess.run(["addr2line", "-e", kernel, *map(hex, sites)],
+                                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=5, check=True)
+    except (OSError, subprocess.SubprocessError):
+        return
+    lines = result.stdout.splitlines()
+    if len(lines) != len(sites):
+        return
+    root = Path(__file__).resolve().parents[1] / "kernel"
+    for site, line in zip(sites, lines):
+        hit = re.fullmatch(rb"(?:.*/)?kernel/([a-zA-Z0-9_]+\.(?:cpp|h|S)):(\d{1,6})(?: \(discriminator \d+\))?", line)
+        if hit and (root / hit[1].decode("ascii")).is_file():
+            sites[site] = (hit[1] + b":" + hit[2]).decode("ascii")
+    for service, trace in faults:
+        for location in dict.fromkeys(sites.get(site) for site in trace):
+            if location:
+                yield service, "kernel fault via " + location
+
+
+def service_exits(events, kernel=None):
     """Report counts by known service and reason, never guest messages or paths."""
     names = (b"com.apple.DocumentManager.Service", b"PhotosFileProvider", b"fileproviderd",
              b"bird", b"cloudd", b"filecoordinationd", b"accountsd", b"appleaccountd", b"akd",
@@ -3483,12 +3509,32 @@ def service_exits(events):
              b"MobileSafari", b"com.apple.WebKit.WebContent", b"com.apple.WebKit.Networking",
              b"com.apple.WebKit.GPU", b"SafariViewService")
     binary = b"(" + b"|".join(re.escape(name) for name in names) + b")"
-    base = rb"ikernel: (?:jetsam: )?pid [0-9]+ \(/(?:System|usr|Applications|private/preboot/Cryptexes)/[^\r\n]*/" + binary
+    path = rb"/(?:System|usr|Applications|private/preboot/Cryptexes)/[^\r\n]*/" + binary
+    base = rb"ikernel: (?:jetsam: )?pid [0-9]+ \(" + path
     pattern = re.compile(base + rb", host [0-9]+\) (.*)\n")
-    guest = re.compile(rb"ikernel: app exit \(pid [0-9]+ /(?:System|usr|Applications|private/preboot/Cryptexes)/"
-                       rb"[^\r\n]*/" + binary + rb"\) status (0|0x[0-9a-f]{1,4})\n")
+    guest = re.compile(rb"ikernel: app exit \(pid [0-9]+ " + path + rb"\) status (0|0x[0-9a-f]{1,4})\n")
+    word = rb"(?:0|0x[0-9a-f]{1,16})"
+    fault = re.compile(rb"ikernel: host fault signal \d{1,2} pc (" + word + rb") lr (" + word +
+                       rb") addr " + word + rb" \(" + path + rb"\)\n")
+    frame = re.compile(rb"  host frame (\d{1,2}) (" + word + rb")\n")
+    faults = []
+    trace = None
     totals = Counter()
     for line in event_lines(events):
+        # signals.cpp prints PC and LR followed by up to twelve host
+        # frames. AArch64 return addresses follow the call by four bytes.
+        if trace is not None:
+            more = frame.fullmatch(line)
+            if more and int(more[1]) == len(trace) - 2 and len(trace) < 14:
+                trace.append(int(more[2], 0) - 4)
+                continue
+            trace = None
+        if not line.startswith(b"ikernel: "):
+            continue
+        if kernel is not None and len(faults) < 16 and (hit := fault.fullmatch(line)):
+            trace = [int(hit[1], 0), int(hit[2], 0) - 4]
+            faults.append((hit[3].decode("ascii"), trace))
+            continue
         if stopped := guest.fullmatch(line):
             status = int(stopped[2], 0)
             if status & 0x7f:
@@ -3516,6 +3562,7 @@ def service_exits(events):
         else:
             continue
         totals[match[1].decode("ascii"), reason] += 1
+    totals.update(kernel_fault_locations(kernel, faults))
     return sorted(totals.items())
 
 
@@ -3742,7 +3789,7 @@ def boot_once(home, job, developer, offscreen, phase):
                 print("Camera  provider event counts", camera_events(events) or "unavailable")
                 print("Camera  provider stages", *camera_stages(capture))
                 capture.unlink(missing_ok=True)
-            for (service, reason), count in service_exits(events):
+            for (service, reason), count in service_exits(events, kernel):
                 print("Guest service exits", service, reason, count)
             subprocess.run(["java", "-cp", "build/session-tools", "dev.idroid.panel.StageLaunchProbe",
                             "--events", str(events)], check=False)

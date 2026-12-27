@@ -809,6 +809,28 @@ class SessionTest(unittest.TestCase):
                 (("backboardd", "host signal 11"), 2), (("backboardd", "host signal 9"), 1),
                 (("powerd", "launchd kill"), 1)])
 
+    def test_display_host_fault_only_reports_checked_in_kernel_locations(self):
+        with tempfile.TemporaryDirectory() as temp:
+            events = Path(temp) / "events"
+            fault = ("ikernel: host fault signal 11 pc 0x4567 lr 0x9184 addr 0x1234 (/usr/libexec/backboardd)\n"
+                     "  host frame 0 0x9234\n  host frame 1 0x9354\n  host frame 2 0x9444\n")
+            events.write_text(fault * 2 + fault.replace("backboardd", "private") +
+                              "ikernel: host fault signal 11 pc 0x1 lr 0 addr 0 (/usr/libexec/backboardd) text\n")
+            binary = Path(temp) / "ikernel"
+            sources = (b"/private/lib/some.cpp:234\n/build/kernel/iokit.cpp:6514\n"
+                       b"/build/kernel/private.cpp:991\n/build/kernel/log.cpp:12 secret\n"
+                       b"/build/kernel/ipc.cpp:813 (discriminator 1)\n")
+            with mock.patch("subprocess.run") as run:
+                run.return_value.stdout = sources
+                self.assertEqual(check["service_exits"](events, binary), [
+                    (("backboardd", "kernel fault via iokit.cpp:6514"), 2),
+                    (("backboardd", "kernel fault via ipc.cpp:813"), 2)])
+                run.assert_called_once()
+                self.assertEqual(run.call_args.args[0][:3], ["addr2line", "-e", binary])
+                self.assertEqual(run.call_args.args[0][3:], ["0x4567", "0x9180", "0x9230", "0x9350", "0x9440"])
+            with mock.patch("subprocess.run", side_effect=FileNotFoundError):
+                self.assertEqual(check["service_exits"](events, binary), [])
+
     def test_browser_exit_reasons_never_include_addresses(self):
         with tempfile.TemporaryDirectory() as temp:
             events = Path(temp) / "events"
