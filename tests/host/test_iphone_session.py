@@ -500,6 +500,30 @@ class SessionTest(unittest.TestCase):
                 self.assertIn(status, out.getvalue())
                 self.assertNotIn("secret", out.getvalue())
 
+    def test_sampler_uses_separate_fresh_fixed_results_without_reading_audio(self):
+        run = check["check_instrument"]
+        with tempfile.TemporaryDirectory() as temp, contextlib.redirect_stdout(io.StringIO()) as log:
+            docs = Path(temp)
+            for reboot, path, value, status in (
+                    (False, "sampler", b"+++", "sample load ok idle silence ok MIDI response ok"),
+                    (True, "sampler-reopened", b"++-", "sample load ok idle silence ok MIDI response unavailable"),
+                    (True, "sampler-reopened", b"+++private", "sample load unknown idle silence unknown MIDI response unknown")):
+                marker = docs / ("DevProbe-" + path)
+                trigger = docs / ("DevProbe-replay" if reboot else "DevProbe-play")
+                def wait(proc, seconds, ready):
+                    self.assertTrue(trigger.is_file())
+                    trigger.unlink()
+                    marker.write_bytes(value)
+                    return ready()
+                with mock.patch.dict(run.__globals__, wait_for=wait):
+                    run(None, docs, reboot)
+                    self.assertIn(status, log.getvalue())
+                    run(None, docs, reboot)
+                    self.assertFalse(trigger.exists())
+                    marker.unlink()
+            self.assertIn("previous result ignored", log.getvalue())
+            self.assertNotIn("private", log.getvalue())
+
     def test_browser_verifies_a_fresh_result_only_after_reading_on_reboot(self):
         session = check["document_session"]
         with tempfile.TemporaryDirectory() as temp:

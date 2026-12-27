@@ -1757,6 +1757,19 @@ def browse_project(proc, kernel, frames, docs):
         print("Browser  UIDocument open", STATUS[opened], "CAF data", STATUS[valid], "close", STATUS[closed])
 
 
+def check_instrument(proc, docs, reboot):
+    marker = docs / ("DevProbe-sampler-reopened" if reboot else "DevProbe-sampler")
+    trigger = docs / ("DevProbe-replay" if reboot else "DevProbe-play")
+    if os.path.lexists(marker) or os.path.lexists(trigger):
+        print("DevProbe  instrument  previous result ignored")
+        return
+    trigger.touch(exist_ok=False)
+    wait_for(proc, 20, lambda: developer_states(marker, 3) != "???")
+    load, silence, signal = developer_states(marker, 3)
+    print("DevProbe  instrument", "after reboot" if reboot else "on first launch",
+          "sample load", STATUS[load], "idle silence", STATUS[silence], "MIDI response", STATUS[signal])
+
+
 def document_session(proc, kernel, frames, reboot=False):
     var = kernel.parent / "root/private/var"
     docs = developer_documents(var)
@@ -1777,6 +1790,8 @@ def document_session(proc, kernel, frames, reboot=False):
         stages = developer_states(mix, 3)
         print("DevProbe  16-track offline mix", "after reboot" if reboot else "on first launch",
               "engine", STATUS[stages[0]], "export", STATUS[stages[1]], "stereo samples", STATUS[stages[2]])
+        if frames is not None and stages == "+++" and foreground(kernel, b"D"):
+            check_instrument(proc, docs, reboot)
     if reboot:
         if frames is not None and read == "+" and foreground(kernel, b"D"):
             browse_project(proc, kernel, frames, docs)

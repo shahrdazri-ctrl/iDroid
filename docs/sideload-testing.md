@@ -692,6 +692,14 @@ CAF, and checks every sample on both channels. The first pass uses
 track and renders 1,024 frames at a time. A short last block is part
 of both checks. This exercises audio editing without an audio device.
 
+Once the offline mix passes, the host requests a separate instrument
+test. DevProbe loads the first impulse file into AVAudioUnitSampler,
+renders a silent block and sends a single MIDI event. The test expects
+a finite response on both channels within 200 ms of rendered audio.
+The host reads only three success flags. No bank, song, microphone or
+speaker is involved. This measures one iOS instrument API and cannot
+establish GarageBand compatibility.
+
 The app opens a system
 document picker on its audio folder and the session launches Files
 separately. After reboot it also asks UIDocumentBrowserViewController to
