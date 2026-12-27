@@ -382,6 +382,15 @@ the timing separately. This does not count as a normal-level pass.
 The audio test does not use a
 microphone or change playback policy in any other app.
 
+To isolate speaker processing, select **audio_line** with **iphone_session**
+and **ipa_lifecycle**. The comparison builds a separate driver for this
+disposable guest. It describes the stereo socket as a virtual line output
+through Core Audio's [transport](https://developer.apple.com/documentation/coreaudio/kaudiodevicetransporttypevirtual)
+and [stream terminal](https://developer.apple.com/documentation/coreaudio/kaudiostreamterminaltypeline)
+properties. The sample format, test signals, volume and clock stay the
+same. Compare the port reported by AVAudioSession and the captured stereo
+levels on all three launches. This driver never goes into the APK.
+
 The same option installs GroupProbe and verifies that its share extension
 is present. It checks the containing app's private preferences, group
 file and shared preferences across relaunch and update. IsolationProbe

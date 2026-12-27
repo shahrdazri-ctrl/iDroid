@@ -513,6 +513,11 @@ static OSStatus property(AudioObjectID object, const AudioObjectPropertyAddress*
         case kAudioDevicePropertyTransportType: PUT(UInt32, kAudioDeviceTransportTypeBuiltIn);
 #else
         case kAudioDevicePropertyTransportType:
+#if defined(IDROID_SESSION_LINE)
+          // Disposable speaker test only. Describe the PCM socket as a
+          // virtual stereo output without changing input or haptic devices.
+          if (!tv && index == kSpeaker) PUT(UInt32, kAudioDeviceTransportTypeVirtual);
+#endif
           PUT(UInt32, tv && index == kSpeaker ? kAudioDeviceTransportTypeHDMI : kAudioDeviceTransportTypeBuiltIn);
 #endif
         case kAudioDevicePropertyRelatedDevices: return put_array(device, 1, sizeof(AudioObjectID), inSize, outSize, out);
@@ -626,6 +631,9 @@ static OSStatus property(AudioObjectID object, const AudioObjectPropertyAddress*
 #if IDROID_AUDIO_MAC
           PUT(UInt32, kAudioStreamTerminalTypeSpeaker);
 #else
+#if defined(IDROID_SESSION_LINE)
+          if (!tv && index == kSpeaker) PUT(UInt32, kAudioStreamTerminalTypeLine);
+#endif
           PUT(UInt32, input ? kAudioStreamTerminalTypeMicrophone :
                       index == kActuator ? kAudioStreamTerminalTypeUnknown :
                       tv ? kAudioStreamTerminalTypeHDMI : kAudioStreamTerminalTypeSpeaker);

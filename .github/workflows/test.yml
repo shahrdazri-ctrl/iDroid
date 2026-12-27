@@ -85,6 +85,7 @@ on:
           - app_finder
           - app_finder_web
           - system_gpu
+          - audio_line
           - camera_1080p
           - camera_lenses
           - camera_s23
@@ -168,6 +169,13 @@ jobs:
         if: inputs.session_comparison == 'web_catalog' && (!inputs.iphone_session || inputs.verify_store || inputs.store_compositor)
         run: |
           echo "::error::Choose iphone_session without verify_store or store_compositor for web_catalog."
+          exit 1
+      - name: Require the three playback trials for the stereo line comparison
+        if: >-
+          inputs.session_comparison == 'audio_line'
+          && (!inputs.iphone_session || !inputs.ipa_lifecycle || inputs.verify_store || inputs.store_compositor)
+        run: |
+          echo "::error::Choose iphone_session and ipa_lifecycle without the optional store checks."
           exit 1
       - name: Require the synthetic camera for the full HD comparison
         if: >-
@@ -651,6 +659,9 @@ jobs:
           if [ "${{ inputs.iphone_session }}" = true ]; then
             EXTRA=$(git ls-files -s -- guest kernel/host_resolution.h kernel/service_domains.h scripts/build-dns.sh scripts/build-audio.sh \
               scripts/build-camera.sh scripts/ipa-smoke.py scripts/ipa-preflight.py tests/sideload)
+            if [ "${{ inputs.session_comparison == 'audio_line' }}" = true ]; then
+              EXTRA=$(printf '%s\nstereo-line\n' "$EXTRA")
+            fi
             if [ "${{ startsWith(inputs.session_comparison, 'app_finder') }}" = true ]; then
               EXTRA=$(printf '%s\nfinder\n%s' "$EXTRA" "$(git ls-files -s -- tests/host/appfindertest.swift)")
             fi
@@ -713,8 +724,13 @@ jobs:
       - name: Build the guest services for the manual iPhone session
         if: inputs.iphone_session
         run: |
-          scripts/build-audio.sh
-          cp -R build/guest-audio/iDroidAudio.driver build/guest/
+          if [ "${{ inputs.session_comparison == 'audio_line' }}" = true ]; then
+            scripts/build-audio.sh --session-line
+            cp -R build/session-line/iDroidAudio.driver build/guest/
+          else
+            scripts/build-audio.sh
+            cp -R build/guest-audio/iDroidAudio.driver build/guest/
+          fi
           scripts/build-camera.sh --session-probe
           cp build/session-camera/ISP.mediacapture build/session-camera/idroid-camera-zoom.dylib build/guest/
           xcrun -sdk iphoneos clang -arch arm64e -miphoneos-version-min=27.0 -O1 -Wall -fblocks \
