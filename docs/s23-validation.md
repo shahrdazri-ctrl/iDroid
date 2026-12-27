@@ -9,6 +9,12 @@ see [sideload testing](sideload-testing.md).
 
 ## Current App Store results
 
+**The native App Store has not installed a free app in these tests.**
+Settings reached the sign-in and registration screens. Neither Apple
+Account authorization nor TestFlight enrollment has been verified.
+The public charts and product information below come from separate
+Apple services that work without signing in.
+
 Long-press S23 Lab and choose **Find apps** or
 **App Store listings**. This opens the public catalog in S23 Lab’s Android
 settings, with the iOS guest stopped or running. **Web page** opens
@@ -18,38 +24,69 @@ catalog.
 
 | Check | Result |
 | --- | --- |
-| [Android 16 emulator](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/52071251192/job/161007886340) | Apple returned 25 free and 25 paid chart entries, ten results per search, and one result per fixed TestFlight and GarageBand ID. Both IDs, publishers, details and iPhone commands matched. |
+| [Android 16 emulator on `7372b375`](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/52094989327/job/161082463469) | Apple returned 25 free and 25 paid chart entries, ten results per search, and one result per fixed TestFlight and GarageBand ID. Both IDs, publishers, details and iPhone commands matched. |
+| [Settings and StoreKit on `c77d7e7f`](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/52090363614/job/161071240736) | The iPhone guest reached the empty identifier field for manual sign-in and the age question for registration. StoreKit reported loading both products. The TestFlight sheet showed a welcome screen. The app was absent before and after reboot. |
+| [Installed iPhone services on `7372b375`](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/52094988923/job/161084290761) | The check compared 35 account and store jobs to the matching firmware. The seven download, staging and installation programs were present. The original background transfer events for appstored and itunesstored survived preparation. |
 | Regional product lookups | On Linux, the production Java catalog also fetched both products for the UK, Japan, Germany and France. All eight replies matched the Apple developer name, fixed ID and regional URL. Each supplied a price, minimum OS, size, version and category. |
 | Regional web pages | A Linux HTTP client with an Android user agent checked Today, Apps, Games, TestFlight and GarageBand for the US, UK and Japan. All 15 pages returned HTTP 200 and regional product links or the requested app. |
-| [App Finder 1.0.4 in iOS](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/52067622386/job/161005302091) | The unencrypted IPA installed and launched. The guest displayed Top Free and Top Paid, the TestFlight suggestion, the search result and Apple’s free TestFlight details. The test stopped at the details page. |
-| [App Finder web menu](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/52033774635/job/160893617396) | The test recognized the Web control and saw the names of all three sections. It could not verify the complete menu, so it did not select Today. |
-| [Native store and account](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/52030901766/job/160884115286) | The public lookup confirmed TestFlight was free. The iOS links and account shortcut reached a connection error. Apple Media Services reported error 12 with “Failed to fetch hardware info” during these steps. There was no verified Get button, installation or launch. |
+| [App Finder 1.0.7 in iOS](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/52083833662/job/161060101164) | The unencrypted IPA installed and launched. Top Free, Top Paid, the TestFlight suggestion, result and details all appeared. **Open in App Store** brought Apple’s app to the front. The native view reached **What’s New**. The test failed to verify the product there. |
+| [App Finder web menu](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/52087402942/job/161063985381) | The test verified the Web control and all three sections, then opened Today in a Safari sheet. Both screen reads identified apps.apple.com and Today, but neither matched a story to the independent US page. The content check failed. |
+| [Native store from the icon on `c77d7e7f`](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/52090360640/job/161072936440) | With tracing off, the first launch showed **What’s New** and **Continue**. A second screen read confirmed “could not” in the body before any input. The test left the button untouched. All eight TLS checks passed. |
+| [Native store and account on `7372b375`](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/52094992526/job/161086790987) | The App Store showed five tabs and **Cannot Connect**. The TestFlight link, HTTPS link and account shortcut also failed. The US public lookup confirmed TestFlight was free. No Get button, installation or launch was verified. |
 
 The Android emulator kept its test file and app UID when replacing a
 lower-version fixture signed in the same job. The iPhone 14 setup guide
 appeared at 1440 × 3088, 1080 × 2316 and 720 × 1544. All 66 pipe and
 IPA checks and 32 camera orientation checks passed. The emulator also resumed
-its synthetic camera, FHD+ display and music connection. The 88
-Robolectric UI tests passed on Android 16 and 17 after the sign-in
-helper change. Separately, 51 host tests
+its synthetic camera, FHD+ display and music connection. All 90
+Robolectric UI tests passed across Android 16 and 17 using the resources
+in the `7372b375` APK. Separately, 51 host tests
 exercised IPA validation and staging. No test used a physical Galaxy
 S23 Ultra.
 
-Two signed-out iPhone 14 sessions used the same revision, `1ed87cf1`.
-The [standard guest](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/52034837729/job/160891777623)
-recorded 60 failed FairPlay service lookups by store clients and stopped
-at an error on the introduction. The [comparison guest](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/52034860440/job/160895343696)
-registered the original firmware job on demand. The lookup failures
-disappeared, but none of 22 observations identified usable controls.
-Both guests could fetch the public TestFlight record. The counts describe
-log entries and screen reads. They do not identify a missing device
-property or prove that any particular request failed.
+At 1080 × 2316, the [guest before the socket update](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/52092852221/job/161079320390)
+and the [guest after it](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/52094992526/job/161086790987)
+opened the same TestFlight link. Both passed eight TLS checks and
+seven App Store model queries. Both logged the same 18 Apple Media
+Services error 12 entries mentioning “Failed to fetch hardware info”
+and “Mescal failed”, distributed across the four steps in the
+[hardware check](#hardware-and-connectivity-on-a-fresh-iphone-14).
+On `7372b375`, the App Store received at least 8 KiB on a connection whose
+peer matched a recent apps.apple.com DNS reply. The store still
+could not load the product or the account page. The network trace
+cannot establish the HTTP response or Apple’s authorization decision.
 
-The shipped configuration retains the [upstream service policy](../tools/fwprep/launchd.go).
-The [guest loader](../kernel/loader.cpp) rejects executables with
-[App Store encryption](../kernel/macho.h). The guest has no support
-for running those protected binaries. Native account approval and
-downloads remain unverified. Neither GarageBand nor TestFlight ran.
+Two earlier signed-out iPhone 14 guests opened the same TestFlight
+product link on `8f11f289`. Both passed all eight TLS checks. In the
+[standard guest](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/52083391248/job/161054143417)
+AppStore received data on a connection matching a recent apps.apple.com
+DNS reply. All seven model queries succeeded. During launch the app
+could not find a security service at the requested path, although the
+registry contained a matching name or class elsewhere. The same 18
+error entries appeared later. The trace cannot link those messages
+to a particular registry entry.
+
+The standard guest recorded 32 failed FairPlay lookups from AppStore.
+The [comparison guest](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/52082702686/job/161047698900)
+registered the original firmware job on demand. No such failed lookup
+appeared, but all 22 first-launch checks showed **Loading**. That run
+never reached the screens where the standard guest logged error 12.
+The absence of the error in that run does not show that it was fixed.
+
+Two more guests on `2d6c8ece` tested whether the original startup
+events mattered. Both passed the model, board, public TestFlight and
+eight TLS checks. The [standard guest](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/52087759610/job/161065145682)
+again showed **Cannot Connect** and the same 18 error 12 entries.
+The [other guest](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/52086140421/job/161060124610)
+retained the service’s original startup events and keep-alive policy.
+The test verified that definition before booting. App Store displayed
+**Loading** through all 22 checks. TestFlight was absent in both guests.
+
+The APK retains the [upstream service policy](../tools/fwprep/launchd.go).
+Even if a download succeeds, the [guest loader](../kernel/loader.cpp)
+returns `EAUTH` for an executable with an active
+[App Store encryption range](../kernel/macho.h). Neither GarageBand
+nor TestFlight ran.
 
 ### Hardware and connectivity on a fresh iPhone 14
 
@@ -141,6 +178,18 @@ used a disposable iPhone 14 guest. Follow the
 [iPhone session instructions](sideload-testing.md#running-an-iphone-session-on-arm64-linux)
 to repeat the checks. No account, payment, invitation or private app data
 was supplied.
+
+In the [three-boot session on `c77d7e7f`](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/52090363614/job/161071240736),
+the unencrypted test app kept its data through relaunch and an update.
+CameraProbe used eight simulated frames and decoded a still. DevProbe
+loaded a sample, responded to MIDI and exported a 16-track stereo mix
+before and after a reboot. The speaker tests found no silent intervals
+in this run, but the default mode mixed the channels. The 256-frame
+run had a low output level and one test tone was missing. An
+[earlier 256-frame run](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/52082242618/job/161048340908)
+recorded four silent intervals, the longest 26.67 ms. These tests
+used the project’s fixtures. They did not run GarageBand or use a
+Samsung camera.
 
 In the [three-boot session on 8dde32f7](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/52066387334/job/160996288613),
 Settings reached the identifier field for manual sign-in and, after
@@ -646,6 +695,37 @@ and lets users retry a failed page without retyping their search.
 
 ## Android menu and installer
 
+After the [upstream package manager change](https://github.com/tiann/iDroid/pull/5354),
+the fork’s Apple Account warning still checked for a retired launch
+option. The boot test reproduced the missing warning with the two
+current options, then passed after the merge fix in `b67d1f61`. The
+package manager stays off by default. Enabling Irisin replaces a
+previous Sileo environment and its packages. Ordinary IPA installation
+does not require enabling it. The same upstream change removed two
+process declarations the fork still uses to avoid replacing a running
+app. Commit `c77d7e7f` restored them in the IPA update code. The
+regression test now includes the header before defining its test
+functions so a missing declaration fails compilation.
+
+The [ARM64 guest on `52ce83eb`](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/52092813299/job/161077406504)
+passed the installer, network, `setattrlist`, `spawnsetsid` and
+`exec_cloexec` tests. The extended open test checked two handles to
+the same file. Only the handle marked close-on-exec closed when the
+child loaded a new program. The parent kept the file’s access control
+list. The only change between `515637fa` and `52ce83eb` was to compile
+the new descriptor test with the older build SDK.
+
+After merging the [socket changes](https://github.com/tiann/iDroid/pull/5353)
+on `7372b375`, the ARM64 VM passed the socket, process, file port,
+Wi-Fi, Bluetooth audio and semaphore tests. The socket test also
+confirmed that a local client could turn off broken-pipe signals
+without changing its peer or losing its negotiated buffer sizes.
+The [iPhone guest](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/52094988923/job/161084290761)
+passed the new socket tests with one [documented difference](../tests/abi/deviations.txt)
+from XNU. When a connection has already queued, the guest copies
+the listener’s current flag at accept time. This covers local network
+behavior independently of Apple services.
+
 The model tests cover all nine Galaxy S23 Ultra model strings in the
 [Google Play device list](https://storage.googleapis.com/play_public/supported_devices.csv)
 at the time of testing. SC-52D and SCG20 both missed the S23 Ultra detection,
@@ -675,6 +755,13 @@ layout or measure performance on an S23 Ultra.
   The same emulator passed the public catalog, 66 pipe and IPA checks,
   32 camera orientation checks, synthetic streams, camera resume, music
   startup and AudioTrack drain. The job failed its eight-host requirement.
+  A [repeat with certificate error categories](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/52062772165/job/160979471807)
+  reported an untrusted root in the chain (X.509 error 19) on the Linux
+  runner. Both Android resolver paths again rejected the certificate.
+  The iOS guest used its own trust evaluation and completed a TLS
+  handshake with that host in the native product tests. These checks
+  ran on separate machines. They cannot identify the certificate chain
+  a Galaxy S23 Ultra will receive.
 - In a local Linux socket test, the buffered Android DNS reader in
   `8e0cb8d7` took one receive call instead of 34 to parse eight queued
   IPv4 and IPv6 answers. With 32 answers it took two calls instead of
@@ -846,6 +933,11 @@ layout or measure performance on an S23 Ultra.
   the tables fell from 656.7 ms to 16.3 ms. The same number of absent
   names took 1,059.6 ms and 5.6 ms respectively. This QEMU test isolated
   name lookup. It excludes property values, system calls and app startup.
+- In an ARM64 VM, a full IOKit traversal of 836 simulated entries
+  returned the same entries in the same order after the [iterator
+  change](https://github.com/shahrdazri-ctrl/iDroid/commit/688ea57d).
+  Allocations fell from 233 to 13. Instrumented `memmove` calls moved
+  10 bytes instead of 1,272,202. The test measures registry work only.
 - Home swipes and ordinary scrolling now use the same refresh limit.
   Android 16 and 17 UI tests covered a 120 Hz guest, focus loss, a
   refresh preference change during a swipe, 60 and 30 Hz thermal limits,
@@ -879,6 +971,13 @@ layout or measure performance on an S23 Ultra.
   and 3840 on two Mesa versions. The local reims-vgpu suite passed 1,923
   tests, with 81 ignored. This measures rendering correctness on Linux.
   Adreno performance and thermal headroom require device measurements.
+- After syncing through `79ba4873`, [every patch in both GPU series
+  compiled](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/52091870806).
+  In the separate metal2vulkan runtime suite, 427 tests passed,
+  two were ignored and one failed. The
+  `one_path` source check flagged the Qualcomm and Arm driver checks
+  and the [shader dump option](../gpu/README.md). The fork and
+  upstream used the same metal2vulkan patch series.
 - On the synthetic 1,600-job launchd cache, `BenchmarkWarmLaunchd` went
   from 3,726,502 bytes and 28,929 allocations to 405,966 bytes and 42
   allocations per operation in a 100-iteration repeat. It measures the

@@ -37,6 +37,13 @@ Its Android package, `dev.shahrdazri.s23lab`, can coexist with
 has its own data. See the [validation record](docs/s23-validation.md)
 for the results of the Linux and ARM64 guest tests.
 
+**App Store downloads do not work in the tested iPhone guest.**
+[Settings reached the sign-in and registration forms](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/52090363614/job/161071240736).
+No test completed Apple Account sign-in, installed TestFlight or ran
+GarageBand. The [guest loader](kernel/loader.cpp) cannot run encrypted
+App Store executables. You can browse public listings and install a
+[developer-supplied unencrypted IPA](docs/sideload-testing.md).
+
 In **S23 Lab → Settings → Apps → Apple Account and apps**, choose
 **Apple Account in Settings**. Tap **Apple Account** if the Settings
 list appears, then **[Sign In Manually](https://support.apple.com/en-us/111001)**.
@@ -82,10 +89,12 @@ save any open work and restart iOS. In the [Linux tests](docs/s23-validation.md)
 the button appeared with full Vulkan composition. Results on a physical
 S23 Ultra are still unverified.
 
-In the [native product test](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/52025656557/job/160867098564)
-the App Store showed **Cannot Connect**. Apple Media Services reported
-**Failed to fetch hardware info** even though the app saw the iPhone 14
-profile. A working connection alone does not establish service support.
+In the [native product test](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/52094992526/job/161086790987)
+all eight secure connection checks and all seven App Store model queries
+passed. The store still showed **Cannot Connect** on the TestFlight and
+account links. Apple Media Services reported **Failed to fetch hardware
+info**. The [comparison runs](docs/s23-validation.md#current-app-store-results)
+did not identify a missing model value or a network setting that fixes it.
 
 **App Store listings** works even when the native store shows **Cannot
 Connect**. Long-press the S23 Lab icon and choose **Find apps** or **App
@@ -115,8 +124,10 @@ Open **App Finder** on the iPhone Home Screen. Choose a chart, search
 by name, or tap **Web** for Apple's **Today**, **Apps** and **Games** pages
 in a Safari sheet. **iPhone Catalog** shows the selected region. Close
 the sheet to choose another section or go back to the charts and search.
-The [iPhone guest test](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/52036559199/job/160897515236)
-verified both charts and **Search → TestFlight → App Details**.
+The [iPhone guest test](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/52083833662/job/161060101164)
+verified both charts and **Search → TestFlight → App Details**. Choosing
+**Open in App Store** brought Apple’s app to the front at **What’s New**.
+The test could not verify a native product page.
 Opening a chart result asks Apple for that app’s price, version,
 minimum iOS version and size in the selected region. Search results
 already include those fields when available. Links to Apple's web page
@@ -131,17 +142,16 @@ run protected executables.
 **Browse apps.apple.com in Android** opens Apple's public catalog in
 your Android browser, even while the iPhone is starting. Apple chooses
 the storefront. From a product page, use **Share → Send to iOS** to
-open it on the iPhone. You still need iOS for store installations.
+open it on the iPhone. Sharing the link requests the product page only.
 
 For an App Store listing or a public TestFlight invitation, choose S23 Lab
 in **Open with** if offered. If Android keeps the link in the browser,
 use **Share → Send to iOS**. Review the link and choose **Open in iOS**.
 Only the product ID or invitation code goes to the iPhone. The TestFlight
-shortcut opens its store page when TestFlight is absent. Initial setup,
-sign-in, invitations and downloads stay in Apple's interface. Native account
-authorization and iCloud sync are unverified. Protected App Store and
-TestFlight executables remain unsupported. Use a developer-supplied
-[unencrypted IPA or TIPA](docs/sideload-testing.md) for local testing.
+shortcut requests its store page when TestFlight is absent. Initial
+setup, sign-in, invitations and downloads stay in Apple's interface.
+Native account authorization and iCloud sync are unverified. Protected
+TestFlight builds remain unsupported.
 
 ## Demo
 
