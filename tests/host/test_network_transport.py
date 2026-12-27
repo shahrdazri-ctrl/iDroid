@@ -80,7 +80,8 @@ STUBS.update({
     """,
     "android.net.RouteInfo": """
         public static final int RTN_UNICAST=1;
-        public int getType() { return RTN_UNICAST; }
+        public int type = RTN_UNICAST;
+        public int getType() { return type; }
         private IpPrefix prefix=new IpPrefix();
         public RouteInfo() {}
         public RouteInfo(String address, int bits) { prefix=new IpPrefix(address,bits); }
@@ -181,6 +182,19 @@ public class TransportReplay {
             expect(0x0b27);
             if (!new String(Files.readAllBytes(home.resolve("network-dns")),"UTF-8").equals("203.0.113.53\n"))
                 throw new AssertionError("lost DNS after callback failure");
+            Network tunnel = new Network();
+            LinkProperties selected = link("9","2001:db8:5::2","2001:db8:5::53");
+            selected.routes = java.util.Arrays.asList(new RouteInfo("2000::",3));
+            selected.setUsePrivateDns(true);
+            cm.links.put(tunnel,selected);
+            cm.caps.put(tunnel,wifi);
+            select(cm,tunnel);
+            if (Files.exists(home.resolve("network-v6"))) throw new AssertionError("global-only Wi-Fi");
+            NetworkCapabilities selectedCaps = new NetworkCapabilities(1<<4);
+            selectedCaps.vpn = true;
+            cm.primary.onCapabilitiesChanged(tunnel,selectedCaps);
+            expectV6(0x09a5,"2001:db8:5::2","::");
+            if (Files.size(home.resolve("network-dns")) != 0) throw new AssertionError("private default VPN DNS");
             return;
         }
         p.routes.add(new RouteInfo("::",0));
@@ -310,6 +324,36 @@ public class TransportReplay {
         upper.gateway = InetAddress.getByName("fe80::a");
         cm.vpn.onLinkPropertiesChanged(tunnel,v6);
         if (Files.exists(six)) throw new AssertionError("mixed IPv6 next hops");
+        expectLink(0x0727,"192.0.2.1","192.0.2.53");
+        // The selected IPv6-only VPN can route the global unicast range
+        // while excluding local addresses. A secondary VPN cannot take
+        // precedence based on the same partial route table.
+        v6.routes = java.util.Arrays.asList(new RouteInfo("2000::",3));
+        cm.vpn.onLinkPropertiesChanged(tunnel,v6);
+        if (Files.exists(six)) throw new AssertionError("secondary global-only VPN promoted");
+        select(cm,tunnel);
+        expectV6(0x08e5,"2001:db8:20::1","::");
+        RouteInfo blocked = new RouteInfo("2800::",5);
+        blocked.type = 7;  // RTN_UNREACHABLE
+        v6.routes = java.util.Arrays.asList(new RouteInfo("2000::",3), blocked);
+        cm.primary.onLinkPropertiesChanged(tunnel,v6);
+        if (Files.exists(six)) throw new AssertionError("unreachable global subrange");
+        RouteInfo local = new RouteInfo("fc00::",7);
+        local.type = 9;  // RTN_THROW, deliberately on the local side
+        v6.routes = java.util.Arrays.asList(local, new RouteInfo("2000::",3));
+        cm.primary.onLinkPropertiesChanged(tunnel,v6);
+        expectV6(0x08e5,"2001:db8:20::1","::");
+        RouteInfo second = new RouteInfo("3000::",4);
+        v6.routes = java.util.Arrays.asList(second, new RouteInfo("2000::",4),new RouteInfo("2800::",5));
+        cm.primary.onLinkPropertiesChanged(tunnel,v6);
+        expectV6(0x08e5,"2001:db8:20::1","::");
+        second.gateway = InetAddress.getByName("fe80::1");
+        cm.primary.onLinkPropertiesChanged(tunnel,v6);
+        if (Files.exists(six)) throw new AssertionError("global range with separate gateways");
+        v6.routes = java.util.Arrays.asList(new RouteInfo("2000::",4), new RouteInfo("3800::",5));
+        cm.primary.onLinkPropertiesChanged(tunnel,v6);
+        if (Files.exists(six)) throw new AssertionError("hole in global unicast coverage");
+        select(cm,a);
         expectLink(0x0727,"192.0.2.1","192.0.2.53");
         v6.routes = java.util.Arrays.asList(new RouteInfo("::",1),new RouteInfo("8000::",1));
         v6.setUsePrivateDns(true);

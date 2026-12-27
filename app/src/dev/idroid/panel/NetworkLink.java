@@ -246,42 +246,57 @@ final class NetworkLink extends ConnectivityManager.NetworkCallback {
 
     // A link-local address alone says nothing about Internet connectivity.
     // ikernel checks the effective path for this app before advertising it.
-    private static RouteInfo defaultV6(LinkProperties lp) {
+    private static RouteInfo defaultV6(LinkProperties lp, boolean selectedVpn) {
         if (lp == null) return null;
         boolean source = false;
         for (LinkAddress item : lp.getLinkAddresses()) {
             if (unicastV6(item.getAddress())) { source = true; break; }
         }
         if (!source) return null;
-        RouteInfo first = null;
+        RouteInfo first = null, global = null;
+        // A selected VPN can explicitly cover IANA's 2000::/3 global
+        // unicast allocation and leave local traffic on the LAN. Do not
+        // promote a secondary VPN or a link with only a site prefix.
+        BigInteger publicStart = selectedVpn ? BigInteger.ONE.shiftLeft(125) : null;
         for (RouteInfo r : lp.getRoutes()) {
             if (!isUsableRoute(r) || !(r.getDestination().getAddress() instanceof Inet6Address)) continue;
             if (r.isDefaultRoute()) return r;
             if (r.getDestination().getAddress().isAnyLocalAddress() && (first == null
                     || r.getDestination().getPrefixLength() < first.getDestination().getPrefixLength())) first = r;
+            if (selectedVpn && (global == null ||
+                    r.getDestination().getPrefixLength() < global.getDestination().getPrefixLength())) {
+                if (new BigInteger(1, r.getDestination().getAddress().getAddress()).equals(publicStart)) global = r;
+            }
         }
         // A TUN interface can cover the entire space with ::/1 and
-        // 8000::/1 (or smaller prefixes). Do no range work on a normal
-        // Wi-Fi/cellular /0 or a local network lacking the zero prefix.
-        if (first == null) return null;
+        // 8000::/1 (or smaller prefixes). The ordinary /0 exits above.
+        if (first != null && coversV6(lp, first, BigInteger.ZERO, BigInteger.ONE.shiftLeft(128))) return first;
+        if (global != null && coversV6(lp, global, publicStart, publicStart.shiftLeft(1))) return global;
+        return null;
+    }
+
+    private static boolean coversV6(LinkProperties lp, RouteInfo first, BigInteger covered, BigInteger limit) {
         TreeMap<BigInteger, BigInteger> ranges = new TreeMap<>();
         for (RouteInfo route : lp.getRoutes()) {
-            if (!isUsableRoute(route) || !Objects.equals(first.getGateway(), route.getGateway())) continue;
             InetAddress addr = route.getDestination().getAddress();
             if (!(addr instanceof Inet6Address)) continue;
             int bits = route.getDestination().getPrefixLength();
             if (bits < 1 || bits > 128) continue;
             BigInteger start = new BigInteger(1, addr.getAddress());
+            if (start.compareTo(covered) < 0 || start.compareTo(limit) >= 0) continue;
+            // A more specific throw or unreachable route leaves a hole
+            // even if a broader unicast prefix spans the entire range.
+            if (!isUsableRoute(route)) return false;
+            if (!Objects.equals(first.getGateway(), route.getGateway())) continue;
             BigInteger end = start.add(BigInteger.ONE.shiftLeft(128 - bits));
             ranges.merge(start, end, BigInteger::max);
         }
-        BigInteger covered = BigInteger.ZERO;
         for (Map.Entry<BigInteger, BigInteger> range : ranges.entrySet()) {
-            if (range.getKey().compareTo(covered) > 0) return null;
+            if (range.getKey().compareTo(covered) > 0) return false;
             covered = covered.max(range.getValue());
-            if (covered.testBit(128)) return first;
+            if (covered.compareTo(limit) >= 0) return true;
         }
-        return null;
+        return false;
     }
 
     // Usable IPv4 prefixes can describe a full default with /0, two /1s,
@@ -343,11 +358,11 @@ final class NetworkLink extends ConnectivityManager.NetworkCallback {
         final boolean full4;
         final RouteInfo ipv6;
         final int flags, mtu;
-        LinkSnapshot(Network network, LinkProperties properties, int flags) {
+        LinkSnapshot(Network network, LinkProperties properties, int flags, boolean selectedVpn) {
             this.network = network;
             this.properties = properties;
             full4 = hasFullV4Default(properties);
-            ipv6 = defaultV6(properties);
+            ipv6 = defaultV6(properties, selectedVpn);
             this.flags = ipv6 == null ? flags : flags | 128;
             mtu = Build.VERSION.SDK_INT >= 29 ? properties.getMtu() : 0;
         }
@@ -357,10 +372,14 @@ final class NetworkLink extends ConnectivityManager.NetworkCallback {
         int value = indexBits(properties.getInterfaceName());
         // The delivered callback is authoritative; a synchronous query inside
         // that callback can still return the preceding capabilities.
-        try { value |= flags(capabilities.containsKey(network)
-                ? capabilities.get(network) : cm.getNetworkCapabilities(network)); }
-        catch (RuntimeException ignored) { }
-        return new LinkSnapshot(network, properties, value);
+        boolean vpn = vpnNetworks.contains(network);
+        try {
+            NetworkCapabilities caps = capabilities.containsKey(network)
+                    ? capabilities.get(network) : cm.getNetworkCapabilities(network);
+            value |= flags(caps);
+            vpn |= caps != null && caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN);
+        } catch (RuntimeException ignored) { }
+        return new LinkSnapshot(network, properties, value, vpn && network.equals(defaultNetwork));
     }
 
     // Every replacement wakes all listening guest processes. The route file
