@@ -29,6 +29,11 @@ final class TlsReport {
                 if (reason == PKIXReason.NO_TRUST_ANCHOR) return "no trust anchor";
                 if (reason == CertPathValidatorException.BasicReason.EXPIRED) return "expired certificate";
                 if (reason == CertPathValidatorException.BasicReason.NOT_YET_VALID) return "early certificate";
+                if (reason == CertPathValidatorException.BasicReason.REVOKED) return "revoked certificate";
+                if (reason == CertPathValidatorException.BasicReason.UNDETERMINED_REVOCATION_STATUS)
+                    return "unknown revocation status";
+                if ("Trust anchor for certification path not found.".equals(error.getMessage()))
+                    return "no trust anchor";
                 return "certificate path";
             }
             if (error instanceof CertificateExpiredException) return "expired certificate";
@@ -36,8 +41,18 @@ final class TlsReport {
             if (error instanceof CertificateException) {
                 // Conscrypt's HTTPS endpoint check throws a plain CertificateException.
                 // Recognize just its fixed diagnostic, never a server-provided suffix.
-                if ("No subjectAltNames on the certificate match".equals(error.getMessage()))
+                String message = error.getMessage();
+                if ("No subjectAltNames on the certificate match".equals(message))
                     return "hostname mismatch";
+                // Conscrypt adds the policy result to this fixed prefix.
+                // Discard it even when it appears to be just an enum.
+                if (message != null && (message.equals("Certificate chain does not conform to required transparency policy")
+                        || message.startsWith("Certificate chain does not conform to required transparency policy: ")))
+                    return "certificate transparency";
+                if ("Trusted chain does not end in a TrustAnchor".equals(message)) return "no trust anchor";
+                if ("Certificate chain too long".equals(message)) return "chain length limit";
+                if ("Path-building iteration limit exceeded".equals(message)) return "chain search limit";
+                if ("Pin verification failed".equals(message)) return "certificate pin check";
                 certificate = true;
             }
             if (error instanceof SSLPeerUnverifiedException) return "unverified peer";

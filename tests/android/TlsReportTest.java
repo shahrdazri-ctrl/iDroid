@@ -32,6 +32,22 @@ public final class TlsReportTest {
         String mismatch = "No subjectAltNames on the certificate match";
         check(new IOException(new CertificateException(mismatch)), true, "hostname mismatch");
         check(new IOException(new CertificateException(mismatch + detail)), true, "certificate check");
+        check(new IOException(new CertificateException()), true, "certificate check");
+        String ct = "Certificate chain does not conform to required transparency policy";
+        check(new IOException(new CertificateException(ct)), true, "certificate transparency");
+        check(new IOException(new CertificateException(ct + ": " + detail)), true, "certificate transparency");
+        check(new IOException(new CertificateException(detail + ct)), true, "certificate check");
+        check(new IOException(new CertPathValidatorException("Trust anchor for certification path not found.")),
+                true, "no trust anchor");
+        check(new IOException(new CertPathValidatorException(detail, null, null, -1,
+                CertPathValidatorException.BasicReason.REVOKED)), true, "revoked certificate");
+        check(new IOException(new CertPathValidatorException(detail, null, null, -1,
+                CertPathValidatorException.BasicReason.UNDETERMINED_REVOCATION_STATUS)), true, "unknown revocation status");
+        check(new IOException(new CertificateException("Trusted chain does not end in a TrustAnchor")),
+                true, "no trust anchor");
+        check(new IOException(new CertificateException("Certificate chain too long")), true, "chain length limit");
+        check(new IOException(new CertificateException("Path-building iteration limit exceeded")), true, "chain search limit");
+        check(new IOException(new CertificateException("Pin verification failed")), true, "certificate pin check");
         check(new IOException(new CertificateExpiredException(detail)), true, "expired certificate");
         check(new IOException(new CertificateNotYetValidException(detail)), true, "early certificate");
         SSLHandshakeException outer = new SSLHandshakeException(detail);

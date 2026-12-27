@@ -122,6 +122,30 @@ if [ "$network" = 1 ]; then
     grep -q 'Passed Android public iPhone catalog checks' "$out/report"
   else
     timeout 150 "${adb[@]}" shell am instrument -w "$package/dev.idroid.panel.NetworkSession" | tee "$out/report"
+    if grep -Eq 'Android resolver  gsa\.apple\.com  .*Android control ' "$out/report"; then
+      # Compare the runner's own TLS stack on the same network. This sends
+      # no HTTP request and cannot make a failed Android handshake pass.
+      timeout 15 python3 - <<'PY' || echo "Runner TLS control unavailable"
+import socket
+import ssl
+
+host = "gsa.apple.com"
+try:
+    context = ssl.create_default_context()
+    with socket.create_connection((host, 443), timeout=5) as raw:
+        with context.wrap_socket(raw, server_hostname=host):
+            label = "TLS ok"
+except ssl.SSLCertVerificationError as error:
+    label = {9: "early certificate", 10: "expired certificate",
+             20: "unknown issuer", 21: "unverified chain",
+             62: "hostname mismatch"}.get(error.verify_code, "certificate check")
+except ssl.SSLError:
+    label = "TLS failure"
+except OSError:
+    label = "connection failure"
+print("Runner TLS control", host, label, sep="  ")
+PY
+    fi
     grep -q 'Passed Android resolver and eight Apple TLS handshakes' "$out/report"
   fi
   exit 0

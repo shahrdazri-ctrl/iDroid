@@ -227,15 +227,19 @@ The desktop JVM and Android handle the lifetime of an inflater passed to
 The manual **APK** workflow's **apple_network** option uses its own
 test package on a fresh Android 16 emulator. It checks the panel's IPv4
 default route, generation and DNS file. The ARM64 kernel resolver reads
-Android's DNS replies. Android then checks the TLS certificate and
-hostname using the returned addresses. The destinations are
+Android's DNS replies. Android requests the named service via TLS SNI
+and checks the certificate and hostname using the returned addresses.
+The destinations are
 account.apple.com, appleid.cdn-apple.com, idmsa.apple.com,
 gsa.apple.com, apps.apple.com, itunes.apple.com,
 amp-api-edge.apps.apple.com and testflight.apple.com. There is no HTTP
 request, account session, camera permission or guest installation in
 this test. The report includes address families and handshake status.
 If a handshake fails it compares Android's own resolver with the same
-certificate and hostname checks. A successful comparison cannot turn
+certificate and hostname checks. If both paths are tried for
+gsa.apple.com, the runner also checks the hostname with its own
+system trust store. The report uses fixed failure categories and
+omits server and exception text. A successful comparison cannot turn
 the failed check into a pass.
 It cannot establish that the native store can load a page or sign in.
 

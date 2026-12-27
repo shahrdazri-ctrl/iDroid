@@ -17,11 +17,13 @@ import java.nio.ByteOrder;
 import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import javax.net.ssl.SNIHostName;
 import javax.net.ssl.SSLParameters;
 import javax.net.ssl.SSLSocket;
 import javax.net.ssl.SSLSocketFactory;
@@ -62,6 +64,9 @@ public final class NetworkSession extends Instrumentation {
             SSLSocketFactory factory = (SSLSocketFactory) SSLSocketFactory.getDefault();
             try (SSLSocket socket = (SSLSocket) factory.createSocket(raw, host, 443, true)) {
                 SSLParameters params = socket.getSSLParameters();
+                // The underlying TCP socket was opened by address. Request
+                // the same named service we validate in the handshake.
+                params.setServerNames(Collections.singletonList(new SNIHostName(host)));
                 params.setEndpointIdentificationAlgorithm("HTTPS");
                 socket.setSSLParameters(params);
                 socket.startHandshake();

@@ -83,6 +83,18 @@ itunesstored declared background URL session events. The updated
 firmware preparation keeps those registrations. The product run above
 predates this change.
 
+The [iOS transfer check](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/52058051510/job/160971215318)
+downloaded Apple's public TestFlight listing through both foreground
+and background URL sessions. Each file passed the product checks.
+StoreKit returned a storefront and the guest completed TLS verification
+for gsa.apple.com. The native store stopped at its introduction and did
+not offer Get. The two files contained listing data only.
+
+The [installed firmware and guest checks](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/52059643036/job/160971627880)
+validated the iPhone model and board against both registry planes,
+the account and store job definitions, and the guest network and
+sysctl tests on revision `7227b532`.
+
 ## Apple Account and apps on ARM64 Linux
 
 The [first StoreKit run](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/51930166253)
