@@ -61,6 +61,37 @@ class FinderTest(unittest.TestCase):
         self.assertNotIn("reader", self.output.getvalue())
 
     @mock.patch("time.sleep")
+    def test_web_menu_requires_all_choices_and_stops_before_safari_content(self, _):
+        toolbar = screen(self.header + [label("web", 545, 90)] + self.rows)
+        heading = [label("iphone", 320, 160), label("catalog", 450, 160)]
+        menu = heading + [label(name, 267, 255 + 100*i) for i, name in enumerate(("today", "apps", "games"))]
+        phrases = {"learn a new skill", "spot the differences", "test the headline"}
+        site = [label("apps.apple.com", 354, 133), label("today", 343, 310),
+                label("test", 70, 585), label("the", 180, 585), label("headline", 295, 585)]
+        read = mock.Mock(side_effect=[r for s in (toolbar, screen(menu), screen(site)) for r in (s, s)])
+        self.tap.side_effect = lambda _: setattr(self.frames, "count", self.frames.count + 1)
+        with mock.patch.object(finder, "chart_names", return_value=self.names), \
+                mock.patch.object(finder, "today_phrases", return_value=phrases):
+            self.assertTrue(finder.browse_web(self.frames, self.active, read, self.tap))
+        self.assertEqual([c.args[0] for c in self.tap.call_args_list],
+                         [(589/800, 104/1600), (311/800, 269/1600)])
+        self.assertNotIn("headline", self.output.getvalue())
+        for invalid in (menu[2:], menu[:-1], menu + menu[-1:], menu[:-1] + [label("games", 120, 455)]):
+            self.assertIsNone(finder.locate("web-menu", invalid, *self.frame[:2], set()))
+        for invalid in (site[1:], site[:2], [site[0]] + site[2:], self.header + site):
+            self.assertFalse(finder.locate("web-today", invalid, *self.frame[:2], phrases))
+
+    def test_reference_uses_visible_text_only_and_limits_work(self):
+        ref = finder.TodayText()
+        ref.feed('<html><head><title>Outside of the story</title></head><body>'
+                 '<script>skip this script</script><style>skip this style</style>'
+                 '<p id="some other text">Test the headline</p><p>Apple App Store</p>'
+                 '<p>One word</p></body></html>')
+        self.assertEqual(ref.phrases, {"test the headline"})
+        ref.feed("<body>" + "".join(f"<span>Another current story {i}</span>" for i in range(200)) + "</body>")
+        self.assertEqual(len(ref.phrases), 90)
+
+    @mock.patch("time.sleep")
     def test_quick_search_needs_both_aligned_labels_and_product_price_is_row_local(self, _):
         intro = self.header + [label("quick", 80, 532), label("searches", 175, 532)]
         hint = ("⌕testflight", 170, 677, 180, 32, 68)

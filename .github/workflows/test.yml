@@ -83,6 +83,7 @@ on:
           - ethernet
           - web_catalog
           - app_finder
+          - app_finder_web
           - system_gpu
           - camera_1080p
           - camera_lenses
@@ -157,7 +158,7 @@ jobs:
           exit 1
       - name: Validate the App Finder check
         if: >-
-          inputs.session_comparison == 'app_finder' && (!inputs.iphone_session || !inputs.iphone_gpu ||
+          startsWith(inputs.session_comparison, 'app_finder') && (!inputs.iphone_session || !inputs.iphone_gpu ||
           inputs.verify_store || inputs.store_compositor || inputs.ipa_lifecycle || inputs.camera_probe)
         run: |
           echo "::error::Choose iphone_session and iphone_gpu alone for app_finder."
@@ -649,7 +650,7 @@ jobs:
           if [ "${{ inputs.iphone_session }}" = true ]; then
             EXTRA=$(git ls-files -s -- guest kernel/host_resolution.h scripts/build-dns.sh scripts/build-audio.sh \
               scripts/build-camera.sh scripts/ipa-smoke.py scripts/ipa-preflight.py tests/sideload)
-            if [ "${{ inputs.session_comparison }}" = app_finder ]; then
+            if [ "${{ startsWith(inputs.session_comparison, 'app_finder') }}" = true ]; then
               EXTRA=$(printf '%s\nfinder\n%s' "$EXTRA" "$(git ls-files -s -- tests/host/appfindertest.swift)")
             fi
             INPUTS=$(printf '%s\n%s' "$INPUTS" "$EXTRA")
@@ -728,7 +729,7 @@ jobs:
           from pathlib import Path
           runpy.run_path("scripts/ipa-smoke.py")["build_session"](Path("build/guest"))
           PY
-          if [ "${{ inputs.session_comparison }}" = app_finder ]; then
+          if [ "${{ startsWith(inputs.session_comparison, 'app_finder') }}" = true ]; then
             python3 guest/appfinder/build.py build/guest
           fi
       # Restore the exact bundle set built in apk.yml, keyed to the same
@@ -956,7 +957,8 @@ jobs:
           IDROID_STORE_OVERLAY: ${{ inputs.session_comparison == 'store_overlay' && '1' || '0' }}
           IDROID_STORE_QUIET: ${{ inputs.session_comparison == 'store_quiet' && '1' || '0' }}
           IDROID_STORE_SEARCH: ${{ inputs.session_comparison == 'store_search' && '1' || '0' }}
-          IDROID_APP_FINDER: ${{ inputs.session_comparison == 'app_finder' && '1' || '0' }}
+          IDROID_APP_FINDER: ${{ startsWith(inputs.session_comparison, 'app_finder') && '1' || '0' }}
+          IDROID_APP_FINDER_WEB: ${{ inputs.session_comparison == 'app_finder_web' && '1' || '0' }}
           IDROID_STORE_PRODUCT: ${{ inputs.session_comparison == 'store_product' && '1' || '0' }}
           IDROID_STORE_APPS: ${{ inputs.session_comparison == 'store_apps' && '1' || '0' }}
           IDROID_STORE_IPHONE14: ${{ inputs.session_comparison == 'store_iphone14' && '1' || '0' }}

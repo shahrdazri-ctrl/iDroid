@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Exercise only App Finder's own controls on a fresh guest. No Apple UI input."""
 import http.client
+from html.parser import HTMLParser
 import json
 import re
 import time
@@ -11,6 +12,52 @@ import iphone_store as store
 
 def words(lines):
     return " ".join(re.findall(r"[a-z0-9]+", " ".join(lines).lower()))
+
+
+class TodayText(HTMLParser):
+    """Keep short phrases from the public page's first stories, never scripts or attributes."""
+    def __init__(self):
+        super().__init__()
+        self.body = self.hidden = False
+        self.phrases = set()
+
+    def handle_starttag(self, tag, attrs):
+        if tag == "body":
+            self.body = True
+        if tag in ("script", "style", "noscript", "svg"):
+            self.hidden = True
+
+    def handle_endtag(self, tag):
+        if tag == "body":
+            self.body = False
+        if tag in ("script", "style", "noscript", "svg"):
+            self.hidden = False
+
+    def handle_data(self, data):
+        if not self.body or self.hidden or len(self.phrases) >= 90 or len(data) > 175:
+            return
+        parts = words([data]).split()
+        if len(parts) >= 3 and not set(parts).intersection(("apple", "iphone", "store", "copyright", "privacy")):
+            phrase = " ".join(parts[:4])
+            if len(phrase) >= 12:
+                self.phrases.add(phrase)
+
+
+def today_phrases():
+    """An independent comparison. Do not save the page, cookies or titles."""
+    url = "https://apps.apple.com/us/iphone/today"
+    try:
+        with build_opener(store.NoRedirects()).open(url, timeout=15) as reply:
+            limit = 4 * 1024 * 1024
+            data = reply.read(limit + 1)
+            if reply.status != 200 or reply.url != url or len(data) > limit:
+                return set()
+        parser = TodayText()
+        parser.feed(data.decode("utf-8"))
+        parser.close()
+        return parser.phrases
+    except (OSError, ValueError, http.client.HTTPException):
+        return set()
 
 
 def chart_names(kind):
@@ -64,7 +111,8 @@ def report(page, mode, boxes, width, height, names):
               "app finder", "free", "paid", "search", "quick searches", "us",
               "testflight", "garageband", "apple", "details", "requires", "loading",
               "try again", "couldn t load", "connection", "version", "category", "size",
-              "app store", "open in app store") if " " + key + " " in text))
+              "app store", "open in app store", "apps apple com", "iphone catalog", "web",
+              "apps", "games", "today", "safari", "view") if " " + key + " " in text))
     if page in ("suggestions", "results"):
         for name in ("testflight", "garageband", "apple", "free"):
             positions = [(int(10 * x), int(10 * y), int(b[5] // 10)) for b in boxes if words([b[0]]) == name
@@ -87,6 +135,21 @@ def locate(page, boxes, width, height, names, rows=None):
         return center(matches[0]) if len(matches) == 1 else None
 
     header = zone(0, .3)
+    if page == "web-today":
+        # No input under any circumstance once Safari has been requested.
+        text = zone(.01, .99)
+        return (" apps apple com " in text and " today " in text and " app finder " not in text and
+                any(" " + phrase + " " in text for phrase in names))
+    if page == "web-menu":
+        if " iphone catalog " not in zone(0, .56):
+            return None
+        points = [button(label, .15, .96, .05, .60) for label in ("today", "apps", "games")]
+        if not all(points):
+            return None
+        (x, y), (u, v), (w, z) = points
+        if max(x, u, w) - min(x, u, w) < .09 and .035 < v-y < .13 and .035 < z-v < .13:
+            return x, y
+        return None
     if page == "details":
         # A final read is observation only. No target on any product page.
         text = zone(.05, .98)
@@ -94,10 +157,12 @@ def locate(page, boxes, width, height, names, rows=None):
                 and (" open in app store " in text or (" category " in text and " size " in text)))
     if " app finder " not in header or " app details " in header:
         return None
-    if page in ("free", "paid"):
+    if page in ("free", "paid", "web"):
         body = zone(.21, .97, rows if rows is not None else boxes)
         if sum(" " + name + " " in body for name in names) < 3:
             return None
+        if page == "web":
+            return button("web", .51, .94, .025, .20)
         if page == "free":
             return button("paid", .36, .64, .10, .31)
         return button("search", .68, .96, .10, .31)
@@ -143,7 +208,7 @@ def check_page(frames, active, read, tap, page, names, recognize=None):
             flags, boxes = read(b"A", frame, mode)
             # The read-only detail footer explains that Apple handles
             # sign-in. No control can ever be returned on that page.
-            if page != "details" and store.barrier(flags, boxes):
+            if page not in ("details", "web-today") and store.barrier(flags, boxes):
                 print("App Finder  observation stopped at a prompt or error")
                 return False
             target = locate(page, boxes, *frame[:2], names)
@@ -165,7 +230,7 @@ def check_page(frames, active, read, tap, page, names, recognize=None):
             points.append(target)
         if len(points) != 2 or frames.last != frame or frames.closed or not active():
             continue
-        if page == "details":
+        if page in ("details", "web-today"):
             return True
         if store.matching_point(*points) and active() and frames.last == frame and not frames.closed:
             tap(points[0])
@@ -174,12 +239,23 @@ def check_page(frames, active, read, tap, page, names, recognize=None):
     return False
 
 
+def browse_web(frames, active, read, tap, recognize=None):
+    return visit(frames, active, read, tap, recognize, ("web", "web-menu", "web-today"))
+
+
 def browse(frames, active, read, tap, recognize=None):
+    return visit(frames, active, read, tap, recognize, ("free", "paid", "suggestions", "results", "details"))
+
+
+def visit(frames, active, read, tap, recognize, pages):
     before = -1
-    for page in ("free", "paid", "suggestions", "results", "details"):
-        names = chart_names(page) if page in ("free", "paid") else set()
-        if page in ("free", "paid") and len(names) < 3:
-            print("App Finder  public chart unavailable", page)
+    for page in pages:
+        if page in ("free", "paid", "web"):
+            names = chart_names("free" if page == "web" else page)
+        else:
+            names = today_phrases() if page == "web-today" else set()
+        if page in ("free", "paid", "web", "web-today") and len(names) < 3:
+            print("App Finder  reference unavailable", page)
             return False
         for _ in range(8):
             if frames.closed or not active() or frames.count > before:
@@ -189,7 +265,7 @@ def browse(frames, active, read, tap, recognize=None):
             print("App Finder  no new frame for", page)
             return False
         before = frames.count
-        ok = check_page(frames, active, read, tap, page, names, recognize)
+        ok = check_page(frames, active, read, tap, page, names, None if page == "web-today" else recognize)
         print("App Finder ", page, "verified" if ok else "unconfirmed")
         if not ok:
             return False

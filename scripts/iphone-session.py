@@ -3023,6 +3023,8 @@ def finder_session(proc, kernel, sock, frames, job):
                     and active() and frames.count > before):
         raise RuntimeError("App Finder did not reach the foreground")
     print("App Finder  installed and launched in iOS")
+    if os.getenv("IDROID_APP_FINDER_WEB") == "1":
+        return iphone_finder.browse_web(frames, active, read_panel, tap, recognize)
     return iphone_finder.browse(frames, active, read_panel, tap, recognize)
 
 
