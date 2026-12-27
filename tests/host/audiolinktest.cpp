@@ -3,6 +3,7 @@
 // its replacement. Use real record and loopback sockets, no guest or audio device.
 // Build with kernel/hostlink.cpp and -ffunction-sections -fdata-sections -Wl,--gc-sections.
 #include <arpa/inet.h>
+#include <fcntl.h>
 #include <pthread.h>
 #include <sys/ioctl.h>
 #include <sys/socket.h>
@@ -125,6 +126,25 @@ static void check_record(int speaker, int client, uint32_t tag) {
             !memcmp(received, samples, sizeof samples), "PCM");
 }
 
+// A reader can stall while the guest stops a short sound. Small records
+// fill a Unix stream's socket accounting while the PCM stays below the
+// link's 200 ms lag allowance, even if the whole sound needs queueing.
+static void check_last_samples(int speaker, int client, bool read_back) {
+  uint32_t samples[1200][6], received[1200][6];
+  check(fcntl(speaker, F_SETFL, 0) == 0, "let the test producer wait for the record socket");
+  for (uint32_t i = 0; i < 1200; ++i) {
+    for (uint32_t j = 0; j < 6; ++j) samples[i][j] = i * 6 + j;
+    check(write(speaker, samples[i], sizeof samples[i]) == sizeof samples[i], "short sound packet");
+  }
+  check(shutdown(speaker, SHUT_WR) == 0, "end of guest sound");
+  if (!read_back) return;
+  usleep(30000);
+  ssize_t n = recv(client, received, sizeof received, MSG_WAITALL);
+  if (n != sizeof received) fprintf(stderr, "received %zd of %zu final PCM bytes\n", n, sizeof received);
+  check(n == sizeof received && !memcmp(samples, received, sizeof samples), "queued PCM at speaker EOF");
+  puts("speaker delayed reader at EOF: ok");
+}
+
 // The app's private connection must stay usable across TCP retries.
 static void check_private_connection() {
   using namespace idroid::hostlink;
@@ -159,8 +179,18 @@ static void check_private_connection() {
   check_record(speaker, local, 1);
   usleep(600000);  // Keep the old port occupied through one more attempt.
   check_record(speaker, local, 2);
+  check_last_samples(speaker, local, true);
   close(local);
   close_speaker(speaker);
+  // A client which never drains the stream must not pin the link thread.
+  // The test alarm also covers the join with the reader still open.
+  speaker = open_speaker();
+  local = socket(AF_UNIX, SOCK_STREAM, 0);
+  check(local >= 0 && connect(local, reinterpret_cast<sockaddr*>(&un), sizeof un) == 0, "private reconnect");
+  check_format(local);
+  check_last_samples(speaker, local, false);
+  close_speaker(speaker);
+  close(local);
   g_audio_socket = nullptr;
   check(unlink(path.c_str()) == 0 && unlink((path + ".lock").c_str()) == 0 && rmdir(dir.c_str()) == 0, "cleanup");
 

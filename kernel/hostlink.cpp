@@ -1356,6 +1356,7 @@ int listen_unix(const char* path, const char* name, int backlog) {
 // ---- the speaker ----
 
 constexpr uint32_t kAudioMagic = 0x55414449;  // 'IDAU'
+constexpr uint64_t kSpeakerLagMs = 200;
 
 // What the guest's driver writes to `in` (one record per write), out to the socket's
 // client. Ends when the guest has closed the device.
@@ -1374,7 +1375,8 @@ void* audio_main(void* arg) {
   };
   if (g_port > 0) start_tcp();
   uint32_t format[4] = {};      // the driver's first record; format[0] == 0: not seen yet
-  size_t may_lag = 0;           // bytes a client may be behind before it loses cycles (200 ms)
+  size_t may_lag = 0;           // bytes a client may be behind before it loses cycles
+  bool eof = false;
   int client = -1;
   SpeakerOutput out;
   std::vector<uint8_t> record(1 << 16);
@@ -1432,7 +1434,10 @@ void* audio_main(void* arg) {
     }
     if (fds[0].revents & (POLLIN | POLLHUP | POLLERR)) {
       ssize_t r = recv(in, record.data(), record.size(), MSG_DONTWAIT);
-      if (r == 0) break;  // closed by the guest
+      if (r == 0) {
+        eof = true;
+        break;
+      }
       if (r < 0) {
         if (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR) continue;
         break;
@@ -1446,17 +1451,32 @@ void* audio_main(void* arg) {
         }
         memcpy(format, f, sizeof f);
         queue_format();
-        may_lag = static_cast<size_t>(f[1]) * f[2] * (f[3] / 8) / 5;
+        may_lag = static_cast<size_t>(f[1]) * f[2] * (f[3] / 8) / (1000 / kSpeakerLagMs);
         logf("ikernel: speaker: %u Hz, %u channels, %u bits", f[1], f[2], f[3]);
       } else if (client >= 0 && out.size() <= may_lag) {
         if (!out.push(record.data(), static_cast<size_t>(r), write_client)) drop_client();
       }
     }
   }
-  drop_client();
   if (ls_unix >= 0) close(ls_unix);
   if (ls_tcp >= 0) close(ls_tcp);
   close(in);
+  // A guest EOF can arrive while Android is still playing the last burst.
+  // Release the listeners for the next device first. Give this reader at
+  // most the existing lag allowance to take the remaining PCM, including
+  // any partial sample. No waiting on the guest's audio thread.
+  if (eof && client >= 0 && !out.empty()) {
+    const uint64_t deadline = now_ms() + kSpeakerLagMs;
+    while (out.flush(write_client) && !out.empty()) {
+      uint64_t now = now_ms();
+      if (now >= deadline) break;
+      pollfd fd{client, POLLOUT, 0};
+      int ready = poll(&fd, 1, static_cast<int>(deadline - now));
+      if (ready < 0 && errno == EINTR) continue;
+      if (ready <= 0 || !(fd.revents & POLLOUT)) break;
+    }
+  }
+  drop_client();
   return nullptr;
 }
 

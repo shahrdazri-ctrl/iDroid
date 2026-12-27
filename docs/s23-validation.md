@@ -1043,6 +1043,15 @@ their normal cushion. After starvation the player restores a 1,200-frame
 cushion, subject to track capacity. These figures describe software buffering.
 Android controls scheduling privileges and the physical audio route.
 
+In the speaker shutdown test a simulated Android reader paused for
+30 ms while the guest ended a 150 ms burst. The reader received
+6,672 of 28,800 bytes on the previous link. The link now releases its
+listeners and gives the reader up to 200 ms to take queued samples at
+EOF. The ARM64 Linux VM and 15 repeated ARM64 user-mode runs received
+the entire burst in order. The link also exited with a reader that
+never resumed. This protects the end of a stream. It does not resolve
+interruptions within a live audio session.
+
 During playback, music mode can now read the whole mix when the output
 queue has room. It keeps the short read on crowded tracks and after a
 starvation event. A Java replay of 1,000 ready 1,024-frame blocks took
