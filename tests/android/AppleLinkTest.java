@@ -21,7 +21,11 @@ public final class AppleLinkTest {
         expect("https://apps.apple.com/app/id899247664", "[s899247664]");
         expect(" HTTPS://APPS.APPLE.COM/gb/app/testflight/id899247664/?mt=8#reviews ", "[s899247664]");
         expect("https://apps.apple.com/cn/app/%E6%B5%8B%E8%AF%95/id1234567890?l=zh", "[s1234567890]");
+        expect("itms-apps://apps.apple.com/us/app/garageband/id408709785?mt=8", "[s408709785]");
+        expect("itms-appss://itunes.apple.com/app/id408709785", "[s408709785]");
+        expect("https://itunes.apple.com/us/app/garageband/id408709785?mt=8", "[s408709785]");
         expect("https://testflight.apple.com/join/a1B2c3D4", "[t6131423263334434]");
+        expect("itms-beta://testflight.apple.com/join/a1B2c3D4", "[t6131423263334434]");
         expect("https://testflight.apple.com/join/UPBKTRIr/?source=any", "[t5550424b54524972]");
         AppleLink.Share share = new AppleLink.Share();
         String listing = share.offer("https://apps.apple.com/us/app/a-name/id899247664?tracking=ignore", 12);
@@ -58,8 +62,12 @@ public final class AppleLinkTest {
         if (AppleLink.fromView(product) != null || AppleLink.fromView(" https://apps.apple.com/app/id1") != null
                 || !"https://apps.apple.com/app/id408709785".equals(AppleLink.fromView(
                     "https://apps.apple.com/us/app/garageband/id408709785?mt=8#reviews"))
+                || !"https://apps.apple.com/app/id408709785".equals(AppleLink.fromView(
+                    "itms-apps://apps.apple.com/app/id408709785"))
                 || !"https://testflight.apple.com/join/XYZabc34".equals(AppleLink.fromView(
-                    "https://testflight.apple.com/join/XYZabc34?source=browser")))
+                    "https://testflight.apple.com/join/XYZabc34?source=browser"))
+                || !"https://testflight.apple.com/join/XYZabc34".equals(AppleLink.fromView(
+                    "itms-beta://testflight.apple.com/join/XYZabc34")))
             throw new AssertionError("browser link normalization");
         String invite = share.offer("테스트 앱 – TestFlight\nhttps://testflight.apple.com/join/XYZabc34", 24);
         if (!"https://testflight.apple.com/join/XYZabc34".equals(share.take(invite, 24)))
@@ -81,6 +89,7 @@ public final class AppleLinkTest {
                 "Title\nhttps://testflight.apple.com/join/11112222\nhttps://apps.apple.com/app/id1",
                 "Title\nhttps://apps.apple.com.evil.example/app/id1",
                 "http://apps.apple.com/app/id1", "https://apps.apple.com.evil.example/app/id1",
+                "itms-beta://apps.apple.com/app/id1", "itms-apps://testflight.apple.com/join/abcd1234",
                 "https://apps.apple.com@evil.example/app/id1", "https://x@apps.apple.com/app/id1",
                 "https://apps.apple.com:8443/app/id1", "https://apps.apple.com/app/id0",
                 "https://apps.apple.com/app/id1234567890123", "https://apps.apple.com/app/id23/other",

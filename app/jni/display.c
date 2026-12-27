@@ -251,14 +251,27 @@ static SetBufferWithRelease buffer_release_api(void) {  // g_lock held
 }
 
 static void send_showing(void) {  // g_lock held
-  if (g_client < 0) return;
   const uint32_t flags = ((!g_layer && !g_has_surface) ? kDisplayShowingHidden : 0u) | kDisplayTellsGlassTimes |
                          kDisplayPacesFrames;
   struct DisplayPacket p = {kDisplayShowing, g_layer != NULL, buffer_release_api() != NULL, kDisplayVersion, flags};
-  ssize_t sent;
-  do sent = send(g_client, &p, sizeof p, MSG_NOSIGNAL | MSG_DONTWAIT);
-  while (sent < 0 && errno == EINTR);
-  if (sent != (ssize_t)sizeof p) shutdown(g_client, SHUT_RDWR);
+  pthread_mutex_lock(&g_client_lock);
+  if (g_client >= 0) {
+    ssize_t sent;
+    do sent = send(g_client, &p, sizeof p, MSG_NOSIGNAL | MSG_DONTWAIT);
+    while (sent < 0 && errno == EINTR);
+    if (sent < 0 && errno == EAGAIN) {
+      struct pollfd pfd = {g_client, POLLOUT, 0};
+      int ready;
+      do ready = poll(&pfd, 1, 10);
+      while (ready < 0 && errno == EINTR);
+      if (ready > 0 && (pfd.revents & POLLOUT)) {
+        do sent = send(g_client, &p, sizeof p, MSG_NOSIGNAL | MSG_DONTWAIT);
+        while (sent < 0 && errno == EINTR);
+      }
+    }
+    if (sent != (ssize_t)sizeof p) shutdown(g_client, SHUT_RDWR);
+  }
+  pthread_mutex_unlock(&g_client_lock);
 }
 
 static struct DisplayRefreshState g_display_state;  // active display refresh selection state (g_client_lock)
@@ -1462,6 +1475,24 @@ JNIEXPORT void JNICALL Java_dev_idroid_panel_DisplayLink_setSurface(JNIEnv* env,
     g_hidden = 0;
     if (new_parent) {
       ASurfaceControl* control = ASurfaceControl_create(new_parent, "iDroid panel");
+      if (!control && !new_owned && surface) {
+        // The view's SurfaceControl can be transiently detached across Activity or
+        // SurfaceView transitions; fall back to hosting directly on the window.
+        ASurfaceControl_release(new_parent);
+        new_parent = NULL;
+        new_window = ANativeWindow_fromSurface(env, surface);
+        if (new_window) {
+          new_parent = ASurfaceControl_createFromWindow(new_window, "iDroid panel host");
+          if (new_parent) {
+            new_owned = 1;
+            control = ASurfaceControl_create(new_parent, "iDroid panel");
+            if (control) LOGI("display link: view SurfaceControl rejected child; fell back to window host");
+          } else {
+            ANativeWindow_release(new_window);
+            new_window = NULL;
+          }
+        }
+      }
       if (control) {
         g_layer = calloc(1, sizeof *g_layer);
         g_layer->control = control;
@@ -1478,7 +1509,8 @@ JNIEXPORT void JNICALL Java_dev_idroid_panel_DisplayLink_setSurface(JNIEnv* env,
           ASurfaceTransaction_delete(t);
         }
       } else {
-        ASurfaceControl_release(new_parent);
+        LOGI("display link: failed to create display layer (surface=%d owned=%d)", surface != NULL, new_owned);
+        if (new_parent) ASurfaceControl_release(new_parent);
         if (new_window) ANativeWindow_release(new_window);
       }
     } else if (new_window) {
@@ -1617,6 +1649,16 @@ JNIEXPORT jboolean JNICALL Java_dev_idroid_panel_DisplayLink_onScreenNative(JNIE
   jboolean shown = g_layer_shown ? JNI_TRUE : JNI_FALSE;
   pthread_mutex_unlock(&g_lock);
   return shown;
+}
+
+// Whether a SurfaceControl display layer is currently attached.
+JNIEXPORT jboolean JNICALL Java_dev_idroid_panel_DisplayLink_hasLayerNative(JNIEnv* env, jclass cls) {
+  (void)env;
+  (void)cls;
+  pthread_mutex_lock(&g_lock);
+  jboolean attached = g_layer != NULL ? JNI_TRUE : JNI_FALSE;
+  pthread_mutex_unlock(&g_lock);
+  return attached;
 }
 
 JNIEXPORT void JNICALL Java_dev_idroid_panel_DisplayLink_setCursorImage(

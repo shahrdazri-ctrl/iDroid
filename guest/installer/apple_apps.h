@@ -15,6 +15,16 @@ static BOOL openGuestPage(LSApplicationWorkspace *ws, NSString *page) {
          [ws openSensitiveURL:[NSURL URLWithString:page] withOptions:@{}];
 }
 
+static BOOL openAppleLink(LSApplicationWorkspace *ws, NSString *page) {
+  NSString *const prefix = @"https://testflight.apple.com/join/";
+  if ([page hasPrefix:prefix] && registeredApp(ws, kTestFlightApp) == '+') {
+    NSString *direct = [@"itms-beta://testflight.apple.com/join/"
+        stringByAppendingString:[page substringFromIndex:prefix.length]];
+    if (openGuestPage(ws, direct)) return YES;
+  }
+  return openGuestPage(ws, page);
+}
+
 static BOOL openAppleApp(LSApplicationWorkspace *ws, char command) {
   BOOL canOpen = [ws respondsToSelector:@selector(openApplicationWithBundleID:)];
   switch (command) {

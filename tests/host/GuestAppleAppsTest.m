@@ -149,6 +149,16 @@ static void links(void) {
     }
   }
   assert(!link.active && pages == 2 && commands == 3);
+  LSApplicationWorkspace *ws = [LSApplicationWorkspace new];
+  ws.acceptsPage = YES;
+  ws.installed = YES;
+  assert(openAppleLink(ws, @"https://testflight.apple.com/join/a1B2c3D4") &&
+         [ws.lastPage isEqual:@"itms-beta://testflight.apple.com/join/a1B2c3D4"]);
+  ws.installed = NO;
+  assert(openAppleLink(ws, @"https://testflight.apple.com/join/a1B2c3D4") &&
+         [ws.lastPage isEqual:@"https://testflight.apple.com/join/a1B2c3D4"]);
+  assert(openAppleLink(ws, @"itms-apps://apps.apple.com/app/id408709785") &&
+         [ws.lastPage isEqual:@"itms-apps://apps.apple.com/app/id408709785"]);
 }
 
 static void lookupDeadline(void) {

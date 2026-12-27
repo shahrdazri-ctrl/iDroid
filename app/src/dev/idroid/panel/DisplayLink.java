@@ -113,6 +113,11 @@ final class DisplayLink {
         return LOADED && view == owner && onScreenNative();
     }
 
+    /** Whether a native SurfaceControl layer is currently attached for this view. */
+    static synchronized boolean hasLayer(PanelView view) {
+        return LOADED && view == owner && hasLayerNative();
+    }
+
     /** The physical display's live presented refresh rate (bounded by its active mode), for ADPF targets. */
     static void displayRefreshRate(int displayId, float modeHz, float liveHz, boolean capped) {
         if (LOADED && (modeHz > 0f || liveHz > 0f)) setDisplayRefreshRate(displayId, modeHz, liveHz, capped);
@@ -178,6 +183,8 @@ final class DisplayLink {
     private static native long frameSizeNative();
 
     private static native boolean onScreenNative();
+
+    private static native boolean hasLayerNative();
 
     private static native boolean listeningNative(String path);
 
