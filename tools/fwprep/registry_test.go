@@ -794,14 +794,95 @@ func TestRefreshRegistryRebuildsCorruptOrMissing(t *testing.T) {
 	}
 }
 
-func TestRefreshPhoneRegistryChecksBothPlanes(t *testing.T) {
-	root := t.TempDir()
-	tree := filepath.Join(t.TempDir(), "DeviceTree")
-	dt := &dtNode{props: []dtProp{
+func phoneRegistryTree() *dtNode {
+	return &dtNode{props: []dtProp{
 		{name: "name", value: []byte("device-tree\x00")},
 		{name: "model", value: []byte(phoneModel + "\x00")},
 		{name: "compatible", value: []byte("D27AP\x00iPhone14,7\x00AppleARM\x00")},
 	}}
+}
+
+func TestCurrentPhoneRegistryFallback(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		plane     int
+		truncated bool
+	}{
+		{"keep healthy registry", -1, false},
+		{"recover platform with missing tree", 0, false},
+		{"recover device tree plane with truncated tree", 1, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			dir := filepath.Join(root, registryDir)
+			tree := filepath.Join(t.TempDir(), "DeviceTree")
+			dt := phoneRegistryTree()
+			raw := encodeDT(dt)
+			if err := os.WriteFile(tree, raw, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if err := installRegistry(root, tree); err != nil {
+				t.Fatal(err)
+			}
+			kept, path := filepath.Join(dir, registryTree), filepath.Join(dir, registryFile)
+			if tc.truncated {
+				if err := os.WriteFile(kept, raw[:10], 0o644); err != nil {
+					t.Fatal(err)
+				}
+			} else if err := os.Remove(kept); err != nil {
+				t.Fatal(err)
+			}
+			reg := buildRegistry(dt, false)
+			if tc.plane == -1 {
+				reg.children[0].props.set("preserve", vBool(true))
+			} else {
+				reg.children[tc.plane].props.del("model")
+			}
+			before := serializeRegistry(nodeValue(reg))
+			if err := os.WriteFile(path, before, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			other := phoneRegistryTree()
+			other.props[1].value = []byte("iPad14,1\x00")
+			board := phoneRegistryTree()
+			board.props[2].value = []byte("other\x00")
+			for _, bad := range [][]byte{raw[:10], encodeDT(other), encodeDT(board), tinyTree()} {
+				if err := os.WriteFile(tree, bad, 0o644); err != nil {
+					t.Fatal(err)
+				}
+				if made, err := refreshRegistry(root, tree); err != nil || made {
+					t.Fatalf("mismatched fallback: made=%v err=%v", made, err)
+				}
+				if got, err := os.ReadFile(path); err != nil || !bytes.Equal(got, before) {
+					t.Fatal("mismatched fallback changed the registry")
+				}
+			}
+			if err := os.WriteFile(tree, raw, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if made, err := refreshRegistry(root, tree); err != nil || made != (tc.plane >= 0) {
+				t.Fatalf("matching fallback: made=%v err=%v", made, err)
+			}
+			if got, err := os.ReadFile(kept); err != nil || !bytes.Equal(got, raw) {
+				t.Fatal("device tree not restored")
+			}
+			if got, err := readRegistry(path); err != nil || !phoneRegistryMatches(got, dt) {
+				t.Fatal("phone registry not repaired")
+			}
+			if got, err := os.ReadFile(path); tc.plane == -1 && (err != nil || !bytes.Equal(got, before)) {
+				t.Fatal("healthy registry changed")
+			}
+			if made, err := refreshRegistry(root, ""); err != nil || made {
+				t.Fatalf("second boot: made=%v err=%v", made, err)
+			}
+		})
+	}
+}
+
+func TestRefreshPhoneRegistryChecksBothPlanes(t *testing.T) {
+	root := t.TempDir()
+	tree := filepath.Join(t.TempDir(), "DeviceTree")
+	dt := phoneRegistryTree()
 	if err := os.WriteFile(tree, encodeDT(dt), 0o644); err != nil {
 		t.Fatal(err)
 	}

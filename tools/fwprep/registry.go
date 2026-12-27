@@ -534,7 +534,7 @@ func buildRegistryWithIdentity(dt *dtNode, camera bool, devID *deviceIdentity) *
 		physical.children[0].chain = cat(media, "AppleAPFSMedia")
 	}
 	blkDev := &regNode{name: "IOBlockStorageDevice", class: "IOBlockStorageDevice",
-		chain: []string{"IOBlockStorageDevice", "IOService", "IORegistryEntry", "OSObject"},
+		chain:  []string{"IOBlockStorageDevice", "IOService", "IORegistryEntry", "OSObject"},
 		planes: 1, id: id.take(), children: []*regNode{physical}}
 	services = append(services, blkDev)
 
@@ -1122,14 +1122,9 @@ const (
 	registryTree  = "DeviceTree"
 )
 
-// A registry can still decode after losing a hardware property. On the
-// iPhone compare just the two copies of the firmware's model and board
-// list at the top of the registry. Leave mutable values such as the
-// configured region and all per-install settings out of this check.
-func phoneRegistryMatches(reg value, dt *dtNode) bool {
+func registryModelAndBoard(dt *dtNode) (model, board []byte) {
 	// dtToNodes leaves out unfilled placeholders. Only compare source
 	// data that is actually copied into both planes.
-	var model, board []byte
 	for _, p := range dt.props {
 		if !p.placeholder {
 			switch p.name {
@@ -1140,6 +1135,46 @@ func phoneRegistryMatches(reg value, dt *dtNode) bool {
 			}
 		}
 	}
+	return model, board
+}
+
+func registryRootHardware(node vDict) (plane vNum, model, board vData) {
+	planes, _ := node.get("planes")
+	plane, _ = planes.(vNum)
+	p, _ := node.get("props")
+	props, _ := p.(vDict)
+	raw, _ := props.get("model")
+	model, _ = raw.(vData)
+	raw, _ = props.get("compatible")
+	board, _ = raw.(vData)
+	return plane, model, board
+}
+
+// The retained tree belongs to this root. A separately downloaded one
+// might not. Only use it to repair a current phone when at least one
+// plane still has both matching properties.
+func matchingPhoneTree(reg value, dt *dtNode) bool {
+	model, board := registryModelAndBoard(dt)
+	if cstr(model) != phoneModel || len(board) <= 1 || isAllZero(board) {
+		return false
+	}
+	_, roots, _ := registryNodes(reg)
+	for _, root := range roots {
+		node, _, _ := registryNodes(root)
+		plane, m, b := registryRootHardware(node)
+		if (plane == 1 || plane == 2) && bytes.Equal(m, model) && bytes.Equal(b, board) {
+			return true
+		}
+	}
+	return false
+}
+
+// A registry can still decode after losing a hardware property. On the
+// iPhone compare just the two copies of the firmware's model and board
+// list at the top of the registry. Leave mutable values such as the
+// configured region and all per-install settings out of this check.
+func phoneRegistryMatches(reg value, dt *dtNode) bool {
+	model, board := registryModelAndBoard(dt)
 	if cstr(model) != phoneModel {
 		return true
 	}
@@ -1147,8 +1182,7 @@ func phoneRegistryMatches(reg value, dt *dtNode) bool {
 	var seen vNum
 	for _, root := range roots {
 		node, _, _ := registryNodes(root)
-		planes, _ := node.get("planes")
-		plane, _ := planes.(vNum)
+		plane, m, b := registryRootHardware(node)
 		if plane != 1 && plane != 2 {
 			continue
 		}
@@ -1157,19 +1191,11 @@ func phoneRegistryMatches(reg value, dt *dtNode) bool {
 			return false
 		}
 		seen |= plane
-		p, _ := node.get("props")
-		props, _ := p.(vDict)
-		raw, _ := props.get("model")
-		m, _ := raw.(vData)
 		if !bytes.Equal(m, model) {
 			return false
 		}
-		if len(board) > 1 && !isAllZero(board) {
-			raw, _ := props.get("compatible")
-			b, _ := raw.(vData)
-			if !bytes.Equal(b, board) {
-				return false
-			}
+		if len(board) > 1 && !isAllZero(board) && !bytes.Equal(b, board) {
+			return false
 		}
 	}
 	return seen == 3
@@ -1188,18 +1214,31 @@ func refreshRegistry(root, tree string) (bool, error) {
 	reg, regErr := readRegistry(filepath.Join(dir, registryFile))
 	regOK := regErr == nil
 	dt, _, keptErr := readDeviceTree(filepath.Join(dir, registryTree))
-	if keptErr == nil {
-		if regOK && string(stamp) == stampFor(dt) && phoneRegistryMatches(reg, dt) {
+	var keep []byte
+	if keptErr != nil && regOK && string(stamp) == registryVersion {
+		// Legacy roots may have no retained tree. Keep a usable registry
+		// bootable if the optional download is missing or belongs to a
+		// different device. A current stamp alone cannot validate a plane.
+		if tree == "" {
 			return false, nil
 		}
-		if err := writeRegistry(root, dir, dt, nil); err != nil {
+		dt, keep, keptErr = readDeviceTree(tree)
+		if keptErr != nil || !matchingPhoneTree(reg, dt) {
+			return false, nil
+		}
+	}
+	if keptErr == nil {
+		if regOK && string(stamp) == stampFor(dt) && phoneRegistryMatches(reg, dt) {
+			if keep != nil {
+				return false, writeFileAtomic(filepath.Join(dir, registryTree), keep)
+			}
+			return false, nil
+		}
+		if err := writeRegistry(root, dir, dt, keep); err != nil {
 			return true, err
 		}
 		clearMobileGestaltCache(root)
 		return true, nil
-	}
-	if regOK && err == nil && string(stamp) == registryVersion {
-		return false, nil
 	}
 	if tree != "" {
 		if err := installRegistry(root, tree); err != nil {
