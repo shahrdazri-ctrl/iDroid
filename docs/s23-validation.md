@@ -50,6 +50,39 @@ The [guest loader](../kernel/loader.cpp) rejects executables with
 for running those protected binaries. Native account approval and
 downloads remain unverified. Neither GarageBand nor TestFlight ran.
 
+### Hardware and connectivity on a fresh iPhone 14
+
+The [first product run](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/52056151842/job/160958702552)
+and the [run with corrected numeric hardware queries](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/52057559202/job/160965684685)
+both stopped at **Cannot Connect**. Both recorded 18 Apple Media
+Services error 12 entries that mentioned “Failed to fetch hardware
+info” and “Mescal failed”. Multiple entries can describe one failure.
+Neither run reached a verified Get button.
+
+In the second run, all seven model queries recorded for AppStore
+succeeded. One processor cluster query and two registry lookups
+returned no match at startup. The 18 error entries occurred later.
+
+| Step in the second run | Error 12 entries |
+| --- | ---: |
+| After declining personalization | 5 |
+| TestFlight product link | 5 |
+| TestFlight HTTPS link | 3 |
+| App Store account shortcut | 5 |
+
+The guest's four account and four content TLS checks passed. The
+native AppStore and akd processes also received bytes on connections
+whose peers matched recent Apple DNS replies for apps and accounts.
+This identifies traffic to those addresses. It cannot determine the
+HTTP response, identify a missing property or establish Apple approval.
+
+The [prepared firmware check](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/52058774517/job/160968336742)
+found 35 account and store jobs, including the original transfer,
+install coordination and installation services. Both appstored and
+itunesstored declared background URL session events. The updated
+firmware preparation keeps those registrations. The product run above
+predates this change.
+
 ## Apple Account and apps on ARM64 Linux
 
 The [first StoreKit run](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/51930166253)

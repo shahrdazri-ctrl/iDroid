@@ -2162,6 +2162,34 @@ bool name_matches(const Node& n, const std::string& want) {
   return false;
 }
 
+// A relative path can start with a key in the device tree's /aliases
+// node (XNU IORegistryEntry::dealiasPath). Its data names another path
+// on the same plane. Resolve it before walking any remaining children.
+bool expand_dt_alias(int root, std::string& rest) {
+  const Value* aliases = nullptr;
+  for (int c : children_in(root, 2)) {
+    if (g_nodes[c].name == "aliases") {
+      aliases = &g_nodes[c].props;
+      break;
+    }
+  }
+  if (!aliases) return true;
+  // Bound work and storage for a cyclic or malformed firmware table.
+  for (unsigned depth = 0; depth < 16; ++depth) {
+    size_t end = rest.find_first_of("/:");
+    const Value* target = aliases->get(rest.substr(0, end).c_str());
+    if (!target) return !depth;  // also accept the existing short form "IODeviceTree:chosen"
+    if (target->t != Value::kData || target->s.empty() || target->s.size() > 4096) return false;
+    std::string_view path(target->s.c_str());
+    if (path.empty() || path.find(':') != std::string_view::npos) return false;
+    size_t suffix = end == std::string::npos ? 0 : rest.size() - end;
+    if (path.size() + suffix > 4096) return false;
+    rest.replace(0, end, path);
+    if (rest.front() == '/') return true;
+  }
+  return false;
+}
+
 // "IODeviceTree:/chosen", "IOService:/D27AP/AppleMobileFileIntegrity", "IODeviceTree:chosen"
 int from_path(const std::string& path) {
   std::string plane = "IOService", rest = path;
@@ -2193,10 +2221,7 @@ int from_path(const std::string& path) {
     }
     return cur;
   }
-  if (bit == 2 && !rest.empty() && rest[0] != '/') {
-    // an alias: /aliases/<name> holds the path
-    rest = "/" + rest;
-  }
+  if (bit == 2 && !rest.empty() && rest[0] != '/' && !expand_dt_alias(cur, rest)) return -1;
   size_t p = 0;
   while (p < rest.size()) {
     while (p < rest.size() && rest[p] == '/') ++p;
@@ -6331,7 +6356,7 @@ bool serve(Kobj kind, const Request& rq, ReplySpec& out) {
     case 2809: {  // io_registry_entry_from_path
       std::string p = rd.cstr();
       int i = from_path(p);
-      if (log_services()) profile_log::registry("path", {}, i >= 0);
+      if (log_services()) profile_log::registry("path", p, i >= 0);
       ILOG(kMissing, "IOKit path %s -> %d", p.c_str(), i);
       out.ports.push_back(object_port(i));
       return true;

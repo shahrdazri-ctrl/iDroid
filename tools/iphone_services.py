@@ -154,9 +154,10 @@ def transport_sample(line):
 # Names in these two expressions are the complete vocabulary emitted by
 # kernel/profile_log.h. Never surface a free-form query or its answer.
 SYSTEM_QUERY = re.compile(
-    rb"\[profile ([1-9])\] sysctl (model|release|memory|feature|cluster|cores|clock|cpu|cache|other) ([0-9]{1,3})\n")
+    rb"\[profile ([1-9])\] sysctl (model|release|memory|feature|cluster[01]?|cores|clock|cpu|cache|other) ([0-9]{1,3})\n")
 REGISTRY_QUERY = re.compile(
-    rb"\[profile ([1-9])\] (match|property|path) (model|platform|network|storage|power|other) ([01])\n")
+    rb"\[profile ([1-9])\] (match|property|path) (model|platform|network|storage|power|display|graphics|"
+    rb"service|root|relative|chosen|cpu|options|peripheral|tree|other) ([01])\n")
 
 
 def profile_sample(line):

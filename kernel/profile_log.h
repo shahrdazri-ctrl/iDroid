@@ -18,6 +18,8 @@ inline const char* sysctl_group(std::string_view key) {
   if (key == "hw.memsize" || key == "hw.physmem" || key == "hw.usermem" ||
       key == "hw.pagesize" || key == "hw.pagesize32" || key == "hw.pagesize_compat") return "memory";
   if (key.starts_with("hw.optional.")) return "feature";
+  if (key.starts_with("hw.perflevel0.")) return "cluster0";
+  if (key.starts_with("hw.perflevel1.")) return "cluster1";
   if (key.starts_with("hw.perflevel") || key == "hw.nperflevels") return "cluster";
   if (key == "hw.ncpu" || key == "hw.availcpu" || key == "hw.activecpu" ||
       key.starts_with("hw.logicalcpu") || key.starts_with("hw.physicalcpu")) return "cores";
@@ -44,11 +46,32 @@ inline const char* registry_group(std::string_view key) {
       key == "Size" || key == "Preferred Block Size") return "storage";
   if (key == "IOPowerSources" || key == "IOPMPowerSource" ||
       key == "AppleSmartBattery") return "power";
+  if (key == "IOMobileFramebufferShim" || key == "IOFramebuffer" ||
+      key == "IODisplay" || key == "display-scale") return "display";
+  if (key == "IOAccelerator" || key == "IOGPU" || key == "AGXAccelerator") return "graphics";
   return "other";
 }
 
+inline const char* path_group(std::string_view path) {
+  if (path.starts_with("IOPower:")) return "power";
+  if (path.starts_with("IOService:")) return "service";
+  if (!path.starts_with("IODeviceTree:")) return "other";
+  path.remove_prefix(sizeof("IODeviceTree:") - 1);
+  if (path.empty() || path == "/") return "root";
+  if (!path.starts_with('/')) return "relative";
+  auto first = path.substr(0, path.find('/', 1));
+  if (first == "/chosen") return "chosen";
+  if (first == "/product") return "model";
+  if (first == "/cpus") return "cpu";
+  if (first == "/options") return "options";
+  if (first == "/wlan") return "network";
+  if (first == "/arm-io") return "peripheral";
+  return "tree";
+}
+
 inline void registry(const char* operation, std::string_view key, bool present) {
-  logf("[profile %u] %s %s %u", g_log_selector, operation, registry_group(key), present ? 1u : 0u);
+  auto group = std::string_view(operation) == "path" ? path_group(key) : registry_group(key);
+  logf("[profile %u] %s %s %u", g_log_selector, operation, group, present ? 1u : 0u);
 }
 
 }  // namespace idroid::profile_log

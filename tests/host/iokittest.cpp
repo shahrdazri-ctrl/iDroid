@@ -2945,6 +2945,18 @@ int main() {
       })},
       {"children", Val::arrOf({})},
   });
+  Val aliases = Val::dictOf({
+      {"name", Val("aliases")}, {"class", Val("IOService")}, {"id", Val(92)}, {"planes", Val(2)},
+      {"props", Val::dictOf({
+          {"screen", Val::data(std::string("/product\0", 9))},
+          {"panel", Val::data("screen")},
+          {"tree", Val::data("/")},
+          {"loop", Val::data("loop")},
+          {"missing", Val::data("/absent")},
+          {"wrong-type", Val("/product")},
+      })},
+      {"children", Val::arrOf({})},
+  });
   Val dtRoot = Val::dictOf({
       {"name", Val("device-tree")},
       {"class", Val("IOService")},
@@ -2954,7 +2966,7 @@ int main() {
       {"props", Val::dictOf({
           {"name", Val::data(std::string("device-tree\0", 12))},
       })},
-      {"children", Val::arrOf({product})},
+      {"children", Val::arrOf({product, aliases})},
   });
   Val surfaceRoot = Val::dictOf({
       {"name", Val("IOSurfaceRoot")},
@@ -4276,6 +4288,23 @@ int main() {
   expect("from_path IOService:/D27AP", ask(2809, 0, svcArmPathReq, nullptr, mig::Kobj::kIoMain, &ports), 0);
   uint32_t armNode = (!ports.empty() && ports[0] >= 0x4000) ? (ports[0] - 0x4000) : 0;
   expect("IOService:/D27AP found", armNode != 0 ? 1 : 0, 1);
+
+  auto path_port = [&](const char* path) {
+    std::string request;
+    putCStr(request, path);
+    expect("registry entry from path", ask(2809, 0, request, nullptr, mig::Kobj::kIoMain, &ports), 0);
+    return ports.empty() ? 0u : ports[0];
+  };
+  auto product_port = path_port("IODeviceTree:/product");
+  expect("absolute device tree path", product_port != 0, 1);
+  expect("device tree alias", path_port("IODeviceTree:screen"), product_port);
+  expect("alias chain", path_port("IODeviceTree:panel"), product_port);
+  expect("child of alias", path_port("IODeviceTree:tree/product"), product_port);
+  expect("absolute paths do not use aliases", path_port("IODeviceTree:/screen"), 0);
+  expect("device tree aliases stay in their plane", path_port("IOService:screen"), 0);
+  expect("alias cycle", path_port("IODeviceTree:loop"), 0);
+  expect("missing alias destination", path_port("IODeviceTree:missing"), 0);
+  expect("invalid alias type", path_port("IODeviceTree:wrong-type"), 0);
 
   checkStr("default IOPlatformSerialNumber XML", propXml(pedNode, "IOPlatformSerialNumber"),
            "<string>F2LXJ0NN0D27</string>");
