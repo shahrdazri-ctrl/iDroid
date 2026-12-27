@@ -156,8 +156,8 @@ def transport_sample(line):
 SYSTEM_QUERY = re.compile(
     rb"\[profile ([1-9])\] sysctl (model|release|memory|feature|cluster[01]?|cores|clock|cpu|cache|other) ([0-9]{1,3})\n")
 REGISTRY_GROUP = (rb"(model|platform|network|storage|power|display|graphics|agx|resources|resource-child|"
-                  rb"input|diagnostics|service|root|relative|chosen|cpu|options|peripheral|tree|other)")
-REGISTRY_QUERY = re.compile(rb"\[profile ([1-9])\] (match|property|path|copy-from|copy-to) " + REGISTRY_GROUP +
+                  rb"input|diagnostics|security|service|root|relative|chosen|cpu|options|peripheral|tree|other)")
+REGISTRY_QUERY = re.compile(rb"\[profile ([1-9])\] (match|property|target|path|copy-from|copy-to) " + REGISTRY_GROUP +
                             rb" ([01])\n")
 PROPERTY_QUERY = re.compile(rb"\[profile ([1-9])\] (property|bytes) " + REGISTRY_GROUP +
                             rb" ([01]) on " + REGISTRY_GROUP + rb"\n")

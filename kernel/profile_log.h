@@ -49,6 +49,14 @@ inline const char* registry_group(std::string_view key) {
   if (key == "IOMobileFramebufferShim" || key == "IOFramebuffer" ||
       key == "IODisplay" || key == "display-scale") return "display";
   if (key == "IOResources") return "resources";
+  if (key == "IOKitDiagnostics" || key == "IOUserServer") return "diagnostics";
+  if (key == "IOHIDSystem" || key == "IOHIDResource") return "input";
+  if (key == "AppleMobileFileIntegrity" || key == "AppleKeyStore" ||
+      key == "AppleCredentialManager" || key == "AppleSEPManager") return "security";
+  if (key == "IODTNVRAM" || key == "IONVRAM") return "options";
+  if (key == "IOPMrootDomain") return "power";
+  if (key == "IONetworkStack" || key == "IONetworkingFamily") return "network";
+  if (key == "IOSurfaceRoot" || key == "IOCoreSurfaceRoot") return "graphics";
   if (key == "AGXAccelerator") return "agx";
   if (key == "IOAccelerator" || key == "IOGPU" || key == "IOGraphicsAccelerator2" ||
       key == "IOAcceleratorES") return "graphics";
@@ -76,13 +84,8 @@ inline const char* path_group(std::string_view path) {
       path.remove_prefix(first.size());
       if (path.empty() || path == "/") return "resources";
       const auto child = path.substr(1, path.find('/', 1) - 1);
-      if (child == "IOPMrootDomain" || child == "AppleSmartBattery") return "power";
-      if (child == "IOHIDSystem" || child == "IOHIDResource") return "input";
-      if (child == "IONetworkStack" || child == "IONetworkingFamily") return "network";
-      if (child == "IOKitDiagnostics" || child == "IOUserServer") return "diagnostics";
-      if (child == "IOSurfaceRoot" || child == "IOCoreSurfaceRoot") return "graphics";
-      if (child == "IODTNVRAM" || child == "IONVRAM") return "options";
-      return "resource-child";
+      const char* group = registry_group(child);
+      return std::string_view(group) == "other" ? "resource-child" : group;
     }
     if (first == "/AppleARMPE" || first == "/IOPlatformExpertDevice" ||
         first == "/device-tree" || first == "/D27AP") return "platform";

@@ -3471,6 +3471,22 @@ int main() {
       expect("do not cross into other trees", by_path("IODeviceTree:/IOResources/IOPMrootDomain") == ~0ull, 1);
       expect("device tree excludes resources", by_path("IODeviceTree:/IOResources") == ~0ull, 1);
       expect("service plane excludes product", by_path("IOService:/product") == ~0ull, 1);
+      bool captured = false;
+      auto summary = capture_missing_log([&] {
+        const unsigned saved = g_log_selector;
+        g_log_selector = 1;
+        g_log_mask = static_cast<uint32_t>(Log::kServices);
+        by_path("IOService:/IOResources/IOKitDiagnostics");
+        by_path("IOService:/IOResources/IOHIDSystem/private.example");
+        by_path("IOService:/IOResources/another.private.example");
+        by_path("IOService:/IOResources/IOHIDSystem");
+        g_log_selector = saved;
+      }, captured);
+      expect("resource miss distinguishes registered services without leaking unknown paths",
+             captured && summary == "[profile 1] path diagnostics 0\n[profile 1] target diagnostics 1\n"
+                                    "[profile 1] path input 0\n[profile 1] target input 1\n"
+                                    "[profile 1] path resource-child 0\n[profile 1] target other 0\n"
+                                    "[profile 1] path input 1\n", 1);
       auto product_node = by_path("IODeviceTree:/product");
       expect("tree product node", product_node != ~0ull, 1);
       fflush(stdout);

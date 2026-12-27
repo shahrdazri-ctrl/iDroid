@@ -2282,6 +2282,22 @@ int from_path(const std::string& path) {
   return cur;
 }
 
+void trace_path(const char* operation, std::string_view path, int node) {
+  profile_log::registry(operation, path, node >= 0);
+  constexpr std::string_view resources = "IOService:/IOResources/";
+  if (node >= 0 || !path.starts_with(resources)) return;
+  path.remove_prefix(resources.size());
+  auto child = path.substr(0, path.find('/'));
+  if (child.empty()) return;
+  // Is the requested service present anywhere in the service plane?
+  // Count an exact name or class, without trying a different path for
+  // the caller or reporting the query, a service name or its location.
+  bool present = std::any_of(g_nodes.begin(), g_nodes.end(), [&](const Node& entry) {
+    return (entry.planes & 1) && (entry.name == child || entry.cls == child) && published(entry);
+  });
+  profile_log::registry("target", child, present);
+}
+
 std::string path_of(int i, const std::string& plane) {
   std::vector<std::string> comps;
   std::string storage;
@@ -6439,7 +6455,7 @@ bool serve(Kobj kind, const Request& rq, ReplySpec& out) {
         p.pop_back();
       }
       int i = from_path(p);
-      if (log_services()) profile_log::registry("copy-from", p, i >= 0);
+      if (log_services()) trace_path("copy-from", p, i);
       // With the descriptor consumed, the lookup status is the separate
       // result field in a successful complex MIG reply.
       out.ports.push_back(object_port(i));
@@ -6449,7 +6465,7 @@ bool serve(Kobj kind, const Request& rq, ReplySpec& out) {
     case 2809: {  // io_registry_entry_from_path
       std::string p = rd.cstr();
       int i = from_path(p);
-      if (log_services()) profile_log::registry("path", p, i >= 0);
+      if (log_services()) trace_path("path", p, i);
       ILOG(kMissing, "IOKit path %s -> %d", p.c_str(), i);
       out.ports.push_back(object_port(i));
       return true;

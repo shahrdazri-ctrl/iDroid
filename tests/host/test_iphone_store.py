@@ -578,6 +578,8 @@ class StoreTest(unittest.TestCase):
                 b"[profile 1] copy-from platform.private 1\n[profile 3] copy-to /private 0\n"
                 b"[profile 1] match agx/private 0\n[profile 1] path resources/private 1\n"
                 b"[profile 7] property other 0 on chosen\n[profile 7] bytes model 1 on platform\n"
+                b"[profile 1] target security 0\n[profile 7] target diagnostics 1\n"
+                b"[profile 8] target security.example 1\n[profile 1] target /private 0\n"
                 b"[profile 7] property other 0 on chosen/private\n[profile 2] bytes private 0 on model\n"
                 b"[profile 1] path model 1 on chosen\n[profile 9] property other 0 on network extra\n"
                 b"[profile 5] path other 0\n[profile 8] sysctl cpu 2\n"
@@ -597,6 +599,7 @@ class StoreTest(unittest.TestCase):
                 "appstored registry path input absent": 1,
                 "AppStore registry copy-from platform present": 1, "nsurlsessiond registry copy-to chosen present": 1,
                 "akd registry property other absent on chosen": 1, "akd registry bytes model present on platform": 1,
+                "AppStore registry target security absent": 1, "akd registry target diagnostics present": 1,
                 "nsurlsessiond registry path other absent": 1, "appleaccountd sysctl cpu absent": 1,
                 "AppStore sysctl cluster1 absent": 1, "akd registry path chosen present": 1,
                 "appleaccountd registry path relative absent": 1,
