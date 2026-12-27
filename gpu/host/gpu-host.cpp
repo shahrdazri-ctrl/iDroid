@@ -222,9 +222,11 @@ constexpr uint64_t kDisplayBlock = 0x10000;
 // surface block's parts (RgfxSurfaceBlocks.hpp): the span its holders map, the hold room, the
 // runs, one run a surface here.
 constexpr uint64_t kSurfaceRamBase = 0x100000000ull;
+#ifdef __ANDROID__
 // The Shared pool's guest physical range, well clear of kSurfaceRamBase and 2 MiB-aligned.
 constexpr uint64_t kPoolPhysBaseMin = 0x1000000000ull;
 constexpr uint64_t kPoolPhysLen = 2ull << 30;
+#endif
 constexpr uint64_t kSurfaceSpan = kPage;
 constexpr uint64_t kSurfaceRunsFrom = kSurfaceSpan + RGFX_SURFACE_HOLD_ROOM;
 constexpr uint64_t kSurfaceTotal = kSurfaceRunsFrom + 0x1000;
