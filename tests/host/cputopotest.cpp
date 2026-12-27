@@ -127,12 +127,47 @@ int main() {
         make_policy(2000000, "0-2"), make_policy(3360000, "7"),
         make_policy(2800000, split ? "3-4" : "3-6"), make_policy(2800000, "5-6"),
     };
-    const cpu_topo::Info r = cpu_topo::classify(8, p, split ? 4 : 3);
+    cpu_topo::FrequencyPolicies groups;
+    const cpu_topo::Info r = cpu_topo::classify(8, p, split ? 4 : 3, nullptr, &groups);
     check(has_exact_cpus(r.e_mask, {0, 1, 2}) && has_exact_cpus(r.p_mask, {3, 4, 5, 6, 7}),
           "Galaxy S23 Ultra efficiency and performance masks");
     check(cpu_topo::qos_max_parallelism(r, 0, 0x2) == 5 && cpu_topo::qos_max_parallelism(r, 0, 0x3) == 5 &&
               cpu_topo::qos_max_parallelism(r, 1, 0x0) == 3 && cpu_topo::qos_max_parallelism(r, 6, 0x1) == 8,
           "Galaxy S23 Ultra real-time, background and interactive thread capacity");
+    long khz[] = {2000000, 2000000, 2000000, 2800000, 2800000, 2800000, 2800000, 3360000};
+    unsigned reads = 0;
+    auto live = [&](int c) {
+      reads |= 1u << c;
+      return khz[c];
+    };
+    check(launch_boost::p_faster_now(groups, r.p_mask, r.e_mask, live) && reads == 0x09,
+          "S23 launch needs only the E policy and one faster P policy");
+    for (int c = 3; c <= 7; ++c) khz[c] = 2000000;
+    reads = 0;
+    check(!launch_boost::p_faster_now(groups, r.p_mask, r.e_mask, live) && reads == (split ? 0xa9u : 0x89u),
+          "thermal cap takes effect on next launch, one read per policy");
+    khz[0] = 0;
+    khz[7] = 2950000;
+    reads = 0;
+    check(launch_boost::p_faster_now(groups, r.p_mask, r.e_mask, live) && reads == (split ? 0xabu : 0x8bu),
+          "unreadable sibling retries on another CPU and independent prime policy is checked");
+    cpu_set_t limited = r.p_mask;
+    CPU_CLR(3, &limited);
+    CPU_CLR(7, &limited);
+    reads = 0;
+    check(!launch_boost::p_faster_now(groups, limited, r.e_mask, live) && reads == (split ? 0x33u : 0x13u),
+          "only live members of the allowed mask supply caps");
+    khz[0] = 2000000;
+    khz[7] = 1900000;
+    reads = 0;
+    check(!launch_boost::p_faster_now({}, r.p_mask, r.e_mask, live) && reads == 0xff,
+          "unknown policy membership never merges live frequency samples");
+    const auto overlapping = make_policy(3100000, "2-7");
+    const cpu_topo::Policy invalid[] = {p[0], overlapping};
+    cpu_topo::classify(8, invalid, 2, nullptr, &groups);
+    reads = 0;
+    check(!launch_boost::p_faster_now(groups, r.p_mask, r.e_mask, live) && reads == 0xff,
+          "a failed topology refresh clears previous policy membership");
   }
 
   // 6. Exynos 2400e 4-cluster 10-core layout (SM-S731N)

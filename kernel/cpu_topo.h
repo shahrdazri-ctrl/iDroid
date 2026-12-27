@@ -42,6 +42,15 @@ struct RawPolicy {
   int count;
 };
 
+// Linux cpufreq exposes one scaling_max_freq per policy, through a
+// symlink on each member CPU. Remember only which CPUs share it. The
+// thermal and power limits themselves can change between app launches.
+struct FrequencyPolicies {
+  static constexpr int kMax = 16;
+  uint8_t by_cpu[CPU_SETSIZE]{};  // 1..kMax, zero for unconfirmed CPUs
+};
+inline FrequencyPolicies g_frequency_policies;
+
 inline int clamp_cpu_set(int ncpu, const cpu_set_t& src, cpu_set_t* dst) {
   CPU_ZERO(dst);
   int count = 0;
@@ -110,7 +119,9 @@ inline void parse_cpu_list(const char* s, cpu_set_t* out, int* count) {
   }
 }
 
-inline Info classify(int ncpu, const Policy* policies, int npol, const cpu_set_t* online = nullptr) {
+inline Info classify(int ncpu, const Policy* policies, int npol, const cpu_set_t* online = nullptr,
+                     FrequencyPolicies* groups = nullptr) {
+  if (groups) *groups = {};
   if (ncpu < 1) ncpu = 1;
   if (ncpu > CPU_SETSIZE) ncpu = CPU_SETSIZE;
 
@@ -196,6 +207,13 @@ inline Info classify(int ncpu, const Policy* policies, int npol, const cpu_set_t
     out.p_cpus = pc;
     out.e_cpus = ec;
     out.heterogeneous = true;
+    if (groups) {
+      for (int i = 0; i < npol && i < FrequencyPolicies::kMax; ++i) {
+        if (policies[i].max_khz <= 0) continue;
+        for (int c = 0; c < ncpu; ++c)
+          if (CPU_ISSET(c, &policies[i].mask)) groups->by_cpu[c] = static_cast<uint8_t>(i + 1);
+      }
+    }
   } else {
     CPU_ZERO(&out.p_mask);
     CPU_ZERO(&out.e_mask);
@@ -237,15 +255,16 @@ inline void init() {
     return khz > 0 ? khz : 0;
   };
 
-  RawPolicy raw[16]{};
-  char pol_names[16][64]{};
+  constexpr int cap = FrequencyPolicies::kMax;
+  RawPolicy raw[cap]{};
+  char pol_names[cap][64]{};
   int nraw = 0;
   bool all_have_cpuinfo = true;
 
   DIR* dir = opendir("/sys/devices/system/cpu/cpufreq");
   if (dir) {
     while (dirent* e = readdir(dir)) {
-      if (strncmp(e->d_name, "policy", 6) != 0 || nraw >= 16) continue;
+      if (strncmp(e->d_name, "policy", 6) != 0 || nraw >= cap) continue;
       const size_t name_len = strlen(e->d_name);
       if (name_len >= sizeof pol_names[0]) continue;
       char path[320], buf[256];
@@ -282,10 +301,10 @@ inline void init() {
       raw[i].scaling_khz = read_policy_khz(pol_names[i], "scaling_max_freq");
   }
 
-  Policy policies[16]{};
-  const int npol = resolve_policy_freqs(ncpu, raw, nraw, policies, 16);
+  Policy policies[cap]{};
+  const int npol = resolve_policy_freqs(ncpu, raw, nraw, policies, cap);
 
-  g_info = classify(ncpu, policies, npol, online_count > 0 ? &online_mask : nullptr);
+  g_info = classify(ncpu, policies, npol, online_count > 0 ? &online_mask : nullptr, &g_frequency_policies);
   if (g_info.heterogeneous) {
     logf("ikernel: cpu_topo: %d CPUs (%d P, %d E)", g_info.total, g_info.p_cpus, g_info.e_cpus);
   } else {

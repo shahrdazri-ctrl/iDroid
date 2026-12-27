@@ -813,6 +813,15 @@ layout or measure performance on an S23 Ultra.
 
 ## Display and startup checks
 
+- The app launch check reads the live clock limit once per
+  [CPU frequency policy](https://docs.kernel.org/admin-guide/pm/cpufreq.html)
+  and stops when a performance core beats every other allowed group.
+  Both simulated S23 Ultra layouts needed two reads instead of eight
+  at full speed and three or four when capped. An ARM64 comparison
+  varied the allowed cores, power limits and read failures. Across
+  640,640 cases the placement decisions matched and the number of
+  reads fell from 2,946,240 to 1,691,312. Only policy membership
+  survives a launch. Phone startup time remains unmeasured.
 - The ARM64 Linux VM compared the original linear scan to the
   build-time index for 160 system property names. All 20,498 comparisons
   matched, including malformed names and both CPU topologies. Across nine
