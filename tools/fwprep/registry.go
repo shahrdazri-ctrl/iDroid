@@ -1224,8 +1224,8 @@ func phoneRegistryMatches(reg value, dt *dtNode) bool {
 			if registryChild(children, plane, "IOResources", "IOResources") == nil {
 				return false
 			}
-			// ikernel attaches resource clients by their provider, including
-			// on older images. Match the entries used by the iOS health check.
+			// The provider property is also present on board devices. Check
+			// the original metadata without changing the serialized parent.
 			for _, service := range [...]struct{ name, class string }{
 				{"IOPMrootDomain", "IOPMrootDomain"},
 				{"IOKitDiagnostics", "IOKitDiagnostics"},

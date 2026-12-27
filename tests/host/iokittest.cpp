@@ -3437,13 +3437,15 @@ int main() {
       expect("saved resource path", by_path("IOService:/D27AP/IOResources") == res, 1);
       verify("IOHIDSystem", "IOService:/IOResources/IOHIDSystem", res);
       auto surface = verify("IOSurfaceRoot", "IOService:/D27AP/IOSurfaceRoot", arm);
-      auto pm = verify("IOPMrootDomain", "IOService:/IOResources/IOPMrootDomain", res);
-      auto diag = verify("IOKitDiagnostics", "IOService:/IOResources/Diagnostic", res);
+      auto pm = verify("IOPMrootDomain", "IOService:/D27AP/IOPMrootDomain", arm);
+      auto diag = verify("IOKitDiagnostics", "IOService:/D27AP/Diagnostic", arm);
       verify("AppleCamera", "IOService:/D27AP/iDroidCamera", arm);
       expect("no resource alias for a board device with default metadata",
              by_path("IOService:/IOResources/iDroidCamera") == ~0ull, 1);
-      expect("saved board service path", by_path("IOService:/D27AP/IOPMrootDomain") == pm, 1);
-      expect("saved board path by class", by_path("IOService:/AppleARMPE/IOKitDiagnostics") == diag, 1);
+      expect("power service path by class", by_path("IOService:/AppleARMPE/IOPMrootDomain") == pm, 1);
+      expect("diagnostics path by class", by_path("IOService:/AppleARMPE/IOKitDiagnostics") == diag, 1);
+      expect("no second power parent", by_path("IOService:/IOResources/IOPMrootDomain") == ~0ull, 1);
+      expect("no second diagnostics parent", by_path("IOService:/IOResources/IOKitDiagnostics") == ~0ull, 1);
       expect("power plane reaches same object", by_path("IOPower:/IOPowerConnection/IOPMrootDomain") == pm, 1);
       expect("do not move a board-only service", by_path("IOService:/IOResources/IOSurfaceRoot") == ~0ull, 1);
       expect("do not invent a board alias for a native resource child",
@@ -3483,7 +3485,7 @@ int main() {
       expect("unknown plane iterator refused", walk(ped, unknown, 1) == ~0ull, 1);
       auto it = walk(ped, plane, 1);
       expect("walk board first", next(it) == arm, 1);
-      expect("walk board children before siblings", next(it) == surface, 1);
+      expect("walk board children before siblings", next(it) == pm && next(it) == surface, 1);
       auto flat = walk(ped, plane, 0);
       expect("flat service walk", next(flat) == arm && next(flat) == res, 1);
       std::string top = tree;
