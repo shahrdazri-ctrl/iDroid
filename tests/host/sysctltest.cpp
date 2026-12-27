@@ -339,6 +339,29 @@ static_assert([] {
   return true;
 }());
 
+// The Darwin CTL_HW identifiers are a public interface. An automatically
+// assigned one-word number can pass a round trip and still break a caller
+// that was built with the two-word identifier from <sys/sysctl.h>.
+template <int Number>
+static constexpr bool hardware_id(const char* name) {
+  auto* e = idroid::trap::kNames.find(name);
+  return e && e->oid[0] == 6 && e->oid[1] == Number;
+}
+
+static void test_hw_identifiers() {
+  constexpr bool target = hardware_id<26>("hw.target");
+  constexpr bool product = hardware_id<27>("hw.product");
+  constexpr bool active = hardware_id<25>("hw.activecpu");
+  constexpr bool compat = hardware_id<7>("hw.pagesize_compat") &&
+      hardware_id<16>("hw.cachelinesize_compat") && hardware_id<17>("hw.l1icachesize_compat") &&
+      hardware_id<18>("hw.l1dcachesize_compat") && hardware_id<20>("hw.l2cachesize_compat") &&
+      hardware_id<23>("hw.tbfrequency_compat");
+  check(target, "HW_TARGET uses the public two-word identifier");
+  check(product, "HW_PRODUCT uses the public two-word identifier");
+  check(active, "HW_AVAILCPU identifies active processors");
+  check(compat, "legacy page, cache and timebase identifiers have their own entries");
+}
+
 static void test_hw_optional_features() {
   using namespace idroid::trap;
   check(!kOptionalNames.find("hw.optional.arm6"), "a prefix does not match");
@@ -393,6 +416,7 @@ int main() {
   sigaction(SIGSEGV, &sa, nullptr);
   sigaction(SIGBUS, &sa, nullptr);
   test_boot_time();
+  test_hw_identifiers();
   test_hw_optional_features();
   auto make_copy_in = [](GuestMem* m) {
     return [m](void* dst, uint64_t src, size_t n) -> bool {
