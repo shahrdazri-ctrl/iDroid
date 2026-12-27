@@ -1192,8 +1192,9 @@ func phoneRegistryMatches(reg value, dt *dtNode) bool {
 	if cstr(model) != phoneModel {
 		return true
 	}
-	_, roots, _ := registryNodes(reg)
-	if len(roots) != 2 {
+	common, roots, _ := registryNodes(reg)
+	planes, _ := common.get("planes")
+	if len(roots) != 2 || planes != vNum(3) {
 		return false
 	}
 	haveBoard := len(board) > 1 && !isAllZero(board)
@@ -1220,8 +1221,22 @@ func phoneRegistryMatches(reg value, dt *dtNode) bool {
 			if haveBoard && name != vStr(cstr(board)) {
 				return false
 			}
-			if !hasRegistryChild(children, plane, "IOResources", "IOResources") {
+			if registryChild(children, plane, "IOResources", "IOResources") == nil {
 				return false
+			}
+			// ikernel attaches resource clients by their provider, including
+			// on older images. Match the entries used by the iOS health check.
+			for _, service := range [...]struct{ name, class string }{
+				{"IOPMrootDomain", "IOPMrootDomain"},
+				{"IOKitDiagnostics", "IOKitDiagnostics"},
+				{"IOCoreSurfaceRoot", "IOSurfaceRoot"},
+			} {
+				child := registryChild(children, plane, service.name, service.class)
+				raw, _ := child.get("props")
+				props, _ := raw.(vDict)
+				if provider, _ := props.get("IOProviderClass"); provider != vStr("IOResources") {
+					return false
+				}
 			}
 			continue
 		}
@@ -1231,7 +1246,7 @@ func phoneRegistryMatches(reg value, dt *dtNode) bool {
 		for _, child := range dt.children {
 			switch key := deviceTreeNodeName(child); key {
 			case "chosen", "product", "aliases":
-				if !hasRegistryChild(children, plane, key, "IOService") {
+				if registryChild(children, plane, key, "IOService") == nil {
 					return false
 				}
 			}
@@ -1240,16 +1255,19 @@ func phoneRegistryMatches(reg value, dt *dtNode) bool {
 	return seen == 3
 }
 
-func hasRegistryChild(children vArray, plane vNum, name, class string) bool {
+func registryChild(children vArray, plane vNum, name, class string) vDict {
 	for _, child := range children {
 		node, _, _ := registryNodes(child)
 		if n, _ := node.get("name"); n == vStr(name) {
 			p, _ := node.get("planes")
 			c, _ := node.get("class")
-			return p == plane && c == vStr(class)
+			if p == plane && c == vStr(class) {
+				return node
+			}
+			return nil
 		}
 	}
-	return false
+	return nil
 }
 
 // refreshRegistry makes the root's registry again when an older fwprep made it, or when

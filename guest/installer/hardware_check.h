@@ -34,7 +34,9 @@ static void checkHardwareProfile(char status[2]) {
     BOOL matches = !sysctlbyname("hw.machine", machine, &m, NULL, 0) && m <= sizeof machine &&
                    !sysctlbyname("hw.model", board, &b, NULL, 0) && b <= sizeof board;
     const char *paths[] = {"IODeviceTree:/", "IOService:/AppleARMPE", "IODeviceTree:/chosen",
-                           "IODeviceTree:/product", "IOService:/IOResources"};
+                           "IODeviceTree:/product", "IOService:/IOResources",
+                           "IOService:/IOResources/IOPMrootDomain", "IOService:/IOResources/IOKitDiagnostics",
+                           "IOService:/IOResources/IOCoreSurfaceRoot"};
     BOOL found = YES;
     for (size_t i = 0; i < sizeof paths / sizeof *paths; ++i) {
       unsigned node = entry(0, paths[i]);

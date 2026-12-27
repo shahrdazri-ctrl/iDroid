@@ -1011,6 +1011,15 @@ func TestRefreshPhoneRegistryChecksBothPlanes(t *testing.T) {
 	if !phoneRegistryMatches(nodeValue(buildRegistry(placeholder, false)), placeholder) {
 		t.Fatal("a firmware placeholder would force a rebuild at every boot")
 	}
+	service := func(r *regNode, name string) *regNode {
+		for _, child := range r.children[0].children {
+			if child.name == name {
+				return child
+			}
+		}
+		t.Fatalf("missing service in fixture: %s", name)
+		return nil
+	}
 	for _, tc := range []struct {
 		name   string
 		damage func(*regNode)
@@ -1020,9 +1029,20 @@ func TestRefreshPhoneRegistryChecksBothPlanes(t *testing.T) {
 		{"tree model zeroed", func(r *regNode) { r.children[1].props.set("model", vData(make([]byte, len(phoneModel)+1))) }},
 		{"tree compatible truncated", func(r *regNode) { r.children[1].props.set("compatible", vData("D27AP\x00")) }},
 		{"extra root", func(r *regNode) { r.children = append(r.children, &regNode{name: "extra"}) }},
+		{"common root missing a plane", func(r *regNode) { r.planes = 2 }},
 		{"board name lost", func(r *regNode) { r.children[0].name = "" }},
 		{"device tree name lost", func(r *regNode) { r.children[1].name = "" }},
 		{"IOResources missing", func(r *regNode) { r.children[0].children = r.children[0].children[1:] }},
+		{"power provider missing", func(r *regNode) { service(r, "IOPMrootDomain").props.del("IOProviderClass") }},
+		{"power domain renamed", func(r *regNode) { service(r, "IOPMrootDomain").name = "other" }},
+		{"surface provider wrong type", func(r *regNode) {
+			service(r, "IOCoreSurfaceRoot").props.set("IOProviderClass", vData("IOResources"))
+		}},
+		{"surface class lost", func(r *regNode) { service(r, "IOCoreSurfaceRoot").class = "" }},
+		{"diagnostics moved", func(r *regNode) {
+			service(r, "IOKitDiagnostics").props.set("IOProviderClass", vStr("AppleARMPE"))
+		}},
+		{"diagnostics on wrong plane", func(r *regNode) { service(r, "IOKitDiagnostics").planes = 2 }},
 		{"chosen missing", func(r *regNode) { r.children[1].children = r.children[1].children[1:] }},
 		{"product on wrong plane", func(r *regNode) { r.children[1].children[1].planes = 1 }},
 		{"aliases renamed", func(r *regNode) { r.children[1].children[2].name = "unrelated" }},

@@ -13,9 +13,9 @@ import (
 // values and number widths preserves the original device-tree entries on rewrite.
 type registryReader struct {
 	data []byte
-	// A warm boot needs root properties and the names, planes and classes
-	// of their direct children. Validate every deeper tag and key as usual
-	// without retaining a second in-memory copy of all the peripherals.
+	// A warm boot needs root properties and the names, planes, classes
+	// and resource providers of their direct children. Validate deeper
+	// tags without retaining a copy of all the peripherals.
 	hardwareOnly bool
 }
 
@@ -61,6 +61,16 @@ func (r *registryReader) value(depth int) (value, error) {
 			n--
 		}
 		if discard {
+			// The only property of a direct child needed by the warm
+			// check. Do not materialize other property keys or values.
+			if depth == hardwareFieldDepth+1 {
+				switch string(b[:n]) {
+				case "IOProviderClass":
+					return vStr("IOProviderClass"), nil
+				case "IOResources":
+					return vStr("IOResources"), nil
+				}
+			}
 			return vStr(""), nil // preserve the dictionary key type without copying its bytes
 		}
 		return vStr(b[:n]), nil
@@ -126,6 +136,8 @@ func (r *registryReader) value(depth int) (value, error) {
 			}
 			if keep {
 				dict[i] = kv{string(key), item}
+			} else if depth == hardwareFieldDepth && key == "IOProviderClass" && len(dict) == 0 {
+				dict = vDict{{"IOProviderClass", item}}
 			}
 		}
 		return dict, nil
