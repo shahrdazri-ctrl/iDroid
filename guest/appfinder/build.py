@@ -8,6 +8,7 @@ import plistlib
 import subprocess
 import sys
 import tempfile
+from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
@@ -20,6 +21,20 @@ def metadata():
                 UIDeviceFamily=[1], MinimumOSVersion="16.0", LSRequiresIPhoneOS=True, UILaunchScreen={},
                 CFBundleIcons={"CFBundlePrimaryIcon": {"CFBundleIconFiles": ["Finder60"]}},
                 UIApplicationSceneManifest={"UIApplicationSupportsMultipleScenes": False, "UISceneConfigurations": {}})
+
+
+def package(app, ipa, executable):
+    # The APK and the disposable guest build this IPA independently. Do
+    # not bake the worker's wall clock, permissions or UID into the ZIP.
+    with ZipFile(ipa, "w") as archive:
+        for path in sorted(app.rglob("*")):
+            if path.is_symlink():
+                raise ValueError("unexpected link in App Finder bundle")
+            if path.is_file():
+                info = ZipInfo("Payload/" + app.name + "/" + path.relative_to(app).as_posix())
+                info.create_system = 3
+                info.external_attr = (0o100755 if path == app / executable else 0o100644) << 16
+                archive.writestr(info, path.read_bytes(), compress_type=ZIP_DEFLATED)
 
 
 def build(dest):
@@ -44,7 +59,7 @@ def build(dest):
                         "-Xlinker", "-rpath", "-Xlinker", "/usr/lib/swift",
                         "-o", app / info["CFBundleExecutable"]], check=True)
         ipa = scratch / "AppFinder.ipa"
-        subprocess.run(["zip", "-qr", ipa, "Payload"], cwd=scratch, check=True)
+        package(app, ipa, info["CFBundleExecutable"])
         subprocess.run([sys.executable, ROOT / "scripts/ipa-preflight.py", ipa], check=True)
         dest.mkdir(parents=True, exist_ok=True)
         (dest / ipa.name).write_bytes(ipa.read_bytes())
