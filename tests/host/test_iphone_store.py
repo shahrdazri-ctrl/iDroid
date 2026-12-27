@@ -1029,6 +1029,36 @@ class StoreTest(unittest.TestCase):
         for invalid in ("private.example", "+++++", "?" * 15, "+++++----------x"):
             self.assertEqual(summary(invalid), "unconfirmed")
 
+    def test_settings_before_store_requires_signed_out_form_and_home(self):
+        check = session["settings_before_store"]
+        env = dict(GITHUB_EVENT_NAME="workflow_dispatch", IDROID_TARGET="local",
+                   RUNNER_OS="Linux", RUNNER_ARCH="ARM64", IDROID_VERIFY_STORE="1",
+                   IDROID_STORE_COMPOSITOR="1", IDROID_STORE_PRODUCT="1", IDROID_STORE_SETTINGS="1")
+        launch, home = mock.Mock(return_value=True), mock.Mock()
+        screen = mock.Mock(return_value=(("account", "identifier-form"), []))
+        args = (None, Path("ikernel"), None, self.frames)
+        with mock.patch.dict(os.environ, env, clear=True), mock.patch.dict(
+                check.__globals__, launch=launch, home_button=home, read_panel=screen,
+                foreground=lambda *_: True, processes=lambda *_: set()):
+            for key in env:
+                with mock.patch.dict(os.environ, {key: ""}), self.assertRaises(RuntimeError):
+                    check(*args)
+            for app in ("Preferences", "AppStore"):
+                with mock.patch.dict(check.__globals__, processes=lambda *_: {app}), self.assertRaises(RuntimeError):
+                    check(*args)
+            launch.assert_not_called()
+            screen.side_effect = [(("identifier-form",), []), (("sign-in-error",), [])]
+            with self.assertRaisesRegex(RuntimeError, "identifier"):
+                check(*args)
+            home.assert_not_called()
+            screen.side_effect = None
+            with mock.patch.dict(check.__globals__, foreground=mock.Mock(side_effect=[True, True, False])), \
+                    self.assertRaisesRegex(RuntimeError, "Home"):
+                check(*args)
+            check(*args)
+            launch.assert_called_with(*args, "Preferences", b"P")
+            home.assert_called_with(*args[:3], 20)
+
     def test_storekit_first_requires_a_fresh_query_and_return_to_home(self):
         query = session["storekit_first"]
         env = dict(GITHUB_EVENT_NAME="workflow_dispatch", IDROID_TARGET="local",

@@ -2819,6 +2819,25 @@ def store_transfers(proc, kernel, frames):
         marker.unlink(missing_ok=True)
 
 
+def settings_before_store(proc, kernel, sock, frames):
+    """Visit manual sign-in on a clean phone. Stop before entering any data."""
+    if (not disposable_store() or os.getenv("IDROID_STORE_PRODUCT") != "1" or
+            os.getenv("IDROID_STORE_SETTINGS") != "1" or frames.closed or not foreground(kernel, b"-") or
+            {"Preferences", "AppStore"}.intersection(processes(kernel))):
+        raise RuntimeError("Expected a fresh Settings and App Store comparison from Home")
+    if not launch(proc, kernel, sock, frames, "Preferences", b"P"):
+        raise RuntimeError("Settings did not stay in front before opening the App Store")
+    frame = frames.last
+    if (not frame or frames.closed or any(registration_page(*read_panel(b"P", frame, mode)) != "identifier-form"
+                                         for mode in ("11", "6")) or frames.closed or frames.last != frame or
+            not foreground(kernel, b"P")):
+        raise RuntimeError("Settings Apple Account identifier form unconfirmed")
+    print("Store check  leaving the Settings Apple Account identifier form empty")
+    home_button(proc, kernel, sock, 20)
+    if frames.closed or not foreground(kernel, b"-") or "AppStore" in processes(kernel):
+        raise RuntimeError("Expected Home with the App Store unopened after Settings")
+
+
 def storekit_first(proc, kernel, sock, frames):
     """Compare a fresh launch after the public storefront queries in DevProbe."""
     if not disposable_store() or os.getenv("IDROID_STORE_AFTER_STOREKIT") != "1":
@@ -3213,6 +3232,9 @@ def inspect(proc, kernel, sock, address, job, developer, camera=None, phase="sta
             print("Store check  waiting for the first network update")
             wait_for(proc, 25, lambda: (ready.parent / "session-content").is_file())
             store_transport(home)
+            if os.getenv("IDROID_STORE_SETTINGS") == "1":
+                checkpoint("Settings Apple Account")
+                settings_before_store(proc, kernel, sock, frames)
             if os.getenv("IDROID_STORE_AFTER_STOREKIT") == "1":
                 checkpoint("DevProbe storefront")
                 storekit_first(proc, kernel, sock, frames)
@@ -3885,6 +3907,8 @@ def main():
     quiet = os.getenv("IDROID_STORE_QUIET") == "1"
     if os.getenv("IDROID_STORE_OVERLAY") == "1" and not first:
         sys.exit("The StoreKit recommendation requires the storefront query before store launch.")
+    if os.getenv("IDROID_STORE_SETTINGS") == "1" and os.getenv("IDROID_STORE_PRODUCT") != "1":
+        sys.exit("The Settings comparison requires the TestFlight product link.")
     if os.getenv("IDROID_STORE_TRANSFER") == "1" and (not first or os.getenv("IDROID_STORE_OVERLAY") == "1"):
         sys.exit("The transfer comparison requires the storefront query without a recommendation.")
     comparisons = (stock, warm, first, quiet, *(os.getenv(key) == "1" for key in STORE_LINKS),

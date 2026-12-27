@@ -394,7 +394,8 @@ class SessionTest(unittest.TestCase):
                     for key, value in (("IDROID_STORE_COMPOSITOR", "0"), ("IDROID_STOCK_STORE_JOB", "commcenter"),
                                        ("IDROID_STORE_AFTER_STOREKIT", "1"), ("IDROID_STORE_REBOOT", "1"),
                                        ("IDROID_STORE_SEARCH", "1"), ("IDROID_STORE_PRODUCT", "1"),
-                                       ("IDROID_STORE_IPHONE14", "1"), ("IDROID_STORE_APPS", "1")):
+                                       ("IDROID_STORE_IPHONE14", "1"), ("IDROID_STORE_APPS", "1"),
+                                       ("IDROID_STORE_SETTINGS", "1")):
                         with mock.patch.dict(os.environ, {key: value}), self.assertRaises(SystemExit):
                             main()
                     boot.reset_mock()
