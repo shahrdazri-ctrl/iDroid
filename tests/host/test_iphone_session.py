@@ -798,11 +798,15 @@ class SessionTest(unittest.TestCase):
             events.write_text(
                 "ikernel: app exit (pid 35 /System/Library/CoreServices/SpringBoard.app/SpringBoard) status 0xb\n"
                 "ikernel: app exit (pid 43 /usr/libexec/backboardd) status 0x6\n"
+                "ikernel: pid 46 (/usr/libexec/backboardd, host 81) ended without notice: host signal 11\n"
+                "ikernel: pid 47 (/usr/libexec/backboardd, host 82) ended without notice: host signal 11\n"
+                "ikernel: pid 48 (/usr/libexec/backboardd, host 83) ended without notice: host signal 9\n"
                 "ikernel: pid 37 (/usr/libexec/powerd, host 43) ended by pid 1 (launchd): signal 9\n"
                 "ikernel: app exit (pid 38 /usr/libexec/runningboardd) status 0x6 private text\n"
                 "ikernel: app exit (pid 39 /usr/libexec/other) status 0xb\n")
             self.assertEqual(check["service_exits"](events), [
                 (("SpringBoard", "guest signal 11"), 1), (("backboardd", "guest signal 6"), 1),
+                (("backboardd", "host signal 11"), 2), (("backboardd", "host signal 9"), 1),
                 (("powerd", "launchd kill"), 1)])
 
     def test_browser_exit_reasons_never_include_addresses(self):
