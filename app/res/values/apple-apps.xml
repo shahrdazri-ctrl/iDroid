@@ -86,4 +86,7 @@
     <string name="apple_profile_report">Local iPhone records\nModel and board agree · %1$s\nRegistry paths found · %2$s</string>
     <string name="apple_profile_help">Save your work and restart iOS. Startup checks the local hardware records and can repair missing entries from the saved firmware.</string>
     <string name="apple_content_report">App Store connections (TLS)\nitunes.apple.com · %1$s\namp-api-edge.apps.apple.com · %2$s\nis1-ssl.mzstatic.com · %3$s\napptrailers.itunes.apple.com · %4$s</string>
+    <string name="apple_extensions_report">Extensions and compatibility\nPackage manager (Irisin) · %1$s\nTweak injection · %2$s\nLaunchDaemons · %3$d\nIOKit services · %4$d\nTweak libraries · %5$d\nDaemon targets · %6$d</string>
+    <string name="apple_extensions_not_installed">Not installed</string>
+    <string name="apple_facetime_note">FaceTime daemons start on demand when opened. If Apple denies native FaceTime activation, you can still join FaceTime links in iOS Safari.</string>
 </resources>

@@ -86,4 +86,7 @@
     <string name="apple_profile_report">iPhone 本地记录\n机型与主板信息一致 · %1$s\n找到注册表路径 · %2$s</string>
     <string name="apple_profile_help">请保存工作并重启 iOS。启动时会检查本地硬件记录，并可从已保存的固件中修复缺失的条目。</string>
     <string name="apple_content_report">App Store 连接（TLS）\nitunes.apple.com · %1$s\namp-api-edge.apps.apple.com · %2$s\nis1-ssl.mzstatic.com · %3$s\napptrailers.itunes.apple.com · %4$s</string>
+    <string name="apple_extensions_report">扩展与兼容性\n软件包管理器（Irisin） · %1$s\n插件注入 · %2$s\nLaunchDaemons · %3$d\nIOKit 服务 · %4$d\n插件库 · %5$d\n守护进程注入目标 · %6$d</string>
+    <string name="apple_extensions_not_installed">未安装</string>
+    <string name="apple_facetime_note">FaceTime 守护进程会在打开时按需启动。如果 Apple 拒绝原生 FaceTime 激活，仍可在 iOS Safari 中加入 FaceTime 链接。</string>
 </resources>

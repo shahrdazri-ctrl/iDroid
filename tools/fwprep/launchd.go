@@ -23,7 +23,7 @@ import (
 
 // Bump whenever the pruning rules change so existing roots automatically re-prune from
 // launchd.plist.orig on the next `fwprep data`.
-const launchdPruneVersion = "p1-2-v42-s23-5\n"
+const launchdPruneVersion = "p1-2-v42-s23-6\n"
 
 // Daemons backed by the App cryptex (141-08824-252.dmg). When a root lacks
 // private/preboot/Cryptexes/App (e.g. an older root booting offline before backfill, or a
@@ -174,19 +174,13 @@ var launchdDisabledLabels = []string{
 	"com.apple.ospredictiond",
 	"com.apple.milod",
 
-	// Cellular / Telephony / FaceTime / iMessage / Voicemail.
+	// Cellular baseband / Voicemail / Emergency alerts.
 	"com.apple.CommCenter",
 	"com.apple.CommCenterMobileHelper",
-	"com.apple.telephonyutilities.callservicesd",
 	"com.apple.callverificationd",
 	"com.apple.voicemail.vmd",
 	"com.apple.safetyalertsd",
 	"com.apple.sosd",
-	"com.apple.communicationtrustd",
-	"com.apple.transparencyd",
-	"com.apple.StatusKitAgent",
-	"com.apple.sociallayerd",
-	"com.apple.cmfsyncagent",
 
 	// iCloud / Push / Apple ID / Store / TV / GameCenter / Wallet / Finance.
 	"com.apple.backupd",
@@ -269,10 +263,11 @@ var accountServiceLabels = []string{
 	"com.apple.icloud.searchpartyd",
 }
 
-// The media library, Media Services prompts, iCloud Mail, Game Center and
-// Family Sharing have interactive clients in Settings and installed apps.
-// Restore their original Mach services on iOS and iPadOS, without scheduling
-// periodic work or starting them at boot. Keep the TV and watch policies.
+// The media library, Media Services prompts, iCloud Mail, Game Center,
+// Family Sharing and FaceTime/CallKit have interactive clients in Settings
+// and installed apps. Restore their original Mach services on iOS and iPadOS,
+// without scheduling periodic work or starting them at boot. Keep the TV and
+// watch policies.
 var iosAccountClients = []string{
 	// Let apps ask the original DeviceCheck service for support and
 	// receive the platform's result. Retain its device and entitlement
@@ -290,6 +285,15 @@ var iosAccountClients = []string{
 	"com.apple.ScreenTimeSettingsAgent",
 	"com.apple.FamilyControlsAgent",
 	"com.apple.ManagedSettingsAgent",
+	// Keep FaceTime and CallKit Mach endpoints available strictly on demand
+	// without enabling cellular baseband daemons. Apple still governs native
+	// IDS/APNs activation.
+	"com.apple.telephonyutilities.callservicesd",
+	"com.apple.communicationtrustd",
+	"com.apple.transparencyd",
+	"com.apple.StatusKitAgent",
+	"com.apple.sociallayerd",
+	"com.apple.cmfsyncagent",
 }
 
 // Daemons an earlier prune disabled that apps turned out to need: disableDaemons takes them

@@ -255,6 +255,18 @@ final class NetworkCheck {
         if (codes.charAt(1) == '-') details += "\n\n" + c.getString(R.string.apple_store_help);
         else if (codes.charAt(1) == '+' && codes.charAt(2) == '-')
             details += "\n\n" + c.getString(R.string.apple_testflight_help);
+        File root = new File(device.home(c), "root");
+        android.content.SharedPreferences prefs = c.getSharedPreferences("panel", Context.MODE_PRIVATE);
+        PackageBootstrap.ExtensionState ext = PackageBootstrap.inspectExtensions(root);
+        boolean pkgEnabled = prefs.getBoolean(PackageBootstrap.ENABLED + device.model, false);
+        boolean tweaksEnabled = pkgEnabled && ext.bootstrapInstalled
+                && prefs.getBoolean(PackageBootstrap.TWEAKS_ENABLED + device.model, false);
+        String pkgState = c.getString(!ext.bootstrapInstalled ? R.string.apple_extensions_not_installed
+                : pkgEnabled ? R.string.net_enabled : R.string.net_disabled);
+        String tweakState = c.getString(tweaksEnabled ? R.string.net_enabled : R.string.net_disabled);
+        details += "\n\n" + c.getString(R.string.apple_extensions_report, pkgState, tweakState,
+                ext.launchDaemons, ext.iokitServices, ext.tweakLibraries, ext.daemonTargets);
+        details += "\n\n" + c.getString(R.string.apple_facetime_note);
         return details;
     }
 
