@@ -95,6 +95,8 @@ int32_t pid_of_task(int t) { return t == 3 ? 4242 : (t == 0 ? getpid() : -1); }
 uint32_t task_port_name(int, int32_t) { return 0; }
 int host_special_get(int, uint32_t*) { return 4; }
 uint32_t io_main_port() { return 0; }
+static constexpr uint32_t kTestCalendarName = 0x7703;
+uint32_t calendar_clock_port() { return kTestCalendarName; }
 int host_special_set(int, uint32_t) { return 0; }
 int special_port_get(int, int, uint32_t*) { return 4; }
 int special_port_set(int, int, uint32_t) { return 0; }
@@ -686,11 +688,55 @@ static void check_host_priority_info() {
         "HOST_PRIORITY_INFO honors caller capacity");
 }
 
+// host_get_clock_service: SYSTEM_CLOCK (0) counts from boot, CALENDAR_CLOCK (1) from 1970, and
+// there is no other clock.
+static void check_clock_services() {
+  auto call = [](mig::Kobj kind, uint64_t data, uint32_t id, const void* arg, uint32_t len,
+                 uint32_t* reply, uint32_t* size) {
+    uint8_t body[16] = {0, 0, 0, 0, 1, 0, 0, 0};
+    if (len) memcpy(body + 8, arg, len);
+    mig::Request rq{};
+    rq.size = 24 + (len ? 8 + len : 0);
+    rq.remote = 0x103;
+    rq.local = 0x2003;
+    rq.id = id;
+    rq.body = body;
+    rq.kobj_data = data;
+    if (!mig::parse(rq)) return false;
+    trap::Ctx ctx{};
+    uint64_t notifier = 0;
+    mig::serve(ctx, kind, rq, reinterpret_cast<uint8_t*>(reply), 128, size, &notifier);
+    return true;
+  };
+  constexpr uint32_t kGetClockService = 206, kClockGetTime = 1000;
+  auto service = [&](int32_t clock, uint32_t* reply) {
+    uint32_t size = 0;
+    return call(mig::Kobj::kHost, 0, kGetClockService, &clock, 4, reply, &size) ? size : 0;
+  };
+  uint32_t reply[32] = {};
+  // A reply with one port descriptor: its name follows the header and the descriptor count.
+  check(service(0, reply) == 40 && reply[7] == ipc::kClockName, "SYSTEM_CLOCK service");
+  check(service(1, reply) == 40 && reply[7] == ipc::kTestCalendarName, "CALENDAR_CLOCK service");
+  for (int32_t bad : {-1, 2})
+    check(service(bad, reply) == 36 && reply[8] == kKernInvalidArgument, "no such clock");
+  for (uint64_t clock : {0, 1}) {
+    uint32_t size = 0;
+    timespec now{};
+    check(call(mig::Kobj::kClock, clock, kClockGetTime, nullptr, 0, reply, &size) && size == 44 &&
+              reply[8] == 0,
+          "clock_get_time reply");
+    clock_gettime(clock ? CLOCK_REALTIME : CLOCK_MONOTONIC, &now);
+    check(static_cast<uint32_t>(now.tv_sec) - reply[9] <= 5,
+          clock ? "CALENDAR_CLOCK tells the time of day" : "SYSTEM_CLOCK tells the uptime");
+  }
+}
+
 int main() {
   check_method_replies();
   check_resident_pages();
   check_host_vm_info();
   check_host_priority_info();
+  check_clock_services();
   constexpr uint32_t kSelfPort = 0x5003;
   constexpr uint64_t kSelfTsd = 0x16f012340ull;
   prctl(PR_SET_NAME, "twoyi-test", 0, 0, 0);

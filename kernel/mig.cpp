@@ -1059,7 +1059,12 @@ uint64_t serve(trap::Ctx& c, Kobj kind, const Request& rq, uint8_t* out, uint32_
     }
     case gen::MIG_host_get_clock_service: {
       uint32_t name = ipc::kClockName, disp = MACH_MSG_TYPE_COPY_SEND;
-      n = r.ports(&name, &disp, 1);
+      int32_t id = arg<int32_t>(rq, 0);
+      if (id == 1 /* CALENDAR_CLOCK */) {
+        name = ipc::calendar_clock_port();
+        disp = MACH_MSG_TYPE_MOVE_SEND;
+      }
+      n = id == 0 || id == 1 ? r.ports(&name, &disp, 1) : r.simple(KERN_INVALID_ARGUMENT);
       return 0;
     }
     case gen::MIG_host_get_special_port_from_user: {
@@ -2024,7 +2029,8 @@ uint64_t serve(trap::Ctx& c, Kobj kind, const Request& rq, uint8_t* out, uint32_
       return 0;
     case gen::MIG_clock_get_time: {
       struct timespec ts;
-      clock_gettime(CLOCK_MONOTONIC, &ts);
+      // The service's id: 0 SYSTEM_CLOCK (uptime), 1 CALENDAR_CLOCK (time since 1970).
+      clock_gettime(rq.kobj_data == 1 ? CLOCK_REALTIME : CLOCK_MONOTONIC, &ts);
       uint32_t v[2] = {static_cast<uint32_t>(ts.tv_sec), static_cast<uint32_t>(ts.tv_nsec)};
       n = r.simple(KERN_SUCCESS, v, 8);
       return 0;

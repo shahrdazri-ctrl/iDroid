@@ -128,6 +128,8 @@ uint32_t work_interval_port(uint64_t interval, uint32_t flags);
 uint64_t work_interval_id(uint32_t name, uint32_t* flags = nullptr);
 // A send right to IOKit's main port, the same port for every task.
 uint32_t io_main_port();
+// A send right to the wall-clock service (CALENDAR_CLOCK), one port like the main port above.
+uint32_t calendar_clock_port();
 // Includes rights queued in messages, not just names in a task's space.
 bool audit_session_has_port(int32_t asid);
 // A send right to the one port of the registry entry `node` (kernel/iokit.cpp's index); returns
