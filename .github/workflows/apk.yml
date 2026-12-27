@@ -51,6 +51,10 @@ on:
         type: boolean
         description: Check live public iPhone charts, TestFlight and GarageBand results in the Android emulator without an account
         default: false
+      publish_s23_release:
+        type: boolean
+        description: Publish the built S23 Lab APK to GitHub Releases on shahrdazri-ctrl/iDroid
+        default: false
 
 # A pull request's newer push ends its older run. A run on main or a tag goes to its end: it is
 # the one whose kept builds (the caches below) every pull request reads, and ended early it keeps
@@ -200,6 +204,7 @@ jobs:
       xcode: ${{ env.XCODE_VERSION }}
       signed: ${{ steps.key.outputs.signed }}
       version: ${{ steps.apk.outputs.version }}
+      code: ${{ steps.apk.outputs.code }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -433,6 +438,7 @@ jobs:
               { echo "::error::APK has no lib/arm64-v8a/$lib"; exit 1; }
           done
           echo "version=$(sed -n 's/^build-apk.sh: version \([^ ]*\) .*/\1/p' build/apk.log)" >> "$GITHUB_OUTPUT"
+          echo "code=$(sed -n "s/.*versionCode='\([0-9]*\)'.*/\1/p" build/package.txt | head -1)" >> "$GITHUB_OUTPUT"
           NAME=iDroid-${GITHUB_REF_NAME//\//-}
           [[ "$GITHUB_REF" == refs/tags/* ]] || NAME=iDroid-$(git rev-parse --short HEAD)
           mkdir -p out && cp build/apk/idroid.apk "out/$NAME.apk"
@@ -629,4 +635,64 @@ jobs:
           else
             gh release create "$TAG" beta/iDroid-beta.apk beta/iDroid-beta.apk.sha256 --verify-tag \
               --prerelease --latest=false --title "iDroid beta $VERSION" --notes-file notes.md
+          fi
+
+  # Opt-in GitHub Release publisher for the S23 Lab fork (shahrdazri-ctrl/iDroid).
+  s23-release:
+    if: >-
+      !cancelled() && needs.build.result == 'success'
+      && github.repository == 'shahrdazri-ctrl/iDroid'
+      && github.ref == 'refs/heads/main'
+      && github.event_name == 'workflow_dispatch' && inputs.publish_s23_release
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: iDroid-*
+          path: out
+          merge-multiple: true
+      - name: Publish S23 Lab release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          CODE: ${{ needs.build.outputs.code }}
+          VERSION: ${{ needs.build.outputs.version }}
+          SIGNED: ${{ needs.build.outputs.signed }}
+        run: |
+          set -euo pipefail
+          [ -n "$CODE" ]
+          TAG="s23-lab-${CODE}"
+          APK_NAME="S23-Lab-${CODE}.apk"
+          mkdir -p release
+          mv out/*.apk "release/$APK_NAME"
+          (cd release && sha256sum "$APK_NAME" | tee "${APK_NAME}.sha256")
+          SHA256=$(awk '{print $1}' "release/${APK_NAME}.sha256")
+          SIGNER=$(tr -d '\r' < out/*.signer.txt | head -1 || true)
+          {
+            echo "Build ${CODE} (${VERSION}, package \`dev.shahrdazri.s23lab\`) from \`${GITHUB_SHA}\`."
+            echo
+            echo "- **APK:** \`${APK_NAME}\`"
+            echo "- **SHA-256:** \`${SHA256}\`"
+            if [ -n "$SIGNER" ]; then
+              echo "- **Signer:** \`${SIGNER}\`"
+            fi
+            if [ "$SIGNED" != "true" ]; then
+              echo
+              echo "> Note: Built without an \`ANDROID_KEYSTORE\` secret (ephemeral debug certificate). If Android refuses to update over an older \`dev.shahrdazri.s23lab\` install with a different signature, uninstall the previous build first or configure \`ANDROID_KEYSTORE\` for future in-place upgrades."
+            fi
+          } > notes.md
+          if gh api "repos/$GH_REPO/git/ref/tags/$TAG" >/dev/null 2>&1; then
+            gh api -X PATCH "repos/$GH_REPO/git/refs/tags/$TAG" -f sha="$GITHUB_SHA" -F force=true >/dev/null
+          else
+            gh api "repos/$GH_REPO/git/refs" -f ref="refs/tags/$TAG" -f sha="$GITHUB_SHA" >/dev/null
+          fi
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "release/$APK_NAME" "release/${APK_NAME}.sha256" --clobber
+            gh release edit "$TAG" --latest --title "S23 Lab ${CODE}" --notes-file notes.md
+          else
+            gh release create "$TAG" "release/$APK_NAME" "release/${APK_NAME}.sha256" --verify-tag \
+              --latest --title "S23 Lab ${CODE}" --notes-file notes.md
           fi
