@@ -43,6 +43,7 @@ WATCH = frozenset(("launchd", "SpringBoard", "backboardd", "configd", "idroid-dn
                    "akd", "appleaccountd", "amsaccountsd", "appstored", "itunesstored", "devicecheckd",
                    "jetpackassetd", "amsengagementd", "apsd", "storekitd", "trustd", "nsurlsessiond",
                    "fairplayd", "fairplayd.H2", "locationd",
+                   "CommCenter", "adprivacyd", "symptomsd",
                    "MobileSafari", "Runner", "DevRunner", "cameracaptured", "Camera", "Files", "TestFlight",
                    "DocumentsApp", "fileproviderd", "PhotosFileProvi", "com.apple.Docum", "AppFinder"))
 STATUS = {"+": "ok", "-": "unavailable", "?": "unknown", "H": "HTTP error",
@@ -3545,9 +3546,18 @@ def boot(home, job, developer, offscreen, phase="standard"):
                            "--log", "trap", "--guest-env", "OS_ACTIVITY_DT_MODE=1"]
         events = Path(work) / "events"
         checkpoints = []
+        activity = iphone_services.ServiceActivity(root) if compositor else None
+        def sample_services():
+            label = checkpoints[-1][0] if checkpoints else "before launch"
+            running, failures = activity.sample(event_lines, processes(kernel))
+            print("Store process snapshot ", label, *running)
+            print("Store failed lookups ", label, failures)
+
         def checkpoint(label):
             if compositor:
-                checkpoints.append((label, events.stat().st_size))
+                stop = events.stat().st_size
+                sample_services()
+                checkpoints.append((label, stop))
 
         # ikernel reopens its log in append mode. Use the same mode for
         # stderr so it cannot overwrite the beginning of an earlier interval.
@@ -3562,6 +3572,7 @@ def boot(home, job, developer, offscreen, phase="standard"):
             print("Guest processes observed at exit", *sorted(processes(kernel)))
             print("Settings exit evidence", *(settings_events(events) or ("none",)))
             if compositor:
+                sample_services()
                 print("Store service diagnostics", store_trace(events, checkpoints) or "no recognized errors")
                 print("Store service lookup counts", store_service_lookups(root, events))
                 if dns:

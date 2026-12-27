@@ -298,6 +298,55 @@ def classify(name, original, current):
     return category(name)
 
 
+class ServiceActivity:
+    """Read only newly appended launchd records at each UI boundary.
+
+    Running at a boundary, having a registered endpoint and successfully
+    handling a request are three different observations. Never output an
+    arbitrary identifier, guest path or log message.
+    """
+    monitored = frozenset("""accountsd appleaccountd akd amsaccountsd
+        appstored itunesstored storekitd AppStore devicecheckd jetpackassetd
+        apsd trustd locationd fairplayd fairplayd.H2 CommCenter adprivacyd
+        symptomsd""".split())
+    clients = CLIENTS["store"] | CLIENTS["account"]
+
+    def __init__(self, root):
+        self.root = root
+        self.original = endpoints(root, "launchd.plist.orig")
+        self.current = endpoints(root, "launchd.plist")
+        self.positions = {}
+
+    def sample(self, lines, processes):
+        counts = Counter()
+        folder = self.root / "private/var/log"
+        running = sorted(self.monitored.intersection(processes))
+        if not folder.is_dir() or not folder.resolve().is_relative_to(self.root.resolve()):
+            return running, "log directory unavailable"
+        for log in folder.rglob("launchd.log"):
+            try:
+                if not log.is_file() or log.is_symlink() or not log.resolve().is_relative_to(folder.resolve()):
+                    continue
+                st = log.stat()
+                key = (st.st_dev, st.st_ino)
+                start = self.positions.get(key, 0)
+                if start > st.st_size:
+                    start = 0
+                    counts["truncated"] += 1
+                self.positions[key] = st.st_size
+                counts["files"] += 1
+                for line in lines(log, start, st.st_size):
+                    match = LOOKUP.search(line)
+                    if not match or match[2] not in self.clients:
+                        continue
+                    client = match[2].decode("ascii")
+                    service = classify(match[1].decode("ascii"), self.original, self.current)
+                    counts[f"{client} to {service}"] += 1
+            except OSError:
+                counts["unreadable"] += 1
+        return running, sorted(counts.items())
+
+
 def failed_lookups(root, lines, events=None, clients="store"):
     """Count launchd failures separately from references in service errors."""
     folder = root / "private/var/log"

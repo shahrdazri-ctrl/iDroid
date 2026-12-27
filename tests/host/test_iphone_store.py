@@ -690,6 +690,32 @@ class StoreTest(unittest.TestCase):
             self.assertEqual(session["store_service_lookups"](Path(work)),
                              [("amsaccountsd", 1), ("files", 1), ("other", 1)])
 
+    def test_service_intervals_count_only_new_complete_lines_for_known_clients(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            folder = root / "private/var/log"
+            folder.mkdir(parents=True)
+            log = folder / "launchd.log"
+            activity = session["iphone_services"].ServiceActivity(root)
+            def sample():
+                return activity.sample(session["event_lines"], {"AppStore", "akd", "name-not-in-allowlist"})
+            a = b"failed lookup: name = com.apple.xpc.amsaccountsd, requestor = AppStore[70]\n"
+            b = b"failed lookup: name = com.apple.hidden, requestor = Preferences[48]\n"
+            log.write_bytes(a + b"other\n" + b"partial ")
+            self.assertEqual(sample(), (["AppStore", "akd"], [("AppStore to amsaccountsd", 1), ("files", 1)]))
+            with log.open("ab") as out:
+                out.write(a + b + b + a.replace(b"AppStore", b"unknown"))
+            self.assertEqual(sample()[1], [("Preferences to other", 2), ("files", 1)])
+            self.assertEqual(sample()[1], [("files", 1)])
+            log.write_bytes(a)
+            self.assertEqual(sample()[1], [("AppStore to amsaccountsd", 1), ("files", 1), ("truncated", 1)])
+            log.rename(folder / "previous")
+            log.write_bytes(b)
+            self.assertEqual(sample()[1], [("Preferences to other", 1), ("files", 1)])
+            log.unlink()
+            log.symlink_to(folder / "previous")
+            self.assertEqual(sample()[1], [])
+
     def test_service_job_may_have_an_unrelated_label_and_a_known_executable(self):
         classify = session["iphone_services"].job_category
         job = {"Label": "com.apple.opaque", "ProgramArguments": ["/usr/libexec/runningboardd", "secret"]}
