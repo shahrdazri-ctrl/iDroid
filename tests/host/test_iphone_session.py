@@ -792,6 +792,19 @@ class SessionTest(unittest.TestCase):
                 (("PhotosFileProvider", "launchd kill"), 3), (("accountsd", "idle"), 1),
                 (("com.apple.DocumentManager.Service", "runningboardd kill"), 1), (("fairplayd.H2", "launchd kill"), 1)])
 
+    def test_startup_faults_are_separate_from_launchd_shutdown(self):
+        with tempfile.TemporaryDirectory() as temp:
+            events = Path(temp) / "events"
+            events.write_text(
+                "ikernel: app exit (pid 35 /System/Library/CoreServices/SpringBoard.app/SpringBoard) status 0xb\n"
+                "ikernel: app exit (pid 43 /usr/libexec/backboardd) status 0x6\n"
+                "ikernel: pid 37 (/usr/libexec/powerd, host 43) ended by pid 1 (launchd): signal 9\n"
+                "ikernel: app exit (pid 38 /usr/libexec/runningboardd) status 0x6 private text\n"
+                "ikernel: app exit (pid 39 /usr/libexec/other) status 0xb\n")
+            self.assertEqual(check["service_exits"](events), [
+                (("SpringBoard", "guest signal 11"), 1), (("backboardd", "guest signal 6"), 1),
+                (("powerd", "launchd kill"), 1)])
+
     def test_browser_exit_reasons_never_include_addresses(self):
         with tempfile.TemporaryDirectory() as temp:
             events = Path(temp) / "events"

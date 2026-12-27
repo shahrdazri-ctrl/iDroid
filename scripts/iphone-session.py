@@ -3478,6 +3478,8 @@ def service_exits(events):
              b"itunesstored", b"devicecheckd", b"AppStore", b"cameracaptured", b"Camera",
              b"fairplayd", b"fairplayd.H2", b"locationd", b"CommCenter", b"adprivacyd",
              b"networkserviceproxy", b"symptomsd",
+             b"SpringBoard", b"backboardd", b"runningboardd", b"powerd", b"thermalmonitord",
+             b"watchdogd", b"configd", b"usermanagerd", b"containermanagerd",
              b"MobileSafari", b"com.apple.WebKit.WebContent", b"com.apple.WebKit.Networking",
              b"com.apple.WebKit.GPU", b"SafariViewService")
     binary = b"(" + b"|".join(re.escape(name) for name in names) + b")"
