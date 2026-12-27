@@ -122,6 +122,10 @@ uint64_t eventlink_wait(uint32_t name, uint64_t* count, bool signal, int64_t tim
 // A new kernel-object port (thread, semaphore, ...) with a send right in the task's
 // space; returns its name.
 uint32_t kobject_port(mig::Kobj kind, uint64_t data);
+// A work interval and its flags travel with the send right. Neither an
+// exhausted space nor a stale name can identify a live group (return 0).
+uint32_t work_interval_port(uint64_t interval, uint32_t flags);
+uint64_t work_interval_id(uint32_t name, uint32_t* flags = nullptr);
 // A send right to IOKit's main port, the same port for every task.
 uint32_t io_main_port();
 // Includes rights queued in messages, not just names in a task's space.

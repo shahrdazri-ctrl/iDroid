@@ -2425,6 +2425,21 @@ int main(int argc, char** argv) {
     check(ipc::kobject_of(thread) == mig::Kobj::kNone, "a thread's port dies with it");
   }
 
+  // A local port name can be recycled. Interval identity belongs to the
+  // send right and keeps the complete id, separately from the create flags.
+  {
+    const uint64_t id = (uint64_t{91} << 32) | 41;
+    const uint32_t flags = 0x80000001u;
+    const uint32_t group = ipc::work_interval_port(id, flags);
+    uint32_t observed = 0;
+    check(group && ipc::work_interval_id(group, &observed) == id && observed == flags,
+          "work interval keeps its full creator, sequence and flags");
+    check(!ipc::work_interval_id(ipc::kTaskName) && !ipc::work_interval_id(0),
+          "task and null ports are not work intervals");
+    check(ipc::port_deallocate(group) == 0 && !ipc::work_interval_id(group),
+          "last release invalidates the work interval name");
+  }
+
   // Handle-only kernel objects (kWorkInterval, kAuditSession) must drop their backing
   // port on last send-right release and on task teardown rather than leaking orphans.
   {
@@ -4890,7 +4905,7 @@ int main(int argc, char** argv) {
     check(kr == 3 /*KERN_NO_SPACE*/ && dead.size() > 60000, "names used up: KERN_NO_SPACE");
     uint32_t again = ipc::port_allocate(1, &kr);
     check(again == 0 && kr == 3, "names used up: a new port is KERN_NO_SPACE too");
-    // A timer, a thread's port and a semaphore need a name here too: each is MACH_PORT_NULL, not the
+    // A timer, thread, work interval and semaphore need names here too: each is MACH_PORT_NULL, not the
     // MACH_PORT_DEAD a caller would take for a name, and none stays allocated without one. The table
     // holds 65536 ports, so a creation that stranded its port would run it out well within this loop.
     check(ipc::mk_timer_create() == 0, "names used up: a timer is MACH_PORT_NULL");
@@ -4898,8 +4913,9 @@ int main(int argc, char** argv) {
     for (int i = 0; i < 70000; ++i) {
       made += ipc::semaphore_create(0) != 0;
       made += ipc::kobject_port(mig::Kobj::kThread, 0) != 0;
+      made += ipc::work_interval_port(i + 1, 1) != 0;
     }
-    check(made == 0, "names used up: a semaphore and a thread port are MACH_PORT_NULL, none left behind");
+    check(made == 0, "names used up: semaphore, thread and work interval are MACH_PORT_NULL, none left behind");
     // A failed creation for any other kind (an IOSurface here) answers MACH_PORT_DEAD, not 0, and the
     // surface is released exactly once, by the failed insertion itself: the caller is not to release
     // it again (it would be released twice), so the surface stays usable until its client lets go.

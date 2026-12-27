@@ -99,6 +99,7 @@ struct ThreadHost {
   // startup_lock serializes the unstarted -> started transition with peer thread_set_mach_voucher.
   int32_t startup_lock;
   int32_t unstarted;
+  uint64_t work_interval;  // group joined by this thread, independent of port lifetime
 };
 static_assert(__builtin_offsetof(ThreadHost, host_x18) == 8);
 static_assert(__builtin_offsetof(ThreadHost, host_tpidr) == 48);

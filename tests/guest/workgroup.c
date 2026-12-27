@@ -4,12 +4,14 @@
 // a work group is a work interval in the kernel with a port that names it (libdispatch
 // traps if the port does not answer as one), and thread_policy_get's "default" flag tells
 // a real-time thread from an ordinary one (the HAL asks before changing an I/O context).
+#include <errno.h>
 #include <mach/mach.h>
 #include <mach/mach_time.h>
 #include <mach/thread_policy.h>
 #include <os/workgroup.h>
 #include <pthread.h>
 #include <stdio.h>
+#include <unistd.h>
 
 // Not in the iOS SDK's headers.
 extern int wg_copy_port(os_workgroup_t wg, mach_port_t* out) __asm("_os_workgroup_copy_port");
@@ -21,6 +23,47 @@ static int bad;
 static void check(int ok, const char* what) {
   printf("  %s: %s\n", what, ok ? "ok" : "WRONG");
   bad += !ok;
+}
+
+// Exercise Darwin's work_interval_ctl validation without libdispatch
+// turning an invalid join into a client crash. Operation numbers and
+// parameter sizes follow XNU bsd/sys/work_interval.h.
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+extern int syscall(int, ...);
+static int interval_ctl(unsigned op, uint64_t id, void* p, size_t n) {
+  return syscall(499, op, id, p, n) < 0 ? errno : 0;
+}
+#pragma clang diagnostic pop
+
+static void invalid_groups(void) {
+  struct { uint64_t id; mach_port_t port; uint32_t flags; } info = {0, 0, 1};
+  uint64_t timing[5] = {0};
+  check(interval_ctl(4, 1, &info, sizeof info) == EINVAL, "create refuses an existing id");
+  check(interval_ctl(5, mach_task_self(), NULL, 0) == EINVAL, "task port cannot join a work group");
+  check(interval_ctl(4, 0, &info, sizeof info) == 0 && MACH_PORT_VALID(info.port), "make joinable interval");
+  if (!MACH_PORT_VALID(info.port)) return;
+  check(interval_ctl(3, info.id, timing, sizeof timing) == EINVAL, "no notification before the first join");
+  check(interval_ctl(5, info.port, &info, 0) == EINVAL, "join has no parameter buffer");
+  check(interval_ctl(5, info.port, NULL, 0) == 0, "join a live work group");
+  check(interval_ctl(3, info.id + 1, timing, sizeof timing) == EINVAL, "notification must name the joined interval");
+  check(interval_ctl(3, info.id, timing, sizeof timing) == 0, "notify on a joined render thread");
+  check(interval_ctl(3, info.id, timing, sizeof timing - 1) == EINVAL, "no partial audio notification");
+  check(interval_ctl(3, info.id, (void*)1, sizeof timing) == EFAULT, "notification requires readable times");
+  check(interval_ctl(10, info.port, timing, 31) == EINVAL, "name needs a full buffer");
+  check(interval_ctl(11, info.port, timing, 4) == EINVAL, "workload needs a full header");
+  check(interval_ctl(5, 0, NULL, 0) == 0, "leave with the null port");
+  check(interval_ctl(3, info.id, timing, sizeof timing) == EINVAL, "no notification after leaving");
+  check(mach_port_deallocate(mach_task_self(), info.port) == KERN_SUCCESS, "release the last work group port");
+  check(interval_ctl(5, info.port, NULL, 0) == EINVAL, "cannot join a released group");
+
+  info.flags = 0;
+  check(interval_ctl(4, 0, &info, sizeof info) == 0 && !info.port, "private group implicitly joins its creator");
+  check(interval_ctl(4, 0, &info, sizeof info) == EALREADY, "private groups cannot nest");
+  check(interval_ctl(3, info.id, timing, sizeof timing) == 0, "creator can post timing");
+  check(interval_ctl(2, info.id + 1, NULL, 0) == EINVAL, "cannot destroy an unrelated group");
+  check(interval_ctl(2, info.id, NULL, 0) == 0, "destroy on the creator");
+  check(interval_ctl(2, info.id, NULL, 0) == EINVAL, "cannot destroy twice");
 }
 
 static void* member(void* p) {
@@ -55,6 +98,7 @@ static void* member(void* p) {
 }
 
 int main(void) {
+  invalid_groups();
   os_workgroup_t wg = os_workgroup_interval_create_with_workload_id("test", "com.apple.coreaudio.hal.iothread",
                                                                     OS_CLOCK_MACH_ABSOLUTE_TIME, NULL);
   check(wg != NULL, "work group with a workload id");

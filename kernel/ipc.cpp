@@ -145,6 +145,7 @@ struct Port {
   mig::Kobj kobj;
   uint64_t kobj_data;
   uint32_t io_next;  // another live attachment of the same registry node
+  uint32_t interval_flags;  // kWorkInterval, in the padding before interest_wake
   uint64_t interest_wake;     // generation-tagged wake port for IOKit notifications
   uint32_t interest_service;  // retained provider port for kIoInterest
   bool interest_active;       // the registration reply has been received
@@ -3150,6 +3151,29 @@ uint32_t io_main_port() {
   IpcHold h;
   g->ports[g->io_main_port].srights++;
   return insert_live(g->io_main_port, R_SEND);
+}
+
+uint32_t work_interval_port(uint64_t interval, uint32_t flags) {
+  IpcHold h;
+  const uint32_t id = try_alloc_port(Kind::kKobj);
+  if (!id) return 0;
+  Port& p = g->ports[id];
+  p.kobj = mig::Kobj::kWorkInterval;
+  p.kobj_data = interval;
+  p.interval_flags = flags;
+  p.srights = 1;
+  const uint32_t name = insert_live(id, R_SEND);
+  return name == kDead ? 0 : name;
+}
+
+uint64_t work_interval_id(uint32_t name, uint32_t* flags) {
+  IpcHold h;
+  Entry* e = entry(name);
+  if (!e || !e->send_urefs || e->dead_urefs || !port_alive(e->port, e->port_gen)) return 0;
+  const Port& p = g->ports[e->port];
+  if (p.kind != Kind::kKobj || p.kobj != mig::Kobj::kWorkInterval) return 0;
+  if (flags) *flags = p.interval_flags;
+  return p.kobj_data;
 }
 
 uint32_t kobject_port(mig::Kobj kind, uint64_t data) {

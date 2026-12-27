@@ -640,40 +640,92 @@ bool misc_call(Ctx& c, int n, const uint64_t* a, Sys* out) {
       // nothing is scheduled by them here. They exist as objects: a joinable one is a
       // port (libdispatch's workgroups are made of it and refuse a null one) that
       // remembers the flags it was created with.
+      // Interface and sizes from XNU bsd/sys/work_interval.h. A group
+      // copied between processes must name a live interval in the caller's
+      // port space. A null JOIN is the ordinary leave operation.
       const uint32_t op = static_cast<uint32_t>(a[0]);
+      const uint32_t port = static_cast<uint32_t>(a[1]);
+      uint64_t& current = c.th->work_interval;
       struct CreateParams { uint64_t id; uint32_t port, flags; };
       switch (op) {
+        case 2:  // DESTROY
+          if (!current || a[1] != current || a[2]) { *out = Sys::fail(d::EINVAL_); return true; }
+          current = 0;
+          *out = Sys::ok();
+          return true;
+        case 3: {  // NOTIFY: four timestamps and two flags words
+          // The audio render path does not need to take the IPC lock.
+          uint64_t timing[5];
+          if (!a[1] || !a[2] || a[3] < sizeof timing) { *out = Sys::fail(d::EINVAL_); return true; }
+          if (!copy_in(timing, a[2], sizeof timing)) { *out = Sys::fail(d::EFAULT_); return true; }
+          *out = current == a[1] && (current >> 32) == static_cast<uint32_t>(proc::self_pid())
+                     ? Sys::ok() : Sys::fail(d::EINVAL_);
+          return true;
+        }
         case 4: {  // CREATE2: struct work_interval_create_params, in/out
-          if (!a[2] || a[3] < sizeof(CreateParams)) { *out = Sys::fail(d::EINVAL_); return true; }
+          if (a[1] || !a[2] || a[3] < sizeof(CreateParams)) { *out = Sys::fail(d::EINVAL_); return true; }
           CreateParams p;
           if (!copy_in(&p, a[2], sizeof p)) { *out = Sys::fail(d::EFAULT_); return true; }
+          const bool joinable = p.flags & 1;
+          if (!joinable && current) { *out = Sys::fail(d::EALREADY_); return true; }
+          // Only the creating process can post timing, even when another
+          // task received a right to join the group.
           static std::atomic<uint32_t> next{1};
-          p.id = static_cast<uint64_t>(getpid()) << 32 | next.fetch_add(1);
-          p.port = (p.flags & 0x1 /*JOINABLE*/) ? ipc::kobject_port(mig::Kobj::kWorkInterval, p.flags) : 0;
+          p.id = static_cast<uint64_t>(proc::self_pid()) << 32 | next.fetch_add(1, std::memory_order_relaxed);
+          p.port = joinable ? ipc::work_interval_port(p.id, p.flags) : 0;
+          if (joinable && !p.port) { *out = Sys::fail(d::ENOMEM_); return true; }
           if (!copy_out(a[2], &p, sizeof p)) {
             if (p.port) ipc::port_deallocate(p.port);
             *out = Sys::fail(d::EFAULT_);
             return true;
           }
+          if (!joinable) current = p.id;
           *out = Sys::ok(0);
           return true;
         }
+        case 5: {  // JOIN
+          if (a[2]) { *out = Sys::fail(d::EINVAL_); return true; }
+          const uint64_t id = port ? ipc::work_interval_id(port) : 0;
+          if (port && !id) { *out = Sys::fail(d::EINVAL_); return true; }
+          current = id;
+          *out = Sys::ok();
+          return true;
+        }
         case 9: {  // GET_FLAGS: id is the port's name
-          uint64_t flags = 0;
-          if (!a[2] || a[3] < sizeof(CreateParams) ||
-              ipc::kobject_of(static_cast<uint32_t>(a[1]), &flags) != mig::Kobj::kWorkInterval) {
+          uint32_t flags;
+          if (!a[2] || a[3] < sizeof(CreateParams) || !ipc::work_interval_id(port, &flags)) {
             *out = Sys::fail(d::EINVAL_);
             return true;
           }
-          CreateParams p{0, static_cast<uint32_t>(a[1]), static_cast<uint32_t>(flags)};
+          CreateParams p{0, port, flags};
           if (!copy_out(a[2], &p, sizeof p)) { *out = Sys::fail(d::EFAULT_); return true; }
           *out = Sys::ok(0);
           return true;
         }
-        case 1: *out = Sys::fail(d::ENOTSUP_); return true;  // CREATE: removed from XNU
-        default:  // DESTROY, NOTIFY, JOIN, SET_NAME, SET_WORKLOAD_ID (its parameters stay as given)
-          *out = Sys::ok(0);
+        case 10: {  // SET_NAME
+          char name[32];
+          if (!a[2] || a[3] < sizeof name || !ipc::work_interval_id(port)) { *out = Sys::fail(d::EINVAL_); return true; }
+          int e = event_detail::read_string(a[2], name, sizeof name, copy_in);
+          *out = e ? Sys::fail(e) : Sys::ok();
           return true;
+        }
+        case 11: {  // SET_WORKLOAD_ID
+          struct { uint32_t flags, create_flags; uint64_t name, mask[2]; } workload;
+          if (!a[2] || a[3] < sizeof workload || !ipc::work_interval_id(port)) { *out = Sys::fail(d::EINVAL_); return true; }
+          if (!copy_in(&workload, a[2], sizeof workload)) { *out = Sys::fail(d::EFAULT_); return true; }
+          if (workload.name) {
+            char name[64];
+            if (int e = event_detail::read_string(workload.name, name, sizeof name, copy_in)) {
+              *out = Sys::fail(e);
+              return true;
+            }
+          }
+          // There is no host workload configuration to return. Preserve
+          // the existing policy while checking the in/out buffer.
+          *out = copy_out(a[2], &workload, sizeof workload) ? Sys::ok() : Sys::fail(d::EFAULT_);
+          return true;
+        }
+        default: *out = Sys::fail(d::ENOTSUP_); return true;  // also the removed CREATE
       }
     }
     case B_iopolicysys: {

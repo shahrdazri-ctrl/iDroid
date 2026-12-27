@@ -1334,6 +1334,7 @@ ThreadHost* thread_prepare() {
   th->altstack_flags = kDarwinSsDisable;
   th->can_restart = 0;
   th->thread_port_key = 0;
+  th->work_interval = 0;
   th->location_wait = nullptr;
   th->qos_policy_state = 0;
   th->nice_delta = INT32_MIN;
@@ -2650,6 +2651,7 @@ void guest_signals_on_fork(ThreadHost* th) {
     th->has_sigsuspend_restore = 0;
     th->can_restart = 0;
     th->thread_port_key = 0;
+    th->work_interval = 0;
     th->pthread_made = 0;  // the child's one thread is its main thread
     if (__atomic_exchange_n(&th->signals_disabled, 0, __ATOMIC_RELAXED))
       sync_host_sigmask(th->guest_sigmask);
@@ -2694,6 +2696,7 @@ void guest_signals_on_exec(ThreadHost* th) {
     th->altstack_size = 0;
     th->altstack_flags = kDarwinSsDisable;
     th->thread_port_key = 0;
+    th->work_interval = 0;
     th->pthread_made = 0;  // the new image's main thread
     if (__atomic_exchange_n(&th->signals_disabled, 0, __ATOMIC_RELAXED))
       sync_host_sigmask(th->guest_sigmask);
