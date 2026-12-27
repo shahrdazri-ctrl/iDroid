@@ -92,6 +92,37 @@ static void check_model(io_registry_entry_t entry) {
   check(matches_hw(entry, CFSTR("compatible"), "hw.model"), "registry board matches hw.model");
 }
 
+// Use the system's CFString entry points as well as the older fixed
+// buffer API. The two pairs of calls use different MIG routines.
+static void check_copy_paths(void) {
+  io_registry_entry_t (*lookup)(mach_port_t, CFStringRef) = dlsym(RTLD_DEFAULT, "IORegistryEntryCopyFromPath");
+  CFStringRef (*copy)(io_registry_entry_t, const char*) = dlsym(RTLD_DEFAULT, "IORegistryEntryCopyPath");
+  if (!lookup || !copy) {
+    puts("  CFString IOKit paths not exported on this system");
+    return;
+  }
+  const int before = bad;
+  const char* names[] = {"IOService:/IOResources", "IODeviceTree:/chosen", "IODeviceTree:/product"};
+  for (size_t i = 0; i < sizeof names / sizeof *names; ++i) {
+    CFStringRef path = CFStringCreateWithCString(NULL, names[i], kCFStringEncodingUTF8);
+    io_registry_entry_t legacy = IORegistryEntryFromPath(0, names[i]);
+    io_registry_entry_t found = path ? lookup(0, path) : 0;
+    uint64_t first = 0, second = 0;
+    check(legacy && found && !IORegistryEntryGetRegistryEntryID(legacy, &first) &&
+          !IORegistryEntryGetRegistryEntryID(found, &second) && first == second, "CF and C lookup agree");
+    CFStringRef result = found ? copy(found, i ? "IODeviceTree" : "IOService") : NULL;
+    check(result && CFEqual(path, result), "CF hardware path round trip");
+    if (result) CFRelease(result);
+    if (found) IOObjectRelease(found);
+    if (legacy) IOObjectRelease(legacy);
+    if (path) CFRelease(path);
+  }
+  io_registry_entry_t absent = lookup(0, CFSTR("IOService:/NoSuchTestDevice"));
+  check(!absent, "CF hardware lookup returns no device on a miss");
+  if (absent) IOObjectRelease(absent);
+  if (bad == before) puts("CFString hardware path checks passed");
+}
+
 static void check_resource(const char* path, const char* cls) {
   io_registry_entry_t entry = IORegistryEntryFromPath(0, path);
   io_service_t service = IOServiceGetMatchingService(0, IOServiceMatching(cls));
@@ -103,6 +134,7 @@ static void check_resource(const char* path, const char* cls) {
 }
 
 int main(void) {
+  check_copy_paths();
   io_registry_entry_t resources = IORegistryEntryFromPath(0, "IOService:/IOResources");
   check(resources != 0, "IOService:/IOResources found");
   if (resources) IOObjectRelease(resources);

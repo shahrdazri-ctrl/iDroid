@@ -1804,6 +1804,85 @@ static void* alloc_guest_ool(size_t size) {
   return nullptr;
 }
 
+static void test_copy_registry_paths(uint64_t board, const std::string& long_path) {
+  // MIG io_registry_entry_from_path_ool: one memory descriptor even for
+  // an inline path, then NDR, the variable string and the byte count.
+  auto lookup = [](const char* path, const void* bytes, uint32_t size, uint32_t count,
+                   mig::Kobj kind = mig::Kobj::kIoMain) {
+    std::string body;
+    put32(body, 1);
+    put64(body, reinterpret_cast<uint64_t>(bytes));
+    put32(body, 1u << 24);
+    put32(body, size);
+    put64(body, 0);
+    putCStr(body, path);
+    put32(body, count);
+    mig::Request rq{};
+    rq.id = 2886;
+    rq.bits = 0x80000000u;
+    rq.body = reinterpret_cast<const uint8_t*>(body.data());
+    rq.size = 24 + body.size();
+    rq.data = rq.body + 28;
+    rq.data_size = body.size() - 28;
+    mig::ReplySpec out;
+    if (!iokit::serve(kind, rq, out)) out.ret = 0x7fffffff;
+    return out;
+  };
+  auto result = [](const mig::ReplySpec& reply, int32_t code, uint32_t port) {
+    int32_t value = -1;
+    if (reply.payload.size() == 4) memcpy(&value, reply.payload.data(), 4);
+    return !reply.ret && value == code && reply.ports.size() == 1 && reply.ports[0] == port;
+  };
+  auto reverse = [](uint64_t node, const char* plane) {
+    std::string req;
+    putCStr(req, plane);
+    mig::Request rq{};
+    rq.id = 2885;
+    rq.kobj_data = node;
+    rq.data = reinterpret_cast<const uint8_t*>(req.data());
+    rq.data_size = req.size();
+    mig::ReplySpec out;
+    if (!iokit::serve(mig::Kobj::kIoObject, rq, out)) out.ret = 0x7fffffff;
+    return out;
+  };
+  const int32_t invalid = static_cast<int32_t>(0xe00002c2);
+  auto got = lookup("IOService:/D27AP", nullptr, 0, 0);
+  expect("copy path finds same board", result(got, 0, 0x4000 + board), 1);
+  got = lookup("IOService:/absent", nullptr, 0, 0);
+  expect("copy missing returns a null port", result(got, kIOReturnNotFound, 0), 1);
+  expect("copy lookup needs the main port", lookup("IOService:/", nullptr, 0, 0, mig::Kobj::kIoObject).ret,
+         static_cast<int32_t>(0xe00002c1));
+  expect("empty copy request", lookup("", nullptr, 0, 0).ret, invalid);
+  expect("copy rejects mismatched sizes", lookup("", nullptr, 40, 41).ret, invalid);
+  expect("copy bounds before reading", lookup("", nullptr, 4194305, 4194305).ret,
+         static_cast<int32_t>(0xe00002e1));
+  auto path = reverse(board, "IOService");
+  std::string data(path.payload.begin(), path.payload.end());
+  expect("short reverse includes empty descriptor", !path.ret && path.has_ool && !path.ool_len &&
+         data.size() >= 12 && cstrFrom(data) == "IOService:/D27AP" && !u32At(data, data.size() - 4), 1);
+  expect("copy refuses plane mismatch", reverse(board, "IODeviceTree").ret, invalid);
+  const uint32_t n = long_path.size() + 1;
+  auto mem = static_cast<char*>(alloc_guest_ool(n));
+  expect("map long hardware path", mem && n > 4096, 1);
+  if (!mem) return;
+  memcpy(mem, long_path.c_str(), n);
+  got = lookup("", mem, n - 1, n - 1);
+  expect("copy requires final terminator", result(got, invalid, 0), 1);
+  got = lookup("", mem, n, n);
+  expect("long hardware path", got.ports.size() == 1 && got.ports[0] >= 0x4000 && result(got, 0, got.ports[0]), 1);
+  if (got.ports.size() == 1 && got.ports[0] >= 0x4000) {
+    std::string request;
+    putCStr(request, "IOService");
+    expect("fixed path buffer cannot hold the long path", ask(2826, got.ports[0] - 0x4000, request), invalid);
+    path = reverse(got.ports[0] - 0x4000, "IOService");
+    data.assign(path.payload.begin(), path.payload.end());
+    expect("long path returned out of line without terminator", !path.ret && path.has_ool && path.ool &&
+           path.ool_len == n - 1 && !memcmp(path.ool, long_path.data(), path.ool_len) &&
+           data.size() == 16 && cstrFrom(data).empty() && u32At(data, 12) == n - 1, 1);
+  }
+  munmap(mem, n);
+}
+
 static void test_gpu_pci_ids() {
   std::string match, plane, ask_vendor, ask_device;
   putCStr(match, "<dict><key>IOProviderClass</key><string>IOAcceleratorES</string></dict>");
@@ -3305,9 +3384,18 @@ int main() {
       if (key == "id") value = Val(98);
       if (key == "chain") value = Val::arrOf({Val("AppleCamera"), Val("IOService")});
     }
+    std::string long_path = "IOService:/D27AP";
+    Val deep;
+    for (int i = 0; i < 18; ++i) {
+      std::string part(235, 'x');
+      long_path += "/" + part;
+      Val node = Val::dictOf({{"name", Val(part)}, {"class", Val("IOService")}, {"id", Val(200 + i)}, {"planes", Val(1)}});
+      if (i) node.dict.emplace_back("children", Val::arrOf({deep}));
+      deep = std::move(node);
+    }
     Val expert = platform;
     for (auto& [key, value] : expert.dict)
-      if (key == "children") value = Val::arrOf({sibling, power, branch, diagnostics, camera});
+      if (key == "children") value = Val::arrOf({sibling, power, branch, diagnostics, camera, deep});
     Val fw = rootVal;
     for (auto& [key, value] : fw.dict)
       if (key == "children") value = Val::arrOf({expert, dtRoot});
@@ -3344,6 +3432,7 @@ int main() {
       expect("same root in both planes", by_path("IODeviceTree:/") == ped, 1);
       expect("explicit platform path", by_path("IOService:/IOPlatformExpertDevice") == ped, 1);
       auto arm = verify("AppleARMPE", "IOService:/D27AP", ped);
+      test_copy_registry_paths(arm, long_path);
       auto res = verify("IOResources", "IOService:/IOResources", ped);
       expect("saved resource path", by_path("IOService:/D27AP/IOResources") == res, 1);
       verify("IOHIDSystem", "IOService:/IOResources/IOHIDSystem", res);

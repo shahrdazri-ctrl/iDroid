@@ -574,6 +574,8 @@ class StoreTest(unittest.TestCase):
                 b"[profile 1] match agx 0\n[profile 1] path resources 1\n"
                 b"[profile 1] path resource-child 0\n[profile 1] path diagnostics 1\n"
                 b"[profile 2] path input 0\n[profile 2] path diagnostics.private 0\n"
+                b"[profile 1] copy-from platform 1\n[profile 5] copy-to chosen 1\n"
+                b"[profile 1] copy-from platform.private 1\n[profile 3] copy-to /private 0\n"
                 b"[profile 1] match agx/private 0\n[profile 1] path resources/private 1\n"
                 b"[profile 5] path other 0\n[profile 8] sysctl cpu 2\n"
                 b"[profile 1] sysctl cluster1 2\n[profile 7] path chosen 1\n[profile 8] path relative 0\n"
@@ -590,6 +592,7 @@ class StoreTest(unittest.TestCase):
                 "AppStore registry match agx absent": 1, "AppStore registry path resources present": 1,
                 "AppStore registry path resource-child absent": 1, "AppStore registry path diagnostics present": 1,
                 "appstored registry path input absent": 1,
+                "AppStore registry copy-from platform present": 1, "nsurlsessiond registry copy-to chosen present": 1,
                 "nsurlsessiond registry path other absent": 1, "appleaccountd sysctl cpu absent": 1,
                 "AppStore sysctl cluster1 absent": 1, "akd registry path chosen present": 1,
                 "appleaccountd registry path relative absent": 1,

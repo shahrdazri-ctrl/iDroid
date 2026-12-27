@@ -93,7 +93,8 @@ inline const char* path_group(std::string_view path) {
 }
 
 inline void registry(const char* operation, std::string_view key, bool present) {
-  auto group = std::string_view(operation) == "path" ? path_group(key) : registry_group(key);
+  std::string_view op(operation);
+  auto group = op == "path" || op == "copy-from" || op == "copy-to" ? path_group(key) : registry_group(key);
   logf("[profile %u] %s %s %u", g_log_selector, operation, group, present ? 1u : 0u);
 }
 

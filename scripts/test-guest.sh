@@ -36,6 +36,9 @@ for t in $TESTS; do
   if guest_out=$(IDROID_PREPARE=skip scripts/run.sh "/usr/local/bin/$t" 2>&1) &&
      printf '%s\n' "$guest_out" | grep -q '^done$'; then
     echo "ok      $t"
+    if [ "$t" = deviceid ] && printf '%s\n' "$guest_out" | grep -qx 'CFString hardware path checks passed'; then
+      echo "ok      CFString hardware path checks"
+    fi
   else
     echo "FAILED  $t"
     if [ "$t" = swiftapp ]; then printf '%s\n' "$guest_out" | tail -40; fi

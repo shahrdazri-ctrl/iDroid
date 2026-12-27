@@ -154,7 +154,7 @@ static void test_log_init_and_is_log_file() {
   check(!is_log_file(fd1, nullptr), "is_log_file returns false when kLogFd is a pipe");
   check(!is_log_file(-1, p1), "is_log_file by path returns false when kLogFd is a pipe");
   logf("pipe fallback check");
-  char pbuf[512]{};
+  char pbuf[1024]{};
   const int rfl = fcntl(pfd[0], F_GETFL);
   if (rfl >= 0) fcntl(pfd[0], F_SETFL, rfl | O_NONBLOCK);
   ssize_t pn = read(pfd[0], pbuf, sizeof pbuf - 1);
@@ -174,6 +174,8 @@ static void test_log_init_and_is_log_file() {
   profile_log::registry("path", "IOService:/IOResources/IOKitDiagnostics.private", false);
   profile_log::registry("path", "IOService:/IOResources.private", false);
   profile_log::registry("path", "IOService:/AppleARMPE/private.example", false);
+  profile_log::registry("copy-from", "IOService:/AppleARMPE/private.example", true);
+  profile_log::registry("copy-to", "IODeviceTree:/chosen/private.example", true);
   profile_log::registry("match", "AGXAccelerator", false);
   profile_log::registry("match", "IOAcceleratorES", true);
   profile_log::sysctl("hw.perflevel1.physicalcpu", 2);
@@ -183,6 +185,7 @@ static void test_log_init_and_is_log_file() {
                           "[profile 4] path resources 1\n[profile 4] path resource-child 0\n"
                           "[profile 4] path power 1\n[profile 4] path input 0\n[profile 4] path resource-child 0\n"
                           "[profile 4] path service 0\n[profile 4] path platform 0\n"
+                          "[profile 4] copy-from platform 1\n[profile 4] copy-to chosen 1\n"
                           "[profile 4] match agx 0\n[profile 4] match graphics 1\n[profile 4] sysctl cluster1 2\n";
   check(pn == sizeof expected - 1 && !memcmp(pbuf, expected, sizeof expected - 1),
         "profile log omits private query names and all values");

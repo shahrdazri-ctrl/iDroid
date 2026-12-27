@@ -115,6 +115,10 @@ constexpr int32_t kIOReturnNoDevice = static_cast<int32_t>(0xe00002c0);
 constexpr int32_t kIOReturnExclusiveAccess = static_cast<int32_t>(0xe00002c5);
 constexpr int32_t kIOReturnNoMemory = static_cast<int32_t>(0xe00002bd);
 constexpr int32_t kIOReturnNoSpace = static_cast<int32_t>(0xe00002db);
+constexpr int32_t kIOReturnNotPrivileged = static_cast<int32_t>(0xe00002c1);
+constexpr int32_t kIOReturnMessageTooLarge = static_cast<int32_t>(0xe00002e1);
+// XNU osfmk/device/device.defs, io_string_inband_t (includes the NUL).
+constexpr uint32_t kRegistryPathInline = 4096;
 
 // The built-in panel the framebuffer service reports: CLI --panel override or the root's device (identity.h).
 #define kPanelWidth (g_panel_width ? g_panel_width : identity::get().panel_width)
@@ -2574,6 +2578,18 @@ class Reader {
   explicit Reader(const Request& rq) : p_(rq.data), end_(rq.data + rq.data_size) {}
   uint32_t u32() { uint32_t v; memcpy(&v, p_, 4); p_ += 4; return v; }
   uint64_t u64() { uint64_t v; memcpy(&v, p_, 8); p_ += 8; return v; }
+  // A variable MIG string followed by a fixed-size tail. Empty and
+  // malformed strings differ for the out-of-line registry path calls.
+  bool path_string(std::string& s, uint32_t limit, uint32_t tail = 0) {
+    if (end_ - p_ < 8 || u32()) return false;
+    const uint32_t n = u32();
+    if (!n || n > limit) return false;
+    const uint32_t padded = (n + 3) & ~3u;
+    if (end_ - p_ != padded + tail || p_[n - 1] || memchr(p_, 0, n - 1)) return false;
+    s.assign(reinterpret_cast<const char*>(p_), n - 1);
+    p_ += padded;
+    return true;
+  }
   std::string cstr() {  // c_string[*:N]: offset, count, bytes (count includes the NUL)
     if (end_ - p_ < 8) { p_ = end_; return {}; }
     u32();
@@ -6462,6 +6478,44 @@ bool serve(Kobj kind, const Request& rq, ReplySpec& out) {
       out.ports.push_back(iterator_port({}));
       return true;
     }
+    case 2886: {  // io_registry_entry_from_path_ool (IORegistryEntryCopyFromPath)
+      if (kind != Kobj::kIoMain) { out.ret = kIOReturnNotPrivileged; return true; }
+      // device.defs: a memory descriptor even when the path fits inline,
+      // then NDR, the string and the descriptor's byte count.
+      if (!(rq.bits & 0x80000000u) || rq.size < 24 + 4 + 16 + 8 || !rq.body) {
+        out.ret = kIOReturnBadArgument;
+        return true;
+      }
+      uint32_t descriptors, bytes;
+      uint64_t addr;
+      memcpy(&descriptors, rq.body, 4);
+      memcpy(&addr, rq.body + 4, 8);
+      memcpy(&bytes, rq.body + 16, 4);
+      std::string p;
+      if (descriptors != 1 || rq.body[15] != 1 || !rd.path_string(p, kRegistryPathInline, 4) ||
+          rd.u32() != bytes || (p.empty() && !bytes)) {
+        out.ret = kIOReturnBadArgument;
+        return true;
+      }
+      if (p.empty()) {
+        if (bytes > (4u << 20)) { out.ret = kIOReturnMessageTooLarge; return true; }
+        p.resize(bytes);
+        if (!trap::copy_in(p.data(), addr, bytes)) { out.ret = 1; return true; }  // KERN_INVALID_ADDRESS
+        if (p.back() || memchr(p.data(), 0, bytes - 1)) {
+          out.ports.push_back(0);
+          out.u32(kIOReturnBadArgument);
+          return true;
+        }
+        p.pop_back();
+      }
+      int i = from_path(p);
+      if (log_services()) profile_log::registry("copy-from", p, i >= 0);
+      // With the descriptor consumed, the lookup status is the separate
+      // result field in a successful complex MIG reply.
+      out.ports.push_back(object_port(i));
+      out.u32(i >= 0 ? 0 : kIOReturnNotFound);
+      return true;
+    }
     case 2809: {  // io_registry_entry_from_path
       std::string p = rd.cstr();
       int i = from_path(p);
@@ -6501,12 +6555,32 @@ bool serve(Kobj kind, const Request& rq, ReplySpec& out) {
       out.cstr(loc, strlen(loc) + 1);
       return true;
     }
+    case 2885:  // io_registry_entry_get_path_ool (IORegistryEntryCopyPath)
     case 2826: {  // io_registry_entry_get_path(plane)
       if (!need_node()) return true;
-      std::string plane = rd.cstr();
+      std::string plane;
+      if (rq.id == 2826) plane = rd.cstr();
+      else if (!rd.path_string(plane, 128)) { out.ret = kIOReturnBadArgument; return true; }
       if (!(g_nodes[node].planes & plane_bit(plane))) { out.ret = kIOReturnBadArgument; return true; }
       std::string p = path_of(node, plane);
-      out.cstr(p.c_str(), p.size() + 1);
+      if (rq.id == 2826) {
+        // The older io_string_t is fixed at 512 bytes including the NUL.
+        if (p.size() >= 512) { out.ret = kIOReturnBadArgument; return true; }
+        out.cstr(p.c_str(), p.size() + 1);
+        return true;
+      }
+      if (log_services()) profile_log::registry("copy-to", p, true);
+      out.has_ool = true;
+      if (p.size() < kRegistryPathInline) {
+        out.cstr(p.c_str(), p.size() + 1);
+      } else {
+        // The CFString byte count excludes the NUL in the OOL form.
+        g_ool.assign(p.begin(), p.end());
+        out.ool = g_ool.data();
+        out.ool_len = static_cast<uint32_t>(g_ool.size());
+        out.cstr("", 1);
+      }
+      out.u32(out.ool_len);
       return true;
     }
     case 2829: {  // io_registry_entry_in_plane
