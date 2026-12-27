@@ -118,6 +118,9 @@ service tree attached to the common platform root, the path, parent,
 child and reverse lookups passed. Seven damaged firmware fixtures
 that previously passed the version check were repaired on the next
 refresh. A second refresh left each repaired registry unchanged.
+The [installed iPhone guest](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/52064237493/job/160986794614)
+passed the device profile test including the standard IOResources
+path, the 35-job firmware check and the network tests.
 
 ## Apple Account and apps on ARM64 Linux
 
@@ -855,6 +858,13 @@ layout or measure performance on an S23 Ultra.
   allocations per operation in a 100-iteration repeat. It measures the
   warm configuration check alone. It excludes firmware extraction,
   boot and application launch.
+- In four 100-iteration runs of `BenchmarkRefreshPhoneRegistry` with
+  384 simulated peripherals on Linux, the warm firmware check went
+  from 36,306 to 5,041 allocations and from about 2.12 MB to 0.64 MB
+  per refresh. The full registry reader still handles migrations. The
+  warm reader checks the complete input for decoding errors and
+  retains just the fields used for the repair decision. This measures
+  one startup step on a host CPU.
 
 ## Camera recovery
 
@@ -1080,6 +1090,15 @@ irregular cycles. Measurement mode separated
 the channels better than the default but produced a quiet signal. These
 are software guest results on a shared Linux runner. The Android defaults
 do not force a smaller buffer in AVAudioSession.
+
+In the [line output comparison](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/52063317245/job/160985074161),
+only the disposable driver changed its terminal and transport labels.
+The default mix still showed 2.1 and 4.1 dB of separation. Measurement
+mode at 1,024 frames again separated the two tones but peaked at
+−54.7 dBFS on the left. The 256-frame pass had five silent intervals,
+the longest 58.25 ms. The shipping driver keeps its original route.
+The same session reached the Apple Account identifier field in
+Settings and the registration age question. No data was entered.
 
 When background playback keeps the speaker connection alive, returning
 from Settings reconnects it. AudioLink now refreshes the pitch and start
