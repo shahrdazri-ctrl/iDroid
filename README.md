@@ -74,6 +74,11 @@ save any open work and restart iOS. In the [Linux tests](docs/s23-validation.md)
 the button appeared with full Vulkan composition. Results on a physical
 S23 Ultra are still unverified.
 
+In the [native product test](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/52025656557/job/160867098564)
+the App Store showed **Cannot Connect**. Apple Media Services reported
+**Failed to fetch hardware info** even though the app saw the iPhone 14
+profile. A working connection alone does not establish service support.
+
 **Find iPhone apps** works before iOS starts. In S23 Lab, open
 **Apple Account and apps**, choose a region and select **Top free apps**
 or **Top paid apps**. You can also type an app name and choose **Search**.

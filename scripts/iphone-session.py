@@ -2103,7 +2103,11 @@ def app_platform(docs, reboot):
     for title, flag in zip(("iPhone 14 machine", "iOS", "iPhone model", "phone idiom",
                             "outside Catalyst", "outside iOS on Mac", "3x scale"), flags):
         print("DevProbe  platform", title, STATUS[flag])
-    print("DevProbe  platform expected points", STATUS[flags[8 if reboot else 7]])
+    standard = reboot or os.getenv("IDROID_STORE_IPHONE14") == "1"
+    print("DevProbe  platform expected points", STATUS[flags[8 if standard else 7]])
+    for title, flag in zip(("machine", "board", "product", "target", "OS release", "OS components",
+                            "processor counts", "memory present"), read("profile", 8)):
+        print("DevProbe  public profile", title, STATUS[flag])
     request = read("request", 2)
     print("DevProbe  Apple ID request created", STATUS[request[0]], "empty scopes", STATUS[request[1]])
     print("DevProbe  network path", route_summary(read("restarted-network" if reboot else "network", 9)))

@@ -248,6 +248,29 @@ private func checkAppPlatform() {
     }
     let device = UIDevice.current
     let process = ProcessInfo.processInfo
+    // Ordinary app-visible profile only. Do not request a serial number,
+    // vendor identifier or any credentials. None of these checks can
+    // establish whether a service will authorize the device.
+    func matches(_ key: String, _ expected: String) -> Bool {
+        var bytes = [UInt8](repeating: 0, count: 64)
+        var size = bytes.count
+        let rc = bytes.withUnsafeMutableBytes { buffer in
+            sysctlbyname(key, buffer.baseAddress, &size, nil, 0)
+        }
+        return rc == 0 && size == expected.utf8.count + 1 &&
+               bytes.prefix(size).elementsEqual(Array(expected.utf8) + [0])
+    }
+    let version = process.operatingSystemVersion
+    let parts = device.systemVersion.split(separator: ".").compactMap { Int($0) }
+    let release = [version.majorVersion, version.minorVersion, version.patchVersion]
+    sessionResult("profile", [
+        matches("hw.machine", "iPhone14,7"), matches("hw.model", "D27AP"),
+        matches("hw.product", "iPhone14,7"), matches("hw.target", "D27AP"),
+        matches("kern.osproductversion", device.systemVersion),
+        parts == release || (version.patchVersion == 0 && parts == Array(release.prefix(2))),
+        process.processorCount >= process.activeProcessorCount && process.activeProcessorCount > 0,
+        process.physicalMemory > 0
+    ])
     let bounds = UIScreen.main.bounds.size
     let portrait = CGSize(width: min(bounds.width, bounds.height), height: max(bounds.width, bounds.height))
     sessionResult("platform", [

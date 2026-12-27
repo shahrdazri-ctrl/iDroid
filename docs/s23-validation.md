@@ -337,6 +337,21 @@ received a storefront, then a StoreKit error while requesting a TestFlight
 card. It did not confirm a return to Home, so no native store launch was
 tested in that run.
 
+The [direct TestFlight product check](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/52025656557/job/160867098564)
+reached Cannot Connect. The fixed phrase “failed to fetch hardware info”
+occurred 24 times in the temporary guest diagnostics. Eight occurrences
+followed the privacy screen, nine accompanied the native product link,
+five accompanied the HTTPS link and two occurred during StoreKit checks.
+Fourteen of the lines mentioned Apple Media Services error 12. These
+counts include repeated reports of the same error. They do not identify
+the missing information or establish how many requests failed.
+
+In the same guest, apps saw the iPhone 14 machine name, an iPhone
+interface, iOS and the expected display size. The network path had
+IPv4 and DNS. StoreKit 2 returned a storefront and both product sheets
+showed a welcome screen. No Get button, installation or launch was
+confirmed. The test never supplied an Apple Account or accepted terms.
+
 The [offline audio test](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/51980017682/job/160714989759)
 used AVAudioEngine to mix 16 stereo tracks at 48 kHz. DevProbe exported
 the audio, reopened it and checked the stereo samples on both boots.

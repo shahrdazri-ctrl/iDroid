@@ -220,6 +220,7 @@ MEDIA_TERMS = (b"bag", b"configuration", b"storefront", b"account", b"authentica
                b"timeout", b"timed out", b"certificate", b"download", b"service unavailable",
                b"request cancelled", b"request canceled")
 MEDIA_REASONS = (b"failed to fetch hardware info", b"hardware information unavailable",
+                 b"mescal failed",
                  b"device not supported", b"missing required parameter",
                  b"invalid country", b"invalid storefront")
 MEDIA_REASON = re.compile(rb"(?<![.\w@/-])(?:" + b"|".join(map(re.escape, MEDIA_REASONS)) + rb")\b")

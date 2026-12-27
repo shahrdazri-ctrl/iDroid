@@ -635,7 +635,7 @@ class StoreTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as work:
             path = Path(work) / "events"
             path.write_bytes(
-                b"AMSErrorDomain Code=12 Failed to fetch hardware info hidden@example.invalid\n"
+                b"AMSErrorDomain Code=12 Mescal Failed Failed to fetch hardware info hidden@example.invalid\n"
                 b"AMSFailureReason=Failed to fetch hardware info device=private\n"
                 b"AMSErrorDomain Code=314, device not supported private\n"
                 b"AMSErrorDomain Code=1 invalid country hidden@example.invalid\n"
@@ -643,6 +643,7 @@ class StoreTest(unittest.TestCase):
                 b"AMSErrorDomain Code=12 Failed to fetch hardware info")
             self.assertEqual(dict(session["store_error_signals"](path)), {
                 "AMS 12 mentions failed to fetch hardware info": 1,
+                "AMS 12 mentions mescal failed": 1, "mescal failed": 1,
                 "AMS 314 mentions device not supported": 1,
                 "AMS 1 mentions invalid country": 1, "AMSErrorDomain": 3,
                 "AMSErrorDomain 12": 1, "AMSErrorDomain 314": 1, "AMSErrorDomain 1": 1,
