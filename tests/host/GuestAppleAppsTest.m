@@ -144,6 +144,24 @@ static void lookupDeadline(void) {
 static void checks(void) {
   NSArray *expected = @[@"account.apple.com", @"appleid.cdn-apple.com", @"idmsa.apple.com", @"gsa.apple.com"];
   assert([accountHosts() isEqualToArray:expected]);
+  NSArray *store = @[@"itunes.apple.com", @"amp-api-edge.apps.apple.com",
+                     @"is1-ssl.mzstatic.com", @"apptrailers.itunes.apple.com"];
+  assert([storeContentHosts() isEqualToArray:store]);
+  const char board[] = "Board";
+  const char list[] = "Board\0Phone\0";
+  CFDataRef profile = CFDataCreate(NULL, (const UInt8 *)list, sizeof list);
+  assert(profilePropertyMatches(profile, board, sizeof board));
+  assert(!profilePropertyMatches(profile, "Boar", sizeof "Boar"));
+  assert(!profilePropertyMatches(profile, "Phone", sizeof "Phone"));
+  assert(!profilePropertyMatches(profile, list, sizeof list));
+  assert(!profilePropertyMatches(profile, board, 0));
+  assert(!profilePropertyMatches(CFSTR("Board"), board, sizeof board));
+  assert(!profilePropertyMatches(NULL, board, sizeof board));
+  CFRelease(profile);
+  profile = CFDataCreate(NULL, (const UInt8 *)board, sizeof board - 1);
+  assert(profilePropertyMatches(profile, board, sizeof board));
+  assert(!profilePropertyMatches(profile, board, sizeof board - 1));
+  CFRelease(profile);
   uint32_t agent[8] = {0xfeedfacf, 0x0100000c, 0, 2, 1, 8};
   assert(agentHeaderPresent(agent, 40) && !agentHeaderPresent(agent, 39));
   agent[5] = 4096;

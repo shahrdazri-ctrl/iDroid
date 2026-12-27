@@ -65,7 +65,7 @@ public final class AppleWireTest extends Instrumentation {
                 check(Installer.openAppleLink(c, AppleLink.command(invitation)), "invite");
                 read(reader, "[t4142636430313233]");
                 check(Installer.checkNetwork(c, Device.PHONE, true), "account check");
-                read(reader, "Y");
+                read(reader, "Z");
                 check(Installer.checkNetwork(c, Device.PHONE, false), "DNS check");
                 read(reader, "D");
                 check(!Installer.checkNetwork(c, Device.PAD, true), "wrong device");

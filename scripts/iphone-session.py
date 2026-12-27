@@ -67,7 +67,7 @@ def processes(kernel):
 
 
 def command(directory, value):
-    if value not in (b"P", b"I", b"K", b"Y", b"U", b"T", b"M", b"G", b"H", b"O"):
+    if value not in (b"P", b"I", b"K", b"Y", b"Z", b"U", b"T", b"M", b"G", b"H", b"O"):
         raise ValueError("unexpected session action")
     # Exercise the Android share-link format using GarageBand's public
     # product number. The guest receives no user-supplied URL or receipt.
@@ -86,6 +86,13 @@ def signal_fifo(path, value):
 
 
 def report(data):
+    if data.startswith(b"IXAS"):
+        if len(data) != 29 or not re.fullmatch(rb"[+DST-]{8}[+?-]{2}", data[19:]):
+            raise RuntimeError("invalid store or hardware report")
+        for label, code in zip(("model and board", "hardware and service paths"), data[27:].decode("ascii")):
+            print(f"Local iPhone  {label}  {STATUS[code]}")
+        content_transport(data[23:27], "Store diagnostic")
+        data = b"IXAC" + data[4:23]
     if data.startswith(b"IXAC"):
         if len(data) != 23 or not re.fullmatch(rb"[+DST-]{4}", data[19:]):
             raise RuntimeError("invalid sign-in transport report")
@@ -155,8 +162,12 @@ def system_resolver(home):
 def store_transport(home):
     """Report TLS availability separately from the App Store UI test."""
     states = session_flags(home / "root/private/var/idroid/session-content", rb"[+DST-]{4}")
+    return content_transport(states, "Store content")
+
+
+def content_transport(states, label):
     for name, code in zip(("public listing", "web catalog", "artwork", "trailers"), states.decode("ascii")):
-        print(f"Store content  TLS  {name}  {STATUS[code]}")
+        print(f"{label}  TLS  {name}  {STATUS[code]}")
     return states == b"++++"
 
 
@@ -2353,9 +2364,9 @@ def request_service_report(proc, home):
     check = home / "network-check.report"
     fd = os.open(check, os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_RDONLY, 0o600)
     try:
-        command(home, b"Y")
-        wait_for(proc, 30, lambda: os.fstat(fd).st_size >= 23)
-        data = os.read(fd, 24)
+        command(home, b"Z")
+        wait_for(proc, 30, lambda: os.fstat(fd).st_size >= 29)
+        data = os.read(fd, 30)
     finally:
         os.close(fd)
         check.unlink()

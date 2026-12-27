@@ -429,7 +429,7 @@ final class Installer {
     static boolean checkNetwork(Context c, Device device, boolean apple) {
         return device.ios() && Device.current(c) == device && device.installed(c)
                 && (!apple || device == Device.PHONE)
-                && signal(new File(device.home(c), "quick-actions.fifo"), (byte)(apple ? 'Y' : 'D'));
+                && signal(new File(device.home(c), "quick-actions.fifo"), (byte)(apple ? 'Z' : 'D'));
     }
 
     static boolean setOrientationLocked(Context c, Device device, boolean locked) {

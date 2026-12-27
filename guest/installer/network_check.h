@@ -3,6 +3,7 @@
 #import <Foundation/Foundation.h>
 #include "network_addresses.h"
 #import "apple_path.h"
+#import "hardware_check.h"
 
 // A fixed destination. Even a server redirect must not trigger a second request.
 @interface IDroidNetworkCheck : NSObject <NSURLSessionDataDelegate>
@@ -176,13 +177,17 @@ static BOOL hasSignInAgent(void) {
 // One explicitly requested connectivity check. No account APIs, app downloads,
 // user-supplied URLs, cookies, credentials, persistent cache or redirects.
 // K retains V and its original set of destinations. Y also checks the four
-// sign-in TLS endpoints, after the panel obtains separate, explicit consent.
-static void checkAppleServices(int fd, BOOL signInTLS, void (^finish)(char)) {
+// sign-in TLS endpoints. Only Z includes the store content hosts and
+// local profile checks, after the panel lists them and the user opts in.
+static void checkAppleServices(int fd, char command, void (^finish)(char)) {
+  BOOL store = command == 'Z';
+  BOOL signInTLS = command == 'Y' || store;
   dlopen("/System/Library/Frameworks/CoreServices.framework/CoreServices", RTLD_LAZY);
   LSApplicationWorkspace *ws = [NSClassFromString(@"LSApplicationWorkspace") defaultWorkspace];
   char local[] = {'I', 'X', 'A', 'C', hasSignInAgent() ? '+' : '-', registeredApp(ws, kAppleStoreApp),
                   registeredApp(ws, kTestFlightApp)};
   size_t offset = signInTLS ? 0 : 3;
+  if (store) local[3] = 'S';
   if (!signInTLS) local[3] = 'V';
   size_t count = sizeof local - offset;
   if (write(fd, local + offset, count) != (ssize_t)count) { finish('-'); return; }
@@ -191,14 +196,15 @@ static void checkAppleServices(int fd, BOOL signInTLS, void (^finish)(char)) {
                                 @"https://testflight.apple.com/", @"https://www.icloud.com/"];
   NSURLSession *session = diagnosticSession();
   dispatch_queue_t queue = dispatch_queue_create("dev.idroid.service-check", DISPATCH_QUEUE_SERIAL);
-  // Header requests (4), TestFlight metadata (1), reachability (7), TLS (4).
-  __block struct { char codes[16]; } result = {{0}};
-  NSUInteger length = signInTLS ? 16 : 12;
-  __block NSUInteger remaining = sites.count + 2 + (signInTLS ? 1 : 0);
+  // Header requests (4), TestFlight metadata (1), reachability (7),
+  // account TLS (4), store TLS (4), profile (2).
+  __block struct { char codes[22]; } result = {{0}};
+  NSUInteger length = store ? 22 : signInTLS ? 16 : 12;
+  __block NSUInteger remaining = sites.count + 2 + (signInTLS ? 1 : 0) + (store ? 2 : 0);
   void (^publish)(void) = ^{
     remaining = 0;
     for (NSUInteger i = 0; i < length; i++)
-      if (!result.codes[i]) result.codes[i] = i < 5 || i >= 12 ? 'T' : '?';
+      if (!result.codes[i]) result.codes[i] = i < 5 || (i >= 12 && i < 20) ? 'T' : '?';
     write(fd, result.codes, length - 1);
     finish(result.codes[length - 1]);
   };
@@ -207,6 +213,24 @@ static void checkAppleServices(int fd, BOOL signInTLS, void (^finish)(char)) {
       if (!remaining) return;
       if (codes.length == 4) memcpy(result.codes + 12, codes.bytes, 4);
       if (--remaining == 0) publish();
+    });
+  }
+  if (store) {
+    checkSecureTransport(storeContentHosts(), queue, ^(NSData *codes) {
+      if (!remaining) return;
+      if (codes.length == 4) memcpy(result.codes + 16, codes.bytes, 4);
+      if (--remaining == 0) publish();
+    });
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+      @autoreleasepool {
+        struct { char codes[2]; } hardware;
+        checkHardwareProfile(hardware.codes);
+        dispatch_async(queue, ^{
+          if (!remaining) return;
+          memcpy(result.codes + 20, hardware.codes, 2);
+          if (--remaining == 0) publish();
+        });
+      }
     });
   }
   // Keep reachability and the listing independent of the four header
@@ -300,7 +324,7 @@ static void checkNetwork(char command) {
   dispatch_time_t deadline = dispatch_time(DISPATCH_TIME_NOW, 10 * NSEC_PER_SEC);
   dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
     @autoreleasepool {
-      if (command != 'D') { checkAppleServices(fd, command == 'Y', finish); return; }
+      if (command != 'D') { checkAppleServices(fd, command, finish); return; }
       write(fd, guestInterfaceUp() ? "+" : "-", 1);
       char dns = diagnosticLookup(deadline, ^BOOL{ return resolvesName("example.com."); });
       if (dns == 'T') { finish(dns); return; }

@@ -168,8 +168,10 @@ public class AppleAppsTest {
             Dialog check = latest();
             String message = ((TextView) check.findViewById(android.R.id.message)).getText().toString();
             for (String host : new String[]{"account.apple.com", "appleid.cdn-apple.com", "idmsa.apple.com",
-                    "gsa.apple.com", "apps.apple.com", "testflight.apple.com", "icloud.com", "itunes.apple.com"})
+                    "gsa.apple.com", "apps.apple.com", "testflight.apple.com", "icloud.com", "itunes.apple.com",
+                    "amp-api-edge.apps.apple.com", "is1-ssl.mzstatic.com", "apptrailers.itunes.apple.com"})
                 assertTrue(host, message.contains(host));
+            assertTrue(message.contains(check.getContext().getString(R.string.apple_content_consent)));
             check.cancel();
             idle();
             actions.setActive(false);
@@ -793,6 +795,31 @@ public class AppleAppsTest {
                 ClassParameter.from(Device.class, Device.PHONE), ClassParameter.from(boolean.class, true));
         ReflectionHelpers.setStaticField(NetworkCheck.class, "current", check);
         return check;
+    }
+
+    @Test public void localHardwareAndStoreTlsResultsAreIndependent() throws IOException {
+        prepare();
+        Application app = RuntimeEnvironment.getApplication();
+        NetworkCheck check = pendingCheck();
+        String stages = "++-+R+++++-++++++++";
+        String hardware = app.getString(R.string.apple_profile_help);
+        String connection = app.getString(R.string.apple_tls_help);
+        String ok = app.getString(R.string.net_ok);
+        String normal = app.getString(R.string.apple_profile_report, ok, ok);
+        for (String suffix : new String[]{"++++++", "++S-++", "++++-+", "++++?-", "DST-??"}) {
+            String details = ReflectionHelpers.callInstanceMethod(check, "appleReport",
+                    ClassParameter.from(Context.class, app), ClassParameter.from(String.class, "IXAS" + stages + suffix));
+            assertTrue(details.contains("amp-api-edge.apps.apple.com"));
+            assertTrue(details.contains("gsa.apple.com"));
+            assertEquals(suffix.endsWith("++"), details.contains(normal));
+            assertEquals(suffix.substring(4).contains("-"), details.contains(hardware));
+            assertEquals(!suffix.startsWith("++++"), details.contains(connection));
+        }
+        String old = ReflectionHelpers.callInstanceMethod(check, "appleReport",
+                ClassParameter.from(Context.class, app), ClassParameter.from(String.class, "IXAC" + stages));
+        assertTrue(old.contains("gsa.apple.com"));
+        assertFalse(old.contains("amp-api-edge.apps.apple.com"));
+        assertFalse(old.contains(normal));
     }
 
     @Test public void oldAppleServiceReportDoesNotFollowAnIphoneRestart() throws IOException {

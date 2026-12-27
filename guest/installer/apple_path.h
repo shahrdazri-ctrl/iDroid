@@ -53,6 +53,11 @@ static NSArray<NSString *> *accountHosts(void) {
   return @[@"account.apple.com", @"appleid.cdn-apple.com", @"idmsa.apple.com", @"gsa.apple.com"];
 }
 
+static NSArray<NSString *> *storeContentHosts(void) {
+  return @[@"itunes.apple.com", @"amp-api-edge.apps.apple.com",
+           @"is1-ssl.mzstatic.com", @"apptrailers.itunes.apple.com"];
+}
+
 static void checkSecureTransport(NSArray<NSString *> *hosts, dispatch_queue_t queue,
                                  void (^complete)(NSData *)) {
   __block struct { char status[4]; } checks = {{0}};

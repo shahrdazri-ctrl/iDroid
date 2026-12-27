@@ -52,10 +52,17 @@ account management or iCloud, choose **Apple Account and iCloud on the web
 even before iOS has started. Web sign-in does not sign the guest in to
 Settings, the App Store or TestFlight.
 
-**Check Apple services**
-tests helper files, registrations and connectivity from inside the guest,
-including TLS to the four [Apple Account hosts](https://support.apple.com/en-gb/101555).
-It cannot establish whether Apple will authorize a sign-in.
+**Check Apple services** compares the iPhone model and board reported
+by iOS with its hardware registry. It also checks system paths, the
+sign-in helper and app registrations. If the local hardware checks
+fail, save your work and restart iOS. Startup can restore missing entries
+from the saved firmware. No hardware values leave the guest during
+these checks.
+
+Review the destinations before tapping **Run check**. The report separates
+TLS connections to the four [Apple Account hosts](https://support.apple.com/en-gb/101555)
+from four App Store content hosts. Successful connections cannot
+establish whether Apple will authorize sign-in or a download.
 
 On an older iPhone installation the menu may offer **Repair sign-in helper**.
 This prepares the missing component from the matching firmware. Restart

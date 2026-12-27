@@ -82,4 +82,8 @@
     <string name="catalog_unavailable">无法打开目录。请检查网络连接和地区，或在 Android 中浏览 apps.apple.com。</string>
     <string name="catalog_review">请在 App Store 中查看价格和可用性。登录和下载由 Apple 在 iOS 中处理。受保护的 App 无法在此运行。</string>
     <string name="catalog_web">打开网页</string>
+    <string name="apple_content_consent">在本地检查 iPhone 型号、主板和系统服务。测试与 itunes.apple.com、amp-api-edge.apps.apple.com、is1-ssl.mzstatic.com 和 apptrailers.itunes.apple.com 的 TLS 连接。硬件检查不会向 Apple 发送任何数据。</string>
+    <string name="apple_profile_report">iPhone 本地检查\n型号与主板信息一致 · %1$s\n硬件与服务路径 · %2$s</string>
+    <string name="apple_profile_help">请保存工作并重启 iOS。启动时会检查本地硬件记录，并可从已保存的固件中修复缺失的条目。</string>
+    <string name="apple_content_report">App Store 连接（TLS）\nitunes.apple.com · %1$s\namp-api-edge.apps.apple.com · %2$s\nis1-ssl.mzstatic.com · %3$s\napptrailers.itunes.apple.com · %4$s</string>
 </resources>

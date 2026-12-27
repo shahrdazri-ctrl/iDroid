@@ -103,6 +103,7 @@ final class NetworkCheck {
             return;
         }
         String consent = apple ? a.getString(R.string.apple_consent) + "\n\n" + a.getString(R.string.apple_tls_consent)
+                + "\n\n" + a.getString(R.string.apple_content_consent)
                 : a.getString(R.string.net_consent, device.system);
         dialog.setMessage(host(a) + consent)
                 .setPositiveButton(R.string.net_run, (d, w) -> run(a, device, apple)).show();
@@ -220,11 +221,25 @@ final class NetworkCheck {
                 registration(c, codes.charAt(1)), registration(c, codes.charAt(2)),
                 status(c, codes.charAt(3)), status(c, codes.charAt(4)),
                 status(c, codes.charAt(5)), status(c, codes.charAt(6)));
+        boolean store = NetworkReport.hasStoreChecks(codes);
+        if (store) {
+            String hardware = codes.substring(NetworkReport.STORE_STAGES);
+            details += "\n\n" + c.getString(R.string.apple_profile_report,
+                    status(c, hardware.charAt(0)), status(c, hardware.charAt(1)));
+            if (hardware.indexOf('-') >= 0) details += "\n\n" + c.getString(R.string.apple_profile_help);
+        }
         if (NetworkReport.hasAccountTLS(codes)) {
-            String tls = codes.substring(NetworkReport.APPLE_PATH_STAGES);
+            String tls = codes.substring(NetworkReport.APPLE_PATH_STAGES, NetworkReport.ACCOUNT_STAGES);
             details += "\n\n" + c.getString(R.string.apple_tls_report, status(c, tls.charAt(0)),
                     status(c, tls.charAt(1)), status(c, tls.charAt(2)), status(c, tls.charAt(3)));
-            if (!"++++".equals(tls)) details += "\n\n" + c.getString(R.string.apple_tls_help);
+            boolean issue = !"++++".equals(tls);
+            if (store) {
+                String content = codes.substring(NetworkReport.ACCOUNT_STAGES, NetworkReport.STORE_STAGES);
+                details += "\n\n" + c.getString(R.string.apple_content_report, status(c, content.charAt(0)),
+                        status(c, content.charAt(1)), status(c, content.charAt(2)), status(c, content.charAt(3)));
+                issue |= !"++++".equals(content);
+            }
+            if (issue) details += "\n\n" + c.getString(R.string.apple_tls_help);
         }
         if (codes.length() >= NetworkReport.APPLE_PATH_STAGES) {
             boolean v4 = codes.charAt(9) == '+', v6 = codes.charAt(10) == '+';

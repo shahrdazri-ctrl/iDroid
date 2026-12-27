@@ -142,6 +142,19 @@ class SessionTest(unittest.TestCase):
             self.assertNotIn("private", output.getvalue())
             self.assertNotIn("nope", output.getvalue())
 
+    def test_combined_report_keeps_hardware_and_transport_independent(self):
+        base = b"IXAS++-R+DH+++-++++++++"
+        with contextlib.redirect_stdout(io.StringIO()) as output:
+            self.assertEqual(check["report"](base + b"+DST+-"), "++-R+DH+++-++++")
+            self.assertIn("Local iPhone  model and board  ok", output.getvalue())
+            self.assertIn("hardware and service paths  unavailable", output.getvalue())
+            self.assertIn("Store diagnostic  TLS  artwork  TLS error", output.getvalue())
+            self.assertIn("gsa.apple.com  ok", output.getvalue())
+            for invalid in (b"+++", b"+++++S", b"private", b"++++++\n", b"++++\xff-", b"++H+++"):
+                with self.assertRaises(RuntimeError):
+                    check["report"](base + invalid)
+            self.assertNotIn("private", output.getvalue())
+
     def test_cpu_compositor_uses_panel_options_even_with_metal_apps(self):
         render = check["rendering_args"]
         self.assertEqual(render(False), ["--system-env", "CA_DISABLE_ASYNCHRONOUS=1"])
@@ -886,7 +899,7 @@ class SessionTest(unittest.TestCase):
             path.unlink()
             os.mkfifo(path, 0o600)
             with open(path, "rb", buffering=0, opener=lambda p, flags: os.open(p, flags | os.O_NONBLOCK)) as reader:
-                for value in (b"K", b"Y", b"P", b"I", b"T", b"U", b"M", b"H", b"O"):
+                for value in (b"K", b"Y", b"Z", b"P", b"I", b"T", b"U", b"M", b"H", b"O"):
                     check["command"](path.parent, value)
                     self.assertEqual(reader.read(1), value)
                 check["command"](path.parent, b"G")

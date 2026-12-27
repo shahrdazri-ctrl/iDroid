@@ -42,12 +42,10 @@ static void checkPublishedService(void) {
 
 // The metadata lookup, catalog and artwork can take different routes.
 // Use the public web catalog's endpoints, never a credential or HTTP
-// request. This probe is compiled only for a disposable iPhone session.
+// request. This early observation runs only on a disposable iPhone.
 static void checkStoreContent(void) {
-  NSArray<NSString *> *hosts = @[@"itunes.apple.com", @"amp-api-edge.apps.apple.com",
-                                 @"is1-ssl.mzstatic.com", @"apptrailers.itunes.apple.com"];
   dispatch_queue_t queue = dispatch_queue_create("dev.idroid.tests.content", DISPATCH_QUEUE_SERIAL);
-  checkSecureTransport(hosts, queue, ^(NSData *states) {
+  checkSecureTransport(storeContentHosts(), queue, ^(NSData *states) {
     if (states.length == 4)
       [states writeToFile:@"/private/var/idroid/session-content" atomically:YES];
   });

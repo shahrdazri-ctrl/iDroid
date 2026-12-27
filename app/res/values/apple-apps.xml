@@ -82,4 +82,8 @@
     <string name="catalog_unavailable">Couldn’t open the catalog. Check your connection and region, or browse apps.apple.com in Android.</string>
     <string name="catalog_review">Check price and availability in the App Store. Apple handles sign-in and downloads in iOS. Protected apps cannot run here.</string>
     <string name="catalog_web">Web page</string>
+    <string name="apple_content_consent">Check the iPhone model, board and system services locally. Test TLS to itunes.apple.com, amp-api-edge.apps.apple.com, is1-ssl.mzstatic.com and apptrailers.itunes.apple.com. The hardware checks send no data to Apple.</string>
+    <string name="apple_profile_report">Local iPhone checks\nModel and board agree · %1$s\nHardware and service paths · %2$s</string>
+    <string name="apple_profile_help">Save your work and restart iOS. Startup checks the local hardware records and can repair missing entries from the saved firmware.</string>
+    <string name="apple_content_report">App Store connections (TLS)\nitunes.apple.com · %1$s\namp-api-edge.apps.apple.com · %2$s\nis1-ssl.mzstatic.com · %3$s\napptrailers.itunes.apple.com · %4$s</string>
 </resources>

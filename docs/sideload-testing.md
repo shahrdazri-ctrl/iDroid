@@ -943,12 +943,23 @@ Proposed release criteria for the tested set:
 In **S23 Lab → Settings → Apps → Apple Account and apps → Check Apple services**,
 review the listed destinations before starting the test. A working web page can
 coexist with a blocked authentication server. The report includes independent
-TLS handshakes to the [four account hosts listed by Apple](https://support.apple.com/en-gb/101555).
+TLS handshakes to the [four account hosts listed by Apple](https://support.apple.com/en-gb/101555)
+and four hosts for listings, the web catalog, artwork and trailers.
 These use the guest's certificate checks and send no application data. A pass
 confirms connectivity to that host at test time. It gives no account access.
 If the iPhone restarts or Android changes its default network during
 the check, S23 Lab discards the outdated service report. Open **Check
 Apple services** again to test the new connection.
+
+The local iPhone checks compare the model and board from sysctl with
+the two registry planes. They also look up the root, platform driver,
+chosen, product and IOResources entries. Only two status flags return
+to Android. A skipped check gives no evidence about the hardware.
+When a local check fails, save your work and restart iOS. Startup
+checks the saved registry against the retained firmware even when the
+version stamp is current. The repair leaves healthy entries alone on
+subsequent boots. Apple Media Services can still report “Failed to
+fetch hardware info” when the local model and board checks pass.
 
 Test a signed-out launch, offline launch, cancelled sign-in and service timeout
 before any account-dependent flow. In apps you maintain, show the local first screen

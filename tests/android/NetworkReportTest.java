@@ -69,6 +69,23 @@ public final class NetworkReportTest {
         apple("IXAC++-+R+++++-++++++R+", true, null);
         apple("IXAC++-+R+++++-+++++++--", true, null);
         apple("IXXX++-+R+++++-++++++++", true, null);
+        String base = "++-+R+++++-++++";
+        String store = "IXAS" + base + "++++";
+        apple("IXAS", false, null);
+        apple("IXAS++-", false, "++-TTTTT???????TTTTTTTT??");
+        apple(store, false, base + "++++TTTT??");
+        apple(store + "+DST", false, base + "+++++DST??");
+        apple(store + "++++-", false, base + "++++++++-?");
+        apple(store + "++++++", true, base + "++++++++++");
+        apple(store + "+S-D?-", true, base + "+++++S-D?-");
+        apple(store + "++++S+", true, null);
+        apple(store + "+++++++", true, null);
+        apple(store + "R+++++", true, null);
+        String all = NetworkReport.appleStages(store + "++++++");
+        if (!NetworkReport.hasAccountTLS(all) || !NetworkReport.hasStoreChecks(all)
+                || NetworkReport.hasStoreChecks(NetworkReport.appleStages("IXAC" + base + "++++"))
+                || NetworkReport.APPLE_SIZE != 29)
+            throw new AssertionError("store and account versions");
         if (!NetworkReport.hasAccountTLS(NetworkReport.appleStages("IXAC++-+R+++++-++++++++"))
                 || NetworkReport.hasAccountTLS(NetworkReport.appleStages("V++-+R+++++-++++"))
                 || !NetworkReport.routeIssue(NetworkReport.appleStages("IXAC++-+R+++++-++-+++++"))
