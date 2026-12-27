@@ -2659,13 +2659,16 @@ def observe_store_sheet(frames, active):
           "confirmed" if iphone_store.matching_point(*points) else "unconfirmed")
 
 
-def same_process_store_sheet(proc, kernel, frames):
+def same_process_store_sheet(proc, kernel, frames, *, before_store=False):
     """Observe the public controller in the app that completed the StoreKit 2 query."""
     def active():
         return not frames.closed and foreground(kernel, b"D") and "DevRunner" in processes(kernel)
 
     if (not disposable_store() or os.getenv("IDROID_STORE_SHEET") != "1"
-            or os.getenv("IDROID_STORE_AFTER_STOREKIT") == "1" or not active()):
+            or (os.getenv("IDROID_STORE_AFTER_STOREKIT") == "1") != before_store or not active()):
+        return
+    if before_store and (os.getenv("IDROID_STORE_OVERLAY") == "1" or os.getenv("IDROID_STORE_TRANSFER") == "1"
+                         or "AppStore" in processes(kernel)):
         return
     docs = developer_documents(kernel.parent / "root/private/var")
     if not docs:
@@ -2677,7 +2680,8 @@ def same_process_store_sheet(proc, kernel, frames):
     outcome = docs / "DevProbe-sheet"
     if any(p.exists() or p.is_symlink() for p in (marker, outcome)):
         raise RuntimeError("The same-process StoreKit comparison requires a fresh fixture")
-    print("StoreKit comparison  requesting TestFlight in the app with a storefront")
+    print("StoreKit comparison  requesting TestFlight in the app with a storefront",
+          "before App Store launch" if before_store else "after App Store launch")
     before = frames.count
     marker.touch(exist_ok=False)
     try:
@@ -2796,6 +2800,11 @@ def storekit_first(proc, kernel, sock, frames):
         store_transfers(proc, kernel, frames)
     if os.getenv("IDROID_STORE_OVERLAY") == "1":
         store_recommendation(proc, kernel, frames)
+        home_button(proc, kernel, sock, 20)
+    elif os.getenv("IDROID_STORE_SHEET") == "1" and os.getenv("IDROID_STORE_TRANSFER") != "1":
+        # Observe the same public controller on a fresh root before a
+        # native launch can change first-run state. No input on the sheet.
+        same_process_store_sheet(proc, kernel, frames, before_store=True)
         home_button(proc, kernel, sock, 20)
     else:
         home_button(proc, kernel, sock)

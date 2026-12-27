@@ -1059,10 +1059,21 @@ class StoreTest(unittest.TestCase):
             for path in doc.glob("DevProbe-*"):
                 path.unlink()
             front.side_effect = [True, True]
-            with mock.patch.dict(os.environ, IDROID_STORE_OVERLAY="1"), \
-                    mock.patch.dict(query.__globals__, store_recommendation=mock.Mock()) as context:
+            with mock.patch.dict(os.environ, IDROID_STORE_OVERLAY="1", IDROID_STORE_SHEET="1"), \
+                    mock.patch.dict(query.__globals__, store_recommendation=mock.Mock(),
+                                    same_process_store_sheet=mock.Mock()) as context:
                 query(*args)
                 context["store_recommendation"].assert_called_once_with(None, kernel, self.frames)
+                context["same_process_store_sheet"].assert_not_called()
+            home.assert_called_with(*args[:3], 20)
+            for path in doc.glob("DevProbe-*"):
+                path.unlink()
+            front.side_effect = [True, True]
+            with mock.patch.dict(os.environ, IDROID_STORE_SHEET="1"), \
+                    mock.patch.dict(query.__globals__, same_process_store_sheet=mock.Mock()) as context:
+                query(*args)
+                context["same_process_store_sheet"].assert_called_once_with(None, kernel, self.frames,
+                                                                            before_store=True)
             home.assert_called_with(*args[:3], 20)
 
     def test_product_welcome_only_reports_known_terms_in_both_reads(self):
@@ -1171,11 +1182,17 @@ class StoreTest(unittest.TestCase):
                                  processes=lambda *_: {"DevRunner"}, observe_store_sheet=observe,
                                  wait_for=mock.Mock(side_effect=answer)) as context:
                 front.write_bytes(b"-+++")
+                compare(*args, before_store=True)
                 for key in env:
                     with mock.patch.dict(os.environ, {key: "0"}):
                         compare(*args)
                 with mock.patch.dict(os.environ, IDROID_STORE_AFTER_STOREKIT="1"):
                     compare(*args)
+                    for key in ("IDROID_STORE_TRANSFER", "IDROID_STORE_OVERLAY"):
+                        with mock.patch.dict(os.environ, {key: "1"}):
+                            compare(*args, before_store=True)
+                    with mock.patch.dict(compare.__globals__, processes=lambda *_: {"DevRunner", "AppStore"}):
+                        compare(*args, before_store=True)
                 for data in (b"---+", b"+++-", b"+?++", b"++++private"):
                     front.write_bytes(data)
                     compare(*args)
@@ -1189,6 +1206,13 @@ class StoreTest(unittest.TestCase):
                     self.assertFalse(marker.exists())
                 with self.assertRaisesRegex(RuntimeError, "fresh fixture"):
                     compare(*args)
+                result.unlink()
+                with mock.patch.dict(os.environ, IDROID_STORE_AFTER_STOREKIT="1"):
+                    compare(*args, before_store=True)
+                    self.assertEqual(observe.call_count, 2)
+                    self.assertFalse(marker.exists())
+                    with self.assertRaisesRegex(RuntimeError, "fresh fixture"):
+                        compare(*args, before_store=True)
                 get.assert_not_called()
                 touch.assert_not_called()
 

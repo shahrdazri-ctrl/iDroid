@@ -195,8 +195,8 @@ private final class Recommendation: NSObject, SKOverlayDelegate {
 
 // Compare the same public TestFlight sheet as LaunchProbe, this time
 // after Storefront.current and the payment queue both returned a region
-// in this process. A fresh host-side marker selects this comparison only
-// after a native store error. Never inspect accounts or invoke a purchase.
+// in this process. A fresh host-side marker selects this comparison before
+// first launch or after a store error. Never inspect accounts or invoke a purchase.
 @MainActor
 private func compareStoreSheet() async {
     let files = FileManager.default

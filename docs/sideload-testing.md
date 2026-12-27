@@ -571,9 +571,13 @@ before opening the App Store on a fresh guest. This compares the payment
 queue and StoreKit 2 in one process, returns to Home and then runs the
 same App Store checks. DevProbe also runs its normal graphics, network
 and local app tests. The comparison alone cannot isolate a timing effect
-from a change in storefront availability. With **store_sheet** enabled,
-the test reuses the earlier DevProbe results and runs LaunchProbe only
-if the store still shows the connection error.
+from a change in storefront availability. Combining **store_after_storekit**
+with **store_sheet** also asks DevProbe to present Apple's TestFlight
+product controller before the first App Store launch. The runner checks
+the screen without tapping it, returns to Home and then tests the native
+store. LaunchProbe checks the same product in another process only if
+the native store shows a confirmed connection error without a Get request.
+The transfer and recommendation comparisons skip this early sheet.
 
 Use **store_transfer** to add a foreground and a background
 URLSession download before the native launch. The disposable DevProbe
@@ -609,7 +613,7 @@ the legacy payment queue has a storefront before and after the StoreKit 2
 query and three seconds later. It records only availability. When both
 StoreKit 2 and the settled queue have a storefront, the runner asks the
 foreground DevProbe to load the public TestFlight page in that same
-process. This comparison is skipped if DevProbe ran before the store.
+process. DevProbe never requests a second sheet after the store launch.
 LaunchProbe then requests the same product in a separate process. Both
 use Apple's [product controller](https://developer.apple.com/documentation/storekit/skstoreproductviewcontroller).
 The test observes each sheet without touching its controls. A sheet
