@@ -414,6 +414,14 @@ Camera app opened the rear stream and the test source sent 359 frames.
 Its Photographic Styles screen was still visible. The test did not
 verify a changing viewfinder or a physical camera.
 
+The [ultra-wide repeat](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/52027331506/job/160868231466)
+passed after removing distortion expansion for the processed ultra-wide
+stream. CameraProbe selected that lens and verified Full HD output. The
+source sent nine frames. LaunchProbe registered both taps, including one
+after 30 seconds. The stock Camera opened the back stream and received
+the Photographic Styles setup screen. The test did not verify that a
+changing image appeared behind it.
+
 In [apps mode](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/51985971415/job/160738953956),
 LaunchProbe reached the foreground and created its local record. The
 first tap did not register, stopping the run before the video check.
@@ -659,6 +667,13 @@ layout or measure performance on an S23 Ultra.
 
 ## Display and startup checks
 
+- The ARM64 Linux VM compared the original linear scan to the
+  build-time index for 160 system property names. All 20,498 comparisons
+  matched, including malformed names and both CPU topologies. Across nine
+  alternating trials, the median time to resolve 20,000 names drawn from
+  the tables fell from 656.7 ms to 16.3 ms. The same number of absent
+  names took 1,059.6 ms and 5.6 ms respectively. This QEMU test isolated
+  name lookup. It excludes property values, system calls and app startup.
 - Home swipes and ordinary scrolling now use the same refresh limit.
   Android 16 and 17 UI tests covered a 120 Hz guest, focus loss, a
   refresh preference change during a swipe, 60 and 30 Hz thermal limits,

@@ -328,8 +328,23 @@ static void check_guest_copy() {
   vm::g_guest_hi = old_hi;
 }
 
+// Every synthetic OID should continue to refer to the same entry,
+// including entries reached through a collision in either name index.
+static_assert([] {
+  using namespace idroid::trap;
+  for (const auto& e : kEntries)
+    if (optional_name(e.name) || kNames.find(e.name) != &e) return false;
+  for (const auto& e : kHwOptionalEntries)
+    if (!optional_name(e.name) || kOptionalNames.find(e.name) != &e) return false;
+  return true;
+}());
+
 static void test_hw_optional_features() {
   using namespace idroid::trap;
+  check(!kOptionalNames.find("hw.optional.arm6"), "a prefix does not match");
+  check(!kOptionalNames.find("hw.optional.arm64x"), "an extra suffix does not match");
+  check(!kOptionalNames.find({"hw.optional.arm64\0", 18}), "a trailing null is part of the query");
+  check(kOptionalNames.find({"hw.optional.arm64x", 17}) == kHwOptionalEntries, "bounded query");
   const uint64_t old_hi = idroid::vm::g_guest_hi;
   idroid::vm::g_guest_hi = UINT64_MAX;
   struct Case {
@@ -351,7 +366,7 @@ static void test_hw_optional_features() {
   // Exercise an 8-byte int64_t buffer (as .NET's cpufeatures.c passes to sysctlbyname)
   // as well as a 4-byte int32_t buffer, and verify the returned length is 4 bytes.
   for (const auto& tc : cases) {
-    const Entry* e = by_hw_optional_name(tc.name, strlen(tc.name));
+    const Entry* e = kOptionalNames.find(tc.name);
     char what[96];
     snprintf(what, sizeof what, "%s exists and matches host HWCAP", tc.name);
     if (!e) {

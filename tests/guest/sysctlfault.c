@@ -6,6 +6,7 @@
 #include <errno.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <string.h>
 #include <sys/mman.h>
 #include <sys/sysctl.h>
 #include <unistd.h>
@@ -41,6 +42,22 @@ int main(void) {
   size_t olen = sizeof oid;
   errno = 0;
   assert(__sysctl(n2o, 2, oid, &olen, bad, 7) == -1 && errno == EFAULT);
+
+  // Compare name and numeric lookups for classic, synthetic, and optional
+  // feature OIDs. None of these values should change between the calls.
+  const char* keys[] = {"hw.ncpu", "hw.activecpu", "hw.optional.arm64", "hw.optional.neon",
+                        "kern.osproductversion", "hw.model", "hw.machine"};
+  for (unsigned i = 0; i < sizeof keys / sizeof keys[0]; ++i) {
+    const char* key = keys[i];
+    char named[80], numeric[80];
+    size_t n = sizeof named, m = sizeof numeric;
+    olen = sizeof oid;
+    assert(__sysctlbyname(key, strlen(key), named, &n, NULL, 0) == 0 && n > 0);
+    assert(__sysctl(n2o, 2, oid, &olen, (void*)key, strlen(key) + 1) == 0);
+    assert(olen > 0 && olen <= sizeof oid && olen % sizeof(int) == 0);
+    assert(__sysctl(oid, (u_int)(olen / sizeof(int)), numeric, &m, NULL, 0) == 0);
+    assert(n == m && n <= sizeof named && memcmp(named, numeric, n) == 0);
+  }
 
   val = 0;
   len = sizeof val;

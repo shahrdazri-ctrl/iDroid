@@ -11,9 +11,11 @@
 #include <unistd.h>
 
 #include <pthread.h>
+#include <bit>
 #include <cstdio>
 #include <cstring>
 #include <ctime>
+#include <string_view>
 #include <vector>
 
 #include "bluetooth.h"
@@ -93,7 +95,45 @@ const char* boot_session_uuid() {
   return g_boot_session_uuid;
 }
 
-const Entry kHwOptionalEntries[] = {
+// Framework startup issues many named queries, including probes for absent
+// features. Index the two immutable tables at build time without sorting
+// them (the index of an entry is part of its synthetic OID). Store only
+// lengths and offsets so the index needs no relocations or per-task writes.
+template <const auto& Entries>
+struct NameIndex {
+  static constexpr size_t count = sizeof Entries / sizeof Entries[0];
+  static constexpr size_t capacity = std::bit_ceil(count * 2);
+  static_assert(count < UINT16_MAX);
+  struct Slot { uint16_t offset, length; };
+  Slot slots[capacity]{};
+
+  static constexpr size_t bucket(std::string_view name) {
+    unsigned hash = 0;
+    for (unsigned char c : name) hash = (hash * 33) ^ c;
+    return hash & (capacity - 1);
+  }
+
+  consteval NameIndex() {
+    for (uint16_t i = 0; i < count; ++i) {
+      std::string_view name(Entries[i].name);
+      size_t pos = bucket(name);
+      while (slots[pos].length) pos = (pos + 1) & (capacity - 1);
+      slots[pos] = {i, static_cast<uint16_t>(name.size())};
+    }
+  }
+
+  constexpr const Entry* find(std::string_view name) const {
+    size_t pos = bucket(name);
+    while (slots[pos].length) {
+      auto [index, len] = slots[pos];
+      if (len == name.size() && std::string_view(Entries[index].name, len) == name) return &Entries[index];
+      pos = (pos + 1) & (capacity - 1);
+    }
+    return nullptr;
+  }
+};
+
+constexpr Entry kHwOptionalEntries[] = {
     {"hw.optional.arm64", {0}, [] { return i32(1); }},
     {"hw.optional.neon", {0}, [] { return i32(1); }},
     {"hw.optional.floatingpoint", {0}, [] { return i32(1); }},
@@ -142,13 +182,9 @@ const Entry kHwOptionalEntries[] = {
 constexpr int kHwOptionalCount = sizeof kHwOptionalEntries / sizeof kHwOptionalEntries[0];
 constexpr int kHwOptionalBase = 0x1800;
 
-const Entry* by_hw_optional_name(const char* n, size_t len) {
-  for (const auto& e : kHwOptionalEntries)
-    if (strlen(e.name) == len && memcmp(e.name, n, len) == 0) return &e;
-  return nullptr;
-}
+constexpr NameIndex<kHwOptionalEntries> kOptionalNames;
 
-const Entry kEntries[] = {
+constexpr Entry kEntries[] = {
     {"kern.ostype", {1, 1}, [] { return str("Darwin"); }},
     {"kern.osrelease", {1, 2}, [] { return str("27.2.0"); }},
     {"kern.osrevision", {1, 3}, [] { return i32(199506); }},
@@ -297,17 +333,19 @@ const Entry kEntries[] = {
 };
 constexpr int kCount = sizeof kEntries / sizeof kEntries[0];
 constexpr int kSyntheticBase = 0x1000;  // OIDs {kSyntheticBase + index}
+constexpr NameIndex<kEntries> kNames;
 
 bool entry_visible(const Entry& e) {
-  return cpu_topo::info().heterogeneous || strncmp(e.name, "hw.perflevel1.", 14) != 0;
+  return strncmp(e.name, "hw.perflevel1.", 14) != 0 || cpu_topo::info().heterogeneous;
 }
 
+constexpr bool optional_name(std::string_view name) { return name.starts_with("hw.optional."); }
+
 const Entry* by_name(const char* n, size_t len) {
-  if (const Entry* e = by_hw_optional_name(n, len)) return e;
-  for (const auto& e : kEntries)
-    if (strlen(e.name) == len && memcmp(e.name, n, len) == 0)
-      return entry_visible(e) ? &e : nullptr;
-  return nullptr;
+  std::string_view name(n, len);
+  if (optional_name(name)) return kOptionalNames.find(name);
+  const Entry* e = kNames.find(name);
+  return e && entry_visible(*e) ? e : nullptr;
 }
 
 const Entry* by_oid(const int* oid, unsigned n) {
@@ -885,7 +923,7 @@ Sys sysctl(Ctx& c, const uint64_t* a) {
     int oid[2];
     unsigned on = e->oid[0] ? 2 : 1;
     if (e->oid[0]) { oid[0] = e->oid[0]; oid[1] = e->oid[1]; }
-    else if (e >= kHwOptionalEntries && e < kHwOptionalEntries + kHwOptionalCount)
+    else if (optional_name({nm, nl}))
       oid[0] = kHwOptionalBase + static_cast<int>(e - kHwOptionalEntries);
     else oid[0] = kSyntheticBase + static_cast<int>(e - kEntries);
     return reply_oid(oid, on * sizeof(int));
