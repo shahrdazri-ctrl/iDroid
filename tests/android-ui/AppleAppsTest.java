@@ -515,6 +515,62 @@ public class AppleAppsTest {
         assertNull(opened.get());
     }
 
+    @Test public void catalogRetriesOnlyAnInitialDnsFailureAndKeepsTheDeadline() throws Exception {
+        AppleCatalog request = new AppleCatalog(AppleCatalog.Page.FREE, "us", null);
+        java.util.concurrent.atomic.AtomicInteger calls = new java.util.concurrent.atomic.AtomicInteger();
+        long[] started = new long[1];
+        List<AppleCatalog.Item> result = request.withDnsRecovery(start -> {
+            if (calls.incrementAndGet() == 1) {
+                started[0] = start;
+                throw new java.net.UnknownHostException("temporary");
+            }
+            assertEquals(started[0], start);
+            return request.parse(CHART);
+        });
+        assertEquals(2, calls.get());
+        assertEquals("GarageBand", result.get(0).name);
+        for (IOException failure : new IOException[]{new javax.net.ssl.SSLException("tls"),
+                new java.net.SocketTimeoutException(), new java.net.ConnectException(), new AppleCatalog.TooFrequent()}) {
+            calls.set(0);
+            assertSame(failure, assertThrows(IOException.class, () -> request.withDnsRecovery(start -> {
+                calls.incrementAndGet();
+                throw failure;
+            })));
+            assertEquals(1, calls.get());
+        }
+        calls.set(0);
+        assertThrows(java.net.UnknownHostException.class, () -> request.withDnsRecovery(start -> {
+            calls.incrementAndGet();
+            throw new java.net.UnknownHostException();
+        }));
+        assertEquals(2, calls.get());
+    }
+
+    @Test public void closingCatalogCancelsTheDnsWait() throws Exception {
+        AppleCatalog request = new AppleCatalog(AppleCatalog.Page.PAID, "us", null);
+        CountDownLatch started = new CountDownLatch(1);
+        java.util.concurrent.atomic.AtomicInteger calls = new java.util.concurrent.atomic.AtomicInteger();
+        AtomicReference<IOException> result = new AtomicReference<>();
+        Thread worker = new Thread(() -> {
+            try {
+                request.withDnsRecovery(start -> {
+                    calls.incrementAndGet();
+                    started.countDown();
+                    throw new java.net.UnknownHostException();
+                });
+            } catch (IOException failure) {
+                if (Thread.currentThread().isInterrupted()) result.set(failure);
+            }
+        });
+        worker.start();
+        assertTrue(started.await(5, TimeUnit.SECONDS));
+        worker.interrupt();
+        worker.join(5000);
+        assertFalse(worker.isAlive());
+        assertTrue(result.get() instanceof java.io.InterruptedIOException);
+        assertEquals(1, calls.get());
+    }
+
     @Test public void catalogNetworkFailuresHaveFixedCategories() throws IOException {
         AppleCatalog.checkResponse(200, -1);
         AppleCatalog.checkResponse(200, AppleCatalog.MAX_BYTES);

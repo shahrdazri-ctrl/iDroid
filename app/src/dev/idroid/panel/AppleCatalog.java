@@ -8,6 +8,7 @@ import org.json.JSONObject;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.InterruptedIOException;
 import java.net.URL;
 import java.net.URLEncoder;
 import java.net.SocketTimeoutException;
@@ -198,8 +199,8 @@ final class AppleCatalog {
         if (status != 200 || bytes > MAX_BYTES) throw new ResponseFailure(Issue.RESPONSE);
     }
 
-    // Apple documents approximately 20 Search API calls per minute. No
-    // per-keystroke requests, background refreshes or automatic retries.
+    // Apple documents approximately 20 Search API calls per minute.
+    // Reserve a slot even for a lookup that never reached the server.
     private static long lastSearch;
     static synchronized void reserveSearch(long now) throws TooFrequent {
         if (lastSearch != 0 && now - lastSearch < 3_000_000_000L) throw new TooFrequent();
@@ -218,10 +219,41 @@ final class AppleCatalog {
         return data.toString("UTF-8");
     }
 
+    interface Attempt {
+        List<Item> load(long start) throws IOException;
+    }
+
     List<Item> fetch() throws IOException {
+        return withDnsRecovery(this::request);
+    }
+
+    List<Item> withDnsRecovery(Attempt attempt) throws IOException {
         if (Thread.currentThread().isInterrupted()) throw new IOException();
         long start = System.nanoTime();
         if (page == Page.SEARCH) reserveSearch(start);
+        try {
+            return attempt.load(start);
+        } catch (UnknownHostException failure) {
+            // A new default network can briefly reject the first lookup
+            // before HTTPS even starts. Let Android's short negative DNS
+            // cache expire once. Never switch resolvers or retry a response,
+            // slow DNS, a TLS failure or a cancelled page.
+            if (System.nanoTime() - start > 1_000_000_000L) throw failure;
+            try {
+                Thread.sleep(3200);
+            } catch (InterruptedException cancelled) {
+                Thread.currentThread().interrupt();
+                throw new InterruptedIOException();
+            }
+            if (Thread.currentThread().isInterrupted()) throw new InterruptedIOException();
+            long now = System.nanoTime();
+            if (now - start > 6_000_000_000L) throw failure;
+            if (page == Page.SEARCH) reserveSearch(now);
+            return attempt.load(start);
+        }
+    }
+
+    private List<Item> request(long start) throws IOException {
         HttpsURLConnection connection = (HttpsURLConnection) url().openConnection();
         try {
             connection.setConnectTimeout(6000);
@@ -242,6 +274,8 @@ final class AppleCatalog {
                 } catch (IOException invalid) {
                     throw new ResponseFailure(Issue.RESPONSE);
                 }
+            } catch (UnknownHostException afterHeaders) {
+                throw new ResponseFailure(Issue.DNS);
             }
         } finally {
             connection.disconnect();

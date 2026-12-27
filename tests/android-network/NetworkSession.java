@@ -145,8 +145,9 @@ public final class NetworkSession extends Instrumentation {
 
     private void checkCatalog() {
         StringBuilder lines = new StringBuilder();
-        long first = SystemClock.elapsedRealtime();
         boolean ok = catalogPage(lines, AppleCatalog.Page.SEARCH, "TestFlight", "899247664");
+        // The TestFlight request may have waited for DNS to recover.
+        long first = SystemClock.elapsedRealtime();
         ok &= catalogPage(lines, AppleCatalog.Page.FREE, "", null);
         ok &= catalogPage(lines, AppleCatalog.Page.PAID, "", null);
         // Observe Apple's documented Search API rate limit even on a fast route.
