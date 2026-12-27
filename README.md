@@ -105,7 +105,8 @@ the **app-finder** build artifact with S23 Lab.
 
 Open **App Finder** on the iPhone Home Screen. Choose a chart, search
 by name, or tap **Web** for Apple's **Today**, **Apps** and **Games** pages
-in a Safari sheet. Web pages use your selected catalog region.
+in a Safari sheet. **iPhone Catalog** shows the selected region. Close
+the sheet to choose another section or go back to the charts and search.
 The [iPhone guest test](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/52036559199/job/160897515236)
 verified both charts and **Search → TestFlight → App Details**.
 Opening a chart result asks Apple for that app’s price, version,

@@ -517,6 +517,12 @@ feed. The check uses Quick Searches to look up TestFlight and verify
 the details screen. It sends no input on that screen. This measures
 in-guest access to public listings independently of the App Store.
 
+Use **app_finder_web** with the same options to open **Web**. The test
+requires the iPhone Catalog heading and all three sections before opening
+Today. After that it only reads the Safari sheet. It checks the Apple
+domain, Today and a matching phrase from the public US page. These checks
+never interact with a web page or sign in.
+
 For a separate web check, select **web_catalog** under **session_comparison**
 with **iphone_session** and leave **verify_store** and **store_compositor**
 off. After reboot the test opens two fixed HTTPS searches on Apple's US

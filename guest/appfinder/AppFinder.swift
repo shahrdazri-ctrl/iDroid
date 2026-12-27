@@ -16,7 +16,6 @@ struct AppFinder: App {
 private struct BrowseView: View {
     @State private var region = CatalogQuery.initialRegion(Locale.current.region?.identifier)
     @State private var chooseRegion = false
-    @State private var webPage: CatalogQuery.WebPage?
     @State private var section = CatalogQuery.Section.free
     @State private var draft = ""
     @State private var search = ""
@@ -60,30 +59,14 @@ private struct BrowseView: View {
                     }.accessibilityLabel("Catalog region, \(region)")
                 }
                 ToolbarItemGroup(placement: .navigationBarTrailing) {
-                    Menu("Web") {
-                        Section("Apple’s iPhone catalog") {
-                            ForEach(CatalogQuery.WebPage.allCases) { page in
-                                Button(page.rawValue) {
-                                    typing = false
-                                    webPage = page
-                                }
-                            }
-                        }
-                    }
-                    .accessibilityLabel("Browse Apple’s website")
+                    NavigationLink("Web") { WebCatalog(region: region) }
+                        .accessibilityLabel("Browse Apple’s website")
                     Button { reload() } label: {
                         Label("Refresh", systemImage: "arrow.clockwise")
                     }.disabled(section == .search && search.isEmpty)
                 }
             }
             .sheet(isPresented: $chooseRegion) { RegionPicker(selected: $region) }
-            .sheet(item: $webPage) { page in
-                if let url = page.url(region: region) {
-                    WebListing(url: url).ignoresSafeArea()
-                } else {
-                    Text("Choose a catalog region to open Apple’s website.").padding()
-                }
-            }
             .onChange(of: region) { _ in charts.removeAll() }
             .onChange(of: section) { _ in
                 typing = false
@@ -223,6 +206,55 @@ private struct BrowseView: View {
             state = .failed("Enter an app name of up to 100 characters. Leave out links and invitation codes.")
         } catch {
             if !Task.isCancelled { state = .failed("Check your connection or choose another region.") }
+        }
+    }
+}
+
+// Keep the region and destination visible at larger text sizes. Closing
+// a Safari sheet returns to the same list, so the other sections stay
+// one tap away without a second menu over the chart or search keyboard.
+private struct WebCatalog: View {
+    let region: String
+    @State private var selection: CatalogQuery.WebPage?
+
+    private func symbol(for page: CatalogQuery.WebPage) -> String {
+        switch page {
+        case .today: return "newspaper"
+        case .apps: return "square.grid.2x2"
+        case .games: return "gamecontroller"
+        }
+    }
+
+    var body: some View {
+        List {
+            Section {
+                ForEach(CatalogQuery.WebPage.allCases) { page in
+                    Button { selection = page } label: {
+                        HStack(spacing: 16) {
+                            Image(systemName: symbol(for: page)).frame(width: 28)
+                            Text(page.rawValue).font(.headline).foregroundStyle(.primary)
+                            Spacer()
+                            Image(systemName: "safari").foregroundStyle(.secondary)
+                        }
+                        .frame(minHeight: 42)
+                        .contentShape(Rectangle())
+                    }
+                    .accessibilityLabel(Text(page.rawValue))
+                    .accessibilityHint("Opens Apple’s website in Safari")
+                }
+            } header: {
+                Text(Locale.current.localizedString(forRegionCode: region) ?? region)
+            } footer: {
+                Text("Opens apps.apple.com in Safari. Choose a different catalog region in App Finder.")
+            }
+        }
+        .navigationTitle("iPhone Catalog")
+        .sheet(item: $selection) { page in
+            if let url = page.url(region: region) {
+                WebListing(url: url).ignoresSafeArea()
+            } else {
+                Text("Choose a catalog region to open Apple’s website.").padding()
+            }
         }
     }
 }
