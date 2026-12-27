@@ -13,7 +13,14 @@ import (
 // values and number widths preserves the original device-tree entries on rewrite.
 type registryReader struct {
 	data []byte
+	// A warm boot needs root properties and the names, planes and classes
+	// of their direct children. Validate every deeper tag and key as usual
+	// without retaining a second in-memory copy of all the peripherals.
+	hardwareOnly bool
 }
+
+// Root -> children -> plane root -> children -> direct child -> name.
+const hardwareFieldDepth = 5
 
 func (r *registryReader) take(n int) ([]byte, error) {
 	if n > len(r.data) {
@@ -34,6 +41,7 @@ func (r *registryReader) value(depth int) (value, error) {
 	}
 	tag := le.Uint32(b) &^ sEnd
 	kind, n := tag&0x7f000000, int(tag&0x00ffffff)
+	discard := r.hardwareOnly && depth > hardwareFieldDepth
 	switch kind {
 	case sString, sSymbol, sData:
 		b, err = r.take((n + 3) &^ 3)
@@ -41,6 +49,9 @@ func (r *registryReader) value(depth int) (value, error) {
 			return nil, err
 		}
 		if kind == sData {
+			if discard {
+				return nil, nil
+			}
 			return vData(b[:n]), nil
 		}
 		if kind == sSymbol {
@@ -49,11 +60,17 @@ func (r *registryReader) value(depth int) (value, error) {
 			}
 			n--
 		}
+		if discard {
+			return vStr(""), nil // preserve the dictionary key type without copying its bytes
+		}
 		return vStr(b[:n]), nil
 	case sNumber:
 		b, err = r.take(8)
 		if err != nil {
 			return nil, err
+		}
+		if discard && (n == 32 || n == 64) {
+			return nil, nil
 		}
 		switch n {
 		case 32:
@@ -73,22 +90,43 @@ func (r *registryReader) value(depth int) (value, error) {
 		if count > len(r.data)/4 {
 			return nil, fmt.Errorf("truncated registry collection")
 		}
-		items := make(vArray, count)
-		for i := range items {
-			if items[i], err = r.value(depth + 1); err != nil {
-				return nil, err
-			}
-		}
+		keep := !r.hardwareOnly || depth < hardwareFieldDepth
 		if kind == sArray {
+			var items vArray
+			if keep {
+				items = make(vArray, n)
+			}
+			for i := range n {
+				item, err := r.value(depth + 1)
+				if err != nil {
+					return nil, err
+				}
+				if keep {
+					items[i] = item
+				}
+			}
 			return items, nil
 		}
-		dict := make(vDict, n)
-		for i := range dict {
-			key, ok := items[2*i].(vStr)
+		var dict vDict
+		if keep {
+			dict = make(vDict, n)
+		}
+		for i := range n {
+			raw, err := r.value(depth + 1)
+			if err != nil {
+				return nil, err
+			}
+			key, ok := raw.(vStr)
 			if !ok {
 				return nil, fmt.Errorf("invalid registry dictionary key")
 			}
-			dict[i] = kv{string(key), items[2*i+1]}
+			item, err := r.value(depth + 1)
+			if err != nil {
+				return nil, err
+			}
+			if keep {
+				dict[i] = kv{string(key), item}
+			}
 		}
 		return dict, nil
 	}
@@ -209,6 +247,10 @@ func singleFramebufferLayer(v value) {
 }
 
 func readRegistry(path string) (value, error) {
+	return registryReader{}.readFile(path)
+}
+
+func (r registryReader) readFile(path string) (value, error) {
 	b, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err
@@ -216,7 +258,7 @@ func readRegistry(path string) (value, error) {
 	if len(b) < 4 || le.Uint32(b) != 0xd3 {
 		return nil, fmt.Errorf("invalid registry signature")
 	}
-	r := registryReader{data: b[4:]}
+	r.data = b[4:]
 	v, err := r.value(0)
 	if err != nil {
 		return nil, err

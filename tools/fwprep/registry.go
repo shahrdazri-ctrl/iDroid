@@ -100,12 +100,17 @@ func parseDT(b []byte) (*dtNode, error) {
 		}
 		nprops, nchildren := int(le.Uint32(b[off:])), int(le.Uint32(b[off+4:]))
 		off += 8
-		n := &dtNode{}
+		// Validate the minimum stored size before reserving the property
+		// table. Defer child allocation until each subtree actually parses.
+		if nprops < 0 || nchildren < 0 || nprops > (len(b)-off)/36 || nchildren > (len(b)-off-36*nprops)/8 {
+			return nil, 0, fmt.Errorf("short device tree")
+		}
+		n := &dtNode{props: make([]dtProp, nprops)}
 		for i := 0; i < nprops; i++ {
 			if off+36 > len(b) {
 				return nil, 0, fmt.Errorf("short device tree")
 			}
-			name := string(bytes.SplitN(b[off:off+32], []byte{0}, 2)[0])
+			name := cstr(b[off : off+32])
 			length := le.Uint32(b[off+32:])
 			placeholder := length&0x80000000 != 0
 			length &= 0x7FFFFFFF
@@ -113,7 +118,7 @@ func parseDT(b []byte) (*dtNode, error) {
 			if off+36+int(padded) > len(b) {
 				return nil, 0, fmt.Errorf("short device tree")
 			}
-			n.props = append(n.props, dtProp{name, b[off+36 : off+36+int(length)], placeholder})
+			n.props[i] = dtProp{name, b[off+36 : off+36+int(length)], placeholder}
 			off += 36 + int(padded)
 		}
 		for i := 0; i < nchildren; i++ {
@@ -310,7 +315,12 @@ var removed = map[string]bool{"xART": true, "ane": true}
 func u32(v uint32) []byte { return binary.LittleEndian.AppendUint32(nil, v) }
 func u64(v uint64) []byte { return binary.LittleEndian.AppendUint64(nil, v) }
 
-func cstr(b []byte) string { return string(bytes.SplitN(b, []byte{0}, 2)[0]) }
+func cstr(b []byte) string {
+	if i := bytes.IndexByte(b, 0); i >= 0 {
+		b = b[:i]
+	}
+	return string(b)
+}
 
 var base = []string{"IOService", "IORegistryEntry", "OSObject"}
 
@@ -340,8 +350,9 @@ func fillProp(name string, primary, fallback map[string][]byte) ([]byte, bool) {
 }
 
 func deviceTreeNodeName(n *dtNode) string {
-	if v, ok := n.prop("name"); ok && cstr(v) != "" {
-		return cstr(v)
+	v, _ := n.prop("name")
+	if name := cstr(v); name != "" {
+		return name
 	}
 	return "device-tree"
 }
@@ -1251,7 +1262,7 @@ func refreshRegistry(root, tree string) (bool, error) {
 	if err != nil && !os.IsNotExist(err) {
 		return false, err
 	}
-	reg, regErr := readRegistry(filepath.Join(dir, registryFile))
+	reg, regErr := (registryReader{hardwareOnly: true}).readFile(filepath.Join(dir, registryFile))
 	regOK := regErr == nil
 	dt, _, keptErr := readDeviceTree(filepath.Join(dir, registryTree))
 	var keep []byte

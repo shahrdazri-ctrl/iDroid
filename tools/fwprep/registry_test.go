@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"testing"
 )
 
@@ -800,6 +801,106 @@ func phoneRegistryTree() *dtNode {
 		{name: "model", value: []byte(phoneModel + "\x00")},
 		{name: "compatible", value: []byte("D27AP\x00iPhone14,7\x00AppleARM\x00")},
 	}}
+}
+
+// A warm phone boot validates both caches. Use a synthetic tree with
+// nested peripherals so a benchmark cannot accidentally time only a root.
+func BenchmarkRefreshPhoneRegistry(b *testing.B) {
+	root := b.TempDir()
+	tree := filepath.Join(b.TempDir(), "DeviceTree")
+	dt := phoneRegistryTree()
+	named := func(name string) *dtNode {
+		return &dtNode{props: []dtProp{{name: "name", value: []byte(name + "\x00")}}}
+	}
+	bus := named("arm-io")
+	dt.children = []*dtNode{named("chosen"), named("product"), named("aliases"), bus}
+	for i := 0; i < 384; i++ {
+		node := named("port-" + strconv.Itoa(i))
+		for j := 0; j < 8; j++ {
+			node.props = append(node.props, dtProp{name: "property-" + strconv.Itoa(j), value: u64(uint64(8*i + j))})
+		}
+		bus.children = append(bus.children, node)
+	}
+	if err := os.WriteFile(tree, encodeDT(dt), 0o644); err != nil {
+		b.Fatal(err)
+	}
+	if err := installRegistry(root, tree); err != nil {
+		b.Fatal(err)
+	}
+	b.ReportAllocs()
+	for b.Loop() {
+		if made, err := refreshRegistry(root, ""); made || err != nil {
+			b.Fatalf("warm registry rebuilt: made=%v err=%v", made, err)
+		}
+	}
+}
+
+func TestWarmRegistryValidatesDiscardedSubtrees(t *testing.T) {
+	// Wrap each field in enough nested arrays to exercise the portion
+	// of a tree the warm reader validates without materializing.
+	nested := func(field []byte, depth int) []byte {
+		return append(bytes.Repeat(u32(sArray|1), depth), field...)
+	}
+	badKey := append(u32(sDict|1), u32(sBool|1)...)
+	badKey = append(badKey, u32(sBool)...)
+	for _, fixture := range []struct {
+		name  string
+		field []byte
+	}{
+		{"unknown tag", u32(0x22000000)},
+		{"truncated data", append(u32(sData|9), u32(0)...)},
+		{"short string", append(u32(sString|3), 'a', 'b', 'c')},
+		{"empty symbol", u32(sSymbol)},
+		{"unterminated symbol", append(u32(sSymbol|1), 'a', 0, 0, 0)},
+		{"bad number width", append(u32(sNumber|17), u64(42)...)},
+		{"bad boolean", u32(sBool | 2)},
+		{"bad key", badKey},
+		{"missing values", u32(sArray | 0xffffff)},
+		{"too deep", nested(u32(sBool), 129)},
+	} {
+		t.Run(fixture.name, func(t *testing.T) {
+			for _, warm := range []bool{false, true} {
+				reader := registryReader{hardwareOnly: warm, data: nested(fixture.field, 8)}
+				if _, err := reader.value(0); err == nil {
+					t.Fatalf("hardwareOnly=%v accepted malformed data", warm)
+				}
+			}
+		})
+	}
+	// For a good subtree the readers consume all bytes. Only the full
+	// reader must also preserve all values and number widths on rewrite.
+	want := nested(serializeRegistry(vDict{
+		{"small", vU32(43)}, {"big", vNum(987)}, {"name", vStr("sensor")},
+		{"payload", vData{1, 2, 3}}, {"enabled", vBool(true)},
+	})[4:], 8)
+	for _, warm := range []bool{false, true} {
+		reader := registryReader{hardwareOnly: warm, data: want}
+		got, err := reader.value(0)
+		if err != nil || len(reader.data) != 0 {
+			t.Fatalf("hardwareOnly=%v: remaining=%d err=%v", warm, len(reader.data), err)
+		}
+		if !warm {
+			for range 8 {
+				got = got.(vArray)[0]
+			}
+			if !bytes.Equal(serializeRegistry(got)[4:], want[8*4:]) {
+				t.Fatal("full registry reader changed a nested value")
+			}
+		}
+	}
+}
+
+func TestTruncatedDeviceTreeCounts(t *testing.T) {
+	for _, header := range [][]byte{
+		append(u32(0xffffffff), u32(1)...),
+		append(u32(0), u32(0xffffffff)...),
+		append(u32(1), u32(0)...),
+		append(u32(0), u32(1)...),
+	} {
+		if tree, err := parseDT(header); err == nil || tree != nil {
+			t.Fatal("accepted counts larger than the available device tree")
+		}
+	}
 }
 
 func TestCurrentPhoneRegistryFallback(t *testing.T) {
