@@ -421,6 +421,62 @@ public class AppleAppsTest {
                         .replace("/us/", "/jp/")).get(0).url);
     }
 
+    @Test public void launcherCatalogWorksWithoutSetupAndDoesNotPassIncomingDataToAnyApp() throws IOException {
+        Intent intent = new Intent(SettingsActivity.CATALOG)
+                .setData(Uri.parse("https://testflight.apple.com/join/AbCd1234"))
+                .putExtra(Intent.EXTRA_TEXT, "unsent text");
+        var controller = Robolectric.buildActivity(SettingsActivity.class, intent);
+        SettingsActivity activity = controller.get();
+        // Robolectric leaves this unset. Settings enumerates the drivers in
+        // the APK's library directory when building its search index.
+        activity.getApplicationInfo().nativeLibraryDir =
+                Files.createDirectory(activity.getFilesDir().toPath().resolve("test-libs")).toString();
+        controller.create();
+        row(R.string.catalog_title);
+        row("");
+        row("TestFlight");
+        row("GarageBand");
+        assertNull(activity.getIntent().getAction());
+        assertNull(shadowOf(activity).getNextStartedActivity());
+        Dialog dialog = latest();
+        controller.start().resume().pause().stop();
+        idle();
+        assertFalse(dialog.isShowing());
+        controller.destroy();
+    }
+
+    @Test public void webSectionsUseOnlyTheChosenRegionAndWaitForAnExplicitTap() throws Exception {
+        prepare();
+        MainActivity activity = Robolectric.buildActivity(MainActivity.class).get();
+        AppleCatalogDialog dialog = new AppleCatalogDialog(activity, modal -> {}, url -> fail("guest"),
+                query -> { throw new AssertionError("No lookup"); });
+        dialog.show();
+        ((EditText) row("")).setText("unsent text");
+        row(activity.getString(R.string.catalog_region, "US")).performClick();
+        ((EditText) row("US")).setText("jp");
+        tap(android.R.string.ok);
+        tap(R.string.catalog_sections);
+        tap(R.string.back);
+        row("unsent text");
+        int[] labels = {R.string.catalog_today, R.string.catalog_apps, R.string.catalog_games};
+        String[] paths = {"today", "apps", "games"};
+        for (int i = 0; i < paths.length; i++) {
+            if (i != 0) dialog.show();
+            tap(R.string.catalog_sections);
+            row("apps.apple.com · JP");
+            assertNull(shadowOf(activity).getNextStartedActivity());
+            tap(labels[i]);
+            Intent chooser = shadowOf(activity).getNextStartedActivity();
+            assertEquals(Intent.ACTION_CHOOSER, chooser.getAction());
+            Intent view = chooser.getParcelableExtra(Intent.EXTRA_INTENT);
+            assertEquals(Intent.ACTION_VIEW, view.getAction());
+            assertEquals("https://apps.apple.com/jp/iphone/" + paths[i], view.getDataString());
+            assertTrue(view.hasCategory(Intent.CATEGORY_BROWSABLE));
+            assertNull(view.getExtras());
+            assertNull(shadowOf(activity).getNextStartedActivity());
+        }
+    }
+
     @Test public void directStoreOpensBeforeBootWithoutContactingApple() throws Exception {
         prepare();
         MainActivity activity = Robolectric.buildActivity(MainActivity.class).get();

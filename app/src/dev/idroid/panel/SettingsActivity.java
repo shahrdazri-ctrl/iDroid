@@ -58,6 +58,8 @@ public final class SettingsActivity extends Activity {
     private static final String EXTRA_PAGE = "page";
     private static final String EXTRA_FOCUS = "focus";
     private static final String EXTRA_TEXT_ASSET = "text";
+    static final String CATALOG = "dev.shahrdazri.s23lab.CATALOG";
+    private Dialogs.Modal catalog;
 
     static Intent graphicsDriver(Activity source) {
         return new Intent(source, SettingsActivity.class)
@@ -236,6 +238,10 @@ public final class SettingsActivity extends Activity {
     }
 
     @Override protected void onStop() {
+        if (catalog != null) {
+            catalog.dismiss();
+            catalog = null;
+        }
         HostPrivilege.removeListener(privilegeListener);
         KeyboardCapture.removeStatusListener(privilegeChanged);
         diagnostics.pause();
@@ -398,6 +404,10 @@ public final class SettingsActivity extends Activity {
             }
         }
         render();
+        if (saved == null && getIntent() != null && CATALOG.equals(getIntent().getAction())) {
+            getIntent().setAction(null);
+            showCatalog();
+        }
         if (focusSetting != null) {
             String wanted = focusSetting;
             focusSetting = null;
@@ -904,6 +914,7 @@ public final class SettingsActivity extends Activity {
                     ? R.string.share_detail_pad : R.string.share_detail;
         else if (titleRes == R.string.ipa_history) summaryRes = R.string.ipa_history_detail;
         else if (titleRes == R.string.apple_apps) summaryRes = R.string.apple_apps_detail;
+        else if (titleRes == R.string.catalog_title) summaryRes = R.string.catalog_detail;
         else if (titleRes == R.string.finder_title) summaryRes = R.string.finder_detail;
         else if (titleRes == R.string.nav_title) summaryRes = R.string.nav_detail;
         else if (titleRes == R.string.nav_button) summaryRes = R.string.nav_button_detail;
@@ -1292,7 +1303,10 @@ public final class SettingsActivity extends Activity {
                         R.drawable.ic_ui_home_apps, green);
                 if (phone) {
                     indexSetting(R.string.apple_apps,
-                            "apple id icloud account create login sign in purchases app store testflight catalog charts 苹果 账户 商店 登录"
+                            "apple id icloud account create login sign in purchases app store testflight 苹果 账户 商店 登录",
+                            Page.APPS, R.drawable.ic_ui_home_apps, green);
+                    indexSetting(R.string.catalog_title,
+                            "app store testflight garageband iphone catalog charts apps games today 苹果 商店 排行榜"
                                     + searchTranslations(R.string.catalog_title, R.string.catalog_free,
                                             R.string.catalog_paid, R.string.catalog_search), Page.APPS,
                             R.drawable.ic_ui_home_apps, green);
@@ -1930,6 +1944,24 @@ public final class SettingsActivity extends Activity {
         }
     }
 
+    // Browsing from the launcher or Settings never starts the guest. Only
+    // an explicit product selection can enter the ordinary link review.
+    private void showCatalog() {
+        if (catalog != null && catalog.isShowing()) return;
+        new AppleCatalogDialog(this, modal -> {
+            catalog = modal;
+            modal.setOnDismissListener(d -> {
+                if (catalog == d) catalog = null;
+            });
+        }, url -> {
+            if (Device.current(this) != Device.PHONE || !Device.PHONE.installed(this) || Setup.needed(this)) {
+                Toast.makeText(this, R.string.ipa_no_ios, Toast.LENGTH_LONG).show();
+                return;
+            }
+            GuestQuickActions.shareLink(this, url);
+        }, AppleCatalog::fetch).show();
+    }
+
     private void apps() {
         title.setText(R.string.settings_cat_apps);
         Device current = Device.current(this);
@@ -1948,6 +1980,8 @@ public final class SettingsActivity extends Activity {
                             .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK
                                     | android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP
                                     | android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP)));
+        if (current == Device.PHONE)
+            row(g, getString(R.string.catalog_title), getString(R.string.catalog_detail), v -> showCatalog());
         if (current == Device.PHONE && Installer.hasAppFinder(this))
             row(g, getString(R.string.finder_title), getString(R.string.finder_detail),
                     v -> Installer.confirmAppFinder(this));

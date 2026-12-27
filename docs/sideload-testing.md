@@ -248,8 +248,10 @@ queries and the two product IDs to itunes.apple.com and reads the two public cha
 rss.marketingtools.apple.com. It never sends commands to a guest.
 The offline dialog tests cover region selection, review and cancellation.
 
-For a manual check, choose **App Store listings** from the floating panel or
-under **Apple Account and apps**. Verify the two-letter storefront code and select a chart
+For a manual check, long-press S23 Lab and choose **Find apps** or
+**App Store listings**. Check that the guest stays stopped. The catalog
+is also available on the floating panel and in **Settings → Apps**.
+Verify the two-letter storefront code and select a chart
 or search for an app. Open a result, check the app and developer,
 and choose **Open in iOS**. Check the listing and price again there.
 On Android the app keeps the results only for the open dialog. It

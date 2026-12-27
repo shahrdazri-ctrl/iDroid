@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package dev.idroid.panel;
 
+import android.app.Activity;
 import android.content.ActivityNotFoundException;
 import android.content.ComponentName;
 import android.content.DialogInterface;
@@ -31,13 +32,13 @@ final class AppleCatalogDialog {
         List<AppleCatalog.Item> load(AppleCatalog request) throws IOException;
     }
 
-    private final MainActivity activity;
+    private final Activity activity;
     private final Consumer<Dialogs.Modal> track;
     private final Consumer<String> open;
     private final Source source;
     private String region, term = "";
 
-    AppleCatalogDialog(MainActivity activity, Consumer<Dialogs.Modal> track,
+    AppleCatalogDialog(Activity activity, Consumer<Dialogs.Modal> track,
                        Consumer<String> open, Source source) {
         this.activity = activity;
         this.track = track;
@@ -85,12 +86,13 @@ final class AppleCatalogDialog {
                 AppleCatalog.Page.TESTFLIGHT, AppleCatalog.Page.GARAGEBAND};
         CharSequence[] choices = {activity.getString(R.string.catalog_free),
                 activity.getString(R.string.catalog_paid), AppleCatalog.Page.TESTFLIGHT.title,
-                AppleCatalog.Page.GARAGEBAND.title};
+                AppleCatalog.Page.GARAGEBAND.title, activity.getString(R.string.catalog_sections)};
         Dialogs.Modal modal = Dialogs.builder(activity).setTitle(R.string.catalog_title)
                 .setMessage(activity.getString(R.string.catalog_help, region)).setView(input)
                 .setItems(choices, (d, i) -> {
                     term = input.getText().toString();
-                    load(pages[i]);
+                    if (i == pages.length) sections();
+                    else load(pages[i]);
                 })
                 .setNeutralButton(activity.getString(R.string.catalog_region, region), (d, i) -> {
                     term = input.getText().toString();
@@ -108,6 +110,16 @@ final class AppleCatalogDialog {
             modal.dismiss();
             load(AppleCatalog.Page.SEARCH);
         });
+    }
+
+    private void sections() {
+        String[] paths = {"today", "apps", "games"};
+        String[] labels = {activity.getString(R.string.catalog_today), activity.getString(R.string.catalog_apps),
+                activity.getString(R.string.catalog_games)};
+        track.accept(Dialogs.builder(activity).setTitle("apps.apple.com · " + region)
+                .setItems(labels, (d, i) -> website("https://apps.apple.com/" + region.toLowerCase(Locale.ROOT)
+                        + "/iphone/" + paths[i]))
+                .setNegativeButton(R.string.back, (d, i) -> show()).show());
     }
 
     private void chooseRegion() {
@@ -228,17 +240,19 @@ final class AppleCatalogDialog {
         track.accept(Dialogs.builder(activity).setTitle(name)
                 .setMessage(details + "\n" + url + "\n\n" + activity.getString(R.string.catalog_review))
                 .setPositiveButton(R.string.apple_link_open, (d, i) -> open.accept(url))
-                .setNeutralButton(R.string.catalog_web, (d, i) -> {
-                    Intent view = new Intent(Intent.ACTION_VIEW, Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE);
-                    Intent chooser = Intent.createChooser(view, activity.getString(R.string.catalog_web));
-                    chooser.putExtra(Intent.EXTRA_EXCLUDE_COMPONENTS,
-                            new ComponentName[]{new ComponentName(activity, SendActivity.class)});
-                    try {
-                        activity.startActivity(chooser);
-                    } catch (ActivityNotFoundException | SecurityException unavailable) {
-                        Toast.makeText(activity, R.string.catalog_unavailable, Toast.LENGTH_SHORT).show();
-                    }
-                })
+                .setNeutralButton(R.string.catalog_web, (d, i) -> website(url))
                 .setNegativeButton(R.string.back, (d, i) -> back.run()).show());
+    }
+
+    private void website(String url) {
+        Intent view = new Intent(Intent.ACTION_VIEW, Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE);
+        Intent chooser = Intent.createChooser(view, activity.getString(R.string.catalog_web));
+        chooser.putExtra(Intent.EXTRA_EXCLUDE_COMPONENTS,
+                new ComponentName[]{new ComponentName(activity, SendActivity.class)});
+        try {
+            activity.startActivity(chooser);
+        } catch (ActivityNotFoundException | SecurityException unavailable) {
+            Toast.makeText(activity, R.string.catalog_unavailable, Toast.LENGTH_SHORT).show();
+        }
     }
 }

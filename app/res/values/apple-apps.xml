@@ -56,6 +56,12 @@
     <string name="apple_repair_unavailable">The session changed or another installation is busy. Check Apple services again from the current iPhone session.</string>
     <string name="apple_repair_failed">The component could not be prepared. Check your connection and storage, then try again. Interrupted transfers resume when possible.</string>
     <string name="apple_repair_build">Unable to confirm that the installed iPhone firmware matches the repair component. Use the matching firmware for this installation.</string>
+    <string name="catalog_short">Find apps</string>
+    <string name="catalog_detail">Browse iPhone charts and search without starting iOS</string>
+    <string name="catalog_sections">Today, Apps and Games on the web</string>
+    <string name="catalog_today">Today</string>
+    <string name="catalog_apps">Apps</string>
+    <string name="catalog_games">Games</string>
     <string name="catalog_title">App Store listings</string>
     <string name="catalog_help">Browse Apple’s public catalog for %1$s even if iOS shows “Cannot Connect”. Search sends the name and region to Apple. Sign-in and downloads happen in iOS.</string>
     <string name="catalog_hint">Enter an app name, such as TestFlight</string>

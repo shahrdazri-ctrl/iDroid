@@ -68,7 +68,7 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
-            <!-- A long press on the app's icon: the settings. -->
+            <!-- Settings and the public catalog live outside the guest task. -->
             <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
         </activity>
         <!-- Keep the watch's process-local kernel, display and link state separate from iOS. -->

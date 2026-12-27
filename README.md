@@ -80,8 +80,11 @@ the App Store showed **Cannot Connect**. Apple Media Services reported
 profile. A working connection alone does not establish service support.
 
 **App Store listings** works even when the native store shows **Cannot
-Connect**. Tap it on the floating panel, or find it under **Apple Account
-and apps** before iOS starts. Choose a region, open **Top free apps** or
+Connect**. Long-press the S23 Lab icon and choose **Find apps** or **App
+Store listings**. This opens the catalog without booting iOS. The same
+catalog is in **Settings → Apps** and on the optional floating panel.
+Choose a region, open **Today, Apps and Games on the web** in the
+Android browser, open **Top free apps** or
 **Top paid apps**, or type a name and choose **Search**. The **TestFlight**
 and **GarageBand** shortcuts look up the exact Apple product IDs. If the
 lookup fails, the dialog still offers the official link for that region.

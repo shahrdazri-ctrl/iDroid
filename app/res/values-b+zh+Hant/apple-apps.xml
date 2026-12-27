@@ -56,6 +56,12 @@
     <string name="apple_repair_unavailable">工作階段已變更或有其他安裝工作正在進行。請在目前的 iPhone 工作階段中重新檢查 Apple 服務。</string>
     <string name="apple_repair_failed">無法準備元件。請檢查網路和儲存空間後再試一次。中斷的傳輸會盡可能接續下載。</string>
     <string name="apple_repair_build">無法確認已安裝的 iPhone 韌體是否與修復元件相符。請使用與目前安裝相符的韌體。</string>
+    <string name="catalog_short">尋找 App</string>
+    <string name="catalog_detail">無須啟動 iOS 即可瀏覽排行榜和搜尋 iPhone App</string>
+    <string name="catalog_sections">在網頁上瀏覽「今天」、「App」和「遊戲」</string>
+    <string name="catalog_today">今天</string>
+    <string name="catalog_apps">App</string>
+    <string name="catalog_games">遊戲</string>
     <string name="catalog_title">App Store 目錄</string>
     <string name="catalog_help">即使 iOS 顯示「無法連線」，也可瀏覽 Apple 在 %1$s 的公開目錄。搜尋時會將名稱和地區傳送給 Apple。請在 iOS 中登入和下載。</string>
     <string name="catalog_hint">請輸入 App 名稱，例如 TestFlight</string>
