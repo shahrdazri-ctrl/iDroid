@@ -93,6 +93,9 @@ static void check_model(io_registry_entry_t entry) {
 }
 
 int main(void) {
+  io_registry_entry_t resources = IORegistryEntryFromPath(0, "IOService:/IOResources");
+  check(resources != 0, "IOService:/IOResources found");
+  if (resources) IOObjectRelease(resources);
   io_service_t platform = IOServiceGetMatchingService(0, IOServiceMatching("AppleARMPE"));
   check(platform != 0, "AppleARMPE found");
   if (platform) {

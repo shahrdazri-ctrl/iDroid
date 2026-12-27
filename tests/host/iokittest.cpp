@@ -3274,6 +3274,57 @@ int main() {
       bool ok = fwrite(bytes.data(), 1, bytes.size(), f) == bytes.size();
       return fclose(f) == 0 && ok;
     };
+    // fwprep serializes the service and device trees side by side. Exercise that
+    // layout before the main test's flat fixture has been loaded by any thread.
+    Val expert = platform;
+    for (auto& [key, value] : expert.dict)
+      if (key == "children") value = Val::arrOf({resources, surfaceRoot});
+    Val fw = rootVal;
+    for (auto& [key, value] : fw.dict)
+      if (key == "children") value = Val::arrOf({expert, dtRoot});
+    std::string prepared("\xd3\x00\x00\x00", 4);
+    encode(fw, true, prepared);
+    if (!write_registry(prepared)) return 2;
+    fflush(stdout);
+    pid_t boot = fork();
+    if (boot == 0) {
+      auto by_path = [](const char* path) {
+        std::string req;
+        putCStr(req, path);
+        return ask_port(2809, mig::Kobj::kIoMain, 0, req);
+      };
+      std::string plane;
+      putCStr(plane, "IOService");
+      auto verify = [&](const char* cls, const char* path, uint64_t parent) {
+        std::string req, reply;
+        auto match = std::string("<dict><key>IOProviderClass</key><string>") + cls + "</string></dict>";
+        putCStr(req, match.c_str());
+        uint64_t node = ask_port(2873, mig::Kobj::kIoMain, 0, req);
+        expect("service published", node != ~0ull, 1);
+        if (node == ~0ull) return node;
+        expect(path, by_path(path) == node, 1);
+        expect("get service path", ask(2826, node, plane, &reply), 0);
+        expect("service path round trip", cstrFrom(reply) == path, 1);
+        auto iter = ask_port(2814, mig::Kobj::kIoObject, node, plane);
+        expect("IOService parent", ask_port(2802, mig::Kobj::kIoIterator, iter) == parent, 1);
+        return node;
+      };
+      auto ped = verify("IOPlatformExpertDevice", "IOService:/", 0);
+      expect("same root in both planes", by_path("IODeviceTree:/") == ped, 1);
+      expect("explicit platform path", by_path("IOService:/IOPlatformExpertDevice") == ped, 1);
+      auto arm = verify("AppleARMPE", "IOService:/D27AP", ped);
+      auto res = verify("IOResources", "IOService:/IOResources", ped);
+      expect("saved resource path", by_path("IOService:/D27AP/IOResources") == res, 1);
+      verify("IOHIDSystem", "IOService:/IOResources/IOHIDSystem", res);
+      verify("IOSurfaceRoot", "IOService:/D27AP/IOSurfaceRoot", arm);
+      expect("device tree excludes resources", by_path("IODeviceTree:/IOResources") == ~0ull, 1);
+      expect("service plane excludes product", by_path("IOService:/product") == ~0ull, 1);
+      fflush(stdout);
+      _exit(failures ? 1 : 0);
+    }
+    int boot_status = 0;
+    expect("prepared registry service plane", boot > 0 && waitpid(boot, &boot_status, 0) == boot &&
+           boot_status == 0, 1);
     for (auto& [key, value] : product.dict)
       if (key == "props") value.dict.emplace_back("island-notch-location", Val::data(std::string("\1\0\0\0", 4)));
     std::string native("\xd3\x00\x00\x00", 4);

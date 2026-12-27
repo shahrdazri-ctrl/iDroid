@@ -705,6 +705,32 @@ int add_node(const Value& v, int parent) {
   return idx;
 }
 
+// fwprep stores AppleARMPE and device-tree as separate trees, with IOResources
+// among the board's services. In XNU (IOService::getServiceRoot and
+// IORegistryEntry::fromPath), IOPlatformExpertDevice is the root of both
+// planes. IOResources is a child of that root, alongside the platform driver.
+// Join the trees once, retaining the indices and registry IDs in installed
+// images. Device-tree walks still only see children marked for that plane.
+void link_service_plane() {
+  auto& roots = g_nodes[0].children;
+  if (g_dt_root <= 0 || g_nodes[g_dt_root].parent != 0 || roots.size() != 2) return;
+  int arm = roots[0] == g_dt_root ? roots[1] : roots[0];
+  if (g_nodes[arm].cls != "AppleARMPE" || g_nodes[arm].planes != 1) return;
+  auto& services = g_nodes[arm].children;
+  auto& children = g_nodes[g_dt_root].children;
+  roots = {g_dt_root};
+  g_nodes[arm].parent = g_dt_root;
+  children.push_back(arm);
+  for (auto it = services.begin(); it != services.end(); ++it) {
+    Node& child = g_nodes[*it];
+    if (child.cls != "IOResources" || child.planes != 1) continue;
+    child.parent = g_dt_root;
+    children.push_back(*it);
+    services.erase(it);
+    break;
+  }
+}
+
 // The Apple Credential Manager, the kext that holds the authentication contexts (what
 // LocalAuthentication, coreauthd and Settings' passcode screens create and ask). Its client
 // library (ACMKernelControl: IOServiceMatching("AppleCredentialManager"), IOServiceOpen type
@@ -1595,6 +1621,7 @@ void load() {
   Value root;
   if (!BinParser(buf.data(), buf.size()).parse(&root)) fatal("IOKit registry: bad file");
   add_node(root, -1);
+  link_service_plane();
   // MobileGestalt reads the backing scale from IODeviceTree:/chosen (fwprep/registry.go).
   if (identity::display_scale() != 3) {
     for (auto& n : g_nodes) {
@@ -2211,7 +2238,12 @@ int from_path(const std::string& path) {
   int bit = plane_bit(plane);
   int cur = bit == 2 ? g_dt_root : 0;
   if (cur < 0) return -1;
-  if (bit == 1 && (rest.empty() || rest == "/")) {
+  if (bit == 1 && g_dt_root > 0 && g_nodes[0].children.size() == 1 &&
+      g_nodes[0].children.front() == g_dt_root) {
+    cur = g_dt_root;
+    // Retain the explicit root spelling accepted on old images.
+    if (rest == "/IOPlatformExpertDevice" || rest == "/device-tree") return cur;
+  } else if (bit == 1 && (rest.empty() || rest == "/")) {
     // On macOS, IORegistryEntryFromPath("IOService:/") resolves to IOPlatformExpertDevice
     // (the root platform expert holding IOPlatformSerialNumber and serial-number).
     for (int c : children_in(cur, bit)) {
@@ -2232,6 +2264,12 @@ int from_path(const std::string& path) {
     int found = -1;
     for (int c : children_in(cur, bit))
       if (name_matches(g_nodes[c], comp) || g_nodes[c].cls == comp) { found = c; break; }
+    // Older guests may have saved an IOResources path under the board.
+    if (found < 0 && bit == 1 && comp == "IOResources" && g_nodes[cur].cls == "AppleARMPE" &&
+        g_dt_root > 0 && g_nodes[cur].parent == g_dt_root) {
+      for (int c : children_in(g_dt_root, bit))
+        if (g_nodes[c].cls == comp) { found = c; break; }
+    }
     if (found < 0) return -1;
     cur = found;
   }
@@ -2239,11 +2277,10 @@ int from_path(const std::string& path) {
 }
 
 std::string path_of(int i, const std::string& plane) {
-  int bit = plane_bit(plane);
   std::vector<std::string> comps;
-  int stop = bit == 2 ? g_dt_root : 0;
   std::string storage;
-  for (int c = i; c >= 0 && c != stop; c = g_nodes[c].parent) comps.push_back(effective_name(g_nodes[c], storage));
+  for (int c = i; c > 0 && c != g_dt_root; c = g_nodes[c].parent)
+    comps.push_back(effective_name(g_nodes[c], storage));
   std::string r = plane + ":";
   if (comps.empty()) return r + "/";
   for (auto it = comps.rbegin(); it != comps.rend(); ++it) r += "/" + *it;
