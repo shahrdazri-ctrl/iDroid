@@ -3132,9 +3132,11 @@ def finder_session(proc, kernel, sock, frames, job):
     return iphone_finder.browse(frames, active, read_panel, tap, recognize)
 
 
-def inspect(proc, kernel, sock, address, job, developer, camera=None, phase="standard", checkpoint=lambda _: None):
-    home = kernel.parent
-    ready = home / "root/private/var/idroid/home-ready"
+class RestartBeforeHome(RuntimeError):
+    """launchd ended its first boot with reboot() before any UI input."""
+
+
+def initial_panel(proc, sock, address, ready):
     if not wait_for(proc, 30, address.is_socket):
         raise RuntimeError("no private panel socket")
     sock.connect(str(address))
@@ -3143,6 +3145,20 @@ def inspect(proc, kernel, sock, address, job, developer, camera=None, phase="sta
     if not wait_for(proc, 300, lambda: ready.is_file() and frames.count > 0):
         print(f"Home notification={ready.is_file()}  frames={frames.count}  link closed={frames.closed}")
         raise RuntimeError("no interactive Home Screen")
+    return frames
+
+
+def inspect(proc, kernel, sock, address, job, developer, camera=None, phase="standard", checkpoint=lambda _: None):
+    home = kernel.parent
+    ready = home / "root/private/var/idroid/home-ready"
+    try:
+        frames = initial_panel(proc, sock, address, ready)
+    except (RuntimeError, OSError) as error:
+        # kernel/bsd_misc.cpp and Kernel.takeEnd use 'R' for restart and
+        # 'H' for power off. Never replay a session after this point.
+        if proc.poll() == ord("R"):
+            raise RestartBeforeHome("iOS requested a restart before Home") from error
+        raise
     print(f"Home Screen ready  frames={frames.count}")
     if frames.on is False:
         for down in (1, 0):
@@ -3605,6 +3621,26 @@ def gpu_session(work, enabled, compositor=False):
 
 
 def boot(home, job, developer, offscreen, phase="standard"):
+    # Always leave the old panel, GPU, DNS and camera contexts before
+    # starting another boot. Propagate any second restart to the caller.
+    try:
+        return boot_once(home, job, developer, offscreen, phase)
+    except RestartBeforeHome:
+        marker = home / "ikernel.reboot"
+        if marker.is_symlink() or (marker.exists() and not marker.is_file()):
+            raise
+        if marker.exists():
+            with marker.open("rb") as stream:
+                if stream.read(9) != b"restart\n":
+                    raise
+        print("iOS requested one restart before Home, keeping the same iPhone data")
+        stop_previous_boot(home)
+        marker.unlink(missing_ok=True)
+        clear_boot_markers(home / "root/private/var/idroid")
+    return boot_once(home, job, developer, offscreen, phase)
+
+
+def boot_once(home, job, developer, offscreen, phase):
     kernel = home / "ikernel"
     root = home / "root"
     compositor = phase in ("store-prep", "store-gpu")
@@ -3715,12 +3751,25 @@ def boot(home, job, developer, offscreen, phase="standard"):
                     proc.wait()
 
 
-def prepare_reboot(home, expected):
-    # Keep the same data partition, preferences, app and Keychain databases.
+def stop_previous_boot(home):
+    if (os.getenv("IDROID_TARGET") != "local" or not os.getenv("IDROID_LOCAL_DIR")
+            or Path(os.environ["IDROID_LOCAL_DIR"]).resolve() != home):
+        raise RuntimeError("expected the disposable local iPhone before reboot")
     subprocess.run(["bash", "-ec", ". scripts/device.sh; dkill"], check=True)
-    var = home / "root/private/var"
     if processes(home / "ikernel"):
         raise RuntimeError("guest still running before reboot")
+
+
+def clear_boot_markers(state):
+    for name in ("home-ready", "session-front", "session-service", "session-primary", "session-content",
+                 "session-transport", "session-resolver", "session-launch", "session-group-launch"):
+        (state / name).unlink(missing_ok=True)
+
+
+def prepare_reboot(home, expected):
+    # Keep the same data partition, preferences, app and Keychain databases.
+    stop_previous_boot(home)
+    var = home / "root/private/var"
     if expected is None:
         # The warm store check must remain separate from app lifecycle
         # tests. Missing and ambiguous markers both read as ?? there.
@@ -3729,10 +3778,9 @@ def prepare_reboot(home, expected):
     elif previous_session(var) != expected:
         raise RuntimeError("guest did not stop with the expected app markers")
     state = var / "idroid"
-    (state / "home-ready").unlink()
-    for name in ("session-front", "session-service", "session-primary", "session-content", "session-transport",
-                 "session-resolver", "session-launch", "session-group-launch"):
-        (state / name).unlink(missing_ok=True)
+    if not (state / "home-ready").is_file():
+        raise RuntimeError("missing Home notification for completed boot")
+    clear_boot_markers(state)
 
 
 def main():

@@ -25,6 +25,74 @@ def store_bar():
 
 
 class SessionTest(unittest.TestCase):
+    def test_restart_request_applies_only_before_home(self):
+        inspect = check["inspect"]
+        restart = check["RestartBeforeHome"]
+        proc, panel = mock.Mock(), mock.Mock(side_effect=RuntimeError("exited"))
+        with mock.patch.dict(inspect.__globals__, initial_panel=panel), contextlib.redirect_stdout(io.StringIO()):
+            for code in (ord("H"), 1, -9, None, ord("R")):
+                proc.poll.return_value = code
+                with self.assertRaises(RuntimeError) as caught:
+                    inspect(proc, Path("ikernel"), None, None, None, None)
+                self.assertEqual(isinstance(caught.exception, restart), code == ord("R"))
+            panel.side_effect = None
+            panel.return_value = mock.Mock(count=1, on=True)
+            with mock.patch.dict(inspect.__globals__, wait_for=mock.Mock(side_effect=RuntimeError("after Home"))):
+                with self.assertRaisesRegex(RuntimeError, "after Home") as caught:
+                    inspect(proc, Path("ikernel"), None, None, None, None, phase="finder")
+                self.assertNotIsInstance(caught.exception, restart)
+
+    def test_restart_before_home_recreates_links_only_once_and_keeps_data(self):
+        boot = check["boot"]
+        restart = check["RestartBeforeHome"]
+        once = mock.Mock()
+        with tempfile.TemporaryDirectory() as temp, contextlib.redirect_stdout(io.StringIO()), \
+                mock.patch.dict(boot.__globals__, boot_once=once, processes=lambda *_: set()), \
+                mock.patch.dict(os.environ, IDROID_TARGET="local", IDROID_LOCAL_DIR=temp), \
+                mock.patch("subprocess.run") as stop:
+            home = Path(temp).resolve()
+            marker = home / "ikernel.reboot"
+            state = home / "root/private/var/idroid"
+            state.mkdir(parents=True)
+            args = (home, "job", "developer", True, "store-gpu")
+            saved = state / "other"
+            saved.write_text("unchanged")
+            for contents in (b"restart\n", None):
+                if contents:
+                    marker.write_bytes(contents)
+                for name in ("session-content", "session-primary", "session-front"):
+                    (state / name).touch()
+                once.reset_mock()
+                once.side_effect = [restart("start over"), ([], False)]
+                self.assertEqual(boot(*args), ([], False))
+                self.assertEqual(once.call_args_list, [mock.call(*args), mock.call(*args)])
+                self.assertFalse(marker.exists())
+                self.assertEqual(list(state.iterdir()), [saved])
+                self.assertEqual(saved.read_text(), "unchanged")
+            self.assertEqual(stop.call_count, 2)
+            once.reset_mock()
+            once.side_effect = restart("loop")
+            with self.assertRaises(restart):
+                boot(*args)
+            self.assertEqual(once.call_count, 2)
+            stop.reset_mock()
+            for bad in (b"halt\n", b"restart\nx", b"restart", b""):
+                marker.write_bytes(bad)
+                once.reset_mock()
+                with self.assertRaises(restart):
+                    boot(*args)
+                once.assert_called_once_with(*args)
+                self.assertEqual(marker.read_bytes(), bad)
+            marker.unlink()
+            marker.symlink_to(saved)
+            with self.assertRaises(restart):
+                boot(*args)
+            marker.unlink()
+            with mock.patch.dict(os.environ, IDROID_TARGET="shell"), \
+                    self.assertRaisesRegex(RuntimeError, "disposable local iPhone"):
+                boot(*args)
+            stop.assert_not_called()
+
     def test_reopen_signup_once_only_after_exit_and_keep_first_failure(self):
         signup = check["signup_launch"]
         for active, closed, running, front, attempts in (
