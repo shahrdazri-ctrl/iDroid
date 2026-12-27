@@ -157,6 +157,32 @@ private func coordinateSession(_ folder: URL, firstLaunch: Bool) {
     }
 }
 
+// A reveal callback alone doesn't prove that UIKit can coordinate and
+// open a file after boot. Validate the fixture in UIDocument's own read
+// path, independently of AVAudioFile and without ever editing a document.
+private final class SessionTrack: UIDocument {
+    private var loaded = false
+
+    override func load(fromContents contents: Any, ofType typeName: String?) throws {
+        guard let data = contents as? Data, data.starts(with: "caff".utf8),
+              data.count >= Int(samples) * 2 * MemoryLayout<Float>.size else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        loaded = true
+    }
+
+    func checkRead() {
+        open { success in
+            guard success else {
+                sessionResult("track", [false, false, false])
+                return
+            }
+            let valid = self.loaded
+            self.close { closed in sessionResult("track", [true, valid, closed]) }
+        }
+    }
+}
+
 @MainActor
 private func showFiles(_ folder: URL, firstLaunch: Bool) async {
     // The host can observe a foreground PID before the SwiftUI scene is
@@ -195,10 +221,14 @@ private func showFiles(_ folder: URL, firstLaunch: Bool) async {
         window.rootViewController = browser
         // A single main-queue turn need not complete a window transition.
         for _ in 0..<30 {
-            if browser.viewIfLoaded?.window === window || window.rootViewController !== browser { break }
+            if window.rootViewController !== browser { break }
+            if browser.viewIfLoaded?.window === window && browser.transitionCoordinator == nil &&
+                window.windowScene?.activationState == .foregroundActive && window.isKeyWindow { break }
             try? await Task.sleep(nanoseconds: 100_000_000)
         }
-        let visible = window.rootViewController === browser && browser.viewIfLoaded?.window === window
+        let visible = window.rootViewController === browser && browser.viewIfLoaded?.window === window &&
+            window.windowScene?.activationState == .foregroundActive && window.isKeyWindow &&
+            browser.transitionCoordinator == nil
         sessionResult("browser", [visible])
         guard visible else { return }
         browser.revealDocument(at: track, importIfNeeded: false) { url, error in
@@ -206,6 +236,9 @@ private func showFiles(_ folder: URL, firstLaunch: Bool) async {
             let same = success && url?.resolvingSymlinksInPath().standardizedFileURL ==
                 track.resolvingSymlinksInPath().standardizedFileURL
             sessionResult("revealed", [success, same])
+            // Use only the fixed, previously validated fixture path.
+            guard same else { return }
+            SessionTrack(fileURL: track).checkRead()
         }
         return
     }

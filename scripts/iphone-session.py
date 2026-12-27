@@ -1719,7 +1719,8 @@ def browse_project(proc, kernel, frames, docs):
     # document from a URL returned to the host, or log a URL or file name.
     status, result = docs / "DevProbe-browser", docs / "DevProbe-revealed"
     trigger = docs / "DevProbe-browse"
-    if any(os.path.lexists(path) for path in (status, result, trigger)):
+    track = docs / "DevProbe-track"
+    if any(os.path.lexists(path) for path in (status, result, trigger, track)):
         print("Browser  stale markers")
         return
     before = frames.count
@@ -1737,6 +1738,10 @@ def browse_project(proc, kernel, frames, docs):
     success, same = developer_states(result, 2)
     print("Browser  reveal completed", STATUS[success])
     print("Browser  same location", STATUS[same] if success == "+" else STATUS["?"])
+    if success == same == "+":
+        wait_for(proc, 5, lambda: developer_states(track, 3) != "???" or not foreground(kernel, b"D"))
+        opened, valid, closed = developer_states(track, 3)
+        print("Browser  UIDocument open", STATUS[opened], "CAF data", STATUS[valid], "close", STATUS[closed])
 
 
 def document_session(proc, kernel, frames, reboot=False):

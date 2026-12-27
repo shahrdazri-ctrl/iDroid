@@ -73,6 +73,17 @@ class Lifecycle(unittest.TestCase):
         self.assertNotIn("ProbeScene", str(meta["UIApplicationSceneManifest"]))
         self.assertFalse(any(k.endswith("UsageDescription") for k in meta))
         self.assertNotIn("UIFileSharingEnabled", meta)
+        self.assertNotIn("UISupportsDocumentBrowser", meta)
+        self.assertNotIn("CFBundleDocumentTypes", meta)
+        disposable = PROBE["developer_metadata"](session=True)
+        self.assertEqual(disposable["CFBundleExecutable"], "DevRunner")
+        for key in ("UIFileSharingEnabled", "LSSupportsOpeningDocumentsInPlace", "UISupportsDocumentBrowser"):
+            self.assertIs(disposable[key], True)
+        doc, = disposable["CFBundleDocumentTypes"]
+        self.assertEqual(doc["CFBundleTypeRole"], "Viewer")
+        self.assertEqual(doc["LSHandlerRank"], "Alternate")
+        self.assertEqual(doc["LSItemContentTypes"], ["public.audio"])
+        self.assertEqual(plistlib.loads(plistlib.dumps(disposable)), disposable)
 
     def test_group_pair(self):
         entitlements = PROBE["probe_entitlements"]

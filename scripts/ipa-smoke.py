@@ -37,14 +37,23 @@ def camera_metadata(*, session=False):
     return result
 
 
-def developer_metadata():
+def developer_metadata(*, session=False):
     result = metadata(1)
     result.update(CFBundleIdentifier="dev.idroid.tests.developer", CFBundleName="DevProbe",
                   CADisableMinimumFrameDurationOnPhone=True,
                   UIApplicationSceneManifest={"UIApplicationSupportsMultipleScenes": False,
                                               "UISceneConfigurations": {}})
-    result.pop("UIFileSharingEnabled")
-    result.pop("LSSupportsOpeningDocumentsInPlace")
+    if session:
+        # Only the disposable guest publishes its own files and declares a
+        # document browser. Never make this fixture the default audio app.
+        result.update(CFBundleExecutable="DevRunner",
+                      NSCameraUsageDescription="Check availability of test cameras without capturing images.",
+                      UISupportsDocumentBrowser=True,
+                      CFBundleDocumentTypes=[dict(CFBundleTypeName="Audio track", CFBundleTypeRole="Viewer",
+                                                  LSHandlerRank="Alternate", LSItemContentTypes=["public.audio"])])
+    else:
+        result.pop("UIFileSharingEnabled")
+        result.pop("LSSupportsOpeningDocumentsInPlace")
     return result
 
 
@@ -136,15 +145,10 @@ def build_developer(out, *, session=False):
     with tempfile.TemporaryDirectory() as tmp:
         app = Path(tmp) / "Payload/DevProbe.app"
         app.mkdir(parents=True)
-        info = developer_metadata()
+        # The offscreen guest selects its Metal clients by executable
+        # name. Keep the independent LaunchProbe test on the CPU path.
+        info = developer_metadata(session=session)
         if session:
-            # The offscreen guest selects its Metal clients by executable
-            # name. Keep the independent LaunchProbe test on the CPU path.
-            info["CFBundleExecutable"] = "DevRunner"
-            info["NSCameraUsageDescription"] = "Check availability of test cameras without capturing images."
-            # Publish only the disposable fixture's Documents directory in Files.
-            info["UIFileSharingEnabled"] = True
-            info["LSSupportsOpeningDocumentsInPlace"] = True
             catalog = Path(tmp) / "Checks.xcassets"
             session_resources(catalog, app)
             subprocess.run(["xcrun", "--sdk", "iphoneos", "actool", "--platform", "iphoneos",

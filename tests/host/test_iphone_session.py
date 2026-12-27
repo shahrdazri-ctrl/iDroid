@@ -511,6 +511,35 @@ class SessionTest(unittest.TestCase):
             self.assertIn("reveal completed ok", out.getvalue())
             self.assertIn("same location unavailable", out.getvalue())
             self.assertIn("stale markers", out.getvalue())
+            self.assertNotIn("UIDocument open", out.getvalue())
+
+    def test_document_open_requires_fresh_in_place_reveal_and_fixed_flags(self):
+        browse = check["browse_project"]
+        for raw, expected in ((b"+++", "open ok CAF data ok close ok"),
+                              (b"+--", "open ok CAF data unavailable close unavailable"),
+                              (b"secret", None)):
+            with self.subTest(raw=raw), tempfile.TemporaryDirectory() as temp:
+                docs = Path(temp)
+                track = docs / "DevProbe-track"
+                track.write_bytes(b"+++")
+                out = io.StringIO()
+                def wait(proc, seconds, condition):
+                    (docs / "DevProbe-browser").write_bytes(b"+")
+                    (docs / "DevProbe-revealed").write_bytes(b"++")
+                    track.write_bytes(raw)
+                    return condition()
+                with contextlib.redirect_stdout(out), mock.patch.dict(browse.__globals__, {
+                        "foreground": lambda *args: True, "document_markers": mock.Mock(), "wait_for": wait}):
+                    browse(None, None, mock.Mock(count=6), docs)
+                    self.assertEqual(out.getvalue().strip(), "Browser  stale markers")
+                    self.assertFalse((docs / "DevProbe-browse").exists())
+                    track.unlink()
+                    browse(None, None, mock.Mock(count=6), docs)
+                if expected:
+                    self.assertIn("UIDocument " + expected, out.getvalue())
+                else:
+                    self.assertNotIn("open ok", out.getvalue())
+                    self.assertNotIn("secret", out.getvalue())
 
     def test_files_observation_does_not_select_or_log_files(self):
         flags = check["screen_flags"]
