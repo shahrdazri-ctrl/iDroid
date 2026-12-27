@@ -1433,29 +1433,37 @@ void* audio_main(void* arg) {
       }
     }
     if (fds[0].revents & (POLLIN | POLLHUP | POLLERR)) {
-      ssize_t r = recv(in, record.data(), record.size(), MSG_DONTWAIT);
-      if (r == 0) {
-        eof = true;
-        break;
-      }
-      if (r < 0) {
-        if (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR) continue;
-        break;
-      }
-      if (!format[0]) {
-        uint32_t f[4] = {};
-        if (r == sizeof f) memcpy(f, record.data(), sizeof f);
-        if (f[0] != kAudioMagic || !f[1] || !f[2] || !f[3]) {
-          logf("ikernel: audio link: the device's first write is not a format");
+      bool fatal = false;
+      for (int drained = 0; drained < 16; ++drained) {
+        ssize_t r = recv(in, record.data(), record.size(), MSG_DONTWAIT);
+        if (r == 0) {
+          eof = true;
+          fatal = true;
           break;
         }
-        memcpy(format, f, sizeof f);
-        queue_format();
-        may_lag = static_cast<size_t>(f[1]) * f[2] * (f[3] / 8) / (1000 / kSpeakerLagMs);
-        logf("ikernel: speaker: %u Hz, %u channels, %u bits", f[1], f[2], f[3]);
-      } else if (client >= 0 && out.size() <= may_lag) {
-        if (!out.push(record.data(), static_cast<size_t>(r), write_client)) drop_client();
+        if (r < 0) {
+          if (errno == EAGAIN || errno == EWOULDBLOCK) break;
+          if (errno == EINTR) continue;
+          fatal = true;
+          break;
+        }
+        if (!format[0]) {
+          uint32_t f[4] = {};
+          if (r == sizeof f) memcpy(f, record.data(), sizeof f);
+          if (f[0] != kAudioMagic || !f[1] || !f[2] || !f[3]) {
+            logf("ikernel: audio link: the device's first write is not a format");
+            fatal = true;
+            break;
+          }
+          memcpy(format, f, sizeof f);
+          queue_format();
+          may_lag = static_cast<size_t>(f[1]) * f[2] * (f[3] / 8) / (1000 / kSpeakerLagMs);
+          logf("ikernel: speaker: %u Hz, %u channels, %u bits", f[1], f[2], f[3]);
+        } else if (client >= 0 && out.size() <= may_lag) {
+          if (!out.push(record.data(), static_cast<size_t>(r), write_client)) drop_client();
+        }
       }
+      if (fatal) break;
     }
   }
   if (ls_unix >= 0) close(ls_unix);
@@ -1487,7 +1495,12 @@ int audio_open(bool cloexec) {
   // Records, so that a write is taken whole or not at all.
   int pair[2];
   if (socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, pair) != 0) return -1;
-  fcntl(pair[1], F_SETFL, fcntl(pair[1], F_GETFL) | O_NONBLOCK);
+  // Give 256-frame low-latency bursts (187.5 cycles/s) enough kernel queue room
+  // so brief host scheduling jitter does not cause EAGAIN cycle drops.
+  const int sockbuf = 256 * 1024;
+  setsockopt(pair[0], SOL_SOCKET, SO_RCVBUF, &sockbuf, sizeof sockbuf);
+  setsockopt(pair[1], SOL_SOCKET, SO_SNDBUF, &sockbuf, sizeof sockbuf);
+  fcntl(pair[1], F_SETFL, fcntl(pair[1], F_SETFL) | O_NONBLOCK);
   if (!cloexec) fcntl(pair[1], F_SETFD, 0);
   pthread_t t;
   pthread_attr_t attr;
