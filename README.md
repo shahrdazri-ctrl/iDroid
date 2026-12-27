@@ -120,8 +120,10 @@ Opening a chart result asks Apple for that app’s price, version,
 minimum iOS version and size in the selected region. Search results
 already include those fields when available. Links to Apple's web page
 and the App Store remain available if a details request fails.
-The StoreKit card is optional and can fail even when the public page
-loads. App Finder does not collect credentials, install other apps or
+**Preview with StoreKit** asks iOS to show Apple's own product sheet
+inside App Finder. **Open in App Store** opens the separate store app.
+The sheet and optional recommendation card can fail even when the public
+page loads. App Finder does not collect credentials, install other apps or
 run protected executables.
 
 **Browse apps.apple.com in Android** opens Apple's public catalog in

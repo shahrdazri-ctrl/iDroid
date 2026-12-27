@@ -67,6 +67,7 @@ struct ListingView: View {
     @State private var failed = false
     @State private var showPage = false
     @StateObject private var card = StoreCard()
+    @StateObject private var sheet = StoreSheet()
 
     private var entry: Listing {
         if let metadata, metadata.webURL == summary.webURL { return metadata }
@@ -92,9 +93,11 @@ struct ListingView: View {
                             .font(.headline).frame(maxWidth: .infinity, minHeight: 32)
                     }
                     .buttonStyle(.borderedProminent)
+                    .disabled(sheet.busy)
+                    sheetAction
                 }.padding(.vertical, 8)
             } footer: {
-                Text("Check the price in the App Store. Apple handles sign-in and downloads. Protected apps can’t run in this guest.")
+                Text("Check the price in the App Store. Apple handles downloads. Protected apps can’t run in this guest.")
             }
 
             if entry.details != nil {
@@ -125,6 +128,7 @@ struct ListingView: View {
             } footer: {
                 Text(entry.webURL.absoluteString).textSelection(.enabled)
             }
+            .disabled(sheet.busy)
         }
         .navigationTitle("App Details")
         .navigationBarTitleDisplayMode(.inline)
@@ -145,7 +149,34 @@ struct ListingView: View {
             }
         }
         .sheet(isPresented: $showPage) { WebListing(url: entry.webURL).ignoresSafeArea() }
-        .onDisappear { card.dismiss() }
+        .onDisappear {
+            sheet.cancelLoading()
+            card.dismiss()
+        }
+    }
+
+    @ViewBuilder private var sheetAction: some View {
+        switch sheet.state {
+        case .loading:
+            HStack(spacing: 12) {
+                ProgressView()
+                Text("Loading product…")
+                Spacer()
+                Button("Cancel") { sheet.cancelLoading() }.buttonStyle(.borderless)
+            }
+        case .presented:
+            EmptyView()
+        case .idle, .failed:
+            Button { sheet.show(entry.id) } label: {
+                Label("Preview with StoreKit", systemImage: "rectangle.portrait.on.rectangle.portrait")
+                    .frame(maxWidth: .infinity, minHeight: 36)
+            }
+            .buttonStyle(.borderless)
+            .disabled(card.busy)
+            if case .failed(let explanation) = sheet.state {
+                Text(explanation).font(.footnote).foregroundStyle(.secondary)
+            }
+        }
     }
 
     @ViewBuilder private var cardAction: some View {
@@ -208,6 +239,7 @@ private final class StoreCard: ObservableObject {
     private var current: SKOverlay?
     private var events: CardEvents?
     private weak var scene: UIWindowScene?
+    var busy: Bool { current != nil }
 
     func show(_ id: Int64) {
         guard current == nil else { return }

@@ -17,7 +17,7 @@ ROOT = HERE.parents[1]
 def metadata():
     return dict(CFBundleIdentifier="dev.shahrdazri.s23lab.appfinder", CFBundleExecutable="AppFinder",
                 CFBundleName="App Finder", CFBundleDisplayName="App Finder", CFBundlePackageType="APPL",
-                CFBundleVersion="5", CFBundleShortVersionString="1.0.4", CFBundleSupportedPlatforms=["iPhoneOS"],
+                CFBundleVersion="6", CFBundleShortVersionString="1.0.5", CFBundleSupportedPlatforms=["iPhoneOS"],
                 UIDeviceFamily=[1], MinimumOSVersion="16.0", LSRequiresIPhoneOS=True, UILaunchScreen={},
                 CFBundleIcons={"CFBundlePrimaryIcon": {"CFBundleIconFiles": ["Finder60"]}},
                 UIApplicationSceneManifest={"UIApplicationSupportsMultipleScenes": False, "UISceneConfigurations": {}})
@@ -55,7 +55,7 @@ def build(dest):
         sdk = subprocess.check_output(["xcrun", "--sdk", "iphoneos", "--show-sdk-path"], text=True).strip()
         subprocess.run(["xcrun", "--sdk", "iphoneos", "swiftc", "-parse-as-library", "-swift-version", "5",
                         "-target", "arm64-apple-ios16.0", "-sdk", sdk, "-O", "-module-name", "AppFinder",
-                        *core, HERE / "AppFinder.swift", HERE / "ListingView.swift",
+                        *core, HERE / "AppFinder.swift", HERE / "ListingView.swift", HERE / "StoreSheet.swift",
                         "-Xlinker", "-rpath", "-Xlinker", "/usr/lib/swift",
                         "-o", app / info["CFBundleExecutable"]], check=True)
         ipa = scratch / "AppFinder.ipa"
