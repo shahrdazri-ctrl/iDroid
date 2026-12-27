@@ -606,6 +606,33 @@ public final class PackageBootstrapTest {
                     + "Status: install ok installed\n"),
                     "non-installed Status preserved and stanza ends at blank line: " + deinstOut);
 
+            // 8. inspectExtensions counts regular /var/jb extension files and daemon targets
+            //    without following symlinks.
+            Path extRoot = Files.createDirectory(tmp.resolve("ext-root"));
+            PackageBootstrap.ExtensionState empty = PackageBootstrap.inspectExtensions(extRoot.toFile());
+            check(!empty.bootstrapInstalled && empty.launchDaemons == 0 && empty.iokitServices == 0
+                    && empty.tweakLibraries == 0 && empty.daemonTargets == 0,
+                    "empty root reports no installed extensions");
+            Path extJb = extRoot.resolve("private/var/jb");
+            Files.createDirectories(extJb.resolve("Library/LaunchDaemons"));
+            Files.createDirectories(extJb.resolve("Library/idroid/IOKitServices"));
+            Files.createDirectories(extJb.resolve("usr/lib/TweakInject"));
+            Files.createDirectories(extRoot.resolve("System/Library/Caches/idroid"));
+            Files.write(extJb.resolve(".idroid-packages"), new byte[0]);
+            Files.write(extJb.resolve("Library/LaunchDaemons/dev.example.a.plist"), new byte[]{1});
+            Files.write(extJb.resolve("Library/LaunchDaemons/readme.txt"), new byte[]{1});
+            Files.createSymbolicLink(extJb.resolve("Library/LaunchDaemons/link.plist"), outsideFile);
+            Files.write(extJb.resolve("Library/idroid/IOKitServices/svc1.plist"), new byte[]{1});
+            Files.write(extJb.resolve("Library/idroid/IOKitServices/svc2.plist"), new byte[]{1});
+            Files.write(extJb.resolve("usr/lib/TweakInject/compat.dylib"), new byte[]{1});
+            Files.write(extJb.resolve("usr/lib/TweakInject/compat.plist"), new byte[]{1});
+            Files.write(extRoot.resolve("System/Library/Caches/idroid/tweak-daemons"),
+                    "akd\n\nappstored\n".getBytes(StandardCharsets.UTF_8));
+            PackageBootstrap.ExtensionState populated = PackageBootstrap.inspectExtensions(extRoot.toFile());
+            check(populated.bootstrapInstalled && populated.launchDaemons == 1 && populated.iokitServices == 2
+                    && populated.tweakLibraries == 1 && populated.daemonTargets == 2,
+                    "populated root extension counts mismatch");
+
         } finally {
             deleteTree(tmp);
         }

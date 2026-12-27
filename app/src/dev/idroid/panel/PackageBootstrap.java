@@ -645,6 +645,65 @@ final class PackageBootstrap {
         }
     }
 
+    static final class ExtensionState {
+        final boolean bootstrapInstalled;
+        final int launchDaemons;
+        final int iokitServices;
+        final int tweakLibraries;
+        final int daemonTargets;
+
+        ExtensionState(boolean bootstrapInstalled, int launchDaemons, int iokitServices,
+                       int tweakLibraries, int daemonTargets) {
+            this.bootstrapInstalled = bootstrapInstalled;
+            this.launchDaemons = launchDaemons;
+            this.iokitServices = iokitServices;
+            this.tweakLibraries = tweakLibraries;
+            this.daemonTargets = daemonTargets;
+        }
+    }
+
+    /** Counts installed rootless extension hooks inside {@code root} without following symlinks outside it. */
+    static ExtensionState inspectExtensions(File root) {
+        if (root == null) return new ExtensionState(false, 0, 0, 0, 0);
+        boolean installed = isInstalled(root);
+        File jb = new File(root, "private/var/jb");
+        int daemons = countFiles(new File(jb, "Library/LaunchDaemons"), ".plist");
+        int iokit = countFiles(new File(jb, "Library/idroid/IOKitServices"), ".plist");
+        int tweaks = countFiles(new File(jb, "usr/lib/TweakInject"), ".dylib");
+        if (tweaks == 0) {
+            File legacy = new File(jb, "Library/MobileSubstrate/DynamicLibraries");
+            if (!Files.isSymbolicLink(legacy.toPath())) tweaks = countFiles(legacy, ".dylib");
+        }
+        int targets = countNonEmptyLines(new File(root, "System/Library/Caches/idroid/tweak-daemons"));
+        return new ExtensionState(installed, daemons, iokit, tweaks, targets);
+    }
+
+    private static int countFiles(File dir, String suffix) {
+        if (!dir.isDirectory() || Files.isSymbolicLink(dir.toPath())) return 0;
+        File[] entries = dir.listFiles();
+        if (entries == null) return 0;
+        int n = 0;
+        for (File entry : entries) {
+            if (entry.getName().endsWith(suffix) && Files.isRegularFile(entry.toPath(), LinkOption.NOFOLLOW_LINKS))
+                n++;
+        }
+        return n;
+    }
+
+    private static int countNonEmptyLines(File file) {
+        if (!Files.isRegularFile(file.toPath(), LinkOption.NOFOLLOW_LINKS)) return 0;
+        try {
+            String text = new String(readAll(file), StandardCharsets.UTF_8);
+            int n = 0;
+            for (String line : text.split("\\r?\\n")) {
+                if (!line.trim().isEmpty()) n++;
+            }
+            return n;
+        } catch (IOException ignored) {
+            return 0;
+        }
+    }
+
     static byte[] readAll(File f) throws IOException {
         try (InputStream in = new FileInputStream(f)) {
             ByteArrayOutputStream all = new ByteArrayOutputStream();

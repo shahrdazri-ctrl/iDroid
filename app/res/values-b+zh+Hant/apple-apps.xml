@@ -86,4 +86,7 @@
     <string name="apple_profile_report">iPhone 本機記錄\n機型與主機板資訊一致 · %1$s\n找到登錄檔路徑 · %2$s</string>
     <string name="apple_profile_help">請儲存工作並重新啟動 iOS。啟動時會檢查本機硬體記錄，並可從已儲存的韌體中修復遺漏的項目。</string>
     <string name="apple_content_report">App Store 連線（TLS）\nitunes.apple.com · %1$s\namp-api-edge.apps.apple.com · %2$s\nis1-ssl.mzstatic.com · %3$s\napptrailers.itunes.apple.com · %4$s</string>
+    <string name="apple_extensions_report">擴充功能與相容性\n套件管理員（Irisin） · %1$s\n外掛注入 · %2$s\nLaunchDaemons · %3$d\nIOKit 服務 · %4$d\n外掛程式庫 · %5$d\n背景程式注入目標 · %6$d</string>
+    <string name="apple_extensions_not_installed">未安裝</string>
+    <string name="apple_facetime_note">FaceTime 背景程式會在開啟時按需啟動。如果 Apple 拒絕原生 FaceTime 啟用，仍可在 iOS Safari 中加入 FaceTime 連結。</string>
 </resources>
