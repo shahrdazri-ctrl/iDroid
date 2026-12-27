@@ -12,7 +12,8 @@ import (
 
 func TestRepairMissingAccountJobs(t *testing.T) {
 	for _, kind := range []string{"missing", "endpoints", "program", "arguments", "disabled", "user",
-		"device-requirements", "missing-devicecheck", "stale-agent", "unrelated"} {
+		"device-requirements", "excluded-device", "session", "store-socket", "store-environment",
+		"missing-devicecheck", "stale-agent", "unrelated"} {
 		t.Run(kind, func(t *testing.T) {
 			root := t.TempDir()
 			xpc := filepath.Join(root, "System/Library/xpc")
@@ -21,7 +22,10 @@ func TestRepairMissingAccountJobs(t *testing.T) {
 			}
 			cache := filepath.Join(xpc, "launchd.plist")
 			job := map[string]any{"Label": "com.apple.appstored", "ProgramArguments": []any{"fixture", "-service"},
-				"Program": "/usr/libexec/fixture", "MachServices": map[string]any{"fixture.store": true}}
+				"Program": "/usr/libexec/fixture", "MachServices": map[string]any{"fixture.store": true},
+				"_LimitLoadFromDeviceTree": []any{"excluded"}, "LimitLoadToSessionType": "System",
+				"Sockets":              map[string]any{"fixture": map[string]any{"SockPathName": "/tmp/fixture"}},
+				"EnvironmentVariables": map[string]any{"MODE": "store"}}
 			device := map[string]any{"Label": "com.apple.devicecheckd", "Program": "/usr/libexec/fixture-dc",
 				"MachServices": map[string]any{"fixture.device": true}, "UserName": "mobile",
 				"_LimitLoadToDeviceTree": map[string]any{"fixture": true}}
@@ -54,6 +58,14 @@ func TestRepairMissingAccountJobs(t *testing.T) {
 				delete(live["device"].(map[string]any), "UserName")
 			case "device-requirements":
 				delete(live["device"].(map[string]any), "_LimitLoadToDeviceTree")
+			case "excluded-device":
+				delete(live["store"].(map[string]any), "_LimitLoadFromDeviceTree")
+			case "session":
+				live["store"].(map[string]any)["LimitLoadToSessionType"] = "other"
+			case "store-socket":
+				delete(live["store"].(map[string]any), "Sockets")
+			case "store-environment":
+				delete(live["store"].(map[string]any), "EnvironmentVariables")
 			case "missing-devicecheck":
 				delete(live, "device")
 			case "stale-agent":
@@ -67,13 +79,16 @@ func TestRepairMissingAccountJobs(t *testing.T) {
 			if !validBinaryPlist(cache) {
 				t.Fatal("a syntactically valid, changed table must reach the semantic check")
 			}
-			if kind == "stale-agent" {
-				// The older check skipped an absent App cryptex unconditionally.
+			if kind == "stale-agent" || kind == "excluded-device" {
+				// A previous build could mark these incomplete jobs as checked.
 				raw, err := os.ReadFile(cache)
 				if err != nil {
 					t.Fatal(err)
 				}
 				old := launchdPruneStamp(root) + launchdChecksum(raw)
+				if kind == "excluded-device" {
+					old = "jobs-v2\n" + old
+				}
 				if err := os.WriteFile(filepath.Join(xpc, ".launchd.checked"), []byte(old), 0644); err != nil {
 					t.Fatal(err)
 				}

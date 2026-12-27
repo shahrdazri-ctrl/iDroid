@@ -10,6 +10,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -799,6 +800,12 @@ func storeLaunchEvents(job map[string]any) map[string]any {
 // Nothing absent from that image is added. An old offline root legitimately
 // lacks the App cryptex until its backfill succeeds.
 func intactAccountJobs(live, original map[string]any, appCryptex bool) bool {
+	// Compare the complete definitions, including sockets, environment,
+	// session type and both kinds of device restriction. Use the same
+	// startup policy as a fresh install so the two checks cannot drift.
+	// Only the selected jobs' top-level fields are edited by pruning.
+	want := make(map[string]any)
+	have := make(map[string]any)
 	for key, value := range original {
 		source, _ := value.(map[string]any)
 		label, _ := source["Label"].(string)
@@ -810,32 +817,13 @@ func intactAccountJobs(live, original map[string]any, appCryptex bool) bool {
 			!strings.HasSuffix(program, "/AuthenticationServicesAgent") {
 			continue
 		}
-		if !appCryptex && strings.HasPrefix(program, appCryptexPrefix) &&
-			!launchdCoreKeepLabels[label] && !launchdEagerLabels[label] {
-			// Match pruneLaunchdDocWith in both directions. Publishing the
-			// endpoint of a missing helper leaves its clients waiting for it.
-			if _, stale := live[key]; stale {
-				return false
-			}
-			continue
-		}
-		job, _ := live[key].(map[string]any)
-		// Check the executable and its arguments separately. A job can
-		// name the expected binary but lose its mode, user or restrictions.
-		for _, attr := range []string{"Label", "Program", "ProgramArguments", "UserName", "GroupName",
-			"Disabled", "_LimitLoadToDeviceTree", "MachServices"} {
-			if !reflect.DeepEqual(job[attr], source[attr]) {
-				return false
-			}
-		}
-		if client {
-			events, _ := job["LaunchEvents"].(map[string]any)
-			if !reflect.DeepEqual(events, storeLaunchEvents(source)) {
-				return false
-			}
+		want[key] = maps.Clone(source)
+		if job, ok := live[key]; ok {
+			have[key] = job
 		}
 	}
-	return true
+	pruneLaunchdDocWith(map[string]any{"LaunchDaemons": want}, false, appCryptex, false)
+	return reflect.DeepEqual(have, want)
 }
 
 // Separate from .launchd.sha256, which only promises a decodable plist (even
@@ -846,7 +834,7 @@ func intactAccountJobs(live, original map[string]any, appCryptex bool) bool {
 // boot even if the recovery copy has since become unreadable.
 func checkedLaunchdStamp(version string, raw []byte) string {
 	// Recheck older tables once without forcing a clean root to be rewritten.
-	return "jobs-v2\n" + version + launchdChecksum(raw)
+	return "jobs-v3\n" + version + launchdChecksum(raw)
 }
 
 // pruneLaunchdCache rewrites /System/Library/xpc/launchd.plist (the firmware's sole job

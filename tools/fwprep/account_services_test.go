@@ -239,6 +239,14 @@ func TestInstalledAccountServices(t *testing.T) {
 	const cache = "System/Library/xpc/launchd.plist"
 	before := sessionPlist(t, root, cache+".orig")["LaunchDaemons"].(map[string]any)
 	after := sessionPlist(t, root, cache)["LaunchDaemons"].(map[string]any)
+	if !intactAccountJobs(after, before, true) {
+		t.Error("the installed account and store table would be rewritten on refresh")
+	}
+	guest, err := os.OpenRoot(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer guest.Close()
 	overrides := sessionPlist(t, root, "private/var/db/com.apple.xpc.launchd/disabled.plist")
 	expected := map[string]bool{}
 	for _, group := range [][]string{accountServiceLabels, iosAccountClients, storeDownloadClients, storeDownloadServices,
@@ -251,6 +259,22 @@ func TestInstalledAccountServices(t *testing.T) {
 	for key, value := range before {
 		source, _ := value.(map[string]any)
 		label, _ := source["Label"].(string)
+		// Registration and executable availability are separate checks.
+		// A guest-absolute symlink cannot be followed by os.Root, so a
+		// failed host stat is inconclusive. Never follow it outside root.
+		compared := label == "com.apple.fairplayd.H2"
+		if compared || slices.Contains(storeDownloadClients, label) ||
+			slices.Contains(storeDownloadServices, label) || label == "com.apple.akd" ||
+			label == "com.apple.amsaccountsd" {
+			path := jobProgram(source)
+			info, err := guest.Stat(strings.TrimPrefix(path, "/"))
+			present := filepath.IsAbs(path) && err == nil && info.Mode().IsRegular() && info.Size() > 0
+			t.Logf("firmware program %s confirmed: %t", label, present)
+			if compared {
+				t.Logf("on-demand comparison removes startup events: %t",
+					source["RunAtLoad"] != nil || source["KeepAlive"] != nil || source["LaunchEvents"] != nil)
+			}
+		}
 		if !expected[label] && !strings.HasSuffix(jobProgram(source), "/AuthenticationServicesAgent") {
 			continue
 		}
@@ -260,7 +284,8 @@ func TestInstalledAccountServices(t *testing.T) {
 			t.Errorf("%s disabled", label)
 		}
 		for _, attr := range []string{"Label", "Program", "ProgramArguments", "UserName", "GroupName",
-			"Disabled", "_LimitLoadToDeviceTree", "MachServices"} {
+			"Disabled", "_LimitLoadToDeviceTree", "_LimitLoadFromDeviceTree", "LimitLoadToSessionType",
+			"EnvironmentVariables", "Sockets", "MachServices"} {
 			if !reflect.DeepEqual(job[attr], source[attr]) {
 				t.Errorf("%s changed %s", label, attr)
 			}
