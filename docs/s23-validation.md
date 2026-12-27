@@ -9,7 +9,7 @@ see [sideload testing](sideload-testing.md).
 
 ## Current App Store results
 
-On build `2d65a4e4`, long-press S23 Lab and choose **Find apps** or
+Long-press S23 Lab and choose **Find apps** or
 **App Store listings**. This opens the public catalog in S23 Lab’s Android
 settings, with the iOS guest stopped or running. **Web page** opens
 a browser chooser. **Open in iOS** requires a configured iPhone and
@@ -18,19 +18,20 @@ catalog.
 
 | Check | Result |
 | --- | --- |
-| [Android 16 emulator](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/52037253859/job/160897566652) | Apple returned 25 free and 25 paid chart entries, ten results per search, and one result per fixed TestFlight and GarageBand ID. Both IDs, publishers, details and iPhone commands matched. |
+| [Android 16 emulator](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/52071251192/job/161007886340) | Apple returned 25 free and 25 paid chart entries, ten results per search, and one result per fixed TestFlight and GarageBand ID. Both IDs, publishers, details and iPhone commands matched. |
 | Regional product lookups | On Linux, the production Java catalog also fetched both products for the UK, Japan, Germany and France. All eight replies matched the Apple developer name, fixed ID and regional URL. Each supplied a price, minimum OS, size, version and category. |
 | Regional web pages | A Linux HTTP client with an Android user agent checked Today, Apps, Games, TestFlight and GarageBand for the US, UK and Japan. All 15 pages returned HTTP 200 and regional product links or the requested app. |
-| [App Finder in iOS](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/52036559199/job/160897515236) | The unencrypted IPA installed and launched. The guest displayed Top Free and Top Paid, the TestFlight suggestion, the search result and Apple’s free TestFlight details. The test stopped at the details page. The tested IPA matched the one in the APK byte for byte. |
+| [App Finder 1.0.4 in iOS](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/52067622386/job/161005302091) | The unencrypted IPA installed and launched. The guest displayed Top Free and Top Paid, the TestFlight suggestion, the search result and Apple’s free TestFlight details. The test stopped at the details page. |
 | [App Finder web menu](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/52033774635/job/160893617396) | The test recognized the Web control and saw the names of all three sections. It could not verify the complete menu, so it did not select Today. |
 | [Native store and account](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/52030901766/job/160884115286) | The public lookup confirmed TestFlight was free. The iOS links and account shortcut reached a connection error. Apple Media Services reported error 12 with “Failed to fetch hardware info” during these steps. There was no verified Get button, installation or launch. |
 
 The Android emulator kept its test file and app UID when replacing a
 lower-version fixture signed in the same job. The iPhone 14 setup guide
 appeared at 1440 × 3088, 1080 × 2316 and 720 × 1544. All 66 pipe and
-IPA checks and 32 camera orientation checks passed. All 86 Robolectric
-UI tests passed on Android 16 and 17, including a repeat with the full
-APK’s resources and bundled App Finder IPA. Separately, 51 host tests
+IPA checks and 32 camera orientation checks passed. The emulator also resumed
+its synthetic camera, FHD+ display and music connection. The 88
+Robolectric UI tests passed on Android 16 and 17 after the sign-in
+helper change. Separately, 51 host tests
 exercised IPA validation and staging. No test used a physical Galaxy
 S23 Ultra.
 
@@ -121,6 +122,16 @@ refresh. A second refresh left each repaired registry unchanged.
 The [installed iPhone guest](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/52064237493/job/160986794614)
 passed the device profile test including the standard IOResources
 path, the 35-job firmware check and the network tests.
+The [guest on 45611f74](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/52070878012/job/161007337168)
+also verified the power, diagnostics and surface service paths, app
+launch credentials, audio workgroups and renamed files in deep projects.
+
+A complete executable header can survive an interrupted extraction.
+The Android installer, firmware preparation and iOS diagnostic now
+check the ARM64 segment boundaries of the sign-in helper. A synthetic
+file missing its final byte previously passed both setup checks. The
+updated checks rejected it and the installer recovered the intact
+backup. These checks do not establish that an account can sign in.
 
 ## Apple Account and apps on ARM64 Linux
 
@@ -131,16 +142,22 @@ used a disposable iPhone 14 guest. Follow the
 to repeat the checks. No account, payment, invitation or private app data
 was supplied.
 
-In the [three-boot session on 10fbc64e](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/52061874283/job/160977537100),
-Settings displayed sign-in choices and reached the age question for
-registration after a reboot. The manual sign-in row did not lead to
-a confirmed identifier field in this run. TestFlight was absent. The
-StoreKit callbacks for GarageBand and TestFlight succeeded. Neither
-application ran. CameraProbe processed, encoded and decoded a simulated
-still. The Metal draw, 16-track export and stereo file checks passed.
-LaunchProbe retained its data across relaunch and update. The 256-frame
-speaker test recorded five silent intervals, the longest 48 ms.
-One [later GPU session](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/51952577707)
+In the [three-boot session on 8dde32f7](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/52066387334/job/160996288613),
+Settings reached the identifier field for manual sign-in and, after
+a reboot, the age question for registration. The guest passed all
+eight TLS checks. StoreKit reported loading both TestFlight and
+GarageBand. TestFlight was absent and neither application ran.
+CameraProbe processed, encoded and decoded a simulated still.
+LaunchProbe retained its data across relaunch and update.
+
+DevProbe loaded its own stereo sample, checked silence while idle and
+verified a MIDI response before and after a reboot. The 16-track
+offline mix, export and stereo samples passed on both boots. The
+256-frame speaker run recorded four silent intervals, the longest
+61.75 ms. The 1,024-frame runs had none. The default mode mixed
+the two tones and measurement mode played them at low volume.
+
+An [earlier GPU session](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/51952577707)
 lost Safari in the foreground during registration. Reopening the account
 site and iCloud worked. The same run recognized the App Store introduction
 again after a downward drag. It confirmed 2× and 3× images in the compiled
