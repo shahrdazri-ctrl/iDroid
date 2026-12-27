@@ -339,6 +339,13 @@ func fillProp(name string, primary, fallback map[string][]byte) ([]byte, bool) {
 	return nil, false
 }
 
+func deviceTreeNodeName(n *dtNode) string {
+	if v, ok := n.prop("name"); ok && cstr(v) != "" {
+		return cstr(v)
+	}
+	return "device-tree"
+}
+
 func dtToNodes(n *dtNode, id *ids) *regNode {
 	var props vDict
 	for _, p := range n.props {
@@ -356,10 +363,7 @@ func dtToNodes(n *dtNode, id *ids) *regNode {
 		}
 		props.set(p.name, vData(p.value))
 	}
-	name := "device-tree"
-	if v, ok := n.prop("name"); ok && cstr(v) != "" {
-		name = cstr(v)
-	}
+	name := deviceTreeNodeName(n)
 	for _, e := range added[name] {
 		props.set(e.k, e.v)
 	}
@@ -1169,22 +1173,25 @@ func matchingPhoneTree(reg value, dt *dtNode) bool {
 	return false
 }
 
-// A registry can still decode after losing a hardware property. On the
-// iPhone compare just the two copies of the firmware's model and board
-// list at the top of the registry. Leave mutable values such as the
-// configured region and all per-install settings out of this check.
+// A registry can still decode after losing a hardware property or a path.
+// Check only the roots ikernel links at boot and their immediate lookup
+// targets. Leave region and other per-install settings out of this check.
 func phoneRegistryMatches(reg value, dt *dtNode) bool {
 	model, board := registryModelAndBoard(dt)
 	if cstr(model) != phoneModel {
 		return true
 	}
 	_, roots, _ := registryNodes(reg)
+	if len(roots) != 2 {
+		return false
+	}
+	haveBoard := len(board) > 1 && !isAllZero(board)
 	var seen vNum
 	for _, root := range roots {
-		node, _, _ := registryNodes(root)
+		node, children, _ := registryNodes(root)
 		plane, m, b := registryRootHardware(node)
 		if plane != 1 && plane != 2 {
-			continue
+			return false
 		}
 		if class, _ := node.get("class"); seen&plane != 0 ||
 			(plane == 1 && class != vStr("AppleARMPE")) || (plane == 2 && class != vStr("IOService")) {
@@ -1194,11 +1201,44 @@ func phoneRegistryMatches(reg value, dt *dtNode) bool {
 		if !bytes.Equal(m, model) {
 			return false
 		}
-		if len(board) > 1 && !isAllZero(board) && !bytes.Equal(b, board) {
+		if haveBoard && !bytes.Equal(b, board) {
 			return false
+		}
+		name, _ := node.get("name")
+		if plane == 1 {
+			if haveBoard && name != vStr(cstr(board)) {
+				return false
+			}
+			if !hasRegistryChild(children, plane, "IOResources", "IOResources") {
+				return false
+			}
+			continue
+		}
+		if name != vStr(deviceTreeNodeName(dt)) {
+			return false
+		}
+		for _, child := range dt.children {
+			switch key := deviceTreeNodeName(child); key {
+			case "chosen", "product", "aliases":
+				if !hasRegistryChild(children, plane, key, "IOService") {
+					return false
+				}
+			}
 		}
 	}
 	return seen == 3
+}
+
+func hasRegistryChild(children vArray, plane vNum, name, class string) bool {
+	for _, child := range children {
+		node, _, _ := registryNodes(child)
+		if n, _ := node.get("name"); n == vStr(name) {
+			p, _ := node.get("planes")
+			c, _ := node.get("class")
+			return p == plane && c == vStr(class)
+		}
+	}
+	return false
 }
 
 // refreshRegistry makes the root's registry again when an older fwprep made it, or when

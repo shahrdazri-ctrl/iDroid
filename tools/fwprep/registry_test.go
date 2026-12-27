@@ -883,6 +883,9 @@ func TestRefreshPhoneRegistryChecksBothPlanes(t *testing.T) {
 	root := t.TempDir()
 	tree := filepath.Join(t.TempDir(), "DeviceTree")
 	dt := phoneRegistryTree()
+	for _, name := range []string{"chosen", "product", "aliases"} {
+		dt.children = append(dt.children, &dtNode{props: []dtProp{{name: "name", value: []byte(name + "\x00")}}})
+	}
 	if err := os.WriteFile(tree, encodeDT(dt), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -908,24 +911,24 @@ func TestRefreshPhoneRegistryChecksBothPlanes(t *testing.T) {
 		t.Fatal("a firmware placeholder would force a rebuild at every boot")
 	}
 	for _, tc := range []struct {
-		name  string
-		plane int
-		key   string
-		bad   value
+		name   string
+		damage func(*regNode)
 	}{
-		{"platform model absent", 0, "model", nil},
-		{"platform board wrong type", 0, "compatible", vStr("D27AP")},
-		{"tree model zeroed", 1, "model", vData(make([]byte, len(phoneModel)+1))},
-		{"tree compatible truncated", 1, "compatible", vData("D27AP\x00")},
+		{"platform model absent", func(r *regNode) { r.children[0].props.del("model") }},
+		{"platform board wrong type", func(r *regNode) { r.children[0].props.set("compatible", vStr("D27AP")) }},
+		{"tree model zeroed", func(r *regNode) { r.children[1].props.set("model", vData(make([]byte, len(phoneModel)+1))) }},
+		{"tree compatible truncated", func(r *regNode) { r.children[1].props.set("compatible", vData("D27AP\x00")) }},
+		{"extra root", func(r *regNode) { r.children = append(r.children, &regNode{name: "extra"}) }},
+		{"board name lost", func(r *regNode) { r.children[0].name = "" }},
+		{"device tree name lost", func(r *regNode) { r.children[1].name = "" }},
+		{"IOResources missing", func(r *regNode) { r.children[0].children = r.children[0].children[1:] }},
+		{"chosen missing", func(r *regNode) { r.children[1].children = r.children[1].children[1:] }},
+		{"product on wrong plane", func(r *regNode) { r.children[1].children[1].planes = 1 }},
+		{"aliases renamed", func(r *regNode) { r.children[1].children[2].name = "unrelated" }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := buildRegistry(dt, false)
-			p := &r.children[tc.plane].props
-			if tc.bad == nil {
-				p.del(tc.key)
-			} else {
-				p.set(tc.key, tc.bad)
-			}
+			tc.damage(r)
 			if err := os.WriteFile(path, serializeRegistry(nodeValue(r)), 0o644); err != nil {
 				t.Fatal(err)
 			}
