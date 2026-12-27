@@ -410,6 +410,13 @@ static void check_iov_and_ulock(void* bad) {
   // UL_COMPARE_AND_WAIT64 (5) with bad 64-bit wait address.
   errno = 0;
   assert(bsd(BSD_ulock_wait, 5, (long)bad, 0, 1000, 0, 0) == -1 && errno == EFAULT);
+  uint64_t event[2] = {1ull << 32, 0};
+  errno = 0;
+  assert(bsd(BSD_ulock_wait, 5, (long)event + 4, 0, 1000, 0, 0) == -1 && errno == EINVAL);
+  // Same low word, different high word. A bytewise 32-bit compare would time out.
+  assert(bsd(BSD_ulock_wait, 5, (long)event, 0, 1000, 0, 0) == 0);
+  errno = 0;
+  assert(bsd(BSD_ulock_wait, 5, (long)event, event[0], 1000, 0, 0) == -1 && errno == ETIMEDOUT);
 }
 
 static void check_psynch_cv(void* bad) {

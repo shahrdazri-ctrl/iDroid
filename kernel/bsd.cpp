@@ -2741,6 +2741,14 @@ struct UlockWaiterSlot {
   uint64_t addr;
   int32_t n;
 };
+// Linux FUTEX_WAIT compares just 32 bits. For a private 64-bit comparison
+// use a distinct futex per blocked call so a high-word-only change cannot
+// lose a wake between the full guest load and the host going to sleep.
+struct Compare64Waiter {
+  uint64_t addr;
+  std::atomic<int> ready{0};
+  Compare64Waiter *prev = nullptr, *next = nullptr;
+};
 constexpr size_t kUlockStripes = 64;
 constexpr size_t kUlockStripeSlots = 16;
 constexpr size_t kUlockOverflowSlots = 512;
@@ -2748,6 +2756,8 @@ struct alignas(64) UlockStripe {
   Lock lock;
   std::atomic<uint32_t> total{0};
   UlockWaiterSlot slots[kUlockStripeSlots]{};
+  Lock compare_lock;
+  Compare64Waiter *first = nullptr, *last = nullptr;
 };
 UlockStripe g_ulock_stripes[kUlockStripes];
 // Overflow table used only when a single stripe holds more than kUlockStripeSlots distinct
@@ -2947,6 +2957,8 @@ void reset_sync_after_fork() {
   vm::reset_reclaim_lock_after_fork();
   for (auto& s : g_ulock_stripes) {
     new (&s.lock) Lock();
+    new (&s.compare_lock) Lock();
+    s.first = s.last = nullptr;
     s.total.store(0, std::memory_order_relaxed);
     for (auto& w : s.slots) w = {0, 0};
   }
@@ -3127,13 +3139,57 @@ int32_t ulock_waiter_leave(uint64_t addr) {
   return left;
 }
 
+Sys wait_compare64(uint32_t op, uint64_t addr, uint64_t value, const timespec* timeout) {
+  UlockStripe& s = ulock_stripe(addr);
+  Compare64Waiter w{addr};
+  {
+    // The full compare and publication are atomic with respect to wake.
+    Hold h(s.compare_lock);
+    uint64_t current = 0;
+    if (idroid_guest_load_acq(reinterpret_cast<const void*>(addr), &current, 8) != 0)
+      return ulock_result(op, d::EFAULT_);
+    if (current != value) return Sys::ok();
+    w.prev = s.last;
+    (s.last ? s.last->next : s.first) = &w;
+    s.last = &w;
+  }
+  int err = 0;
+  {
+    threads::BlockingGuard bg;
+    if (futex_call(&w.ready, FUTEX_WAIT_PRIVATE, 0, timeout) < 0) err = errno;
+  }
+  // Even a timeout or signal must unlink under the same lock. A wake
+  // already assigned to this waiter wins the race with its timeout.
+  Hold h(s.compare_lock);
+  (w.prev ? w.prev->next : s.first) = w.next;
+  (w.next ? w.next->prev : s.last) = w.prev;
+  if (w.ready.load(std::memory_order_acquire) || err == EAGAIN) return Sys::ok();
+  return ulock_result(op, err ? d::err(err) : 0);
+}
+
+Sys wake_compare64(uint32_t op, uint64_t addr, bool all) {
+  UlockStripe& s = ulock_stripe(addr);
+  Hold h(s.compare_lock);
+  bool woke = false;
+  for (auto* w = s.first; w; w = w->next) {
+    if (w->addr != addr || w->ready.load(std::memory_order_relaxed)) continue;
+    w->ready.store(1, std::memory_order_release);
+    // The waiter owns the stack storage. Keep the lock through the wake
+    // so it cannot leave and reuse its stack before the syscall returns.
+    futex_call(&w->ready, FUTEX_WAKE_PRIVATE, 1);
+    woke = true;
+    if (!all) break;
+  }
+  return ulock_result(op, woke ? 0 : d::ENOENT_);
+}
+
 Sys do_ulock_wait(uint32_t op, uint64_t addr, uint64_t value, uint64_t timeout_ns) {
   uint32_t type = op & 0xFF;
   bool shared = ulock_shared(type);
   bool is64 = ulock_64(type);
   bool unfair = type == 2 || type == 4;
   if (!vm::range_in_guest(addr, is64 ? 8 : 4)) return ulock_result(op, d::EFAULT_);
-  if (addr & 3) return ulock_result(op, d::EINVAL_);
+  if (addr & (is64 ? 7 : 3)) return ulock_result(op, d::EINVAL_);
   // Early value check before waiter registration, BlockingGuard, or SYS_futex (matching
   // XNU's early copyin mismatch check in sys_ulock_wait2): contended short unfair locks
   // (such as libobjc's runtimeLock during app launch) frequently unlock before the waiter
@@ -3141,7 +3197,8 @@ Sys do_ulock_wait(uint32_t op, uint64_t addr, uint64_t value, uint64_t timeout_n
   // inflating remaining-waiter counts and triggering spurious ulock_wake traps.
   if (is64) {
     uint64_t cur = 0;
-    if (!copy_in(&cur, addr, 8)) return ulock_result(op, d::EFAULT_);
+    if (idroid_guest_load_acq(reinterpret_cast<const void*>(addr), &cur, 8) != 0)
+      return ulock_result(op, d::EFAULT_);
     if (cur != value) return ulock_result(op, 0);
   } else {
     uint64_t cur64 = 0;
@@ -3158,6 +3215,7 @@ Sys do_ulock_wait(uint32_t op, uint64_t addr, uint64_t value, uint64_t timeout_n
     ts.tv_nsec = static_cast<long>(timeout_ns % 1000000000ull);
     tp = &ts;
   }
+  if (type == 5) return wait_compare64(op, addr, value, tp);
   // Unfair locks report the waiters that remain (process-private ones are counted here;
   // a shared one across processes reports one, which costs at most a needless wake).
   if (type == 2) ulock_waiter_enter(addr);
@@ -3193,6 +3251,7 @@ Sys do_ulock_wake(uint32_t op, uint64_t addr) {
   uint32_t type = op & 0xFF;
   bool shared = ulock_shared(type);
   bool all = op & 0x100;  // ULF_WAKE_ALL
+  if (type == 5) return wake_compare64(op, addr, all);
   if (type == 2) {
     if (!vm::range_in_guest(addr, 4)) return ulock_result(op, d::EFAULT_);
     if (addr & 3) return ulock_result(op, d::EINVAL_);

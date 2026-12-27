@@ -2137,6 +2137,107 @@ bool test_task_hold_startup_suspend_and_get_state() {
   return true;
 }
 
+bool test_ulock_compare64() {
+  using namespace idroid;
+  using namespace idroid::gen;
+  constexpr uint32_t compare64 = 5;
+  uint64_t page = 0x170040000ull;
+  if (vm::map_anon(&page, vm::kPage, 0, 1 /* ANYWHERE */, 3) != 0) return false;
+  ucontext_t uc{};
+  trap::Ctx ctx{&uc, thread_prepare()};
+  auto* word = new (reinterpret_cast<void*>(page)) std::atomic<uint64_t>{7};
+  uint64_t args[9] = {compare64, page, 7, 20000000 /* 20 ms */};
+
+  // Deterministically place an unlock after the full comparison, before
+  // the host futex wait. The low word is unchanged throughout.
+  static trap::Ctx* context;
+  static std::atomic<uint64_t>* event;
+  static int wake_error;
+  context = &ctx;
+  event = word;
+  wake_error = -1;
+  auto saved = threads::g_blocking_enter;
+  bool constrained = threads::t_constrained_worker;
+  threads::t_constrained_worker = true;
+  threads::g_blocking_enter = [](bool*) {
+    event->fetch_add(1ull << 32, std::memory_order_release);
+    uint64_t wake[9] = {compare64, reinterpret_cast<uint64_t>(event)};
+    wake_error = trap::bsd(*context, B_ulock_wake, wake).err;
+  };
+  trap::Sys wait = trap::bsd(ctx, B_ulock_wait2, args);
+  threads::g_blocking_enter = saved;
+  threads::t_constrained_worker = constrained;
+  if (wake_error || wait.err || wait.v0) {
+    fprintf(stderr, "ulock64: high word wake error=%d wait error=%d value=%llu\n",
+            wake_error, wait.err, static_cast<unsigned long long>(wait.v0));
+    return false;
+  }
+  // A mismatched high word cannot start another wait, and no waiter
+  // should survive a completed wake or a timeout.
+  if (trap::bsd(ctx, B_ulock_wait2, args).err || trap::bsd(ctx, B_ulock_wake, args).err != darwin::ENOENT_)
+    return false;
+  args[2] = word->load();
+  if (trap::bsd(ctx, B_ulock_wait2, args).err != darwin::ETIMEDOUT_ ||
+      trap::bsd(ctx, B_ulock_wake, args).err != darwin::ENOENT_) return false;
+  args[1] = page + 4;
+  if (trap::bsd(ctx, B_ulock_wait2, args).err != darwin::EINVAL_) return false;
+
+  // Several sleepers share the same stripe. Waking one or all must
+  // never consume the notification for the other address. A child
+  // inherits the guest memory but none of the parent's waiting stacks.
+  auto stripe = [](uint64_t addr) { return (static_cast<uint32_t>(addr >> 2) * 0x9e3779b1u) >> 26; };
+  uint64_t other = page + 8;
+  while (other < page + vm::kPage && stripe(other) != stripe(page)) other += 8;
+  if (other >= page + vm::kPage) return false;
+  word->store(0);
+  static std::atomic<int> registered{0};
+  std::atomic<int> count{0}, neighbor{0};
+  auto await = [](const auto& counter, int n) {
+    for (int i = 0; i < 1500 && counter.load() < n; ++i) usleep(1000);
+    return counter.load() == n;
+  };
+  threads::g_blocking_enter = [](bool*) { ++registered; };
+  std::vector<std::thread> sleepers;
+  for (uint64_t addr : {page, other, page, page}) {
+    sleepers.emplace_back([&, addr] {
+      ucontext_t local{};
+      trap::Ctx here{&local, thread_prepare()};
+      uint64_t a[9] = {compare64, addr, 0, 10000000000ull};
+      threads::t_constrained_worker = true;
+      auto result = trap::bsd(here, B_ulock_wait2, a);
+      threads::t_constrained_worker = false;
+      if (!result.err && !result.v0) ++(addr == page ? count : neighbor);
+    });
+  }
+  bool ok = await(registered, 4);
+  if (ok) {
+    auto child = proc::fork();
+    if (child.err) ok = false;
+    else if (child.v1) {
+      uint64_t a[9] = {compare64, page};
+      _exit(trap::bsd(ctx, B_ulock_wake, a).err == darwin::ENOENT_ ? 0 : 1);
+    } else {
+      int status = -1;
+      // The guest PID returned in v0 need not match the Linux PID.
+      ok = ::wait(&status) > 0 && status == 0;
+    }
+  }
+  uint64_t wake[9] = {compare64, page};
+  if (trap::bsd(ctx, B_ulock_wake, wake).err || !await(count, 1)) ok = false;
+  wake[0] |= 0x100;  // ULF_WAKE_ALL
+  if (trap::bsd(ctx, B_ulock_wake, wake).err || !await(count, 3) || neighbor.load() != 0) ok = false;
+  wake[1] = other;
+  if (trap::bsd(ctx, B_ulock_wake, wake).err) ok = false;
+  for (auto& sleeper : sleepers) sleeper.join();
+  threads::g_blocking_enter = saved;
+  if (!ok || count.load() != 3 || neighbor.load() != 1) {
+    fprintf(stderr, "ulock64: fork or wake failed, registered=%d counts=%d/%d\n",
+            registered.load(), count.load(), neighbor.load());
+    return false;
+  }
+  return true;
+}
+
 bool test_ulock_unfair_fast_paths() {
   using namespace idroid;
   using namespace idroid::gen;
@@ -2410,6 +2511,7 @@ int main() {
   if (!run_in_fork(test_unentered_worker_suspend_and_get_state)) return 1;
   if (!run_in_fork(test_suspended_pthread_get_state_before_resume)) return 1;
   if (!run_in_fork(test_task_hold_startup_suspend_and_get_state)) return 1;
+  if (!run_in_fork(test_ulock_compare64)) return 1;
   if (!run_in_fork(test_ulock_unfair_fast_paths)) return 1;
   threads::g_reg = {0, reinterpret_cast<uint64_t>(manager), 16384, 0, 16, 8};
   if (!delivered(1)) return 1;
