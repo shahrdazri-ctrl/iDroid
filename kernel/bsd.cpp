@@ -5239,7 +5239,8 @@ Sys bsd(Ctx& c, int n, const uint64_t* a) {
       char cached[path::kMax], local[path::kMax];
       // APFS object 2 names the mount itself. Don't walk its contents.
       const char* known = a[3] == 2 ? mount_point(dev) : loader::known_path(fsid[0], a[3]);
-      if (!known && lookup_inode_path(dev, a[3], cached, sizeof cached)) {
+      const bool had_hint = !known && lookup_inode_path(dev, a[3], cached, sizeof cached);
+      if (had_hint) {
         if (matches_live(cached)) {
           known = cached;
         } else if (lookup_local_inode_path(dev, a[3], local, sizeof local) &&
@@ -5252,7 +5253,9 @@ Sys bsd(Ctx& c, int n, const uint64_t* a) {
       // Foundation asks for a path by inode before replacing a file in place, and the answer
       // decides whether the replacement happens at all.
       char walked[path::kMax];
-      if (!known && find_inode_path(static_cast<int32_t>(fsid[0]), a[3], walked, sizeof walked)) {
+      // A changed leaf in a deep project is out of reach of the general
+      // walk. As in openbyid_np, try the old parent first and match by ID.
+      if (!known && find_inode_path(dev, a[3], walked, sizeof walked, had_hint ? cached : nullptr)) {
         known = walked;
       }
       if (!known) {

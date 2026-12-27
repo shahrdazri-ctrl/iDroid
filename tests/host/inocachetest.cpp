@@ -7,14 +7,16 @@
 #include <dirent.h>
 #include <fcntl.h>
 #include <linux/fs.h>
-#include <sys/ioctl.h>
+#include <sched.h>
 #include <signal.h>
+#include <sys/ioctl.h>
 #include <sys/resource.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include <atomic>
 #include <cerrno>
 #include <cstdarg>
 #include <cstdint>
@@ -22,6 +24,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <string>
+#include <thread>
 
 #include "../../kernel/darwin.h"
 #include "../../kernel/path.h"
@@ -343,7 +346,7 @@ int main() {
   check(trap::lookup_inode_path(kVarFsid, kChildObjIno, out, sizeof out) && strcmp(out, child_renamed) == 0,
         "parent sees updated path after child refresh");
 
-  // 3. Paths longer than 256 bytes (up to 511 bytes) are cached; >=512 bytes safely ignored.
+  // 3. Paths through Darwin's MAXPATHLEN, including the trailing NUL.
   std::string long_path = "/private/var/mobile/Containers/Shared/AppGroup/11111111-2222-3333-4444-555555555555/"
                           "File Provider Storage/Downloads/";
   long_path.append(220, 'a');
@@ -353,11 +356,67 @@ int main() {
   check(trap::lookup_inode_path(kVarFsid, 345678, out, sizeof out) && long_path == out,
         "caches container paths longer than 256 bytes");
 
+  // A document package can carry nested group, project and take names
+  // well beyond the common 512-byte path. Preserve the terminating NUL.
+  for (size_t n : {511u, 512u, 513u, 823u, 1023u}) {
+    std::string track = "/private/var/mobile/Containers/Shared/AppGroup/UUID/File Provider Storage/Session/";
+    while (n - track.size() > 200) track += std::string(150, 'm') + "/";
+    track += std::string(n - track.size() - 4, 't') + ".caf";
+    uint64_t id = 346000 + n;
+    trap::record_inode_path(kVarFsid, id, track.c_str());
+    check(!trap::lookup_inode_path(kVarFsid, id, out, n), "bookmark rejects short buffer");
+    check(trap::lookup_inode_path(kVarFsid, id, out, n + 1) && track == out, "bookmark exact fit");
+    check(trap::lookup_local_inode_path(kVarFsid, id, out, n + 1) && track == out, "local bookmark exact fit");
+    std::string moved = track;
+    moved[n - 5] = 's';
+    pid_t move = fork();
+    if (move == 0) {
+      trap::note_inode_path(kVarFsid, id, moved.c_str());
+      trap::record_inode_path(kVarFsid, id + 2048, "/private/var/mobile/unrelated");
+      _exit(0);
+    }
+    int st = 0;
+    check(move > 0 && waitpid(move, &st, 0) == move && WIFEXITED(st) && WEXITSTATUS(st) == 0,
+          "renamed track child exited");
+    check(trap::lookup_inode_path(kVarFsid, id, out, sizeof out) && moved == out, "shared listing retains renamed track");
+    check(trap::lookup_local_inode_path(kVarFsid, id, out, sizeof out) && track == out, "local copy survives shared eviction");
+    trap::record_inode_path(kVarFsid, id, "/private/var/mobile/short");
+    check(trap::lookup_inode_path(kVarFsid, id, out, sizeof out) && !strcmp(out, "/private/var/mobile/short"),
+          "short name replaces both halves of a longer hint");
+  }
   std::string too_long = "/";
-  too_long.append(520, 'b');
+  too_long.append(1023, 'b');
   trap::record_inode_path(kVarFsid, 345679, too_long.c_str());
   check(!trap::lookup_inode_path(kVarFsid, 345679, out, sizeof out),
         "ignores oversized paths without truncation");
+
+  // Keep a listing and a primary entry at the same index active while a
+  // second thread changes a long name. A mixed prefix and tail is invalid.
+  {
+    constexpr uint64_t id = 345680;
+    auto take = [](char c) {
+      std::string name = "/private/var/mobile";
+      for (int i = 0; i < 6; ++i) name += "/" + std::string(128, c);
+      return name + "/take.caf";
+    };
+    const auto a = take('a'), b = take('b'), other = take('c');
+    trap::record_inode_path(kVarFsid, id, a.c_str());
+    trap::note_inode_path(kVarFsid, id + 2048, other.c_str());
+    std::atomic<bool> start{false};
+    std::thread writer([&] {
+      while (!start.load()) sched_yield();
+      for (int i = 0; i < 2000; ++i) trap::record_inode_path(kVarFsid, id, (i & 1 ? a : b).c_str());
+    });
+    start = true;
+    bool ok = true;
+    for (int i = 0; i < 2000 && ok; ++i) {
+      auto lookup = (i & 1) ? trap::lookup_inode_path : trap::lookup_local_inode_path;
+      ok = lookup(kVarFsid, id, out, sizeof out) && (a == out || b == out) &&
+           lookup(kVarFsid, id + 2048, out, sizeof out) && other == out;
+    }
+    writer.join();
+    check(ok, "concurrent long names keep each prefix and tail together");
+  }
 
   // 4. Full fsid isolation (distinct fsids sharing low 16 bits must never match each other).
   constexpr uint64_t kSharedIno = 456789;

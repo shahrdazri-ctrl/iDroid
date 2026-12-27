@@ -121,6 +121,37 @@ static int renamed_hint(const char* dir) {
   return ok;
 }
 
+// Files and transfer clients can hold a reference across a rename. The
+// old name now belongs to a different object and this folder is beyond
+// the fallback search depth. Exercise short and long bookmark names.
+static int renamed_project(const char* dir, int extended) {
+  char path[1024], moved[1024], resolved[1024];
+  snprintf(path, sizeof path, "%s/project-%d", dir, extended);
+  for (int i = 0; i < 11; ++i) {
+    if (mkdir(path, 0700)) return 0;
+    strcat(path, extended ? "/recorded-project-with-more-than-one-track-and-several-takes" : "/mix");
+  }
+  if (mkdir(path, 0700)) return 0;
+  strcpy(moved, path);
+  strcat(path, "/Original.caf");
+  strcat(moved, "/Saved.caf");
+  int fd = open(path, O_CREAT | O_EXCL | O_RDWR, 0600);
+  if (fd < 0) return 0;
+  close(fd);
+  struct attrlist al = {.bitmapcount = ATTR_BIT_MAP_COUNT, .commonattr = ATTR_CMN_FSID | ATTR_CMN_FILEID};
+  struct __attribute__((packed)) { uint32_t len; fsid_t fsid; uint64_t ino; } r;
+  if (getattrlist(path, &al, &r, sizeof r, 0)) return 0;
+  fsid_t fs = r.fsid;
+  if (fsgetpath(resolved, sizeof resolved, &fs, r.ino) < 0 || rename(path, moved)) return 0;
+  fd = open(path, O_CREAT | O_EXCL | O_RDWR, 0600);
+  if (fd < 0) return 0;
+  close(fd);
+  struct stat st;
+  if (fsgetpath(resolved, sizeof resolved, &fs, r.ino) < 0 || stat(resolved, &st) || st.st_ino != r.ino) return 0;
+  const char* name = strrchr(resolved, '/');
+  return name && !strcmp(name, "/Saved.caf");
+}
+
 static const char* packed_string(const unsigned char* r, unsigned len, unsigned at) {
   attrreference_t ref;
   if (at > len || sizeof ref > len - at) return NULL;
@@ -193,9 +224,11 @@ int main(void) {
   printf("bookmark after miss: %s\n", kept ? "found" : "lost");
   int renamed = renamed_hint(dir);
   printf("open by id after rename: %s\n", renamed ? "found" : "lost");
+  int tracks = renamed_project(dir, 0) && renamed_project(dir, 1);
+  printf("file reference after project rename: %s\n", tracks ? "found" : "lost");
   int rr = removefile(dir, NULL, REMOVEFILE_RECURSIVE);
   printf("removefile: %d, directory %s\n", rr, access(dir, F_OK) == 0 ? "still there" : "gone");
-  printf(root && total == kFiles && once == kFiles && !bad && walked == kFiles + 1 && kept && renamed && rr == 0
+  printf(root && total == kFiles && once == kFiles && !bad && walked == kFiles + 1 && kept && renamed && tracks && rr == 0
              ? "done\n" : "FAILED\n");
   return 0;
 }

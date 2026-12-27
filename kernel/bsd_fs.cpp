@@ -620,14 +620,46 @@ constexpr size_t kInoCacheStripes = 64;
 struct InoPath {
   uint64_t ino = 0;
   int32_t fsid = 0;
+  uint16_t length = 0;  // in the old padding, excludes the NUL
   char path[512]{};
   bool matches(int32_t f, uint64_t i) const { return ino == i && fsid == f; }
+
+  void remember(int32_t f, uint64_t i, const char* guest, size_t len, char* tail) {
+    length = 0;
+    ino = i;
+    fsid = f;
+    size_t head = std::min(len + 1, sizeof path);
+    memcpy(path, guest, head);
+    if (len >= sizeof path) memcpy(tail, guest + head, len + 1 - head);
+    length = static_cast<uint16_t>(len);
+  }
+
+  bool copy(char* out, size_t cap, const char* tail) const {
+    size_t len = length;
+    if (!len || len >= kDarwinPathMax || len >= cap) return false;
+    size_t head = std::min(len + 1, sizeof path);
+    memcpy(out, path, head);
+    if (len >= sizeof path) memcpy(out + head, tail, len + 1 - head);
+    return out[len] == 0;
+  }
+};
+static_assert(sizeof(InoPath) == 528);
+// The tail pages are separate and stay untouched for paths shorter than
+// 512 bytes. They share the slot's lock. A rename by a different
+// process cannot change a local fallback's tail.
+struct InoTails {
+  char object[kDarwinPathMax - sizeof(InoPath::path)];
+  char listed[kDarwinPathMax - sizeof(InoPath::path)];
 };
 // A listing can fill every slot. Keep its hints apart from paths learned
 // for individual objects, and update both under the stripe lock so a
 // renamed object cannot leave an obsolete hint behind.
 struct InoCacheSlot {
   InoPath object, listed;
+  void update(int32_t fsid, uint64_t ino, const char* path, size_t len, bool listing, InoTails& tails) {
+    if (!listing || object.matches(fsid, ino)) object.remember(fsid, ino, path, len, tails.object);
+    if (listing || listed.matches(fsid, ino)) listed.remember(fsid, ino, path, len, tails.listed);
+  }
 };
 struct InoCacheStripe {
   shm::Lock lock;
@@ -639,6 +671,7 @@ struct InoCache {
   InoCacheSlot slots[kInoCacheSize];
   shm::Lock preboot_lock;
   std::atomic<PrebootIndex*> preboot;
+  InoTails tails[kInoCacheSize];
 };
 InoCache* g_ino_cache = nullptr;
 
@@ -695,15 +728,12 @@ size_t ino_slot(int32_t fsid, uint64_t ino) {
 // split, so unrelated processes evicting shm slots cannot drop this process's
 // active bookmarks or directory-listed hints.
 constexpr size_t kLocalInoCacheSize = 512;
-struct LocalInoSlot {
-  std::atomic<uint32_t> seq{0};  // even = stable, odd = writing
-  InoPath object, listed;
-};
-LocalInoSlot g_local_ino_cache[kLocalInoCacheSize];
-
-size_t local_ino_slot(int32_t fsid, uint64_t ino) {
-  return static_cast<size_t>((static_cast<uint64_t>(static_cast<uint32_t>(fsid)) ^ ino) % kLocalInoCacheSize);
-}
+// Every shared slot mapping to a local slot uses the same stripe. Reuse
+// the lock the caller already holds so a reader cannot see a partially
+// copied path or a different tail. No separate retry loop or snapshot.
+static_assert(kInoCacheSize % kLocalInoCacheSize == 0 && kLocalInoCacheSize % kInoCacheStripes == 0);
+InoCacheSlot g_local_ino_cache[kLocalInoCacheSize];
+InoTails g_local_ino_tails[kLocalInoCacheSize];
 
 constexpr uint64_t kFsoptNoFollow = 0x1, kFsoptCmnExtended = 0x20, kFsoptUtimesNull = 0x400, kFsoptNoFollowAny = 0x800,
                    kFsoptResolveBeneath = 0x1000;
@@ -2180,32 +2210,12 @@ bool on_attached_volume(const char* host_path) {
 
 void record_inode_path(int32_t fsid, uint64_t ino, const char* guest_path, bool listed) {
   if (!g_ino_cache || !guest_path || guest_path[0] != '/' || ino <= 2) return;
-  size_t len = strlen(guest_path);
-  if (len >= sizeof(InoPath::path)) return;
-  {
-    size_t slot = ino_slot(fsid, ino);
-    shm::Hold h(g_ino_cache->stripes[slot % kInoCacheStripes].lock);
-    InoCacheSlot& s = g_ino_cache->slots[slot];
-    auto remember = [&](InoPath& entry) {
-      entry.ino = ino;
-      entry.fsid = fsid;
-      memcpy(entry.path, guest_path, len + 1);
-    };
-    if (!listed || s.object.matches(fsid, ino)) remember(s.object);
-    if (listed || s.listed.matches(fsid, ino)) remember(s.listed);
-  }
-  LocalInoSlot& ls = g_local_ino_cache[local_ino_slot(fsid, ino)];
-  uint32_t v = ls.seq.load(std::memory_order_relaxed);
-  if (!(v & 1) && ls.seq.compare_exchange_strong(v, v + 1, std::memory_order_acquire)) {
-    auto remember_local = [&](InoPath& entry) {
-      entry.ino = ino;
-      entry.fsid = fsid;
-      memcpy(entry.path, guest_path, len + 1);
-    };
-    if (!listed || ls.object.matches(fsid, ino)) remember_local(ls.object);
-    if (listed || ls.listed.matches(fsid, ino)) remember_local(ls.listed);
-    ls.seq.store(v + 2, std::memory_order_release);
-  }
+  size_t len = strnlen(guest_path, kDarwinPathMax);
+  if (len >= kDarwinPathMax) return;
+  size_t slot = ino_slot(fsid, ino), local = slot % kLocalInoCacheSize;
+  shm::Hold h(g_ino_cache->stripes[slot % kInoCacheStripes].lock);
+  g_ino_cache->slots[slot].update(fsid, ino, guest_path, len, listed, g_ino_cache->tails[slot]);
+  g_local_ino_cache[local].update(fsid, ino, guest_path, len, listed, g_local_ino_tails[local]);
 }
 
 // The cache above, for the calls that learn of a file without asking for its attributes:
@@ -2537,49 +2547,30 @@ const char* firmlink_mount(const char* guest) {
   return nullptr;
 }
 
-static bool lookup_local_exact(int32_t fsid, uint64_t ino, char* out, size_t cap) {
+static bool lookup_exact(int32_t fsid, uint64_t ino, char* out, size_t cap, bool local_only) {
   if (!g_ino_cache || !out || cap == 0 || ino <= 2) return false;
-  const LocalInoSlot& s = g_local_ino_cache[local_ino_slot(fsid, ino)];
-  uint32_t v1 = s.seq.load(std::memory_order_acquire);
-  if (v1 & 1) return false;
-  InoPath obj, lst;
-  memcpy(&obj, &s.object, sizeof obj);
-  memcpy(&lst, &s.listed, sizeof lst);
-  std::atomic_thread_fence(std::memory_order_acquire);
-  if (s.seq.load(std::memory_order_relaxed) != v1) return false;
-  const InoPath& entry = obj.matches(fsid, ino) ? obj : lst;
-  if (!entry.matches(fsid, ino)) return false;
-  size_t len = strnlen(entry.path, sizeof entry.path - 1);
-  if (len == 0 || len + 1 > cap) return false;
-  memcpy(out, entry.path, len + 1);
-  return true;
+  size_t slot = ino_slot(fsid, ino), local = slot % kLocalInoCacheSize;
+  shm::Hold h(g_ino_cache->stripes[slot % kInoCacheStripes].lock);
+  if (!local_only) {
+    const auto& s = g_ino_cache->slots[slot];
+    if (s.object.matches(fsid, ino)) return s.object.copy(out, cap, g_ino_cache->tails[slot].object);
+    if (s.listed.matches(fsid, ino)) return s.listed.copy(out, cap, g_ino_cache->tails[slot].listed);
+  }
+  const auto& s = g_local_ino_cache[local];
+  if (s.object.matches(fsid, ino)) return s.object.copy(out, cap, g_local_ino_tails[local].object);
+  return s.listed.matches(fsid, ino) && s.listed.copy(out, cap, g_local_ino_tails[local].listed);
 }
 
 bool lookup_local_inode_path(int32_t fsid, uint64_t ino, char* out, size_t cap) {
-  if (lookup_local_exact(fsid, ino, out, cap)) return true;
+  if (lookup_exact(fsid, ino, out, cap, true)) return true;
   // As lookup_inode_path: the Data volume's own fsid names a firmlinked file, whose entry is
   // under the device of "/".
   const int32_t alias = firmlink_alias(fsid);
-  return alias != fsid && lookup_local_exact(alias, ino, out, cap) && firmlink_mount(out);
+  return alias != fsid && lookup_exact(alias, ino, out, cap, true) && firmlink_mount(out);
 }
 
 bool lookup_inode_path(int32_t fsid, uint64_t ino, char* out, size_t cap) {
-  if (!g_ino_cache || !out || cap == 0 || ino <= 2) return false;
-  {
-    size_t slot = ino_slot(fsid, ino);
-    shm::Hold h(g_ino_cache->stripes[slot % kInoCacheStripes].lock);
-    const InoCacheSlot& s = g_ino_cache->slots[slot];
-    const InoPath& entry = s.object.matches(fsid, ino) ? s.object : s.listed;
-    if (entry.matches(fsid, ino)) {
-      size_t len = strnlen(entry.path, sizeof entry.path - 1);
-      if (len > 0 && len + 1 <= cap) {
-        memcpy(out, entry.path, len + 1);
-        return true;
-      }
-      return false;
-    }
-  }
-  if (lookup_local_exact(fsid, ino, out, cap)) return true;
+  if (lookup_exact(fsid, ino, out, cap, false)) return true;
   // The Data volume's own fsid names a firmlinked file too: its entry is under the device of
   // "/", which it reports (identity_mount). The shared entry there comes before this process's
   // own (the recursion checks it first): another process may have recorded a move since.
