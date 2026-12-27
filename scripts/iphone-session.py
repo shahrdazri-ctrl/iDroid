@@ -1780,11 +1780,13 @@ def document_session(proc, kernel, frames, reboot=False):
 
 def camera_style_row(flags, boxes, width, height):
     """The optional style picker on a fresh synthetic Camera, never a permission alert."""
-    if not {"choose", "look", "photographic", "styles", "set-up-later"} <= set(flags):
+    if not {"look", "photographic", "styles", "set-up-later"} <= set(flags):
         return None
     if set(flags) - {"choose", "look", "photographic", "styles", "set-up-later", "photo", "camera"}:
         return None
     words = intro_words(boxes)
+    if " photographic styles " not in words or " look " not in words or other_permission(words):
+        return None
     if len(re.findall(r"\bset up later\b", words)) != 1 or any(" " + part + " " in words for part in (
             "allow", "permission", "access", "location", "microphone", "agree", "accept", "terms",
             "tracking", "consent", "settings", "share", "sign in", "account", "password", "continue")):
@@ -1797,14 +1799,14 @@ def defer_camera_styles(kernel, frames):
     frame = frames.last
     if not frame or frames.closed or not foreground(kernel, b"C"):
         return False
-    first, second = (read_panel(b"C", frame, mode) for mode in ("11", "6"))
-    flags = set(first[0]) | set(second[0])
+    readings = [read_panel(b"C", frame, mode) for mode in ("11", "red")]
+    flags = set().union(*(f for f, _ in readings))
     print("Camera  visible markers", *(sorted(flags) or ("none-recognized",)))
-    # On this ephemeral root both reads must recognize a single matching
-    # navigation label. Never answer a permission dialog or take a photo.
-    a, b = (camera_style_row(flags, boxes, *frame[:2]) for _, boxes in (first, second))
-    if (not a or not b or any(abs(x - y) >= .01 for x, y in zip(a, b)) or
-            frames.closed or frames.last != frame or not foreground(kernel, b"C")):
+    # Every read can veto a touch. Two full reads of the sheet must
+    # independently agree on its title and one centered Set Up Later.
+    a, b = (camera_style_row(flags, boxes, *frame[:2]) for _, boxes in readings)
+    if (not iphone_store.matching_point(a, b)
+            or frames.closed or frames.last != frame or not foreground(kernel, b"C")):
         return False
     print("Camera  defer optional Photographic Styles setup")
     panel.touch(frames.sock, 0, *a)
@@ -2064,7 +2066,17 @@ def camera_session(proc, kernel, frames, camera):
                 seen.add(phase)
             return len(seen) == 2 and len(camera.sent) == 2
         if not wait_for(proc, 15, changed):
-            deferred = not camera.sent and defer_camera_styles(kernel, frames)
+            # Camera can already be streaming behind Photographic Styles.
+            # Freeze only the generated pattern for a stable screen read.
+            camera.hold_chart.set()
+            try:
+                time.sleep(1)
+                deferred = defer_camera_styles(kernel, frames)
+            finally:
+                camera.hold_chart.clear()
+            if deferred:
+                seen.clear()
+                camera.sent.clear()
             wait_for(proc, 35 if deferred else 20, changed)
         front = not frames.closed and foreground(kernel, b"C")
         print("Camera  still foreground", front, " panel updates", frames.count - before)

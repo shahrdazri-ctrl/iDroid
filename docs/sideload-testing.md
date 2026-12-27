@@ -727,7 +727,11 @@ session opens Camera and counts lens connections, complete frame writes
 and the two phases of a changing four-tile pattern in the viewfinder
 separately. If the pattern is missing, check the first-launch and permission
 markers. For Apple's Camera app the test never taps the shutter or
-a permission prompt.
+a permission prompt. It briefly holds the generated pattern steady
+while checking for the optional Photographic Styles page. Two reads
+of the same frame must confirm both the page and **Set Up Later**
+before the test can defer setup. A stream may already be running
+behind the page. Both pattern phases must appear after the tap.
 This isolates the guest graphics and camera services from Android's native
 window, physical Camera2 sensors and Adreno driver. Measure frame pacing,
 thermals and capture latency on the phone separately.

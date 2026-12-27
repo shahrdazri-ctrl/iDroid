@@ -1667,6 +1667,13 @@ class SessionTest(unittest.TestCase):
                             [(s, x, 400, w, h, v) for s, x, _, w, h, v in items]):
                 recognize.return_value = flags, boxes + invalid
                 self.assertFalse(defer(None, frames))
+            observed = check["screen_flags"](b"C", "look photographic styles photo set up later")
+            recognize.return_value = observed, boxes[2:] + items
+            self.assertTrue(defer(None, frames))
+            self.assertEqual([call.args[1] for call in touch.call_args_list], [0, 2])
+            touch.reset_mock()
+            recognize.side_effect = [(flags, boxes + items), (flags, boxes[3:] + items)]
+            self.assertFalse(defer(None, frames))
             recognize.side_effect = [(flags, boxes + items), (flags + ("access",), boxes + items)]
             self.assertFalse(defer(None, frames))
             def changing(*args):
@@ -1675,6 +1682,39 @@ class SessionTest(unittest.TestCase):
             recognize.side_effect = changing
             self.assertFalse(defer(None, frames))
             touch.assert_not_called()
+
+    def test_camera_can_stream_behind_style_picker(self):
+        run = check["camera_session"]
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            (home / "root/private/var/idroid").mkdir(parents=True)
+            camera = check["iphone_camera"].Camera(home / "camera.sock")
+            frames = mock.Mock(closed=False, count=0)
+            def wait(proc, seconds, predicate):
+                frames.count += 1
+                if seconds == 30:
+                    return predicate()
+                if seconds == 15:
+                    camera.sent.update((0, 1))
+                    self.assertFalse(predicate())
+                    return False
+                self.assertEqual(seconds, 35)
+                self.assertFalse(camera.hold_chart.is_set())
+                self.assertFalse(camera.sent)
+                camera.sent.add(1)
+                self.assertFalse(predicate())
+                camera.sent.add(0)
+                return predicate()
+            def picker(kernel, frame_source):
+                self.assertTrue(camera.hold_chart.is_set())
+                self.assertEqual(len(camera.sent), 2)
+                return True
+            with mock.patch("time.sleep"), contextlib.redirect_stdout(io.StringIO()), \
+                    mock.patch.object(check["iphone_camera"], "viewfinder_phase", side_effect=[0, 1, 0]), \
+                    mock.patch.dict(run.__globals__, {"wait_for": wait, "foreground": lambda *_: True,
+                                                       "defer_camera_styles": picker}):
+                self.assertTrue(run(None, home / "ikernel", frames, camera))
+                self.assertFalse(camera.hold_chart.is_set())
 
     def test_camera_chart_and_viewfinder_detector(self):
         camera = check["iphone_camera"]

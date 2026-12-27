@@ -66,6 +66,7 @@ class Camera:
         self.connections = Counter()
         self.sent = set()
         self.stop = threading.Event()
+        self.hold_chart = threading.Event()
         self.workers = []
 
     def __enter__(self):
@@ -157,7 +158,9 @@ class Camera:
                     # never send a still without an explicit request.
                     if pending > 1:
                         return
-                    phase = (count // 10) % 2
+                    # Keep the stream running behind a first-launch sheet.
+                    # Only the synthetic test image stops alternating.
+                    phase = 0 if self.hold_chart.is_set() else (count // 10) % 2
                     peer.sendall(struct.pack("<BQ", pending, time.monotonic_ns()))
                     peer.sendall(pictures[phase])
                     if pending:
