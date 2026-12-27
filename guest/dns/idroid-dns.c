@@ -18,6 +18,7 @@
 #include <net/if.h>
 #include <netinet/in.h>
 #include <notify.h>
+#include <poll.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -234,6 +235,8 @@ static bool append_address(uint8_t* out, size_t* len, uint16_t type, const void*
   return true;
 }
 
+static size_t (*g_forward_udp)(const uint8_t* query, size_t query_len, uint8_t* out, size_t out_cap);
+
 static void reply(struct Query* q) {
   const uint8_t* p = q->packet;
   uint8_t out[kDnsMax];
@@ -290,11 +293,19 @@ static void reply(struct Query* q) {
         if (!append_address(out, &len, type, addresses.v6[i], sizeof(addresses.v6[i]))) break;
         ++count;
       }
+    } else if (!local && g_forward_udp) {
+      size_t forwarded = g_forward_udp(p, q->len, out, sizeof out);
+      if (forwarded >= kDnsHeader && forwarded <= sizeof out) {
+        sendto(q->fd, out, forwarded, 0, (struct sockaddr*)&q->from, q->from_len);
+        return;
+      }
     }
   }
   out[7] = (uint8_t)count;
   sendto(q->fd, out, len, 0, (struct sockaddr*)&q->from, q->from_len);
 }
+
+static size_t forward_udp_query(const uint8_t* query, size_t query_len, uint8_t* out, size_t out_cap);
 
 // 1 where the server is listening.
 static int serve_queries(void) {
@@ -312,6 +323,7 @@ static int serve_queries(void) {
     close(fd);
     return 0;
   }
+  g_forward_udp = forward_udp_query;
   dispatch_source_t source =
       dispatch_source_create(DISPATCH_SOURCE_TYPE_READ, (uintptr_t)fd, 0, dispatch_queue_create("dev.idroid.dns.udp", NULL));
   dispatch_source_set_event_handler(source, ^{
@@ -337,6 +349,54 @@ static int serve_queries(void) {
   });
   dispatch_resume(source);
   return 1;
+}
+
+// Forward non-A/AAAA UDP queries (such as SRV/TXT/CNAME/HTTPS used by Apple push
+// and media services) to the active host IPv4 resolvers when Private DNS is not active.
+// NetworkLink leaves net.idroid.dns4 empty whenever Android Private DNS is enabled,
+// so this path never bypasses Private DNS.
+static size_t forward_udp_query(const uint8_t* query, size_t query_len, uint8_t* out, size_t out_cap) {
+  if (!query || query_len < kDnsHeader || query_len > kDnsMax || !out || out_cap < kDnsHeader) return 0;
+  uint32_t servers[4] = {0, 0, 0, 0};
+  size_t len = sizeof servers;
+  if (sysctlbyname("net.idroid.dns4", servers, &len, NULL, 0) != 0) return 0;
+  const size_t total = len / sizeof(uint32_t);
+  size_t tried = 0;
+  for (size_t i = 0; i < total && tried < 2; ++i) {
+    const uint32_t h = ntohl(servers[i]);
+    if (h == 0 || (h >> 24) == 127) continue;
+    ++tried;
+    int s = socket(AF_INET, SOCK_DGRAM, 0);
+    if (s < 0) continue;
+    int fl = fcntl(s, F_GETFL);
+    if (fl < 0 || fcntl(s, F_SETFL, fl | O_NONBLOCK) < 0) {
+      close(s);
+      continue;
+    }
+    struct sockaddr_in dst = {.sin_len = sizeof dst, .sin_family = AF_INET, .sin_port = htons(53),
+                              .sin_addr.s_addr = servers[i]};
+    if (connect(s, (struct sockaddr*)&dst, sizeof dst) != 0 ||
+        send(s, query, query_len, 0) != (ssize_t)query_len) {
+      close(s);
+      continue;
+    }
+    struct pollfd pfd = {.fd = s, .events = POLLIN};
+    int pr;
+    do {
+      pr = poll(&pfd, 1, 1500);
+    } while (pr < 0 && errno == EINTR);
+    if (pr > 0 && (pfd.revents & POLLIN)) {
+      ssize_t got = recv(s, out, out_cap, 0);
+      close(s);
+      if (got >= (ssize_t)kDnsHeader && (size_t)got <= out_cap &&
+          out[0] == query[0] && out[1] == query[1] && (out[2] & 0x80)) {
+        return (size_t)got;
+      }
+      continue;
+    }
+    close(s);
+  }
+  return 0;
 }
 
 // en0's service in configd's store: State:/Network/Service/<id>/{IPv4,IPv6,DNS}. IPMonitor
@@ -651,6 +711,7 @@ static void publish_service(void) {
     struct Lease now;
     int up = read_lease(&now);
     if (up < 0) return;
+    __atomic_store_n(&have_ipv6, up && !IN6_IS_ADDR_UNSPECIFIED(&now.addr6), __ATOMIC_RELAXED);
     struct DnsServers dns;
     memset(&dns, 0, sizeof dns);
     if (up && now.addr.s_addr) read_host_dns4(&dns);
@@ -691,6 +752,14 @@ static void publish_service(void) {
     static uint8_t client_id[16];
     uint8_t dummy = 0;
     if (necp_client_action(necp_fd, 1 /* ADD */, client_id, sizeof client_id, &dummy, 1) == 0) {
+      // Read the initial path snapshot immediately so IPv6 resolution is active before
+      // any later route transition event arrives.
+      uint8_t init_buf[128];
+      int init_n;
+      while ((init_n = necp_client_action(necp_fd, 16 /* COPY_UPDATED_RESULT */, client_id,
+                                          sizeof client_id, init_buf, sizeof init_buf)) > 0) {
+        if ((size_t)init_n <= sizeof init_buf) observe_path(init_buf, (size_t)init_n);
+      }
       dispatch_source_t necp_src =
           dispatch_source_create(DISPATCH_SOURCE_TYPE_READ, (uintptr_t)necp_fd, 0, queue);
       if (necp_src) {

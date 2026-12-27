@@ -6183,8 +6183,11 @@ bool net_call(int n, const uint64_t* a, Sys* out) {
       if (!e && dst.storage.ss_family == AF_INET && is_multipath_fd(fd)) map_ipv4(dst);
       // WebKit retries QUIC path migration indefinitely without NECP flow
       // registrations. Let its TCP candidate win before it starts migrating.
-      if (!e && dst.storage.ss_family == AF_INET &&
-          reinterpret_cast<sockaddr_in*>(dst.ptr())->sin_port == htons(443) &&
+      if (!e &&
+          ((dst.storage.ss_family == AF_INET &&
+            reinterpret_cast<sockaddr_in*>(dst.ptr())->sin_port == htons(443)) ||
+           (dst.storage.ss_family == AF_INET6 &&
+            reinterpret_cast<sockaddr_in6*>(dst.ptr())->sin6_port == htons(443))) &&
           std::string_view(g_exe_path).ends_with("/com.apple.WebKit.Networking")) {
         int type;
         socklen_t length = sizeof type;
