@@ -19,6 +19,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 
@@ -44,6 +45,10 @@ var packageJobsLeftOut = map[string]string{
 
 func isPackageJobKey(key string) bool {
 	return strings.HasPrefix(key, packageJobKey)
+}
+
+func isOptionalAccountClient(label string) bool {
+	return slices.Contains(iosAccountClients, label)
 }
 
 // packageJobs reads the jobs packages have installed, by their key in launchd's cache. A file that is not a job is reported and
@@ -109,13 +114,18 @@ func readPackageJob(path string) (map[string]any, error) {
 // syncPackageJobs makes the package jobs of launchd's cache the ones packages have
 // installed (enable), or none. The cache is written only when that changes it.
 func syncPackageJobs(root string, enable bool) error {
+	_, err := syncPackageJobsEx(root, enable)
+	return err
+}
+
+func syncPackageJobsEx(root string, enable bool) (bool, error) {
 	cachePath := filepath.Join(root, "System/Library/xpc/launchd.plist")
 	raw, err := os.ReadFile(cachePath)
 	if os.IsNotExist(err) {
-		return nil
+		return false, nil
 	}
 	if err != nil {
-		return fmt.Errorf("read launchd.plist: %w", err)
+		return false, fmt.Errorf("read launchd.plist: %w", err)
 	}
 	// Before every boot, and on most systems there are no package jobs to add or remove:
 	// a cache without the keys' prefix has no package job. A binary property list stores
@@ -125,19 +135,21 @@ func syncPackageJobs(root string, enable bool) error {
 		found = packageJobs(root)
 	}
 	if len(found) == 0 && !bytes.Contains(raw, []byte(packageJobKey)) && !bytes.Contains(raw, utf16BE(packageJobKey)) {
-		return nil
+		return false, nil
 	}
 	var doc map[string]any
 	if _, err := plist.Unmarshal(raw, &doc); err != nil {
-		return fmt.Errorf("unmarshal launchd.plist: %w", err)
+		return false, fmt.Errorf("unmarshal launchd.plist: %w", err)
 	}
 	lds, ok := doc["LaunchDaemons"].(map[string]any)
 	if !ok {
-		return fmt.Errorf("launchd.plist has no LaunchDaemons")
+		return false, fmt.Errorf("launchd.plist has no LaunchDaemons")
 	}
 
 	have := map[string]any{}
 	labels, services := map[string]string{}, map[string]string{}
+	optionalByLabel := map[string][]string{}
+	optionalByService := map[string][]string{}
 	for key, rawJob := range lds {
 		if isPackageJobKey(key) {
 			have[key] = rawJob
@@ -145,6 +157,13 @@ func syncPackageJobs(root string, enable bool) error {
 		}
 		job, _ := rawJob.(map[string]any)
 		label, _ := job["Label"].(string)
+		if isOptionalAccountClient(label) {
+			optionalByLabel[label] = append(optionalByLabel[label], key)
+			for service := range machServices(job) {
+				optionalByService[service] = append(optionalByService[service], key)
+			}
+			continue
+		}
 		labels[label] = label
 		for service := range machServices(job) {
 			services[service] = label
@@ -152,6 +171,7 @@ func syncPackageJobs(root string, enable bool) error {
 	}
 
 	want := map[string]any{}
+	superseded := map[string]bool{}
 	if len(found) > 0 {
 		keys := make([]string, 0, len(found))
 		for key := range found {
@@ -176,6 +196,14 @@ func syncPackageJobs(root string, enable bool) error {
 				fmt.Printf("package job %s left out: %s\n", packageJobFile(key), conflict)
 				continue
 			}
+			for _, optKey := range optionalByLabel[label] {
+				superseded[optKey] = true
+			}
+			for service := range machServices(job) {
+				for _, optKey := range optionalByService[service] {
+					superseded[optKey] = true
+				}
+			}
 			labels[label] = packageJobFile(key)
 			for service := range machServices(job) {
 				services[service] = label
@@ -185,10 +213,20 @@ func syncPackageJobs(root string, enable bool) error {
 		}
 	}
 
-	if reflect.DeepEqual(have, want) {
-		return nil
+	removed := false
+	for key := range have {
+		if _, kept := want[key]; !kept {
+			removed = true
+			break
+		}
+	}
+	if reflect.DeepEqual(have, want) && len(superseded) == 0 {
+		return false, nil
 	}
 	for key := range have {
+		delete(lds, key)
+	}
+	for key := range superseded {
 		delete(lds, key)
 	}
 	for key, job := range want {
@@ -196,12 +234,12 @@ func syncPackageJobs(root string, enable bool) error {
 	}
 	out, err := plist.Marshal(doc, plist.BinaryFormat)
 	if err != nil {
-		return fmt.Errorf("marshal launchd.plist: %w", err)
+		return false, fmt.Errorf("marshal launchd.plist: %w", err)
 	}
 	if err := writeLaunchdCache(cachePath, out); err != nil {
-		return err
+		return false, err
 	}
-	return nil
+	return removed, nil
 }
 
 func utf16BE(ascii string) []byte {

@@ -796,8 +796,15 @@ int main() {
         waiting.track(D::kTracked | D::kIdleExit, now - 60 * kSec);
         for (const char* service : {"/usr/libexec/accountsd",
                                    "/System/Library/PrivateFrameworks/AuthKit.framework/akd",
+                                   "/System/Library/PrivateFrameworks/CoreADI.framework/adid",
+                                   "/System/Library/PrivateFrameworks/ApplePushService.framework/apsd",
                                    "/usr/libexec/amsaccountsd", "/usr/libexec/appleaccountd",
-                                   "/usr/libexec/appstored", "/usr/libexec/itunesstored"}) {
+                                   "/usr/libexec/appleidsetupd", "/usr/libexec/appstored",
+                                   "/System/Library/PrivateFrameworks/CoreCDP.framework/cdpd",
+                                   "/usr/libexec/itunesstored", "/usr/libexec/installd",
+                                   "/System/Library/PrivateFrameworks/InstallCoordination.framework/Support/installcoordinationd",
+                                   "/usr/libexec/mobileactivationd", "/usr/libexec/nsurlsessiond",
+                                   "/System/Library/Frameworks/StoreKit.framework/Support/storekitd"}) {
           if (!waiting.busy(now - 1, service) || waiting.busy(now, service) ||
               proc::is_early_shed_idle_daemon(service, waiting, now - 1) ||
               !proc::is_early_shed_idle_daemon(service, waiting, now)) {
@@ -824,6 +831,8 @@ int main() {
             proc::is_early_shed_idle_daemon("/usr/libexec/duetexpertd", recent, now) ||
             proc::is_early_shed_idle_daemon("/usr/libexec/duetexpertd", dirty_d, now) ||
             proc::is_early_shed_idle_daemon("/usr/libexec/idroid-location", idle_d, now) ||
+            proc::is_early_shed_idle_daemon("/var/jb/usr/libexec/ext-anisetted", idle_d, now) ||
+            proc::is_early_shed_idle_daemon("/private/var/jb/usr/libexec/ext-fairplayd", idle_d, now) ||
             proc::is_early_shed_idle_daemon("/System/Cryptexes/App/usr/libexec/AuthenticationServicesAgent", idle_d, now) ||
             proc::is_early_shed_idle_daemon("/Applications/Photos.app/Photos", idle_d, now) ||
             !proc::is_early_shed_idle_daemon("/usr/libexec/duetexpertd", idle_d, now)) {

@@ -2069,8 +2069,11 @@ bool is_account_service(std::string_view path) {
   if (is_system_sso(path)) return true;
   if (!path.starts_with("/usr/libexec/") && !path.starts_with("/System/Library/")) return false;
   const auto name = path.substr(path.rfind('/') + 1);
-  return name == "accountsd" || name == "akd" || name == "appleaccountd" ||
-         name == "amsaccountsd" || name == "appstored" || name == "itunesstored";
+  return name == "accountsd" || name == "akd" || name == "adid" || name == "apsd" ||
+         name == "appleaccountd" || name == "appleidsetupd" || name == "amsaccountsd" ||
+         name == "appstored" || name == "cdpd" || name == "itunesstored" ||
+         name == "installd" || name == "installcoordinationd" ||
+         name == "mobileactivationd" || name == "nsurlsessiond" || name == "storekitd";
 }
 
 }  // namespace
