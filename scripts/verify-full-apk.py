@@ -17,7 +17,7 @@ gpu/reims-graphics.bundle/reims-graphics gpu-watch/reims-graphics.bundle/reims-g
 gpu-mac/reims-graphics.bundle/Contents/MacOS/reims-graphics
 audio/iDroidAudio.driver/iDroidAudio audio-mac/iDroidAudio.driver/Contents/MacOS/iDroidAudio
 gamepad/GamepadOutput.plugin/GamepadOutput
-daemons/idroid-dns daemons/idroid-sensors.dylib daemons/idroid-pkgclient daemons/idroid-location
+daemons/idroid-dns daemons/idroid-sensors.dylib daemons/idroid-location
 daemons/idroid-airdrop.dylib daemons/idroid-status-bar.dylib daemons/idroid-camera-zoom.dylib
 cellular/idroid-cellular native-clock-phone/idroid-stopwatch.dylib native-clock-watch/idroid-stopwatch.dylib
 daemons/idroid-map-snapshot.dylib daemons/idroid-installd daemons-mac/idroid-dns daemons-mac/idroid-mac-input

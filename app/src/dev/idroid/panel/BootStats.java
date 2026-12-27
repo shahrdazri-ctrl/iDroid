@@ -92,7 +92,7 @@ final class BootStats {
         if ("--keyboard".equals(arg) || "--mouse".equals(arg) || "--gamepad".equals(arg)) return 7;
         if ("--direct-lookup".equals(arg) || "--carplay-bluetooth".equals(arg) || "--carplay".equals(arg)
                 || "--no-carplay".equals(arg)) return 1;
-        return "--no-qos-nice".equals(arg) || "--sileo".equals(arg)
+        return "--no-qos-nice".equals(arg) || "--packages".equals(arg)
                 || "--tweaks".equals(arg) || decoderFlag(arg) || "--pacga-trap".equals(arg)
                 || "--home-cores".equals(arg) || "--adaptive-phase".equals(arg)
                 || "--no-frame-pace".equals(arg) ? 1 : 2;
@@ -148,7 +148,7 @@ final class BootStats {
                 result.addAll(args.subList(i, args.size()));
                 break;
             }
-            if ("--sileo".equals(option) || "--tweaks".equals(option)) continue;
+            if ("--packages".equals(option) || "--tweaks".equals(option)) continue;
             result.add(option);
             int width = optionWidth(option);
             for (int n = 1; n < width && i < args.size(); ++n) result.add(args.get(i++));
@@ -237,15 +237,15 @@ final class BootStats {
     static boolean requestsTweaks(java.util.List<String> command) {
         // Match ikernel's two opt-ins, including custom boots. A value
         // or an argument of the guest executable cannot enable either.
-        boolean sileo = false, tweaks = false;
+        boolean packages = false, tweaks = false;
         for (int i = 1; i < command.size(); ) {
             String option = command.get(i);
             if (!option.startsWith("-") || "--".equals(option)) break;
-            if ("--sileo".equals(option)) sileo = true;
+            if ("--packages".equals(option)) packages = true;
             if ("--tweaks".equals(option)) tweaks = true;
             i += optionWidth(option);
         }
-        return sileo && tweaks;
+        return packages && tweaks;
     }
 
     static boolean requestsGpu(java.util.List<String> command) {

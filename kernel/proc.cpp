@@ -80,7 +80,7 @@ bool g_guest_env_all[16];
 int g_nguest_env = 0;
 const char* g_p_core_programs = nullptr;
 const char* g_e_core_programs = nullptr;
-bool g_sileo_enabled = false;
+bool g_packages_enabled = false;
 bool g_tweaks_enabled = false;
 const char* g_panel_env = nullptr;
 namespace {
@@ -1221,7 +1221,7 @@ static int validate_exec_image_impl(const char* path_in, const char* base) {
     char resolved_host[path::kMax];
     int resolve_error = path::resolve(interpreter.c_str(), true, resolved_host, nullptr, base);
     int exec_error = resolve_error == 0 && access(resolved_host, X_OK) != 0 ? errno : 0;
-    if ((resolve_error != 0 || exec_error != 0) && g_sileo_enabled) {
+    if ((resolve_error != 0 || exec_error != 0) && g_packages_enabled) {
       const char* fallback = nullptr;
       if (interpreter == "/bin/sh") fallback = "/var/jb/bin/sh";
       else if (interpreter == "/bin/bash") fallback = "/var/jb/bin/bash";
@@ -1355,7 +1355,7 @@ static void clear_assumed_identity();
   // XNU shell image activation: replace a script with its interpreter, passing
   // all interpreter arguments, the script path, then the original arguments.
   // XNU allows one activation; the interpreter itself must be a Mach-O image.
-  // An opt-in Sileo injection may resolve a missing rootless interpreter under
+  // An opt-in tweak injection may resolve a missing rootless interpreter under
   // /var/jb for package maintainer and CLI scripts written against /bin/sh,
   // /bin/bash and /usr/bin/env.
   std::vector<std::string> shebang;
@@ -1364,7 +1364,7 @@ static void clear_assumed_identity();
     char host[path::kMax];
     int resolve_error = path::resolve(interpreter.c_str(), true, host);
     int exec_error = resolve_error == 0 && access(host, X_OK) != 0 ? errno : 0;
-    if ((resolve_error != 0 || exec_error != 0) && g_sileo_enabled) {
+    if ((resolve_error != 0 || exec_error != 0) && g_packages_enabled) {
       const char* fallback = nullptr;
       if (interpreter == "/bin/sh") fallback = "/var/jb/bin/sh";
       else if (interpreter == "/bin/bash") fallback = "/var/jb/bin/bash";
@@ -1408,7 +1408,7 @@ static void clear_assumed_identity();
   exec_affinity(resolved);
   snprintf(g_exe_path, 1024, "%s", resolved);
   // Opt-in rootless ElleKit / TweakInject injection into SpringBoard, UIKit apps and the
-  // daemons tweaks name (load_tweak_daemons). Disabled by default. Both --sileo and --tweaks must be enabled; a guest process
+  // daemons tweaks name (load_tweak_daemons). Disabled by default. Both --packages and --tweaks must be enabled; a guest process
   // setting DYLD_INSERT_LIBRARIES itself does not activate managed injection.
   {
     self().tweak_injected = false;
@@ -1454,7 +1454,7 @@ static void clear_assumed_identity();
       return found;
     };
 
-    const bool tweaks_opt_in = g_tweaks_enabled && g_sileo_enabled;
+    const bool tweaks_opt_in = g_tweaks_enabled && g_packages_enabled;
     const bool is_springboard =
         strcmp(path_buf, "/System/Library/CoreServices/SpringBoard.app/SpringBoard") == 0;
     const bool safe_mode_active =
@@ -3402,13 +3402,13 @@ trap::Sys posix_spawn(trap::Ctx& c, const uint64_t* a) {
     // Asked before the program is looked for, as XNU makes the process first. With SETEXEC
     // (psa_flags, as below) no process is made.
     if (!(flags & 0x40)) {
-      // With Sileo support enabled, a container app such as a terminal may
+      // With the package manager enabled, a container app such as a terminal may
       // posix_spawn a jailbreak binary under /var/jb (NewTerm's shell lives
       // there, and without this it surfaces as "Exec format error").
       // fork() itself stays denied for container apps, as apps probe for
       // that failure.
       bool jb_spawn = false;
-      if (g_sileo_enabled) {
+      if (g_packages_enabled) {
         const int spawn_err =
             resolve_spawn_path_actions(gpath, fa_actions, hpath, canonical, effective_cwd);
         if (spawn_err == 0) {
@@ -4233,7 +4233,7 @@ bool is_bootstrap_tool(const char* path) {
 
 bool container_expected() {
   if (!has_container()) return false;
-  // Sileo or a terminal spawns the bootstrap's tools itself (jb_spawn), and they inherit its
+  // A terminal app spawns the bootstrap's tools itself (jb_spawn), and they inherit its
   // container. They have none of their own: told to expect one, _container_init aborts them.
   if (is_bootstrap_tool(self().path)) return false;
   shm::Hold ch(self().container_lock);
