@@ -154,11 +154,11 @@ final class GuestQuickActions {
         }
         AppRow[] rows = {
             new AppRow(R.string.apple_settings, () -> openWhenReady('P')),
+            new AppRow(R.string.catalog_title, this::findApps),
             new AppRow(R.string.apple_store, () -> openWhenReady('I')),
             new AppRow(R.string.apple_store_account, () -> openWhenReady('M')),
             new AppRow(R.string.apple_testflight, () -> openWhenReady('T')),
             new AppRow(R.string.apple_create, () -> openWhenReady('U')),
-            new AppRow(R.string.catalog_title, this::findApps),
             new AppRow(R.string.apple_catalog, () -> openOnAndroid(ApplePage.CATALOG)),
             new AppRow(R.string.apple_link, () -> whenReady(() -> showAppleLink(null))),
             new AppRow(R.string.apple_web, this::webAccounts),
@@ -455,21 +455,8 @@ final class GuestQuickActions {
             button(companion, R.drawable.nav_remote, R.string.companion_remote,
                     () -> CompanionRemote.show(activity, Device.WATCH));
         }
-        TextView apps = new TextView(activity);
-        apps.setText(R.string.apple_apps);
-        apps.setTextSize(14);
-        apps.setTextColor(ui.textPrimary);
-        apps.setGravity(Gravity.CENTER);
-        apps.setPadding(dp(8), dp(12), dp(8), dp(12));
-        apps.setMinHeight(dp(48));
-        apps.setBackground(new RippleDrawable(ColorStateList.valueOf(activity.getColor(R.color.quick_ripple)),
-                background(18, activity.getColor(R.color.quick_tile_top), activity.getColor(R.color.quick_tile_bottom),
-                        activity.getColor(R.color.quick_tile_stroke)), null));
-        apps.setOnClickListener(v -> { close(); showApps(null); });
-        LinearLayout.LayoutParams appsLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        appsLp.setMargins(dp(5), dp(5), dp(5), dp(5));
-        box.addView(apps, appsLp);
+        textButton(box, R.string.catalog_title, this::findApps);
+        textButton(box, R.string.apple_apps, () -> showApps(null));
         LinearLayout bottom = row(box);
         button(bottom, R.drawable.nav_switch, R.string.nav_switch, () -> {
             activity.unpinIfPinned();
@@ -485,6 +472,24 @@ final class GuestQuickActions {
         w.setLayout(dp(220), android.view.ViewGroup.LayoutParams.WRAP_CONTENT);
         dialog.show();
         updateButton();
+    }
+
+    private void textButton(LinearLayout box, int label, Runnable action) {
+        TextView button = new TextView(activity);
+        button.setText(label);
+        button.setTextSize(14);
+        button.setTextColor(ui.textPrimary);
+        button.setGravity(Gravity.CENTER);
+        button.setPadding(dp(8), dp(12), dp(8), dp(12));
+        button.setMinHeight(dp(48));
+        button.setBackground(new RippleDrawable(ColorStateList.valueOf(activity.getColor(R.color.quick_ripple)),
+                background(18, activity.getColor(R.color.quick_tile_top), activity.getColor(R.color.quick_tile_bottom),
+                        activity.getColor(R.color.quick_tile_stroke)), null));
+        button.setOnClickListener(v -> { close(); action.run(); });
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.setMargins(dp(5), dp(5), dp(5), dp(5));
+        box.addView(button, lp);
     }
 
     private void restart() {

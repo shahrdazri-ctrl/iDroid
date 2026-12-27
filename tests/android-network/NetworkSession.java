@@ -154,6 +154,11 @@ public final class NetworkSession extends Instrumentation {
         long delay = first + 3300 - SystemClock.elapsedRealtime();
         if (delay > 0) SystemClock.sleep(delay);
         ok &= catalogPage(lines, AppleCatalog.Page.SEARCH, "GarageBand", "408709785");
+        for (AppleCatalog.Page shortcut : new AppleCatalog.Page[]{
+                AppleCatalog.Page.TESTFLIGHT, AppleCatalog.Page.GARAGEBAND}) {
+            SystemClock.sleep(3300);
+            ok &= catalogPage(lines, shortcut, shortcut.title, shortcut.id);
+        }
         if (ok) lines.append("Passed Android public iPhone catalog checks");
         Bundle report = new Bundle();
         report.putString("stream", lines.toString());

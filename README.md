@@ -79,10 +79,13 @@ the App Store showed **Cannot Connect**. Apple Media Services reported
 **Failed to fetch hardware info** even though the app saw the iPhone 14
 profile. A working connection alone does not establish service support.
 
-**Find iPhone apps** works before iOS starts. In S23 Lab, open
-**Apple Account and apps**, choose a region and select **Top free apps**
-or **Top paid apps**. You can also type an app name and choose **Search**.
-These Android requests use Apple's public charts and search service.
+**App Store listings** works even when the native store shows **Cannot
+Connect**. Tap it on the floating panel, or find it under **Apple Account
+and apps** before iOS starts. Choose a region, open **Top free apps** or
+**Top paid apps**, or type a name and choose **Search**. The **TestFlight**
+and **GarageBand** shortcuts look up the exact Apple product IDs. If the
+lookup fails, the dialog still offers the official link for that region.
+These Android requests use Apple's public charts, search and lookup services.
 Select a result to check its developer and link. Search results also
 show the regional price, category, version, minimum iOS version and size
 when Apple supplies them. **Open in iOS** sends

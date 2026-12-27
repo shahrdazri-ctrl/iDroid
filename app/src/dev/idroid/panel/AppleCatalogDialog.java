@@ -81,12 +81,16 @@ final class AppleCatalogDialog {
 
     void show() {
         EditText input = field(term, R.string.catalog_hint, AppleCatalog.MAX_TERM, false);
-        CharSequence[] charts = {activity.getString(R.string.catalog_free), activity.getString(R.string.catalog_paid)};
+        AppleCatalog.Page[] pages = {AppleCatalog.Page.FREE, AppleCatalog.Page.PAID,
+                AppleCatalog.Page.TESTFLIGHT, AppleCatalog.Page.GARAGEBAND};
+        CharSequence[] choices = {activity.getString(R.string.catalog_free),
+                activity.getString(R.string.catalog_paid), AppleCatalog.Page.TESTFLIGHT.title,
+                AppleCatalog.Page.GARAGEBAND.title};
         Dialogs.Modal modal = Dialogs.builder(activity).setTitle(R.string.catalog_title)
                 .setMessage(activity.getString(R.string.catalog_help, region)).setView(input)
-                .setItems(charts, (d, i) -> {
+                .setItems(choices, (d, i) -> {
                     term = input.getText().toString();
-                    load(i == 0 ? AppleCatalog.Page.FREE : AppleCatalog.Page.PAID);
+                    load(pages[i]);
                 })
                 .setNeutralButton(activity.getString(R.string.catalog_region, region), (d, i) -> {
                     term = input.getText().toString();
@@ -161,6 +165,17 @@ final class AppleCatalogDialog {
         // this particular request. A late reply cannot open another UI.
         if (!busy.isShowing() || activity.isFinishing() || activity.isDestroyed()) return;
         busy.dismiss();
+        if (page.id != null) {
+            // A failed metadata request must not strand the user or send them
+            // to a similarly named app. The link comes from the fixed ID.
+            String url = "https://apps.apple.com/" + region.toLowerCase(Locale.ROOT) + "/app/id" + page.id;
+            if (items != null && items.size() == 1 && url.equals(items.get(0).url)) {
+                review(items.get(0), this::show);
+            } else {
+                product(page.title, activity.getString(error), url, this::show);
+            }
+            return;
+        }
         if (items != null && !items.isEmpty()) {
             results(page, items);
             return;
@@ -192,11 +207,11 @@ final class AppleCatalogDialog {
         int heading = page == AppleCatalog.Page.SEARCH ? R.string.catalog_results
                 : page == AppleCatalog.Page.FREE ? R.string.catalog_free : R.string.catalog_paid;
         track.accept(Dialogs.builder(activity).setTitle(activity.getString(heading) + " · " + region)
-                .setItems(names, (d, i) -> review(page, items, items.get(i)))
+                .setItems(names, (d, i) -> review(items.get(i), () -> results(page, items)))
                 .setNegativeButton(R.string.back, (d, i) -> show()).show());
     }
 
-    private void review(AppleCatalog.Page page, List<AppleCatalog.Item> items, AppleCatalog.Item item) {
+    private void review(AppleCatalog.Item item, Runnable back) {
         StringBuilder details = new StringBuilder(item.developer);
         if (item.genre != null) details.append(" · ").append(item.genre);
         if (item.price != null) details.append(" · ").append(item.price);
@@ -206,12 +221,15 @@ final class AppleCatalogDialog {
             details.append(item.version == null ? "\n" : " · ").append("iOS ≥ ").append(item.minimumIOS);
         if (item.bytes > 0) details.append('\n').append(activity.getString(R.string.welcome_download,
                 Formatter.formatShortFileSize(activity, item.bytes)));
-        details.append('\n').append(item.url).append("\n\n").append(activity.getString(R.string.catalog_review));
-        track.accept(Dialogs.builder(activity).setTitle(item.name)
-                .setMessage(details.toString())
-                .setPositiveButton(R.string.apple_link_open, (d, i) -> open.accept(item.url))
+        product(item.name, details.toString(), item.url, back);
+    }
+
+    private void product(String name, String details, String url, Runnable back) {
+        track.accept(Dialogs.builder(activity).setTitle(name)
+                .setMessage(details + "\n" + url + "\n\n" + activity.getString(R.string.catalog_review))
+                .setPositiveButton(R.string.apple_link_open, (d, i) -> open.accept(url))
                 .setNeutralButton(R.string.catalog_web, (d, i) -> {
-                    Intent view = new Intent(Intent.ACTION_VIEW, Uri.parse(item.url)).addCategory(Intent.CATEGORY_BROWSABLE);
+                    Intent view = new Intent(Intent.ACTION_VIEW, Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE);
                     Intent chooser = Intent.createChooser(view, activity.getString(R.string.catalog_web));
                     chooser.putExtra(Intent.EXTRA_EXCLUDE_COMPONENTS,
                             new ComponentName[]{new ComponentName(activity, SendActivity.class)});
@@ -221,6 +239,6 @@ final class AppleCatalogDialog {
                         Toast.makeText(activity, R.string.catalog_unavailable, Toast.LENGTH_SHORT).show();
                     }
                 })
-                .setNegativeButton(R.string.back, (d, i) -> results(page, items)).show());
+                .setNegativeButton(R.string.back, (d, i) -> back.run()).show());
     }
 }

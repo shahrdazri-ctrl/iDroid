@@ -29,7 +29,22 @@ import javax.net.ssl.SSLException;
  * https://rss.marketingtools.apple.com/
  */
 final class AppleCatalog {
-    enum Page { SEARCH, FREE, PAID }
+    enum Page {
+        SEARCH, FREE, PAID,
+        TESTFLIGHT("TestFlight", "899247664"),
+        GARAGEBAND("GarageBand", "408709785");
+
+        final String title, id;
+
+        Page() { this(null, null); }
+
+        Page(String title, String id) {
+            this.title = title;
+            this.id = id;
+        }
+
+        boolean software() { return this == SEARCH || id != null; }
+    }
     static final int MAX_TERM = 100;
     static final int MAX_BYTES = 768 * 1024;
     private static final int SEARCH_SIZE = 10;
@@ -76,6 +91,10 @@ final class AppleCatalog {
     }
 
     URL url() throws IOException {
+        if (page.id != null) {
+            return new URL("https://itunes.apple.com/lookup?entity=software&id=" + page.id
+                    + "&country=" + region);
+        }
         if (page == Page.SEARCH) {
             return new URL("https://itunes.apple.com/search?term=" + URLEncoder.encode(term, "UTF-8")
                     + "&country=" + region + "&media=software&entity=software&limit=" + SEARCH_SIZE);
@@ -103,7 +122,7 @@ final class AppleCatalog {
             minimumIOS = versionNumber(software.opt("minimumOsVersion"));
             String size = software.optString("fileSizeBytes", "");
             bytes = ID.matcher(size).matches() ? Long.parseLong(size) : 0;
-            // Only the public search response has a region-specific price.
+            // Only public search and lookup responses have a region-specific price.
             // It is display text and is never used to authorize an action.
             String formatted = label(software.opt("formattedPrice"));
             Object amount = software.opt("price");
@@ -131,12 +150,12 @@ final class AppleCatalog {
     // Trust only a software item whose numeric ID and Apple product URL
     // agree. Discard the supplied URL, query and artwork.
     private Item item(JSONObject object) {
-        boolean search = page == Page.SEARCH;
+        boolean search = page.software();
         if (object == null || !(search ? "software" : "apps").equals(object.opt("kind"))) return null;
         Object value = object.opt(search ? "trackId" : "id");
         if (search ? !(value instanceof Long || value instanceof Integer) : !(value instanceof String)) return null;
         String id = value.toString();
-        if (!ID.matcher(id).matches()) return null;
+        if (!ID.matcher(id).matches() || (page.id != null && !page.id.equals(id))) return null;
         String url = "https://apps.apple.com/app/id" + id;
         Object link = object.opt(search ? "trackViewUrl" : "url");
         if (!(link instanceof String) || !url.equals(AppleLink.fromView((String) link))) return null;
@@ -151,11 +170,12 @@ final class AppleCatalog {
     List<Item> parse(String body) throws IOException {
         try {
             JSONObject root = new JSONObject(body);
-            boolean search = page == Page.SEARCH;
+            boolean search = page.software();
             JSONObject data = search ? root : root.getJSONObject("feed");
             if (!search && !region.equalsIgnoreCase(data.getString("country"))) throw new IOException();
             JSONArray rows = data.getJSONArray("results");
-            if (rows.length() > (search ? SEARCH_SIZE : CHART_SIZE)
+            int limit = page.id != null ? 1 : search ? SEARCH_SIZE : CHART_SIZE;
+            if (rows.length() > limit
                     || search && !Integer.valueOf(rows.length()).equals(data.opt("resultCount")))
                 throw new IOException();
             List<Item> items = new ArrayList<>();
@@ -230,7 +250,7 @@ final class AppleCatalog {
     List<Item> withDnsRecovery(Attempt attempt) throws IOException {
         if (Thread.currentThread().isInterrupted()) throw new IOException();
         long start = System.nanoTime();
-        if (page == Page.SEARCH) reserveSearch(start);
+        if (page.software()) reserveSearch(start);
         try {
             return attempt.load(start);
         } catch (UnknownHostException failure) {
@@ -248,7 +268,7 @@ final class AppleCatalog {
             if (Thread.currentThread().isInterrupted()) throw new InterruptedIOException();
             long now = System.nanoTime();
             if (now - start > 6_000_000_000L) throw failure;
-            if (page == Page.SEARCH) reserveSearch(now);
+            if (page.software()) reserveSearch(now);
             return attempt.load(start);
         }
     }

@@ -14,7 +14,7 @@
     <string name="apple_android">在 Android 中打开</string>
     <string name="apple_android_help">选择要在 S23 Lab 外打开的网页。登录前请核对 Apple 或 iCloud 网址。网页登录不会登录 iOS 的“设置”或 App Store。</string>
     <string name="apple_web_help">在 iOS 的 Safari 中管理账户或访问 iCloud。网页登录不会自动登录“设置”或 App Store。</string>
-    <string name="apple_store">打开 App Store</string>
+    <string name="apple_store">在 iOS 中打开 App Store</string>
     <string name="apple_catalog">在 Android 中浏览 apps.apple.com</string>
     <string name="apple_store_account">App Store 账户</string>
     <string name="apple_testflight">打开 TestFlight 或其 App Store 页面</string>
@@ -56,8 +56,8 @@
     <string name="apple_repair_unavailable">会话已更改或有其他安装任务正在进行。请在当前 iPhone 会话中重新检查 Apple 服务。</string>
     <string name="apple_repair_failed">无法准备组件。请检查网络和存储空间后重试。中断的传输会尽可能断点续传。</string>
     <string name="apple_repair_build">无法确认已安装的 iPhone 固件是否与修复组件匹配。请使用与当前安装匹配的固件。</string>
-    <string name="catalog_title">查找 iPhone App</string>
-    <string name="catalog_help">浏览 Apple 在 %1$s 的公开目录。搜索时会向 Apple 发送 App 名称和地区。无需登录。</string>
+    <string name="catalog_title">App Store 目录</string>
+    <string name="catalog_help">即使 iOS 显示“无法连接”，也可浏览 Apple 在 %1$s 的公开目录。搜索时会向 Apple 发送名称和地区。请在 iOS 中登录和下载。</string>
     <string name="catalog_hint">请输入 App 名称，例如 TestFlight</string>
     <string name="catalog_free">免费 App 排行榜</string>
     <string name="catalog_paid">付费 App 排行榜</string>

@@ -402,6 +402,78 @@ public class AppleAppsTest {
         assertNull(us.parse(DETAILED.replace("Free", "https://test.invalid")).get(0).price);
     }
 
+    @Test public void storeShortcutsUseFixedRegionSpecificIdsAndNeverTransmitTheSearchBox() throws Exception {
+        AppleCatalog flight = new AppleCatalog(AppleCatalog.Page.TESTFLIGHT, "US", "unsent");
+        assertEquals("", flight.term);
+        assertEquals("https://itunes.apple.com/lookup?entity=software&id=899247664&country=us",
+                flight.url().toString());
+        assertEquals("Free", flight.parse(DETAILED).get(0).price);
+        AppleCatalog band = new AppleCatalog(AppleCatalog.Page.GARAGEBAND, "JP", "unsent");
+        assertEquals("https://itunes.apple.com/lookup?entity=software&id=408709785&country=jp",
+                band.url().toString());
+        assertThrows(IOException.class, () -> band.parse(DETAILED));
+        assertThrows(IOException.class, () -> flight.parse(DETAILED.replace("899247664", "408709785")));
+        assertThrows(IOException.class, () -> flight.parse("{\"resultCount\":2,\"results\":["
+                + PRODUCT + "," + PRODUCT + "]}"));
+        assertTrue(band.parse("{\"resultCount\":0,\"results\":[]}").isEmpty());
+        assertEquals("https://apps.apple.com/jp/app/id408709785",
+                band.parse(DETAILED.replace("899247664", "408709785").replace("TestFlight", "GarageBand")
+                        .replace("/us/", "/jp/")).get(0).url);
+    }
+
+    @Test public void directStoreOpensBeforeBootWithoutContactingApple() throws Exception {
+        prepare();
+        MainActivity activity = Robolectric.buildActivity(MainActivity.class).get();
+        GuestQuickActions actions = new GuestQuickActions(activity, new PanelView(activity));
+        actions.setActive(true);
+        actions.show();
+        row(R.string.apple_apps);
+        tap(R.string.catalog_title);
+        row("TestFlight");
+        row("GarageBand");
+        row(R.string.catalog_free);
+        row(R.string.catalog_paid);
+        assertNull(shadowOf(activity).getNextStartedActivity());
+        actions.setActive(false);
+        idle();
+        assertFalse(ShadowDialog.getLatestDialog().isShowing());
+    }
+
+    @Test public void storeShortcutsOfferReviewAndKeepTheOfficialLinkWhenOffline() throws Exception {
+        prepare();
+        MainActivity activity = Robolectric.buildActivity(MainActivity.class).get();
+        AtomicReference<String> opened = new AtomicReference<>();
+        AtomicReference<Thread> worker = new AtomicReference<>();
+        CountDownLatch flight = new CountDownLatch(1);
+        CountDownLatch band = new CountDownLatch(1);
+        new AppleCatalogDialog(activity, modal -> {}, opened::set, query -> {
+            worker.set(Thread.currentThread());
+            if (query.page == AppleCatalog.Page.TESTFLIGHT) {
+                flight.countDown();
+                return query.parse(DETAILED);
+            }
+            band.countDown();
+            throw new java.net.UnknownHostException();
+        }).show();
+        ((EditText) row("")).setText("unsent");
+        row("TestFlight").performClick();
+        assertTrue(flight.await(5, TimeUnit.SECONDS));
+        worker.get().join(5000);
+        row(R.string.catalog_web);
+        assertNull(opened.get());
+        tap(R.string.back);
+        row("unsent");
+        row("GarageBand").performClick();
+        assertTrue(band.await(5, TimeUnit.SECONDS));
+        worker.get().join(5000);
+        row(activity.getString(R.string.catalog_network) + "\nhttps://apps.apple.com/us/app/id408709785\n\n"
+                + activity.getString(R.string.catalog_review));
+        assertNull(opened.get());
+        assertNull(shadowOf(activity).getNextStartedActivity());
+        tap(R.string.apple_link_open);
+        assertEquals("https://apps.apple.com/us/app/id408709785", opened.get());
+    }
+
     @Test public void catalogDetailsShownBeforeAnyAction() throws Exception {
         prepare();
         MainActivity activity = Robolectric.buildActivity(MainActivity.class).get();
