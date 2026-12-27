@@ -940,8 +940,27 @@ int locked_open(ThreadHost* th, const char* name, int flags, mode_t mode, int op
   return fd;
 }
 
-Sys do_open(ThreadHost* th, int64_t dirfd, uint64_t p, int dflags, int mode,
-            const uint8_t* acl = nullptr, size_t acl_len = 0) {
+std::atomic<uint32_t> g_in_flight_cloexec_opens{0};
+bool g_fork_had_in_flight_cloexec = false;
+
+// Marks a guest open/create call whose host syscall may allocate an O_CLOEXEC
+// descriptor before record_exec_cloexec() registers it. If another thread forks
+// in that window, the child sees g_in_flight_cloexec_opens > 0 and reconciles
+// its inherited CLOEXEC descriptors after all subsystem after_fork cleanups run.
+struct InFlightCloexecOpen {
+  bool active;
+  explicit InFlightCloexecOpen(bool on = true) : active(on) {
+    if (active) g_in_flight_cloexec_opens.fetch_add(1, std::memory_order_acq_rel);
+  }
+  ~InFlightCloexecOpen() {
+    if (active) g_in_flight_cloexec_opens.fetch_sub(1, std::memory_order_release);
+  }
+  InFlightCloexecOpen(const InFlightCloexecOpen&) = delete;
+  InFlightCloexecOpen& operator=(const InFlightCloexecOpen&) = delete;
+};
+
+Sys do_open_impl(ThreadHost* th, int64_t dirfd, uint64_t p, int dflags, int mode,
+                 bool& forced_cloexec, const uint8_t* acl, size_t acl_len) {
   char gpth[path::kMax];
   if (int e = copy_in_str(p, gpth, sizeof gpth)) return Sys::fail(e);
   char host_path[path::kMax];
@@ -978,6 +997,7 @@ Sys do_open(ThreadHost* th, int64_t dirfd, uint64_t p, int dflags, int mode,
   uint32_t rdev;
   char image[path::kMax];
   if (disk_node(host_path, &raw, &rdev, image)) {
+    forced_cloexec = true;
     int fd = open(image, (lflags & O_ACCMODE) | O_CLOEXEC);
     ILOG(kPath, "open %s (disk image %s) -> %d", host_path, image, fd);
     return fd < 0 && errno == ENOENT ? Sys::fail(d::ENXIO_) : host(fd);
@@ -996,6 +1016,7 @@ Sys do_open(ThreadHost* th, int64_t dirfd, uint64_t p, int dflags, int mode,
     if (lstat(fifo, &st) != 0 || !S_ISFIFO(st.st_mode) || st.st_uid != getuid() || (st.st_mode & 0077))
       return Sys::fail(d::EACCES_);
     threads::BlockingGuard bg(!(lflags & O_NONBLOCK));
+    forced_cloexec = true;
     return host(open(fifo, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | (lflags & O_NONBLOCK)));
   }
   // Android creates a fresh report for one confirmed check. Never open a guest-provided
@@ -1015,6 +1036,7 @@ Sys do_open(ThreadHost* th, int64_t dirfd, uint64_t p, int dflags, int mode,
       close(fd);
       return Sys::fail(d::EACCES_);
     }
+    forced_cloexec = true;
     return host(fd);
   }
   // Only the installer daemon may publish iOS's orientation lock state to the host.
@@ -1038,6 +1060,7 @@ Sys do_open(ThreadHost* th, int64_t dirfd, uint64_t p, int dflags, int mode,
       close(fd);
       return Sys::fail(d::err(err));
     }
+    forced_cloexec = true;
     return host(fd);
   }
   if (unsigned codec = avc::requested ? avc::device_codec(host_path) : 0) {
@@ -1048,6 +1071,7 @@ Sys do_open(ThreadHost* th, int64_t dirfd, uint64_t p, int dflags, int mode,
     unsigned required = codec;
     if (codec == avc::kHevc && avc::active.aerial) required |= avc::kAerial;
     if (avc::active.mac) required |= avc::kSurfaces;
+    forced_cloexec = true;
     return open_bridge(lflags | O_CLOEXEC, "avc.sock", 0, required);
   }
   if (!strcmp(host_path, "/dev/idroid-folder")) {
@@ -1059,6 +1083,7 @@ Sys do_open(ThreadHost* th, int64_t dirfd, uint64_t p, int dflags, int mode,
     bool commands = !strcmp(host_path, bluetooth::kCommands);
     if (!bluetooth::daemon(g_exe_path) || (lflags & O_ACCMODE) != (commands ? O_WRONLY : O_RDONLY))
       return Sys::fail(d::EACCES_);
+    forced_cloexec = true;
     return host(bluetooth::open_endpoint(commands, lflags));
   }
   // airplayd's display encoder has its own encoder-only device. Select mode 11
@@ -1145,6 +1170,16 @@ Sys do_open(ThreadHost* th, int64_t dirfd, uint64_t p, int dflags, int mode,
   // SO_TYPE probe on each write, without tracking read-only opens.
   if (fd >= 0 && (lflags & O_ACCMODE) != O_RDONLY) net_note_non_dgram(fd);
   return host(fd);
+}
+
+Sys do_open(ThreadHost* th, int64_t dirfd, uint64_t p, int dflags, int mode,
+            const uint8_t* acl = nullptr, size_t acl_len = 0) {
+  InFlightCloexecOpen in_flight(true);
+  bool forced_cloexec = false;
+  Sys r = do_open_impl(th, dirfd, p, dflags, mode, forced_cloexec, acl, acl_len);
+  if (!r.err && ((dflags & d::O_CLOEXEC_) || forced_cloexec))
+    record_exec_cloexec(static_cast<int>(r.v0));
+  return r;
 }
 
 // Keep the ACL scratch buffer off the hot open(2) and syscall dispatch paths.
@@ -1494,29 +1529,80 @@ bool pipe_or_fifo(int fd) {
   return fstat(fd, &st) == 0 && S_ISFIFO(st.st_mode);
 }
 
-// Guest exec replaces the image without a host execve. Host helpers also
-// own CLOEXEC pipes, so remember only guest markings, of pipes and of FSEvents
-// watchers (whose places are few). A slot may be closed,
-// reused or unmarked before exec: recheck the pipe identity and flag then.
-// Serialize the marking syscall and registration together with fork.
+// Guest exec replaces the image without a host execve, so Linux never honors
+// FD_CLOEXEC/O_CLOEXEC on guest descriptors. Host internals (log, image,
+// fileport, kevent, wifi, gpu pidfd, open receivers, network helpers) also
+// carry FD_CLOEXEC, so remember only guest-created/marked CLOEXEC descriptors
+// by (st_dev, st_ino) plus a monotonic generation to guard against close+reuse
+// races. Recheck identity and FD_CLOEXEC at exec time; serialize marking
+// syscalls and registration together with fork.
+struct ExecCloseFd {
+  dev_t dev;
+  ino_t ino;
+  uint64_t gen;
+};
+constexpr int kExecFdBits = 2048;
 Lock g_pipe_exec_lock;
-std::unordered_map<int, ino_t> g_exec_pipes;
+std::unordered_map<int, ExecCloseFd> g_exec_pipes;
+std::atomic<uint64_t> g_exec_fd_bits[kExecFdBits / 64];
+std::atomic<size_t> g_exec_high_fds{0};
+uint64_t g_exec_close_gen = 0;
 std::vector<int> g_pending_pipe_dups;
 
-bool closes_on_exec(int fd, const struct stat& st) {
-  return S_ISFIFO(st.st_mode) ? anonymous_pipe(fd) : S_ISSOCK(st.st_mode) && fsevents::watcher(fd);
+void set_exec_fd_bit(int fd, bool on) {
+  if (fd < 0 || fd >= kExecFdBits) return;
+  const uint64_t bit = 1ull << (fd & 63);
+  if (on) g_exec_fd_bits[fd >> 6].fetch_or(bit, std::memory_order_release);
+  else g_exec_fd_bits[fd >> 6].fetch_and(~bit, std::memory_order_release);
+}
+
+void clear_exec_fd_bits() {
+  for (auto& w : g_exec_fd_bits) w.store(0, std::memory_order_release);
+  g_exec_high_fds.store(0, std::memory_order_release);
+}
+
+bool maybe_exec_fd(int fd) {
+  if (fd < 0) return false;
+  if (fd < kExecFdBits)
+    return (g_exec_fd_bits[fd >> 6].load(std::memory_order_acquire) & (1ull << (fd & 63))) != 0;
+  return g_exec_high_fds.load(std::memory_order_acquire) != 0;
+}
+
+void erase_exec_pipe_locked(int fd) {
+  if (g_exec_pipes.erase(fd)) {
+    if (fd < kExecFdBits) set_exec_fd_bit(fd, false);
+    else g_exec_high_fds.fetch_sub(1, std::memory_order_release);
+  }
 }
 
 void note_exec_pipe(int fd) {
+  if (fd < 0 || fd == kLogFd) return;
+  int flags = fcntl(fd, F_GETFD);
   struct stat st;
-  if (fd >= 0 && !fstat(fd, &st) && closes_on_exec(fd, st)) g_exec_pipes[fd] = st.st_ino;
+  if (flags >= 0 && (flags & FD_CLOEXEC) && !fstat(fd, &st)) {
+    if (g_exec_pipes.insert_or_assign(fd, ExecCloseFd{st.st_dev, st.st_ino, ++g_exec_close_gen}).second) {
+      if (fd < kExecFdBits) set_exec_fd_bit(fd, true);
+      else g_exec_high_fds.fetch_add(1, std::memory_order_release);
+    }
+  } else {
+    erase_exec_pipe_locked(fd);
+  }
+}
+
+uint64_t exec_fd_gen(int fd) {
+  if (!maybe_exec_fd(fd)) return 0;
+  Hold hold(g_pipe_exec_lock);
+  auto it = g_exec_pipes.find(fd);
+  return it == g_exec_pipes.end() ? 0 : it->second.gen;
 }
 
 int set_fd_flags(int fd, int flags) {
-  if (!(flags & FD_CLOEXEC)) return fcntl(fd, F_SETFD, flags);
   Hold hold(g_pipe_exec_lock);
   int result = fcntl(fd, F_SETFD, flags);
-  if (!result) note_exec_pipe(fd);
+  if (!result) {
+    if (flags & FD_CLOEXEC) note_exec_pipe(fd);
+    else if (fd >= 0) erase_exec_pipe_locked(fd);
+  }
   return result;
 }
 
@@ -2838,6 +2924,7 @@ void open_before_fork() {
 }
 void open_after_fork(bool child) {
   if (child) {
+    g_fork_had_in_flight_cloexec = g_in_flight_cloexec_opens.exchange(0, std::memory_order_relaxed) > 0;
     for (int fd : g_pending_opens) close(fd);
     g_pending_opens.clear();
     if (g_collector_fd >= 0) {
@@ -2874,6 +2961,10 @@ int spawn_open(const char* name, int flags, unsigned mode) {
     if (pin.fd >= 0) {
       const int fd = checked_write_open(pin.name, flags, mode, created);
       if (fd >= 0 && created) event_created(name);
+      if (fd >= 0) {
+        if (flags & O_CLOEXEC) record_exec_cloexec(fd);
+        else forget_exec_fd(fd, 0);
+      }
       return fd;
     }
     if (d::is_read_only_host_path(name)) {
@@ -2888,6 +2979,10 @@ int spawn_open(const char* name, int flags, unsigned mode) {
   }
   const int fd = checked_write_open(name, flags, mode, created);
   if (fd >= 0 && created) event_created(name);
+  if (fd >= 0) {
+    if (flags & O_CLOEXEC) record_exec_cloexec(fd);
+    else forget_exec_fd(fd, 0);
+  }
   return fd;
 }
 
@@ -2989,15 +3084,22 @@ int close_guest_slot(int fd) {
   if (gpu::is_host_pidfd(fd)) { errno = EBADF; return -1; }
   Hold guard(fd_slot(fd));
   fd_replaced(fd);
-  return change_fd(fd, [&] { return close(fd); });
+  const uint64_t gen = exec_fd_gen(fd);
+  int result = change_fd(fd, [&] { return close(fd); });
+  if (result == 0 && gen) forget_exec_fd(fd, gen);
+  return result;
 }
 
 int replace_guest_slot(int from, int to, int flags) {
   if (gpu::is_host_pidfd(from) || gpu::is_host_pidfd(to)) { errno = EBADF; return -1; }
   Hold guard(fd_slot(to));
   if (!flags) {
+    const uint64_t gen = from != to ? exec_fd_gen(to) : 0;
     int result = change_fd(to, [&] { return dup2(from, to); });
-    if (result >= 0 && from != to) fd_replaced(to);
+    if (result >= 0 && from != to) {
+      fd_replaced(to);
+      if (gen) forget_exec_fd(to, gen);
+    }
     return result;
   }
   // The slot stripe serializes replacements of this destination. Keep
@@ -3016,6 +3118,27 @@ int replace_guest_slot(int from, int to, int flags) {
   return result;
 }
 
+int replace_matching_slot(int source, int target, dev_t old_dev, ino_t old_ino) {
+  if (target < 0 || gpu::is_host_pidfd(target)) { errno = EBADF; return -1; }
+  Hold guard(fd_slot(target));
+  Hold hold(g_pipe_exec_lock);
+  int flags = fcntl(target, F_GETFD);
+  struct stat current{};
+  if (flags < 0 || fstat(target, &current) != 0 ||
+      current.st_dev != old_dev || current.st_ino != old_ino) {
+    errno = EBADF;
+    return -1;
+  }
+  auto it = g_exec_pipes.find(target);
+  const bool was_tracked = it != g_exec_pipes.end() &&
+                           it->second.dev == old_dev && it->second.ino == old_ino;
+  if (dup3(source, target, (flags & FD_CLOEXEC) ? O_CLOEXEC : 0) < 0) return -1;
+  fd_replaced(target);
+  if ((flags & FD_CLOEXEC) && was_tracked) note_exec_pipe(target);
+  else if (was_tracked) erase_exec_pipe_locked(target);
+  return 0;
+}
+
 int guest_pipe2(int* fds, int flags) {
   if (!(flags & O_CLOEXEC)) return pipe2(fds, flags);
   Hold hold(g_pipe_exec_lock);
@@ -3025,19 +3148,113 @@ int guest_pipe2(int* fds, int flags) {
   return 0;
 }
 
+void begin_in_flight_cloexec() {
+  g_in_flight_cloexec_opens.fetch_add(1, std::memory_order_acq_rel);
+}
+
+void end_in_flight_cloexec() {
+  g_in_flight_cloexec_opens.fetch_sub(1, std::memory_order_release);
+}
+
+void record_exec_cloexec(int fd) {
+  Hold hold(g_pipe_exec_lock);
+  note_exec_pipe(fd);
+}
+
+void forget_exec_fd(int fd, uint64_t gen) {
+  if (!maybe_exec_fd(fd)) return;
+  Hold hold(g_pipe_exec_lock);
+  auto it = g_exec_pipes.find(fd);
+  if (it != g_exec_pipes.end() && (!gen || it->second.gen == gen)) {
+    g_exec_pipes.erase(it);
+    if (fd < kExecFdBits) set_exec_fd_bit(fd, false);
+    else g_exec_high_fds.fetch_sub(1, std::memory_order_release);
+  }
+}
+
+namespace {
+bool is_internal_exec_fd(int fd) {
+  return fd == kLogFd || proc::is_image_fd(fd) || fileport::is_internal_fd(fd) ||
+         kevent::is_internal_fd(fd) || wifi::is_internal_fd(fd) || gpu::is_internal_fd(fd) ||
+         torch::is_internal_fd(fd) || hostlink::is_internal_fd(fd) ||
+         is_open_receiver(fd) || net_is_internal_fd(fd);
+}
+}  // namespace
+
+void reconcile_exec_fd(int fd) {
+  if (fd < 0) return;
+  int fl = fcntl(fd, F_GETFD);
+  if (fl < 0 || !(fl & FD_CLOEXEC) || is_internal_exec_fd(fd)) return;
+  Hold hold(g_pipe_exec_lock);
+  note_exec_pipe(fd);
+}
+
+void reconcile_exec_fds_fallback() {
+  struct rlimit rl{};
+  rlim_t limit = fileport::kOpenFiles;
+  if (getrlimit(RLIMIT_NOFILE, &rl) == 0 && rl.rlim_cur != RLIM_INFINITY)
+    limit = std::min<rlim_t>(rl.rlim_cur, 1048576);
+  for (int fd = 0; fd < static_cast<int>(limit); ++fd) reconcile_exec_fd(fd);
+}
+
+void reconcile_exec_fds_after_fork() {
+  if (!g_fork_had_in_flight_cloexec) return;
+  g_fork_had_in_flight_cloexec = false;
+  int dir;
+  do {
+    dir = open("/proc/self/fd", O_DIRECTORY | O_RDONLY | O_CLOEXEC);
+  } while (dir < 0 && errno == EINTR);
+  if (dir < 0) {
+    reconcile_exec_fds_fallback();
+    return;
+  }
+  alignas(dirent) char entries[4096];
+  bool failed = false;
+  for (;;) {
+    long len = syscall(SYS_getdents64, dir, entries, sizeof entries);
+    if (len < 0) {
+      if (errno == EINTR) continue;
+      failed = true;
+      break;
+    }
+    if (len == 0) break;
+    for (long pos = 0; pos < len;) {
+      auto* e = reinterpret_cast<dirent*>(entries + pos);
+      if (e->d_reclen == 0) {
+        failed = true;
+        break;
+      }
+      pos += e->d_reclen;
+      if (e->d_name[0] < '0' || e->d_name[0] > '9') continue;
+      int fd = atoi(e->d_name);
+      if (fd == dir) continue;
+      reconcile_exec_fd(fd);
+    }
+    if (failed) break;
+  }
+  close(dir);
+  if (failed) reconcile_exec_fds_fallback();
+}
+
 void close_exec_pipes() {
   // The only surviving guest thread, after spawn actions and queue reset.
-  for (auto [fd, ino] : g_exec_pipes) {
+  auto tracked = std::move(g_exec_pipes);
+  g_exec_pipes.clear();
+  clear_exec_fd_bits();
+  for (const auto& [fd, entry] : tracked) {
     struct stat st;
-    if (fd == kLogFd || fstat(fd, &st) || st.st_ino != ino || !closes_on_exec(fd, st) ||
-        fileport::is_internal_fd(fd)) continue;
+    if (is_internal_exec_fd(fd) || fstat(fd, &st) || st.st_dev != entry.dev || st.st_ino != entry.ino)
+      continue;
     int flags = fcntl(fd, F_GETFD);
     if (flags >= 0 && (flags & FD_CLOEXEC)) {
+      int lo = net_lo_closing(fd);
+      net_fd_closed(fd);
       fsevents::forget(fd);
+      dev_synth_drop(fd);
       close_guest_slot(fd);
+      net_lo_closed(lo);
     }
   }
-  g_exec_pipes.clear();
   // Left by threads that exec ended in a wait. An open counted in g_opening refuses the exec.
   Hold hold(g_open_lock);
   for (int fd : g_pending_opens) close(fd);
@@ -4290,7 +4507,7 @@ Sys bsd(Ctx& c, int n, const uint64_t* a) {
         case 0x20006601u:  // FIOCLEX
           return host(set_fd_flags(static_cast<int>(a[0]), FD_CLOEXEC));
         case 0x20006602u:  // FIONCLEX
-          return host(fcntl(static_cast<int>(a[0]), F_SETFD, 0));
+          return host(set_fd_flags(static_cast<int>(a[0]), 0));
         case 0x40046501u: {  // SIOCGKEVID: the id of the last event
           uint32_t zero = 0;
           if (a[2] && !copy_out(a[2], &zero, sizeof zero)) return Sys::fail(d::EFAULT_);
@@ -5171,7 +5388,7 @@ Sys bsd(Ctx& c, int n, const uint64_t* a) {
           *stale_out = false;
           return -1;
         }
-        int fd = checked_write_open(host, (lflags & ~(O_CREAT | O_TRUNC)) | O_CLOEXEC, 0, created);
+        int fd = checked_write_open(host, lflags & ~(O_CREAT | O_TRUNC), 0, created);
         if (fd < 0) {
           const int e = errno;
           *err_out = d::err(e);
@@ -5194,6 +5411,7 @@ Sys bsd(Ctx& c, int n, const uint64_t* a) {
         }
         return fd;
       };
+      InFlightCloexecOpen in_flight((lflags & O_CLOEXEC) != 0);
       int fd = -1;
       int err = d::ENOENT_;
       bool stale = true;
@@ -5222,6 +5440,7 @@ Sys bsd(Ctx& c, int n, const uint64_t* a) {
         return Sys::fail(d::err(e2));
       }
       if (destructive & O_APPEND) fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_APPEND);
+      if (lflags & O_CLOEXEC) record_exec_cloexec(fd);
       return Sys::ok(static_cast<uint64_t>(fd));
     }
     case B_fsgetpath:
@@ -5290,7 +5509,15 @@ Sys bsd(Ctx& c, int n, const uint64_t* a) {
           default: return r;
         }
       }
-      if (fs_call(c, n, a, &r)) return r;
+      if (n == B_shm_open || n == B_sem_open) {
+        Hold hold(g_pipe_exec_lock);
+        if (fs_call(c, n, a, &r)) {
+          if (!r.err) note_exec_pipe(static_cast<int>(r.v0));
+          return r;
+        }
+      } else if (fs_call(c, n, a, &r)) {
+        return r;
+      }
       if (misc_call(c, n, a, &r)) return r;
       static constexpr bsd_aio::Ops kAioOps{
           copy_in,

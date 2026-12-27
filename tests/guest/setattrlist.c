@@ -174,7 +174,7 @@ static void check_acl(int fd, const void* expected, uint32_t len) {
 
 // The openx_np / chmodx_np family uses a pointer to a kauth_filesec, unlike
 // the attrreference returned by fgetattrlist. Exercise the actual guest ABI.
-static void extended_security(const char* dir) {
+static void extended_security(const char* dir, char* program) {
   char name[256];
   snprintf(name, sizeof name, "%s/acl", dir);
   uint32_t security[17] = {0x012cc16d, [9] = 1, [15] = 1, [16] = 2};
@@ -184,12 +184,29 @@ static void extended_security(const char* dir) {
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
   CHECK(syscall(open_ext, name, O_RDWR | O_CREAT, -1, -1, 0600, (void*)1) == -1 && errno == EFAULT);
   CHECK(access(name, F_OK) == -1 && errno == ENOENT);
-  int fd = syscall(open_ext, name, O_RDWR | O_CREAT | O_EXCL, -1, -1, 0600, security);
+  int fd = syscall(open_ext, name, O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC, -1, -1, 0600, security);
   CHECK(fd >= 0);
+  CHECK(fcntl(fd, F_GETFD) == FD_CLOEXEC);
   check_acl(fd, security, sizeof security);
   int again = syscall(open_ext, name, O_RDWR | O_CREAT, -1, -1, 0600, empty);
   CHECK(again >= 0);
+  CHECK(fcntl(again, F_GETFD) == 0);
   check_acl(again, security, sizeof security);
+  // Both descriptors refer to the same inode. Only the extended open
+  // that requested close-on-exec should disappear in the new image.
+  char first[16], second[16];
+  snprintf(first, sizeof first, "%d", fd);
+  snprintf(second, sizeof second, "%d", again);
+  char* args[] = {program, "check-acl-fds", first, second, NULL};
+  pid_t child = fork();
+  CHECK(child >= 0);
+  if (!child) {
+    execv(program, args);
+    _exit(127);
+  }
+  int status;
+  CHECK(waitpid(child, &status, 0) == child && WIFEXITED(status) && WEXITSTATUS(status) == 0);
+  check_acl(fd, security, sizeof security);
   close(again);
   CHECK(syscall(chmod_ext, name, -1, -1, -1, empty) == 0);
   check_acl(fd, empty, sizeof empty);
@@ -202,14 +219,22 @@ static void extended_security(const char* dir) {
   CHECK(unlink(name) == 0);
 }
 
-int main(void) {
+int main(int argc, char** argv) {
+  if (argc == 4 && !strcmp(argv[1], "check-acl-fds")) {
+    struct stat kept, other;
+    CHECK(fstat(atoi(argv[3]), &kept) == 0 && S_ISREG(kept.st_mode));
+    // The loader may have reused the closed descriptor.
+    int rc = fstat(atoi(argv[2]), &other);
+    CHECK(rc == 0 ? (kept.st_dev != other.st_dev || kept.st_ino != other.st_ino) : errno == EBADF);
+    return 0;
+  }
   CHECK(geteuid() == 0);
   char dir[] = "/tmp/setattrlist-XXXXXX";
   CHECK(mkdtemp(dir) != NULL);
   CHECK(chmod(dir, 0777) == 0);
   g_dir = open(dir, O_RDONLY | O_DIRECTORY);
   CHECK(g_dir >= 0);
-  extended_security(dir);
+  extended_security(dir, argv[0]);
   if (access("/System/Volumes/Data", F_OK) == 0) {
     mac_safe_save();
     mac_lookup_race(dir);

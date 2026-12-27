@@ -34,10 +34,10 @@
 #include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
-#include <thread>
 #include <cstring>
 #include <initializer_list>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "../../kernel/gen/trap_names.inc"
@@ -309,6 +309,25 @@ int snapshot_net(NetSnapshot* out, int max_out) {
 }  // namespace idroid
 
 namespace idroid::trap {
+struct ReplacedSlotRecord {
+  int target;
+  dev_t old_dev;
+  ino_t old_ino;
+  bool cloexec;
+};
+static std::vector<ReplacedSlotRecord> g_replaced_slots;
+int replace_matching_slot(int source, int target, dev_t old_dev, ino_t old_ino) {
+  int flags = fcntl(target, F_GETFD);
+  struct stat current{};
+  if (flags < 0 || fstat(target, &current) != 0 ||
+      current.st_dev != old_dev || current.st_ino != old_ino) {
+    errno = EBADF;
+    return -1;
+  }
+  if (dup3(source, target, (flags & FD_CLOEXEC) ? O_CLOEXEC : 0) < 0) return -1;
+  g_replaced_slots.push_back({target, old_dev, old_ino, (flags & FD_CLOEXEC) != 0});
+  return 0;
+}
 static int pending_receiver = -1;
 bool stale_carplay_socket(int fd);
 int carplay_socket_alias(int closing, dev_t dev, ino_t ino);
@@ -1292,6 +1311,64 @@ static void loopback_handoff() {
   check("private UDP receives after restart", claim(next) == 0 && delivered('R'));
   retire(client);
   retire(next);
+
+  // Verify lo_convert routes primary socket and dup aliases through replace_matching_slot
+  // while preserving each descriptor's FD_CLOEXEC flag and refreshing its inode.
+  {
+    auto lo_sock = call(B_socket, {2 /*AF_INET*/, SOCK_DGRAM, 0});
+    check("lo_convert cloexec socket()", !lo_sock.err);
+    if (!lo_sock.err) {
+      int srv = static_cast<int>(lo_sock.v0);
+      int clo_alias = fcntl(srv, F_DUPFD_CLOEXEC, 0);
+      int plain_alias = dup(srv);
+      check("lo_convert cloexec aliases created", clo_alias >= 0 && plain_alias >= 0);
+      if (clo_alias >= 0 && plain_alias >= 0) {
+        check("lo_convert mark primary FD_CLOEXEC", fcntl(srv, F_SETFD, FD_CLOEXEC) == 0);
+        struct stat before{};
+        check("lo_convert fstat before bind", fstat(srv, &before) == 0);
+        trap::g_replaced_slots.clear();
+        darwin_in(kAddr, htons(856), htonl(INADDR_LOOPBACK));
+        auto bound = call(B_bind, {uint64_t(srv), G(kAddr), 16});
+        check("lo_convert bind 127.0.0.1:856", !bound.err);
+        struct stat after_srv{}, after_clo{}, after_plain{};
+        check("lo_convert fstat after bind",
+              fstat(srv, &after_srv) == 0 && fstat(clo_alias, &after_clo) == 0 &&
+              fstat(plain_alias, &after_plain) == 0);
+        check("lo_convert inode changed across all aliases",
+              after_srv.st_ino != before.st_ino &&
+              after_clo.st_dev == after_srv.st_dev && after_clo.st_ino == after_srv.st_ino &&
+              after_plain.st_dev == after_srv.st_dev && after_plain.st_ino == after_srv.st_ino);
+        check("lo_convert preserved per-fd FD_CLOEXEC flags",
+              fcntl(srv, F_GETFD) == FD_CLOEXEC &&
+              fcntl(clo_alias, F_GETFD) == FD_CLOEXEC &&
+              fcntl(plain_alias, F_GETFD) == 0);
+        auto saw = [&](int fd, bool expect_clo) {
+          for (const auto& rec : trap::g_replaced_slots) {
+            if (rec.target == fd && rec.old_dev == before.st_dev &&
+                rec.old_ino == before.st_ino && rec.cloexec == expect_clo)
+              return true;
+          }
+          return false;
+        };
+        check("lo_convert called replace_matching_slot for primary and aliases",
+              saw(srv, true) && saw(clo_alias, true) && saw(plain_alias, false));
+        int lo = trap::net_lo_closing(srv);
+        trap::net_fd_closed(plain_alias);
+        close(plain_alias);
+        trap::net_fd_closed(clo_alias);
+        close(clo_alias);
+        trap::net_fd_closed(srv);
+        close(srv);
+        trap::net_lo_closed(lo);
+      } else {
+        if (clo_alias >= 0) close(clo_alias);
+        if (plain_alias >= 0) close(plain_alias);
+        trap::net_fd_closed(srv);
+        close(srv);
+      }
+    }
+  }
+
   check("private UDP names removed", rmdir(dir) == 0);
   test_root = "/";
 }
