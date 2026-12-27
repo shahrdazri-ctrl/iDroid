@@ -50,6 +50,7 @@
 #include "../../kernel/network_route.h"
 #include "../../kernel/proc.h"
 #include "../../kernel/shm.h"
+#include "../../kernel/service_peers.h"
 #include "../../kernel/threads.h"
 #include "../../kernel/tcp_endpoints.h"
 #include "../../kernel/trap.h"
@@ -2463,9 +2464,41 @@ static void dns_fallback() {
   close(fd);
 }
 
+static void service_peers_test() {
+  using namespace idroid::service_peers;
+  Table answers{};
+  uint32_t v4 = htonl(0xc0000205);
+  in6_addr a = mapped(&v4), b{};
+  inet_pton(AF_INET6, "2001:db8::5", &b);
+  check("an unknown endpoint remains unmatched", answers.match(a, 1) == '?');
+  answers.note(a, 'p', 1);
+  answers.note(a, 'p', 2);
+  answers.note(b, 'i', 2);
+  check("dual stack answers retain independent categories",
+        answers.match(a, 3) == 'p' && answers.match(b, 3) == 'i');
+  answers.note(a, 'x', 4);
+  check("shared endpoints do not identify a service", answers.match(a, 4) == '*');
+  check("expired endpoints no longer contribute to a category",
+        answers.match(a, 62) == 'x' && answers.match(b, 62) == '?');
+  for (int i = 0; i < 512; ++i) answers.note(b, 'm', 63);
+  check("the service answer ring is bounded", answers.match(a, 63) == '?' && answers.match(b, 63) == 'm');
+  static Table live{};
+  table = &live;
+  IdroidDnsAddresses pair{};
+  pair.n6 = 1;
+  memcpy(pair.v6[0], &b, sizeof b);
+  resolved("A.ITUNES.APPLE.COM.", reinterpret_cast<const uint8_t*>(&v4), sizeof v4, pair);
+  timespec now{};
+  clock_gettime(CLOCK_MONOTONIC, &now);
+  check("resolver includes both families without keeping a name",
+        live.match(a, now.tv_sec) == 'i' && live.match(b, now.tv_sec) == 'i');
+  table = nullptr;
+}
+
 int main() {
   setvbuf(stdout, nullptr, _IONBF, 0);
   if (!guest_map()) return 1;
+  service_peers_test();
   bridge_writes();
   dns_fallback();
   route_fallback();
@@ -2537,6 +2570,11 @@ int main() {
   *P<uint32_t>(kLen) = 4;
   r = call(B_getsockopt, {static_cast<uint64_t>(server), IPPROTO_TCP, 0x106, G(kData), G(kLen)});
   check("TCP query reports only traffic buckets", !r.err && !strcmp(last_trace, "[net 2] tcp query tx0 rx1"));
+  g_log_mask = static_cast<uint32_t>(Log::kServices);
+  *P<uint32_t>(kLen) = 4;
+  r = call(B_getsockopt, {static_cast<uint64_t>(server), IPPROTO_TCP, 0x106, G(kData), G(kLen)});
+  check("service-only TCP query omits addresses and keeps unknown destinations unknown",
+        !r.err && !strcmp(last_trace, "[net 2] tcp query tx0 rx1 group ?"));
   g_log_selector = 0;
   g_log_mask = 0;
   int alias = dup(client);

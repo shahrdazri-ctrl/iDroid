@@ -3294,7 +3294,8 @@ def store_error_signals(events, start=0, stop=None):
             continue
         if b"write fd 2:" in line or b"writev fd 2:" in line or b" fd 2]" in line:
             totals["stderr records"] += 1
-        if result := iphone_services.socket_result(line) or iphone_services.abi_failure(line):
+        if result := (iphone_services.socket_result(line) or iphone_services.abi_failure(line)
+                      or iphone_services.profile_sample(line)):
             totals[result] += 1
             continue
         # Skip high-volume kernel syscall records without doing text searches.
@@ -3541,9 +3542,14 @@ def boot(home, job, developer, offscreen, phase="standard"):
         elif compositor or trace_camera:
             # The guest has no account. This log stays inside the temporary
             # directory and is never attached to CI or copied to Android.
-            clients = "cameracaptured,CamRunner" if trace_camera else ",".join(iphone_services.STORE_TRACE_CLIENTS)
+            # Keep the same stderr collection for media errors during
+            # product launches. Also count the store, account and
+            # background transfer clients' system queries.
+            services = compositor and os.getenv("IDROID_STORE_PRODUCT") == "1"
+            selected = iphone_services.SERVICE_CLIENTS if services else iphone_services.STORE_TRACE_CLIENTS
+            clients = "cameracaptured,CamRunner" if trace_camera else ",".join(selected)
             args[-1:-1] = ["--only", clients,
-                           "--log", "trap", "--guest-env", "OS_ACTIVITY_DT_MODE=1"]
+                           "--log", "trap,services" if services else "trap", "--guest-env", "OS_ACTIVITY_DT_MODE=1"]
         events = Path(work) / "events"
         checkpoints = []
         activity = iphone_services.ServiceActivity(root) if compositor else None

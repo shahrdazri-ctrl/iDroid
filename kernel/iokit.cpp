@@ -51,6 +51,7 @@
 #include "ipc.h"
 #include "lock.h"
 #include "log.h"
+#include "profile_log.h"
 #include "object_list.h"
 #include "path.h"
 #include "proc.h"
@@ -6250,6 +6251,11 @@ bool serve(Kobj kind, const Request& rq, ReplySpec& out) {
       Value m;
       if (!parse_matching(ms, &m)) { out.ret = kIOReturnBadArgument; return true; }
       std::vector<uint64_t> found = match_all(m);
+      if (log_services()) {
+        const Value* provider = m.get("IOProviderClass");
+        if (!provider) provider = m.get("IOClass");
+        profile_log::registry("match", provider ? std::string_view(provider->s) : std::string_view{}, !found.empty());
+      }
       ILOG(kMissing, "IOKit match %s -> %zu", describe(m).c_str(), found.size());
       if (rq.id == 2873 || rq.id == 2880) out.ports.push_back(found.empty() ? 0 : ipc::io_object_port(found[0]));
       else out.ports.push_back(ipc::kobject_port(Kobj::kIoIterator, g_iters.add(std::move(found))));
@@ -6325,6 +6331,7 @@ bool serve(Kobj kind, const Request& rq, ReplySpec& out) {
     case 2809: {  // io_registry_entry_from_path
       std::string p = rd.cstr();
       int i = from_path(p);
+      if (log_services()) profile_log::registry("path", {}, i >= 0);
       ILOG(kMissing, "IOKit path %s -> %d", p.c_str(), i);
       out.ports.push_back(object_port(i));
       return true;
@@ -6462,6 +6469,7 @@ bool serve(Kobj kind, const Request& rq, ReplySpec& out) {
           }
         }
       }
+      if (log_services()) profile_log::registry("property", nm, v != nullptr);
       // Once a process for each: the compositor asks its display for two of them (underrun,
       // IdleState) every few frames.
       if (log_on(Log::kMissing) &&

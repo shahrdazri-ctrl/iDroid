@@ -539,6 +539,21 @@ points with 3× backing, matching the Android iPhone 14 display preset.
 This comparison takes precedence over **store_fhd**. Neither option
 changes the device model, the guest's account or its authorization.
 
+On **store_product**, the temporary trace includes the four store
+processes, nsurlsessiond, storekitd, akd, appleaccountd and jetpackassetd.
+The additional `--log services` flag groups hardware queries by result.
+An absent property can be an optional capability check. No hardware
+value, identifier, dictionary or property name appears in the report.
+For TCP samples on port 443 the kernel compares the peer to the last
+512 DNS answers from the guest resolver within 60 seconds. The table
+lives only in the test boot's memory. A match describes a DNS group.
+Shared addresses, proxies, caching and connection reuse limit what it
+can establish. No match is reported as “unmatched” and a match across
+multiple groups as “shared”. The comparison makes no extra connections
+and never examines TLS records or HTTP messages. A TCP sample cannot
+establish that a particular request succeeded. The Android app does
+not enable this trace.
+
 Use **store_quiet** with **store_compositor** to compare an ordinary
 first launch without syscall logging, developer activity output or
 GPU frame tracing. The guest still checks the network, observes the UI

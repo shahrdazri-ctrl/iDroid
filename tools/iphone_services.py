@@ -9,6 +9,7 @@ import re
 # Keep the caller, service group and answer families separate from the
 # transport checks made by the test helper.
 DNS_CLIENTS = {"I": "AppStore", "S": "appstored", "T": "itunesstored", "M": "amsaccountsd",
+               "N": "nsurlsessiond",
                "K": "StoreKit services", "A": "account services", "P": "helper", "D": "fixture",
                "F": "AppFinder", "?": "unknown client"}
 DNS_SERVICES = {"p": "apps", "l": "itunes", "t": "TestFlight", "a": "account",
@@ -127,20 +128,47 @@ SOCKET_ERRORS = {
 # This order is also passed to ikernel's --only. Its filtered TCP
 # summaries identify a program by position, never by a name from a log.
 STORE_TRACE_CLIENTS = ("AppStore", "appstored", "amsaccountsd", "itunesstored")
+SERVICE_CLIENTS = STORE_TRACE_CLIENTS + ("nsurlsessiond", "storekitd", "akd", "appleaccountd", "jetpackassetd")
 NETWORK_SAMPLE = re.compile(
-    rb"\[net ([1-9])\] (?:socket error ([0-9]{1,3})|tcp (query|close) tx([0-2]) rx([0-2]))\n")
+    rb"\[net ([1-9])\] (?:socket error ([0-9]{1,3})|tcp (query|close) tx([0-2]) rx([0-2])"
+    rb"(?: group ([a-z?*]))?)\n")
+PEER_GROUPS = {**DNS_SERVICES, "?": "unmatched", "*": "shared"}
 TRANSFER = ("0-1", "2-8191", "8192+")
 
 
 def transport_sample(line):
     hit = NETWORK_SAMPLE.fullmatch(line)
-    if not hit or int(hit[1]) > len(STORE_TRACE_CLIENTS):
+    if not hit or int(hit[1]) > len(SERVICE_CLIENTS):
         return None
-    program = STORE_TRACE_CLIENTS[int(hit[1]) - 1]
+    program = SERVICE_CLIENTS[int(hit[1]) - 1]
     if hit[2]:
         code = int(hit[2])
         return program + " SO_ERROR " + ("clear" if not code else SOCKET_ERRORS.get(code, "other"))
-    return f"{program} TCP {hit[3].decode('ascii')} tx {TRANSFER[int(hit[4])]} rx {TRANSFER[int(hit[5])]}"
+    sample = f"{program} TCP {hit[3].decode('ascii')} tx {TRANSFER[int(hit[4])]} rx {TRANSFER[int(hit[5])]}"
+    if not hit[6]:
+        return sample
+    group = PEER_GROUPS.get(hit[6].decode("ascii"))
+    return f"{sample} DNS match {group}" if group else None
+
+
+# Names in these two expressions are the complete vocabulary emitted by
+# kernel/profile_log.h. Never surface a free-form query or its answer.
+SYSTEM_QUERY = re.compile(
+    rb"\[profile ([1-9])\] sysctl (model|release|memory|feature|cluster|cores|clock|cpu|cache|other) ([0-9]{1,3})\n")
+REGISTRY_QUERY = re.compile(
+    rb"\[profile ([1-9])\] (match|property|path) (model|platform|network|storage|power|other) ([01])\n")
+
+
+def profile_sample(line):
+    if not line.startswith(b"[profile "):
+        return None
+    if hit := SYSTEM_QUERY.fullmatch(line):
+        result = {0: "ok", 2: "absent", 12: "short", 14: "fault"}.get(int(hit[3]), "error")
+        return f"{SERVICE_CLIENTS[int(hit[1])-1]} sysctl {hit[2].decode('ascii')} {result}"
+    if hit := REGISTRY_QUERY.fullmatch(line):
+        result = "present" if hit[4] == b"1" else "absent"
+        return f"{SERVICE_CLIENTS[int(hit[1])-1]} registry {hit[2].decode('ascii')} {hit[3].decode('ascii')} {result}"
+    return None
 
 
 def socket_result(line):

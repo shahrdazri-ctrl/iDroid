@@ -20,6 +20,7 @@
 #include <cstring>
 
 #include "../../kernel/log.h"
+#include "../../kernel/profile_log.h"
 
 using namespace idroid;
 
@@ -76,7 +77,7 @@ static void test_log_program_filtering() {
   constexpr uint32_t kDetail =
       static_cast<uint32_t>(Log::kTrap) | static_cast<uint32_t>(Log::kEnter) |
       static_cast<uint32_t>(Log::kVm) | static_cast<uint32_t>(Log::kPath) |
-      static_cast<uint32_t>(Log::kCaller);
+      static_cast<uint32_t>(Log::kCaller) | static_cast<uint32_t>(Log::kServices);
   constexpr uint32_t kNonDetail =
       static_cast<uint32_t>(Log::kMissing) | static_cast<uint32_t>(Log::kLoad);
   constexpr uint32_t kAll = kDetail | kNonDetail;
@@ -86,6 +87,7 @@ static void test_log_program_filtering() {
   g_log_only[0] = '\0';
   log_program("SpringBoard");
   check(g_log_mask == kAll, "empty g_log_only leaves g_log_mask unchanged");
+  check(!log_services(), "service categories require a selected program");
 
   // Single and multi-entry comma-separated matching.
   snprintf(g_log_only, sizeof g_log_only, "SpringBoard,launchd,WebContent");
@@ -96,6 +98,7 @@ static void test_log_program_filtering() {
 
   log_program("launchd");
   check(g_log_mask == kAll, "middle entry in g_log_only keeps full mask");
+  check(log_services() && g_log_selector == 2, "service categories select a program by position");
 
   log_program("WebContent");
   check(g_log_mask == kAll, "last entry in g_log_only keeps full mask");
@@ -103,6 +106,7 @@ static void test_log_program_filtering() {
   // Non-matching and partial/prefix/superstring names strip only kDetail bits.
   log_program("backboardd");
   check(g_log_mask == kNonDetail, "non-matching program strips kDetail and keeps non-detail");
+  check(!log_services(), "unselected programs produce no service samples");
 
   log_program("launch");
   check(g_log_mask == kNonDetail, "prefix of listed program does not match");
@@ -150,12 +154,21 @@ static void test_log_init_and_is_log_file() {
   check(!is_log_file(fd1, nullptr), "is_log_file returns false when kLogFd is a pipe");
   check(!is_log_file(-1, p1), "is_log_file by path returns false when kLogFd is a pipe");
   logf("pipe fallback check");
-  char pbuf[64]{};
+  char pbuf[128]{};
   const int rfl = fcntl(pfd[0], F_GETFL);
   if (rfl >= 0) fcntl(pfd[0], F_SETFL, rfl | O_NONBLOCK);
   ssize_t pn = read(pfd[0], pbuf, sizeof pbuf - 1);
   check(pn > 0 && strcmp(pbuf, "pipe fallback check\n") == 0,
         "pipe fallback writes logf output to stderr pipe");
+  log_program("bar");
+  profile_log::sysctl("hw.model", 0);
+  profile_log::sysctl("hw.private.example", 2);
+  profile_log::sysctl("kern.private", 2);
+  profile_log::registry("property", "private.example", false);
+  pn = read(pfd[0], pbuf, sizeof pbuf - 1);
+  const char expected[] = "[profile 4] sysctl model 0\n[profile 4] sysctl other 2\n[profile 4] property other 0\n";
+  check(pn == sizeof expected - 1 && !memcmp(pbuf, expected, sizeof expected - 1),
+        "profile log omits private query names and all values");
   close(pfd[0]);
   close(pfd[1]);
 

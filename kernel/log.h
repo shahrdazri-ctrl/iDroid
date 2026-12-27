@@ -18,6 +18,7 @@ enum class Log : uint32_t {
   kCaller = 1u << 6,   // with trap: the guest return address of each call
   kFrames = 1u << 7,   // the display: swaps a second and how long each waited for its picture;
                        // a moving finger's samples a second and how they were spaced
+  kServices = 1u << 8, // --only: fixed classes of system queries and TCP progress, without values
 };
 
 extern uint32_t g_log_mask;
@@ -36,6 +37,7 @@ void log_init();
 // True if fd / host path is the kernel log's file (the guest must not truncate it).
 bool is_log_file(int fd, const char* path = nullptr);
 inline bool log_on(Log l) { return (g_log_mask & static_cast<uint32_t>(l)) != 0; }
+inline bool log_services() { return log_on(Log::kServices) && g_log_selector; }
 
 void logf(const char* fmt, ...) __attribute__((format(printf, 1, 2)));
 void vlogf(const char* fmt, va_list ap);

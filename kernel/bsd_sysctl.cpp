@@ -29,6 +29,7 @@
 #include "panel_clients.h"
 #include "loader.h"
 #include "log.h"
+#include "profile_log.h"
 #include "path.h"
 #include "proc.h"
 #include "sensors.h"
@@ -860,6 +861,12 @@ Sys kern_procargs2(int32_t pid, uint64_t oldp, uint64_t oldlenp, uint64_t newp) 
 
 }  // namespace
 
+static Sys read_entry(const Entry& e, uint64_t oldp, uint64_t oldlenp) {
+  Sys result = read_value(e, oldp, oldlenp);
+  if (log_services()) profile_log::sysctl(e.name, result.err);
+  return result;
+}
+
 // sysctl(int* name, u_int namelen, void* oldp, size_t* oldlenp, void* newp, size_t newlen)
 Sys sysctl(Ctx& c, const uint64_t* a) {
   constexpr unsigned kCtlMaxName = 12;
@@ -962,7 +969,10 @@ Sys sysctl(Ctx& c, const uint64_t* a) {
       dv.set = true;
       return Sys::ok();
     }
-    if (!dv.set) return Sys::fail(d::ENOENT_);
+    if (!dv.set) {
+      if (log_services()) profile_log::sysctl(dv.name, d::ENOENT_);
+      return Sys::fail(d::ENOENT_);
+    }
     return dyn_read(dv, a[2], a[3]);
   }
   const Entry* e = by_oid(name, n);
@@ -983,10 +993,11 @@ Sys sysctl(Ctx& c, const uint64_t* a) {
       return Sys::ok();
     }
     ILOG(kMissing, "sysctl oid %d.%d (%u)", n > 0 ? name[0] : -1, n > 1 ? name[1] : -1, n);
+    if (log_services() && n && name[0] == 6) profile_log::sysctl("hw.unknown", d::ENOENT_);
     return Sys::fail(d::ENOENT_);
   }
   if (a[4]) return Sys::ok();  // writes are accepted and ignored
-  return read_value(*e, a[2], a[3]);
+  return read_entry(*e, a[2], a[3]);
 }
 
 // sysctlbyname(const char* name, size_t namelen, void* oldp, size_t* oldlenp, void* newp, size_t newlen)
@@ -1033,10 +1044,11 @@ Sys sysctlbyname(Ctx& c, const uint64_t* a) {
     }
     if (dv && dv->set) return dyn_read(*dv, a[2], a[3]);
     ILOG(kMissing, "sysctlbyname %.*s", static_cast<int>(a[1]), nm);
+    if (log_services()) profile_log::sysctl({nm, nlen}, d::ENOENT_);
     return Sys::fail(d::ENOENT_);
   }
   if (a[4]) return Sys::ok();
-  return read_value(*e, a[2], a[3]);
+  return read_entry(*e, a[2], a[3]);
 }
 
 void init_boot_session() {

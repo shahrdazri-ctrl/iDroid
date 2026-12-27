@@ -126,6 +126,7 @@ Options accepted by `ikernel` (via `scripts/boot.sh [options]`, `scripts/run.sh`
 | --- | --- |
 | `--log trap,missing,load,vm,path,enter,caller,frames` | What to trace: every trap, unimplemented calls, loaded images, memory operations, path translation, trap entries, callers' stacks; `frames` logs once per second the display swaps shown and how long each waited |
 | `--only PROG,…` | Trace only the named programs |
+| `--log services --only PROG,…` | Group hardware queries, registry lookups and TCP progress by the program's position in the list. Use on a disposable guest. This option by itself omits syscall arguments and values. See the [product test](sideload-testing.md#running-an-iphone-session-on-arm64-linux). |
 | `--guest-env K=V` | Add an environment variable to traced programs (`OS_ACTIVITY_DT_MODE=1` routes `os_log` to `stderr`) |
 | `--system-env K=V` | Add an environment variable to every program, whatever `--only` names (the app passes the GPU's settings this way, so tracing a few programs leaves rendering alone) |
 | `--direct-lookup` | On macOS, check ordinary absolute paths in writable trees with one Linux `openat2` lookup refusing symlink traversal. The normal walker handles contention or a returned error. Only enable this when the launching process allows `openat2`. A successful `adb shell` test does not establish APK support. The app's syscall filter can kill the process before it can fall back. Set `IDROID_TEST_DIRECT_LOOKUP=1` to exercise this mode in pathtest on a supported host. |

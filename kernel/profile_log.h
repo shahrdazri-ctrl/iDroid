@@ -1,0 +1,54 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+
+// Diagnostic categories for --only PROGS --log services. A name, value,
+// path or matching dictionary supplied by a guest must never reach the log.
+#include <string_view>
+
+#include "log.h"
+
+namespace idroid::profile_log {
+
+inline const char* sysctl_group(std::string_view key) {
+  if (key == "hw.machine" || key == "hw.model" || key == "hw.product" ||
+      key == "hw.target" || key == "hw.targettype") return "model";
+  if (key == "kern.osrelease" || key == "kern.ostype" || key == "kern.osversion" ||
+      key == "kern.osproductversion" || key == "kern.version") return "release";
+  if (!key.starts_with("hw.")) return nullptr;
+  if (key == "hw.memsize" || key == "hw.physmem" || key == "hw.usermem" ||
+      key == "hw.pagesize" || key == "hw.pagesize32" || key == "hw.pagesize_compat") return "memory";
+  if (key.starts_with("hw.optional.")) return "feature";
+  if (key.starts_with("hw.perflevel") || key == "hw.nperflevels") return "cluster";
+  if (key == "hw.ncpu" || key == "hw.availcpu" || key == "hw.activecpu" ||
+      key.starts_with("hw.logicalcpu") || key.starts_with("hw.physicalcpu")) return "cores";
+  if (key.starts_with("hw.cpufrequency") || key.starts_with("hw.busfrequency") ||
+      key == "hw.tbfrequency" || key == "hw.tbfrequency_compat") return "clock";
+  if (key.starts_with("hw.cpu")) return "cpu";
+  if (key.find("cache") != std::string_view::npos) return "cache";
+  return "other";
+}
+
+inline void sysctl(std::string_view key, int error) {
+  if (auto group = sysctl_group(key))
+    logf("[profile %u] sysctl %s %d", g_log_selector, group, error);
+}
+
+inline const char* registry_group(std::string_view key) {
+  if (key == "model" || key == "compatible" || key == "product-name" ||
+      key == "board-id" || key == "device_type") return "model";
+  if (key == "IOPlatformExpertDevice" || key == "AppleARMPE" ||
+      key == "IOPlatformExpert") return "platform";
+  if (key == "IOEthernetInterface" || key == "IONetworkInterface" ||
+      key == "IO80211Interface" || key == "IOBSDName" || key == "IOMACAddress") return "network";
+  if (key == "IOMedia" || key == "IOBlockStorageDevice" ||
+      key == "Size" || key == "Preferred Block Size") return "storage";
+  if (key == "IOPowerSources" || key == "IOPMPowerSource" ||
+      key == "AppleSmartBattery") return "power";
+  return "other";
+}
+
+inline void registry(const char* operation, std::string_view key, bool present) {
+  logf("[profile %u] %s %s %u", g_log_selector, operation, registry_group(key), present ? 1u : 0u);
+}
+
+}  // namespace idroid::profile_log

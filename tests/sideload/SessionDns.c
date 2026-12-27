@@ -9,6 +9,7 @@
 #include <strings.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#include "../../kernel/service_domains.h"
 
 static char sessionDnsClient(const char *path) {
   const char *base = strrchr(path, '/');
@@ -19,6 +20,7 @@ static char sessionDnsClient(const char *path) {
   if (!strcmp(base, "appstored")) return 'S';
   if (!strcmp(base, "itunesstored")) return 'T';
   if (!strcmp(base, "amsaccountsd")) return 'M';
+  if (!strcmp(base, "nsurlsessiond")) return 'N';
   if (!strcmp(base, "storekitd") || !strcmp(base, "StoreKitUIService") ||
       !strcmp(base, "AppStoreUIService") || !strcmp(base, "jetpackassetd")) return 'K';
   if (!strcmp(base, "idroid-installd")) return 'P';
@@ -26,25 +28,6 @@ static char sessionDnsClient(const char *path) {
   if (!strcmp(base, "akd") || !strcmp(base, "appleaccountd") ||
       !strcmp(base, "accountsd") || !strcmp(base, "appleidsetupd")) return 'A';
   return 0;
-}
-
-static char sessionDnsService(const char *name) {
-  static const struct { const char *host; char group; } destinations[] = {
-    {"apps.apple.com", 'p'}, {"itunes.apple.com", 'l'}, {"testflight.apple.com", 't'},
-    {"rss.marketingtools.apple.com", 'r'},
-    {"account.apple.com", 'a'}, {"idmsa.apple.com", 'a'}, {"appleid.cdn-apple.com", 'a'},
-    {"gsa.apple.com", 'a'}, {".apps.apple.com", 'c'}, {".itunes.apple.com", 'i'},
-    {".mzstatic.com", 'm'}, {".icloud.com", 'u'}, {".cdn-apple.com", 'd'}, {".apple.com", 'o'},
-  };
-  size_t n = strlen(name);
-  if (n && name[n - 1] == '.') --n;
-  for (size_t i = 0; i < sizeof destinations / sizeof *destinations; ++i) {
-    const char *host = destinations[i].host;
-    size_t length = strlen(host);
-    if ((host[0] == '.' ? n > length : n == length) &&
-        !strncasecmp(name + n - length, host, length)) return destinations[i].group;
-  }
-  return 'x';
 }
 
 #ifndef SESSION_DNS_HOST_TEST
@@ -78,7 +61,7 @@ static void sessionDnsAnswer(xpc_connection_t peer, const char *host, uint32_t n
       path[sizeof path - 1] = 0;
       char client = sessionDnsClient(path);
       if (client) {
-        char result[3] = {client, sessionDnsService(host), n4 ? (n6 ? 'b' : '4') : n6 ? '6' : '-'};
+        char result[3] = {client, idroidDnsGroup(host), n4 ? (n6 ? 'b' : '4') : n6 ? '6' : '-'};
         (void)write(fd, result, sizeof result);
       }
     }

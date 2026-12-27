@@ -18,22 +18,23 @@ int main(void) {
     assert(sessionDnsClient("/Example/AppFinder.app/AppFinder") == 'F');
     assert(!sessionDnsClient("/Example/AppFinder.app/AppFinderExtra"));
     assert(sessionDnsClient("/usr/libexec/appstored") == 'S');
+    assert(sessionDnsClient("/usr/libexec/nsurlsessiond") == 'N');
     assert(sessionDnsClient("/usr/libexec/idroid-installd") == 'P');
     assert(!sessionDnsClient("/private/AppStoreExtra"));
     assert(sessionDnsClient("") == '?');
-    assert(sessionDnsService("apps.apple.com.") == 'p');
-    assert(sessionDnsService("itunes.apple.com") == 'l');
-    assert(sessionDnsService("rss.marketingtools.apple.com.") == 'r');
-    assert(sessionDnsService("rss.marketingtools.apple.com.invalid") == 'x');
-    assert(sessionDnsService("testflight.apple.com") == 't');
-    assert(sessionDnsService("GSA.APPLE.COM.") == 'a');
-    assert(sessionDnsService("amp-api-edge.apps.apple.com") == 'c');
-    assert(sessionDnsService("otherapps.apple.com") == 'o');
-    assert(sessionDnsService("a.itunes.apple.com") == 'i');
-    assert(sessionDnsService("art.mzstatic.com") == 'm');
-    assert(sessionDnsService("otherapple.com") == 'x');
-    assert(sessionDnsService("apps.apple.com.example.org") == 'x');
-    assert(sessionDnsService("") == 'x');
+    assert(idroidDnsGroup("apps.apple.com.") == 'p');
+    assert(idroidDnsGroup("itunes.apple.com") == 'l');
+    assert(idroidDnsGroup("rss.marketingtools.apple.com.") == 'r');
+    assert(idroidDnsGroup("rss.marketingtools.apple.com.invalid") == 'x');
+    assert(idroidDnsGroup("testflight.apple.com") == 't');
+    assert(idroidDnsGroup("GSA.APPLE.COM.") == 'a');
+    assert(idroidDnsGroup("amp-api-edge.apps.apple.com") == 'c');
+    assert(idroidDnsGroup("otherapps.apple.com") == 'o');
+    assert(idroidDnsGroup("a.itunes.apple.com") == 'i');
+    assert(idroidDnsGroup("art.mzstatic.com") == 'm');
+    assert(idroidDnsGroup("otherapple.com") == 'x');
+    assert(idroidDnsGroup("apps.apple.com.example.org") == 'x');
+    assert(idroidDnsGroup("") == 'x');
 }
 """
         with tempfile.TemporaryDirectory() as folder:

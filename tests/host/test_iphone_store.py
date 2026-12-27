@@ -556,7 +556,7 @@ class StoreTest(unittest.TestCase):
             path.write_bytes(
                 b"[net 1] socket error 0\n[net 2] socket error 54\n[net 4] socket error 252\n"
                 b"[net 1] tcp close tx1 rx2\n[net 3] tcp query tx0 rx1\n"
-                b"[net 0] socket error 54\n[net 5] socket error 0\n[net 11] tcp close tx1 rx2\n"
+                b"[net 0] socket error 54\n[net 10] socket error 0\n[net 11] tcp close tx1 rx2\n"
                 b"[net 1] tcp query tx2 rx3\n[net 2] tcp close tx1 rx2 private\n"
                 b"payload [net 1] tcp close tx1 rx2\n[net 3] socket error 54@private.example\n"
                 b"[net 1] tcp close tx2 rx2")
@@ -564,6 +564,27 @@ class StoreTest(unittest.TestCase):
                              [("AppStore SO_ERROR clear", 1), ("AppStore TCP close tx 2-8191 rx 8192+", 1),
                               ("amsaccountsd TCP query tx 0-1 rx 2-8191", 1), ("appstored SO_ERROR ECONNRESET", 1),
                               ("itunesstored SO_ERROR other", 1)])
+
+    def test_product_session_only_discloses_fixed_profile_and_dns_groups(self):
+        with tempfile.TemporaryDirectory() as work:
+            path = Path(work) / "events"
+            path.write_bytes(
+                b"[profile 1] sysctl model 0\n[profile 3] sysctl memory 12\n"
+                b"[profile 9] match network 0\n[profile 1] property model 1\n"
+                b"[profile 5] path other 0\n[profile 8] sysctl cpu 2\n"
+                b"[net 5] tcp query tx1 rx2 group i\n[net 1] tcp close tx1 rx1 group *\n"
+                b"[net 2] tcp query tx1 rx1 group ?\n[net 1] tcp close tx1 rx1 group k\n"
+                b"[net 1] tcp query tx1 rx2 group a.private.example\n"
+                b"[profile 5] sysctl hw.private 2\n[profile 0] sysctl model 0\n"
+                b"[profile 9] property other 0 secret\n[profile 1] match storage 3\n"
+                b"[profile 1] sysctl model 0")
+            self.assertEqual(dict(session["store_error_signals"](path)), {
+                "AppStore sysctl model ok": 1, "amsaccountsd sysctl memory short": 1,
+                "jetpackassetd registry match network absent": 1, "AppStore registry property model present": 1,
+                "nsurlsessiond registry path other absent": 1, "appleaccountd sysctl cpu absent": 1,
+                "nsurlsessiond TCP query tx 2-8191 rx 8192+ DNS match itunes subdomain": 1,
+                "AppStore TCP close tx 2-8191 rx 2-8191 DNS match shared": 1,
+                "appstored TCP query tx 2-8191 rx 2-8191 DNS match unmatched": 1})
 
     def test_store_only_identifies_known_unsupported_network_calls(self):
         result = session["iphone_services"].socket_result

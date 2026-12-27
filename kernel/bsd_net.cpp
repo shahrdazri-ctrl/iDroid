@@ -54,6 +54,7 @@
 #include "dns_proxy.h"
 #include "dns_packet.h"
 #include "route_message.h"
+#include "service_peers.h"
 #include "device_id.h"
 #include "path.h"
 #include "shm.h"
@@ -3653,8 +3654,12 @@ void trace_tcp(int fd, const char* phase, const tcp_info* snapshot = nullptr) {
     const auto& t = snapshot ? *snapshot : sample;
     if (t.tcpi_data_segs_in || t.tcpi_data_segs_out) {
       auto bucket = [](uint64_t bytes) { return bytes >= 8192 ? 2u : bytes > 1 ? 1u : 0u; };
-      logf("[net %u] tcp %s tx%u rx%u", g_log_selector, phase,
-           bucket(t.tcpi_bytes_sent), bucket(t.tcpi_bytes_received));
+      if (log_services())
+        logf("[net %u] tcp %s tx%u rx%u group %c", g_log_selector, phase,
+             bucket(t.tcpi_bytes_sent), bucket(t.tcpi_bytes_received), service_peers::peer(fd));
+      else
+        logf("[net %u] tcp %s tx%u rx%u", g_log_selector, phase,
+             bucket(t.tcpi_bytes_sent), bucket(t.tcpi_bytes_received));
     }
   }
   errno = saved;
@@ -3669,7 +3674,7 @@ Sys socket_error(int fd, const uint64_t* a) {
   int value = 0;
   socklen_t size = sizeof value;
   if (getsockopt(fd, SOL_SOCKET, SO_ERROR, &value, &size)) return Sys::fail(d::err(errno));
-  if (log_on(Log::kTrap) && g_log_selector)
+  if ((log_on(Log::kTrap) || log_on(Log::kServices)) && g_log_selector)
     logf("[net %u] socket error %d", g_log_selector, value ? d::err(value) : 0);
   if (!value) tcp_endpoints::connected(fd);
   return option_result(a, value ? d::err(value) : 0, n);
@@ -3823,7 +3828,7 @@ Sys tcp_info_option(int fd, const uint64_t* a, bool public_info) {
   tcp_info t{};
   socklen_t len = sizeof t;
   if (getsockopt(fd, IPPROTO_TCP, TCP_INFO, &t, &len)) return Sys::fail(d::err(errno));
-  if (log_on(Log::kTrap) && g_log_selector) trace_tcp(fd, "query", &t);
+  if ((log_on(Log::kTrap) || log_on(Log::kServices)) && g_log_selector) trace_tcp(fd, "query", &t);
   auto ms = [](uint32_t us) { return us / 1000 + (us % 1000 != 0); };
   auto bytes = [&](uint32_t segments) {
     return static_cast<uint32_t>(std::min<uint64_t>(uint64_t{segments} * t.tcpi_snd_mss, UINT32_MAX));
@@ -5648,7 +5653,8 @@ uint32_t net_guest_ifindex_to_host(uint32_t gif) { return guest_ifindex_to_host(
 uint32_t net_host_ifindex_to_guest(uint32_t hif) { return host_ifindex_to_guest(hif); }
 
 void net_fd_closed(int fd) {
-  if (log_on(Log::kTrap) && g_log_selector && socket_meta(fd, false)) trace_tcp(fd, "close");
+  if ((log_on(Log::kTrap) || log_on(Log::kServices)) && g_log_selector && socket_meta(fd, false))
+    trace_tcp(fd, "close");
   bluetooth::audio::closed(fd);
   set_inert_ctl(fd, false);
   clear_local_dgram(fd);
@@ -5921,6 +5927,8 @@ static Sys resolve_name(const uint64_t* a, bool dual) {
                         dual ? &addresses : nullptr);
     }
   }
+  if (service_peers::table && std::string_view(g_exe_path).ends_with("/idroid-dns"))
+    service_peers::resolved(name, stage, out_len, addresses);
   return finish();
 }
 
