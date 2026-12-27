@@ -564,6 +564,11 @@ public class MainActivity extends Activity {
             }
 
             @Override
+            public void onStartupLoop() {
+                onFailure(false, false, getString(R.string.safe_startup_loop));
+            }
+
+            @Override
             public void onFailure(boolean ran, boolean phantom, String why) {
                 if (panel == null) return;  // still in onCreate: the start that follows boots
                 panel.showFailure(Device.current(MainActivity.this)

@@ -4,4 +4,5 @@
     <string name="safe_detail">I-save muna ang iyong ginagawa. Gumagamit ang boot na ito ng CPU rendering, nilalaktawan ang pag-set up ng camera at binabalewala ang mga custom na kernel argument at startup command. Gagamitin sa susunod na restart ang iyong normal na mga setting.</string>
     <string name="safe_failed">Hindi masimulan ang safe mode.</string>
     <string name="safe_setup">Tapusin muna ang pag-set up ng iDroid bago magsimula sa safe mode.</string>
+    <string name="safe_startup_loop">Dalawang beses nag-restart ang iOS bago lumabas ang Home Screen. Subukan ang safe mode sa Mga Setting → Device.</string>
 </resources>

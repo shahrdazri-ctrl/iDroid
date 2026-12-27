@@ -4,4 +4,5 @@
     <string name="safe_detail">Guarda antes tu trabajo. Este arranque usa el renderizado por CPU, omite la configuración de la cámara e ignora los argumentos del kernel y los comandos de inicio personalizados. El próximo reinicio usará tus ajustes normales.</string>
     <string name="safe_failed">No se pudo iniciar el modo seguro.</string>
     <string name="safe_setup">Termina de configurar iDroid antes de iniciar en modo seguro.</string>
+    <string name="safe_startup_loop">iOS se reinició dos veces antes de mostrar la pantalla de inicio. Prueba el modo seguro en Ajustes → Dispositivo.</string>
 </resources>

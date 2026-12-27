@@ -84,6 +84,7 @@ final class Kernel {
     static volatile BootStats stats;
     static Reattached reattached;
     static volatile int shownBoot = -1;
+    static int earlyRestartBoot = -1;
     static String activeMacPanelSpec;
     static File lastMacPanelFile;
     static volatile EndListener onEnd;
@@ -95,7 +96,7 @@ final class Kernel {
     static void closeVideo() {}
     static void stopForBoot(Context c) { did.add("shutdown, the companion too"); }
     static void awaitPanelGone(Context c) { did.add("await"); }
-    static void boot(Context c) { did.add("boot"); }
+    static void boot(Context c) { ++generation; did.add("boot"); }
     static void killAll(boolean others, boolean watch) { did.add("kill " + others + " " + watch); }
     static String why(Context c) { return "why"; }
     static boolean inspectUnexpectedExit(Context c, Process p, int boot, int status) {
@@ -138,9 +139,14 @@ final class Kernel {
 
     /** A boot whose first process ends with `script`, after `between` ran beside it. */
     static void run(File marker, String script, Runnable between, String... expected) throws Exception {
+        synchronized (bootLock) { ++generation; }
+        finishBoot(marker, script, between, expected);
+    }
+
+    // The restart callback has already started this generation synchronously.
+    static void finishBoot(File marker, String script, Runnable between, String... expected) throws Exception {
         Process p = start(script);
-        int boot;
-        synchronized (bootLock) { boot = ++generation; }
+        int boot = generation;
         watchEnd(new Context(), p, marker, boot);
         between.run();
         end(p);
@@ -178,7 +184,11 @@ final class Kernel {
         File marker = new File(args[0], "ikernel.reboot");
         Runnable nothing = () -> {};
         EndListener activity = new EndListener() {
-            @Override public void onEnd(boolean restart) { did.add(restart ? "restarted" : "off"); }
+            @Override public void onEnd(boolean restart) {
+                if (restart) ++generation;
+                did.add(restart ? "restarted" : "off");
+            }
+            @Override public void onStartupLoop() { did.add("startup loop"); }
             @Override public void onFailure(boolean ran, boolean phantom, String why) {
                 did.add((ran ? "stopped" : "did not start") + (phantom ? ", phantom" : ", " + why));
             }
@@ -198,6 +208,20 @@ final class Kernel {
         // iOS asked for it, in the file or in launchd's status.
         run(marker, "exit 72", nothing, "shutdown, the companion too", "off");
         run(marker, "exit 82", nothing, "shutdown, the companion too", "await", "restarted");
+        finishBoot(marker, "exit 82", nothing, "shutdown, the companion too", "await", "startup loop");
+        check(process == null && !BackgroundService.running, "left a restart loop running");
+        // A new manual start gets its own retry. A completed Home Screen or
+        // a visible session without its marker also breaks the sequence.
+        run(marker, "exit 82", nothing, "shutdown, the companion too", "await", "restarted");
+        // Stop the automatic retry and start manually before it can reach Home.
+        run(marker, "exit 82", nothing, "shutdown, the companion too", "await", "restarted");
+        finishBoot(marker, "exit 82", () -> HomeReady.marker = true, "shutdown, the companion too", "await", "restarted");
+        finishBoot(marker, "exit 82", nothing, "shutdown, the companion too", "await", "restarted");
+        finishBoot(marker, "exit 82", () -> stats.show(), "shutdown, the companion too", "await", "restarted");
+        Device.now = Device.WATCH;
+        run(marker, "exit 82", nothing, "shutdown, the companion too", "await", "restarted");
+        finishBoot(marker, "exit 82", nothing, "shutdown, the companion too", "await", "restarted");
+        Device.now = Device.PHONE;
         run(marker, "exit 1", () -> mark(marker, "halt\n"), "shutdown, the companion too", "off");
         check(!marker.exists(), "the marker was left to the next boot");
 
@@ -213,6 +237,8 @@ final class Kernel {
         run(marker, "exit 5", nothing, "kill true false");
         check(!BackgroundService.running, "the service outlived iOS in the background");
         run(marker, "exit 82", nothing, "shutdown, the companion too", "await", "boot");
+        finishBoot(marker, "exit 0", () -> mark(marker, "restart\n"), "shutdown, the companion too", "await");
+        check(process == null && !BackgroundService.running && !marker.exists(), "background restart repeated");
         onEnd = activity;
 
         // A system an earlier app process booted has no handle, and had come up.

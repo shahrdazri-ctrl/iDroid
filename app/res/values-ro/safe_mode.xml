@@ -4,4 +4,5 @@
     <string name="safe_detail">Salvează-ți mai întâi munca. Această pornire folosește randarea pe CPU, omite configurarea camerei și ignoră argumentele personalizate ale kernelului și comenzile de pornire. Următoarea repornire folosește setările tale obișnuite.</string>
     <string name="safe_failed">Nu s-a putut porni modul sigur.</string>
     <string name="safe_setup">Finalizează configurarea iDroid înainte de a porni în modul sigur.</string>
+    <string name="safe_startup_loop">iOS a repornit de două ori înainte să apară ecranul principal. Încearcă modul sigur în Setări → Dispozitiv.</string>
 </resources>

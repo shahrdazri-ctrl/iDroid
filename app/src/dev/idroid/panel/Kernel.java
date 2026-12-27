@@ -66,6 +66,7 @@ final class Kernel {
 
     private static Reattached reattached;  // guarded by Kernel.class; of the past where its boot is not `generation`
     private static volatile int shownBoot = -1;  // the generation whose iOS the panel showed with no BootStats
+    private static int earlyRestartBoot = -1;  // guarded by Kernel.class, one automatic iPhone retry before Home
 
     enum State { NO_FIRMWARE, RUNNING, FAILED }
 
@@ -830,6 +831,9 @@ final class Kernel {
         /** iOS ended itself: the system is off and, for a restart, not yet booted. */
         void onEnd(boolean restart);
 
+        /** The automatic iPhone retry also requested a restart before reaching Home. */
+        void onStartupLoop();
+
         /**
          * It ended and nobody had asked for that. `ran`: it had come up, so it did not fail to
          * start. `phantom`: Android's child process limit is the likely cause. `why`: else the
@@ -973,12 +977,26 @@ final class Kernel {
             return true;
         }
         boolean restart = end == End.RESTART;
+        BootStats begun = stats;
+        boolean early = restart && Device.current(app) == Device.PHONE && !HomeReady.isSince(app, 0)
+                && !(begun != null ? begun.wasShown() : shownBoot == boot);
+        boolean loop = early && boot == earlyRestartBoot;
+        earlyRestartBoot = -1;
         Log.i(TAG, "iOS ended itself: " + (restart ? "restart" : "shut down"));
         shutdown(app);
         if (restart) awaitPanelGone(app);  // both boots below look for a running system first
         EndListener listener = onEnd;
+        if (loop) {
+            Log.w(TAG, "iOS requested two restarts before Home. Stopped automatic retries.");
+            if (listener != null) listener.onStartupLoop();
+            return false;
+        }
+        // Both the listener and the background path boot synchronously
+        // under this lock. Mark only that new boot, never a later manual start.
+        int stopped = generation;
         if (listener != null) listener.onEnd(restart);
         else if (restart) boot(app);
+        if (early && generation != stopped) earlyRestartBoot = generation;
         return false;
     }
 
