@@ -339,3 +339,111 @@ func TestSyncTweakDaemonsSafety(t *testing.T) {
 		t.Fatalf("tweak-daemons = %q, %v (want %q)", raw, err, "goodd\n")
 	}
 }
+
+func TestSyncPackageJobsSupersedesOptionalAccountClient(t *testing.T) {
+	root := t.TempDir()
+	xpc := filepath.Join(root, "System/Library/xpc")
+	cache := filepath.Join(xpc, "launchd.plist")
+	jbDir := filepath.Join(root, "private", packageJobDir)
+	for _, d := range []string{xpc, jbDir} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	dcKey := "/System/Library/LaunchDaemons/com.apple.devicecheckd.plist"
+	akdKey := "/System/Library/LaunchDaemons/com.apple.akd.plist"
+	orig := map[string]any{
+		dcKey: map[string]any{
+			"Label":        "com.apple.devicecheckd",
+			"Program":      "/usr/libexec/devicecheckd",
+			"MachServices": map[string]any{"com.apple.devicecheckd": true},
+		},
+		akdKey: map[string]any{
+			"Label":        "com.apple.akd",
+			"Program":      "/usr/libexec/akd",
+			"MachServices": map[string]any{"com.apple.ak.auth.xpc": true},
+		},
+		"/System/Library/LaunchDaemons/com.apple.other.plist": map[string]any{
+			"Label": "com.apple.other",
+		},
+	}
+	if err := writePlist(cache, map[string]any{"LaunchDaemons": orig}); err != nil {
+		t.Fatal(err)
+	}
+	if err := pruneLaunchdCache(root); err != nil {
+		t.Fatal(err)
+	}
+	// A package claiming a MachService owned only by an optional fork account client
+	// (com.apple.devicecheckd) must succeed and supersede the optional entry.
+	extFile := "dev.idroid.ext.devicecheck.plist"
+	if err := writePlist(filepath.Join(jbDir, extFile), map[string]any{
+		"Label":        "dev.idroid.ext.devicecheck",
+		"Program":      "/var/jb/usr/libexec/ext-devicecheck",
+		"MachServices": map[string]any{"com.apple.devicecheckd": true},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// A package trying to hijack a core/upstream account service (akd) must still be refused.
+	badFile := "dev.idroid.ext.hijack-akd.plist"
+	if err := writePlist(filepath.Join(jbDir, badFile), map[string]any{
+		"Label":        "dev.idroid.ext.hijack-akd",
+		"Program":      "/var/jb/usr/libexec/bad-akd",
+		"MachServices": map[string]any{"com.apple.ak.auth.xpc": true},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	removed, err := syncPackageJobsEx(root, true)
+	if err != nil || removed {
+		t.Fatalf("syncPackageJobsEx(enable): removed=%v err=%v", removed, err)
+	}
+	refreshCheckedLaunchd(root)
+
+	lds, ok := binaryLaunchdJobs(cache)
+	if !ok {
+		t.Fatal("cache unreadable")
+	}
+	if _, there := lds[packageJobKey+extFile]; !there {
+		t.Error("package job superseding optional devicecheckd was rejected")
+	}
+	if _, there := lds[dcKey]; there {
+		t.Error("superseded optional devicecheckd remained alongside package job")
+	}
+	if _, there := lds[packageJobKey+badFile]; there {
+		t.Error("package job hijacking upstream akd was accepted")
+	}
+	if _, there := lds[akdKey]; !there {
+		t.Error("upstream akd job was removed")
+	}
+
+	// Next warm boot: pruneLaunchdCache must keep the package job and hit .launchd.checked.
+	if err := pruneLaunchdCache(root); err != nil {
+		t.Fatal(err)
+	}
+	lds, ok = binaryLaunchdJobs(cache)
+	if !ok || lds[packageJobKey+extFile] == nil || lds[dcKey] != nil {
+		t.Fatal("warm pruneLaunchdCache clobbered package-superseded job")
+	}
+	// Even without .launchd.checked, intactAccountJobs must recognize the superseded optional job.
+	_ = os.Remove(filepath.Join(xpc, ".launchd.checked"))
+	if err := pruneLaunchdCache(root); err != nil {
+		t.Fatal(err)
+	}
+	lds, ok = binaryLaunchdJobs(cache)
+	if !ok || lds[packageJobKey+extFile] == nil || lds[dcKey] != nil {
+		t.Fatal("semantic pruneLaunchdCache check clobbered package-superseded job")
+	}
+
+	// Disabling packages removes the package job and restores devicecheckd cleanly from .orig.
+	removed, err = syncPackageJobsEx(root, false)
+	if err != nil || !removed {
+		t.Fatalf("syncPackageJobsEx(disable): removed=%v err=%v", removed, err)
+	}
+	if err := pruneLaunchdCache(root); err != nil {
+		t.Fatal(err)
+	}
+	lds, ok = binaryLaunchdJobs(cache)
+	if !ok || lds[packageJobKey+extFile] != nil || lds[dcKey] == nil {
+		t.Fatal("disabling packages did not restore optional devicecheckd from .orig")
+	}
+}
+

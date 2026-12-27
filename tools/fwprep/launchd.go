@@ -804,6 +804,20 @@ func intactAccountJobs(live, original map[string]any, appCryptex bool) bool {
 	// session type and both kinds of device restriction. Use the same
 	// startup policy as a fresh install so the two checks cannot drift.
 	// Only the selected jobs' top-level fields are edited by pruning.
+	pkgLabels := map[string]bool{}
+	pkgServices := map[string]bool{}
+	for key, value := range live {
+		if !isPackageJobKey(key) {
+			continue
+		}
+		job, _ := value.(map[string]any)
+		if label, _ := job["Label"].(string); label != "" {
+			pkgLabels[label] = true
+		}
+		for service := range machServices(job) {
+			pkgServices[service] = true
+		}
+	}
 	want := make(map[string]any)
 	have := make(map[string]any)
 	for key, value := range original {
@@ -811,11 +825,26 @@ func intactAccountJobs(live, original map[string]any, appCryptex bool) bool {
 		label, _ := source["Label"].(string)
 		program := jobProgram(source)
 		client := slices.Contains(storeDownloadClients, label)
+		optional := slices.Contains(iosAccountClients, label)
 		if !client && !slices.Contains(storeDownloadServices, label) &&
 			label != "com.apple.accountsd" && label != "com.apple.amsaccountsd" &&
-			!slices.Contains(accountServiceLabels, label) && !slices.Contains(iosAccountClients, label) &&
+			!slices.Contains(accountServiceLabels, label) && !optional &&
 			!strings.HasSuffix(program, "/AuthenticationServicesAgent") {
 			continue
+		}
+		if optional && live[key] == nil {
+			superseded := pkgLabels[label]
+			if !superseded {
+				for service := range machServices(source) {
+					if pkgServices[service] {
+						superseded = true
+						break
+					}
+				}
+			}
+			if superseded {
+				continue
+			}
 		}
 		want[key] = maps.Clone(source)
 		if job, ok := live[key]; ok {
@@ -835,6 +864,38 @@ func intactAccountJobs(live, original map[string]any, appCryptex bool) bool {
 func checkedLaunchdStamp(version string, raw []byte) string {
 	// Recheck older tables once without forcing a clean root to be rewritten.
 	return "jobs-v3\n" + version + launchdChecksum(raw)
+}
+
+// refreshCheckedLaunchd updates .launchd.checked after ensureOwnJobs,
+// syncRestoredJobs, and syncPackageJobs finish mutating launchd.plist so
+// subsequent warm boots with packages or optional restored jobs stay on the
+// checksum fast path without re-parsing launchd.plist.orig.
+func refreshCheckedLaunchd(root string) {
+	product := productName(root)
+	watch, tv := product == "Watch OS", product == "Apple TVOS"
+	if watch || tv {
+		return
+	}
+	xpcDir := filepath.Join(root, "System/Library/xpc")
+	cachePath := filepath.Join(xpcDir, "launchd.plist")
+	if _, err := os.Stat(cachePath + ".orig"); err != nil {
+		return
+	}
+	raw, err := os.ReadFile(cachePath)
+	if err != nil {
+		return
+	}
+	wantStamp := launchdStampFor(false, false, hasAppCryptex(root))
+	stamp, err := os.ReadFile(filepath.Join(xpcDir, ".launchd.pruned"))
+	if err != nil || string(stamp) != wantStamp {
+		return
+	}
+	candidate := checkedLaunchdStamp(wantStamp, raw)
+	checkedPath := filepath.Join(xpcDir, ".launchd.checked")
+	if saved, err := os.ReadFile(checkedPath); err == nil && string(saved) == candidate {
+		return
+	}
+	_ = writeFileAtomic(checkedPath, []byte(candidate))
 }
 
 // pruneLaunchdCache rewrites /System/Library/xpc/launchd.plist (the firmware's sole job
@@ -1495,11 +1556,14 @@ func jobCmd(args []string) (result error) {
 	}
 	// After the cache is whole: a package's job must not keep the system's from being made.
 	// (Taking them out was done first, and again here costs a look at the cache.)
-	if err := syncPackageJobs(*root, *packages && !isWatch(*root)); err != nil {
+	pkgRemoved, pkgErr := syncPackageJobsEx(*root, *packages && !isWatch(*root))
+	if pkgErr != nil {
 		if !*packages {
-			return fmt.Errorf("the packages' launch daemons are still registered: %w", err)
+			return fmt.Errorf("the packages' launch daemons are still registered: %w", pkgErr)
 		}
-		fmt.Fprintf(os.Stderr, "fwprep: cannot register the packages' launch daemons: %v\n", err)
+		fmt.Fprintf(os.Stderr, "fwprep: cannot register the packages' launch daemons: %v\n", pkgErr)
+	} else if !pkgRemoved {
+		refreshCheckedLaunchd(*root)
 	}
 	if err := saveCPUOverlay(filepath.Join(*root, "private/preboot/Cryptexes/OS", iosCacheDir)); err != nil {
 		return err
