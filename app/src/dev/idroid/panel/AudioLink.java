@@ -476,8 +476,12 @@ final class AudioLink {
                 if (music || !systemAudioEffects()) {
                     try {
                         track = builder.setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY).build();
+                        if (track.getState() != AudioTrack.STATE_INITIALIZED) {
+                            track.release();
+                            track = builder.setPerformanceMode(AudioTrack.PERFORMANCE_MODE_NONE).build();
+                        }
                     } catch (UnsupportedOperationException | IllegalArgumentException rejected) {
-                        // Some USB/headphone routes only accept the regular mixer.
+                        // Some USB/headphone/Bluetooth routes only accept the regular mixer.
                         track = builder.setPerformanceMode(AudioTrack.PERFORMANCE_MODE_NONE).build();
                     }
                 } else {

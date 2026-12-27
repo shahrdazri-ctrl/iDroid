@@ -197,6 +197,24 @@ static void check_private_connection() {
   puts("private audio across TCP retries: ok");
 }
 
+static void check_burst_256(int speaker, int client) {
+  // 24 consecutive 256-frame stereo PCM16 cycles (128 ms, below kSpeakerLagMs = 200 ms)
+  // written non-blocking without pauses must arrive intact with zero EAGAIN drops.
+  constexpr int kCycles = 24;
+  constexpr size_t kCycleInts = 256;  // 256 frames * 2 ch * 2 bytes = 1024 bytes = 256 uint32_t
+  uint32_t sent[kCycles][kCycleInts];
+  uint32_t got[kCycles][kCycleInts];
+  for (int c = 0; c < kCycles; ++c) {
+    for (size_t i = 0; i < kCycleInts; ++i) sent[c][i] = (static_cast<uint32_t>(c) << 16) | static_cast<uint32_t>(i);
+    ssize_t w = write(speaker, sent[c], sizeof sent[c]);
+    check(w == static_cast<ssize_t>(sizeof sent[c]), "256-frame burst write without EAGAIN");
+  }
+  check(recv(client, got, sizeof got, MSG_WAITALL) == static_cast<ssize_t>(sizeof got) &&
+            !memcmp(sent, got, sizeof sent),
+        "256-frame burst received intact");
+  puts("speaker 256-frame nonblocking burst: ok");
+}
+
 int main() {
   using namespace idroid::hostlink;
   check_output();
@@ -233,6 +251,7 @@ int main() {
     check(client >= 0, "speaker did not recover after the old listener closed");
     check_format(client);
     check_record(speaker, client, round + 3);
+    if (round == 0) check_burst_256(speaker, client);
     close(client);
   }
   close_speaker(speaker);
