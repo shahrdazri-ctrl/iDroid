@@ -3139,7 +3139,28 @@ int32_t ulock_waiter_leave(uint64_t addr) {
   return left;
 }
 
-Sys wait_compare64(uint32_t op, uint64_t addr, uint64_t value, const timespec* timeout) {
+// Both the guest word and the private 64-bit waiter's ready flag sleep
+// on a Linux futex. ULF_DEADLINE supplies a Mach timestamp, not a duration
+// in nanoseconds. The zero timeout remains an unbounded wait in both modes.
+int sleep_ulock(uint32_t op, void* addr, int how, uint32_t expected, uint64_t timeout) {
+  const bool absolute = timeout && (op & 0x02000000u);
+  if (absolute && timeout <= commpage::absolute_time()) return ETIMEDOUT;
+  threads::BlockingGuard bg;
+  timespec ts{};
+  if (timeout) {
+    if (absolute) {
+      // Worker admission can itself take time. Only sleep for the remainder.
+      const uint64_t now = commpage::absolute_time();
+      if (timeout <= now) return ETIMEDOUT;
+      timeout = commpage::ticks_to_ns_saturating(timeout - now);
+    }
+    ts.tv_sec = static_cast<time_t>(timeout / 1000000000ull);
+    ts.tv_nsec = static_cast<long>(timeout % 1000000000ull);
+  }
+  return futex_call(addr, how, static_cast<int>(expected), timeout ? &ts : nullptr) < 0 ? errno : 0;
+}
+
+Sys wait_compare64(uint32_t op, uint64_t addr, uint64_t value, uint64_t timeout) {
   UlockStripe& s = ulock_stripe(addr);
   Compare64Waiter w{addr};
   {
@@ -3153,11 +3174,7 @@ Sys wait_compare64(uint32_t op, uint64_t addr, uint64_t value, const timespec* t
     (s.last ? s.last->next : s.first) = &w;
     s.last = &w;
   }
-  int err = 0;
-  {
-    threads::BlockingGuard bg;
-    if (futex_call(&w.ready, FUTEX_WAIT_PRIVATE, 0, timeout) < 0) err = errno;
-  }
+  int err = sleep_ulock(op, &w.ready, FUTEX_WAIT_PRIVATE, 0, timeout);
   // Even a timeout or signal must unlink under the same lock. A wake
   // already assigned to this waiter wins the race with its timeout.
   Hold h(s.compare_lock);
@@ -3183,7 +3200,7 @@ Sys wake_compare64(uint32_t op, uint64_t addr, bool all) {
   return ulock_result(op, woke ? 0 : d::ENOENT_);
 }
 
-Sys do_ulock_wait(uint32_t op, uint64_t addr, uint64_t value, uint64_t timeout_ns) {
+Sys do_ulock_wait(uint32_t op, uint64_t addr, uint64_t value, uint64_t timeout) {
   uint32_t type = op & 0xFF;
   bool shared = ulock_shared(type);
   bool is64 = ulock_64(type);
@@ -3209,13 +3226,7 @@ Sys do_ulock_wait(uint32_t op, uint64_t addr, uint64_t value, uint64_t timeout_n
       return unfair ? Sys::ok(left) : ulock_result(op, 0);
     }
   }
-  struct timespec ts, *tp = nullptr;
-  if (timeout_ns) {
-    ts.tv_sec = static_cast<time_t>(timeout_ns / 1000000000ull);
-    ts.tv_nsec = static_cast<long>(timeout_ns % 1000000000ull);
-    tp = &ts;
-  }
-  if (type == 5) return wait_compare64(op, addr, value, tp);
+  if (type == 5) return wait_compare64(op, addr, value, timeout);
   // Unfair locks report the waiters that remain (process-private ones are counted here;
   // a shared one across processes reports one, which costs at most a needless wake).
   if (type == 2) ulock_waiter_enter(addr);
@@ -3235,10 +3246,8 @@ Sys do_ulock_wait(uint32_t op, uint64_t addr, uint64_t value, uint64_t timeout_n
     }
   }
   if (did_futex) {
-    threads::BlockingGuard bg;
-    long r = syscall(SYS_futex, addr, shared ? FUTEX_WAIT : FUTEX_WAIT_PRIVATE,
-                     static_cast<uint32_t>(value), tp, 0, 0);
-    err = r < 0 ? errno : 0;
+    err = sleep_ulock(op, reinterpret_cast<void*>(addr), shared ? FUTEX_WAIT : FUTEX_WAIT_PRIVATE,
+                      static_cast<uint32_t>(value), timeout);
   }
   uint64_t left = type == 2 ? static_cast<uint64_t>(ulock_waiter_leave(addr)) : 1;
   if (err == ETIMEDOUT) return ulock_result(op, d::ETIMEDOUT_);

@@ -6,6 +6,7 @@
 #include <assert.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <mach/mach_time.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -52,6 +53,7 @@
 #define BSD_openbyid_np 479
 #define BSD_ulock_wait 515
 #define BSD_preadv 540
+#define BSD_ulock_wait2 544
 
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
@@ -417,6 +419,12 @@ static void check_iov_and_ulock(void* bad) {
   assert(bsd(BSD_ulock_wait, 5, (long)event, 0, 1000, 0, 0) == 0);
   errno = 0;
   assert(bsd(BSD_ulock_wait, 5, (long)event, event[0], 1000, 0, 0) == -1 && errno == ETIMEDOUT);
+  // With ULF_DEADLINE, wait2 takes a timestamp in the guest timebase.
+  const uint64_t deadline = mach_absolute_time() + 240000;
+  errno = 0;
+  assert(bsd(BSD_ulock_wait2, 5 | 0x02000000, (long)event, event[0], deadline, 0, 0) == -1);
+  assert(errno == ETIMEDOUT && mach_absolute_time() >= deadline);
+  assert(bsd(BSD_ulock_wait2, 5 | 0x02000000, (long)event, 0, deadline, 0, 0) == 0);
 }
 
 static void check_psynch_cv(void* bad) {

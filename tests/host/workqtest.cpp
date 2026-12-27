@@ -2137,6 +2137,42 @@ bool test_task_hold_startup_suspend_and_get_state() {
   return true;
 }
 
+bool test_ulock_deadlines() {
+  using namespace idroid;
+  using namespace idroid::gen;
+  uint64_t page = 0x170040000ull;
+  if (vm::map_anon(&page, vm::kPage, 0, 1, 3) != 0) return false;
+  ucontext_t uc{};
+  trap::Ctx ctx{&uc, thread_prepare()};
+  static int blocks;
+  auto saved = threads::g_blocking_enter;
+  bool constrained = threads::t_constrained_worker;
+  threads::g_blocking_enter = [](bool*) { ++blocks; };
+  threads::t_constrained_worker = true;
+  bool ok = true;
+  for (uint32_t op : {1u, 2u, 3u, 5u, 6u}) {
+    // ULF_DEADLINE | ULF_NO_ERRNO. An expired deadline still compares
+    // the whole word, but must never admit an extra worker or sleep.
+    uint64_t a[9] = {op | 0x03000000u, page, 1, 1};
+    blocks = 0;
+    auto result = trap::bsd(ctx, B_ulock_wait2, a);
+    if (result.err || result.v0) ok = false;
+    a[2] = 0;
+    result = trap::bsd(ctx, B_ulock_wait2, a);
+    if (result.err || static_cast<int64_t>(result.v0) != -darwin::ETIMEDOUT_ || blocks) {
+      fprintf(stderr, "ulock: operation %u blocked %d times on an expired deadline\n", op, blocks);
+      ok = false;
+    }
+    a[0] = op | 0x02000000u;
+    a[3] = commpage::absolute_time() + commpage::kFrequency / 500;
+    result = trap::bsd(ctx, B_ulock_wait2, a);
+    if (result.err != darwin::ETIMEDOUT_ || commpage::absolute_time() < a[3]) ok = false;
+  }
+  threads::g_blocking_enter = saved;
+  threads::t_constrained_worker = constrained;
+  return ok;
+}
+
 bool test_ulock_compare64() {
   using namespace idroid;
   using namespace idroid::gen;
@@ -2511,6 +2547,7 @@ int main() {
   if (!run_in_fork(test_unentered_worker_suspend_and_get_state)) return 1;
   if (!run_in_fork(test_suspended_pthread_get_state_before_resume)) return 1;
   if (!run_in_fork(test_task_hold_startup_suspend_and_get_state)) return 1;
+  if (!run_in_fork(test_ulock_deadlines)) return 1;
   if (!run_in_fork(test_ulock_compare64)) return 1;
   if (!run_in_fork(test_ulock_unfair_fast_paths)) return 1;
   threads::g_reg = {0, reinterpret_cast<uint64_t>(manager), 16384, 0, 16, 8};
