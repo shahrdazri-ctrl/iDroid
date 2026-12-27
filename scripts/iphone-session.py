@@ -2659,7 +2659,7 @@ def completed_storefront_query(var):
     return docs is not None and "?" not in developer_states(docs / "DevProbe-storefront", 4)
 
 
-def observe_store_sheet(frames, active):
+def observe_store_sheet(frames, active, *, from_finder=False):
     def inspect(action, frame, mode):
         flags, boxes = read_panel(action, frame, mode)
         if "welcome-text" in flags and active() and frames.last == frame:
@@ -2670,6 +2670,12 @@ def observe_store_sheet(frames, active):
         return flags, boxes
 
     def product(*readings):
+        if from_finder:
+            # App Finder's own Preview label is not product content.
+            for _, boxes, _, _ in readings:
+                words = {b[0] for b in boxes}
+                if words & {"storekit", "finder", "requires"} or not words & {"ratings", "reviews", "developer"}:
+                    return False
         return all({"testflight-title", "product-details"} <= set(flags) and
                    not {"garageband-title", "catalog-text"} & set(flags) and
                    any(b[0] == "apple" and b[5] >= 85 for b in boxes)
@@ -2679,11 +2685,12 @@ def observe_store_sheet(frames, active):
     result = iphone_store.read_twice(frames, active, inspect, b"T", product, 10)
     if not result:
         print("StoreKit comparison  TestFlight details unconfirmed")
-        return
+        return False
     _, screens = result
     points = [iphone_store.get_point(*s) for s in screens]
     print("StoreKit comparison  TestFlight details visible, Get position",
           "confirmed" if iphone_store.matching_point(*points) else "unconfirmed")
+    return True
 
 
 def same_process_store_sheet(proc, kernel, frames, *, before_store=False):
@@ -3106,6 +3113,20 @@ def finder_session(proc, kernel, sock, frames, job):
                     and active() and frames.count > before):
         raise RuntimeError("App Finder did not reach the foreground")
     print("App Finder  installed and launched in iOS")
+    if os.getenv("IDROID_APP_FINDER_SHEET") == "1":
+        if os.getenv("IDROID_APP_FINDER_WEB") == "1" or not iphone_store.free_listing():
+            print("App Finder  need a separate run and a verified free TestFlight product")
+            return False
+        if not iphone_finder.browse(frames, active, read_panel, tap, recognize):
+            return False
+        before = frames.count
+        if not iphone_finder.check_page(frames, active, read_panel, tap, "preview", set()):
+            print("App Finder  preview control unconfirmed")
+            return False
+        print("App Finder  requested the TestFlight sheet, observation only")
+        if not wait_for(proc, 15, lambda: frames.count > before and active()):
+            return False
+        return observe_store_sheet(frames, active, from_finder=True)
     if os.getenv("IDROID_APP_FINDER_WEB") == "1":
         return iphone_finder.browse_web(frames, active, read_panel, tap, recognize)
     return iphone_finder.browse(frames, active, read_panel, tap, recognize)

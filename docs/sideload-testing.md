@@ -517,6 +517,13 @@ feed. The check uses Quick Searches to look up TestFlight and verify
 the details screen. It sends no input on that screen. This measures
 in-guest access to public listings independently of the App Store.
 
+The separate **app_finder_sheet** run also checks Apple's public US price
+and publisher for TestFlight. After the same browsing checks, it selects
+**Preview with StoreKit** on the TestFlight details screen. The guest
+reads the next page without touching it. A loading callback or welcome
+screen is insufficient to verify the product. This check does not
+request a download.
+
 Use **app_finder_web** with the same options to open **Web**. The test
 requires the iPhone Catalog heading and all three sections before opening
 Today. After that it only reads the Safari sheet. It checks the Apple

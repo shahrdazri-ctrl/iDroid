@@ -147,7 +147,7 @@ def report(page, mode, boxes, width, height, names):
               "testflight", "garageband", "apple", "details", "requires", "loading",
               "try again", "couldn t load", "connection", "version", "category", "size",
               "app store", "open in app store", "apps apple com", "iphone catalog", "web",
-              "apps", "games", "today", "safari", "view") if " " + key + " " in text))
+              "apps", "games", "today", "safari", "view", "preview", "storekit") if " " + key + " " in text))
     if page in ("suggestions", "results"):
         for name in ("testflight", "garageband", "apple", "free"):
             positions = [(int(10 * x), int(10 * y), int(b[5] // 10)) for b in boxes if words([b[0]]) == name
@@ -187,10 +187,35 @@ def locate(page, boxes, width, height, names, rows=None):
             return x, y
         return None
     if page == "details":
-        # A final read is observation only. No target on any product page.
+        # The ordinary browsing test ends without a target here.
         text = zone(.05, .98)
         return (all(f" {s} " in text for s in ("app details", "testflight", "apple", "free", "version", "requires"))
                 and (" open in app store " in text or (" category " in text and " size " in text)))
+    if page == "preview":
+        # Separate opt-in comparison. Only App Finder's own, fully
+        # identified TestFlight preview row can receive a tap. No input
+        # of any kind after requesting Apple's product controller.
+        if (" app details " not in header or " open in app store " not in zone(.18, .54)
+                or " preview with storekit " not in zone(.25, .65)
+                or any(b[0] in ("get", "ad", "sponsored", "garageband") for b in boxes)
+                or sum(b[0] == "testflight" for b in boxes) != 1):
+            return None
+        title = button("testflight", .24, .82, .11, .34)
+        free = button("free", .24, .82, .14, .40)
+        points = [button(s, .13, .90, .25, .65) for s in ("preview", "with", "storekit")]
+        if not title or not free or not all(points):
+            return None
+        (x, y), (u, v), (w, z) = points
+        if not (.05 < free[1] - title[1] < .17 and " apple " in zone(title[1], free[1])
+                and .075 < v - free[1] < .30 and .32 < u < .72 and x < u < w and .15 < w-x < .59
+                and max(y, v, z) - min(y, v, z) < .015):
+            return None
+        if (store.has_price([b for b in boxes if center(b)[1] < v])
+                or sum(b[0] == "preview" for b in boxes) != 1
+                or any(b[0] not in ("preview", "with", "storekit") and
+                       abs(center(b)[1] - v) < .018 and abs(center(b)[0] - u) < .24 for b in boxes)):
+            return None
+        return u, v
     if " app finder " not in header or " app details " in header:
         return None
     if page in ("free", "paid", "web"):

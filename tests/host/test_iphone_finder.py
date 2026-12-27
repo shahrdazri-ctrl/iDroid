@@ -61,6 +61,50 @@ class FinderTest(unittest.TestCase):
         self.assertNotIn("reader", self.output.getvalue())
 
     @mock.patch("time.sleep")
+    def test_opt_in_preview_only_targets_the_local_testflight_button(self, _):
+        def line(words, x, y):
+            return [label(t, x + 110*i, y) for i, t in enumerate(words.split())]
+        page = (line("app details", 273, 120) + [label("testflight", 330, 230), label("apple", 320, 292),
+                label("free", 296, 354)] + line("open in app store", 166, 464))
+        row = line("preview with storekit", 267, 575)
+        below = line("version 4.02 requires", 245, 940)
+        full = mock.Mock(return_value=screen(page + row + below))
+        def preview():
+            return finder.check_page(self.frames, self.active, full, self.tap, "preview", set())
+        self.assertTrue(preview())
+        self.tap.assert_called_once_with((421/800, 589/1600))
+        self.tap.reset_mock()
+        for invalid in (page, page + row[1:], page[:2] + page[3:] + row, page + row + row[:1],
+                        page + row[:2] + line("storekit", 515, 696),
+                        page + row + [label("$1.99", 385, 301)],
+                        page + row + [label("other", 395, 583)]):
+            full.return_value = screen(invalid)
+            self.assertFalse(preview())
+        for text in ("sign in", "get", "confirm", "install", "accept", "password", "garageband", "terms"):
+            full.return_value = screen(page + row + line(text, 107, 722))
+            self.assertFalse(preview())
+        full.side_effect = [screen(page + row), screen(page + line("confirm", 246, 500))]
+        self.assertFalse(preview())
+        self.tap.assert_not_called()
+
+    def test_sheet_cannot_count_the_listing_behind_it_as_a_native_product(self):
+        observe = session["observe_store_sheet"]
+        def frame(*terms):
+            return (["testflight-title", "product-details"], [label(t, 280, 306) for t in terms], 800, 1600)
+        observed = []
+        def compare(frames, active, read, action, predicate, tries):
+            self.assertEqual(action, b"T")
+            ready = frame("testflight", "apple", "developer", "reviews")
+            local = frame("testflight", "apple", "requires", "preview", "storekit")
+            for other in (local, frame("testflight", "apple", "preview"),
+                          frame("testflight", "apple", "storekit", "reviews")):
+                observed.append(predicate(ready, other))
+            return (self.frame, (ready, ready)) if predicate(ready, ready) else None
+        with mock.patch.object(finder.store, "read_twice", side_effect=compare):
+            self.assertTrue(observe(self.frames, self.active, from_finder=True))
+        self.assertEqual(observed, [False, False, False])
+
+    @mock.patch("time.sleep")
     def test_web_menu_requires_all_choices_and_stops_before_safari_content(self, _):
         toolbar = screen(self.header + [label("web", 545, 90)] + self.rows)
         heading = [label("iphone", 320, 160), label("catalog", 450, 160)]
