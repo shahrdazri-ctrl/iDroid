@@ -79,9 +79,8 @@ static os_log_t gLog;
 static AudioServerPlugInHostRef gHost;
 static pthread_mutex_t gLock = PTHREAD_MUTEX_INITIALIZER;
 static UInt32 gRefCount;
-static UInt32 gIOClients[kDeviceCount];       // guarded by gLock
-static UInt64 gAnchorHostTime[kDeviceCount];  // guarded by gLock: host time of sample 0
-static UInt64 gPeriods[kDeviceCount];         // guarded by gLock: time stamps given so far
+static UInt32 gIOClients[kDeviceCount];  // guarded by gLock
+static _Atomic(UInt64) gAnchorHostTime[kDeviceCount];  // host time of each device's sample 0
 static Float64 gHostTicksPerFrame;
 static int gSpeaker = -1;          // /dev/idroid-audio
 #if !IDROID_AUDIO_MAC
@@ -964,8 +963,7 @@ static OSStatus StartIO(AudioServerPlugInDriverRef driver, AudioObjectID device,
   if (i < 0) return kAudioHardwareBadObjectError;
   pthread_mutex_lock(&gLock);
   if (gIOClients[i]++ == 0) {
-    gPeriods[i] = 0;
-    gAnchorHostTime[i] = mach_absolute_time();
+    atomic_store_explicit(&gAnchorHostTime[i], mach_absolute_time(), memory_order_release);
 #if !IDROID_AUDIO_MAC
     if (i == kInput) {
       // Bound the work spent draining stale audio from the previous recording.
@@ -997,20 +995,19 @@ static OSStatus GetZeroTimeStamp(AudioServerPlugInDriverRef driver, AudioObjectI
                                  Float64* outSampleTime, UInt64* outHostTime, UInt64* outSeed) {
   const int i = device_index(device);
   if (i < 0) return kAudioHardwareBadObjectError;
+  // The render thread must not wait for a haptic reconnect or a microphone
+  // drain under gLock. A single anchor and the monotonic Mach clock give
+  // the latest whole period directly, even after a long scheduling stall.
+  const UInt64 anchor = atomic_load_explicit(&gAnchorHostTime[i], memory_order_acquire);
+  const UInt64 now = mach_absolute_time();
   const Float64 ticks_per_period = gHostTicksPerFrame * kPeriodFrames;
-  pthread_mutex_lock(&gLock);
-  UInt64 now = mach_absolute_time();
-  // The most recent period is the one now falls in: after a stall (a descheduled
-  // IO thread, a busy machine) whole periods are gone, and the HAL's clock needs
-  // the mapping at once, not one period per call.
-  if (gAnchorHostTime[i] && ticks_per_period > 0 && now > gAnchorHostTime[i]) {
-    UInt64 periods = (UInt64)((now - gAnchorHostTime[i]) / ticks_per_period);
-    if (periods > gPeriods[i]) gPeriods[i] = periods;
-  }
-  *outSampleTime = (Float64)(gPeriods[i] * kPeriodFrames);
-  *outHostTime = gAnchorHostTime[i] + (UInt64)(gPeriods[i] * ticks_per_period);
-  *outSeed = 1;
-  pthread_mutex_unlock(&gLock);
+  const UInt64 periods = anchor && ticks_per_period > 0 && now > anchor
+                             ? (UInt64)((now - anchor) / ticks_per_period) : 0;
+  *outSampleTime = (Float64)(periods * kPeriodFrames);
+  *outHostTime = anchor + (UInt64)(periods * ticks_per_period);
+  // Clients sharing a device see the same seed. Starting again after
+  // the last client leaves resets sample time and changes the seed.
+  *outSeed = anchor ? anchor : 1;
   return kAudioHardwareNoError;
 }
 
