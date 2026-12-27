@@ -2149,16 +2149,12 @@ bool conforms(const Node& n, const std::string& cls) {
   return n.cls == cls;
 }
 
+int plane_bit(const std::string& plane) { return plane == "IODeviceTree" ? 2 : 1; }
+
 int registered_plane_bit(const std::string& plane) {
   if (plane == "IOService") return 1;
   if (plane == "IODeviceTree") return 2;
   return 0;
-}
-
-// Keep the existing power-plane approximation for the power clients below.
-// An unrecognized plane must not silently select IOService.
-int plane_bit(const std::string& plane) {
-  return plane == "IOPower" ? 1 : registered_plane_bit(plane);
 }
 
 std::vector<int> children_in(int i, int bit) {
@@ -2166,42 +2162,6 @@ std::vector<int> children_in(int i, int bit) {
   for (int c : g_nodes[i].children)
     if ((g_nodes[c].planes & bit) && published(g_nodes[c])) r.push_back(c);
   return r;
-}
-
-// IORegistryIterator::getNextObjectRecursive visits a child's subtree
-// before its next sibling. The same order determines the first property
-// found by IORegistryEntry::copyProperty. Our two planes are trees with
-// single parents, so keep just the unfinished branches, not a visited map
-// or a queue for every node. A true result stops the walk.
-template <class Visit>
-void walk_registry(int start, int bit, uint32_t options, Visit visit) {
-  if (start < 0 || !(g_nodes[start].planes & bit)) return;
-  const bool recursive = options & 1;
-  if (options & 2) {
-    for (int p = g_nodes[start].parent; p >= 0 && (g_nodes[p].planes & bit); p = g_nodes[p].parent)
-      if (visit(p) || !recursive) return;
-    return;
-  }
-  struct Cursor { int node; size_t next; };
-  std::vector<Cursor> ancestors;
-  Cursor pos{start, 0};
-  for (;;) {
-    const auto& children = g_nodes[pos.node].children;
-    if (pos.next == children.size()) {
-      if (ancestors.empty()) return;
-      pos = ancestors.back();
-      ancestors.pop_back();
-      continue;
-    }
-    int child = children[pos.next++];
-    const Node& entry = g_nodes[child];
-    if (!(entry.planes & bit) || !published(entry)) continue;
-    if (visit(child)) return;
-    if (recursive && !entry.children.empty()) {
-      if (pos.next < children.size()) ancestors.push_back(pos);
-      pos = {child, 0};
-    }
-  }
 }
 
 const std::string& effective_name(const Node& n, std::string& storage) {
@@ -2280,7 +2240,6 @@ int from_path(const std::string& path) {
     return -1;
   }
   int bit = plane_bit(plane);
-  if (!bit) return -1;
   int cur = bit == 2 ? g_dt_root : 0;
   if (cur < 0) return -1;
   if (bit == 1 && g_dt_root > 0 && g_nodes[0].children.size() == 1 &&
@@ -6530,7 +6489,10 @@ bool serve(Kobj kind, const Request& rq, ReplySpec& out) {
       std::string plane;
       if (rq.id == 2826) plane = rd.cstr();
       else if (!rd.path_string(plane, 128)) { out.ret = kIOReturnBadArgument; return true; }
-      if (!(g_nodes[node].planes & plane_bit(plane))) { out.ret = kIOReturnBadArgument; return true; }
+      if (rq.id == 2885 && !(g_nodes[node].planes & registered_plane_bit(plane))) {
+        out.ret = kIOReturnBadArgument;
+        return true;
+      }
       std::string p = path_of(node, plane);
       if (rq.id == 2826) {
         // The older io_string_t is fixed at 512 bytes including the NUL.
@@ -6554,9 +6516,7 @@ bool serve(Kobj kind, const Request& rq, ReplySpec& out) {
     }
     case 2829: {  // io_registry_entry_in_plane
       std::string plane = rd.cstr();
-      // XNU's inPlane(nullptr) asks whether an entry has a parent in any plane.
-      int bit = plane_bit(plane);
-      out.u32(node >= 0 && g_nodes[node].parent >= 0 && (!bit || (g_nodes[node].planes & bit)) ? 1 : 0);
+      out.u32(node >= 0 && (g_nodes[node].planes & plane_bit(plane)) ? 1 : 0);
       return true;
     }
     case 2871:  // io_registry_entry_get_registry_entry_id
@@ -6566,16 +6526,30 @@ bool serve(Kobj kind, const Request& rq, ReplySpec& out) {
       // child / parent iterator (plane), create_iterator(plane, options), registry_create_iterator
       std::string plane = rd.cstr();
       int bit = plane_bit(plane);
-      if (!bit && (rq.id == 2833 || rq.id == 2806)) { out.ret = kIOReturnBadArgument; return true; }
-      // IORegistryCreateIterator starts at the registry's common root. The
-      // first IODeviceTree child is the platform, not its /chosen or /product.
-      int start = rq.id == 2806 ? 0 : node;
-      uint32_t options = rq.id == 2813 ? 0 : rq.id == 2814 ? 2 : rd.u32();
       std::vector<int> items;
-      walk_registry(start, bit, options, [&](int entry) {
-        items.push_back(entry);
-        return false;
-      });
+      if (rq.id == 2813 && node >= 0) items = children_in(node, bit);
+      if (rq.id == 2814 && node >= 0 && g_nodes[node].parent >= 0) items.push_back(g_nodes[node].parent);
+      if (rq.id == 2833 || rq.id == 2806) {
+        uint32_t options = rd.u32();
+        int start = rq.id == 2806 ? (bit == 2 ? g_dt_root : 0) : node;
+        if (start >= 0) {
+          if (options & 2) {  // kIORegistryIterateParents
+            for (int p = g_nodes[start].parent; p >= 0; p = g_nodes[p].parent) {
+              if (g_nodes[p].planes & bit) items.push_back(p);
+              if (!(options & 1)) break;
+            }
+          } else {
+            std::vector<int> stack = children_in(start, bit);
+            while (!stack.empty()) {
+              int c = stack.front();
+              stack.erase(stack.begin());
+              items.push_back(c);
+              if (options & 1)
+                for (int k : children_in(c, bit)) stack.push_back(k);
+            }
+          }
+        }
+      }
       out.ports.push_back(iterator_port(items));
       return true;
     }
@@ -6612,11 +6586,29 @@ bool serve(Kobj kind, const Request& rq, ReplySpec& out) {
       const Value* v = node_properties(node, snapshot, &object_generation,
                                        nm == "PerformanceStatistics")
                            .get(nm.c_str());
-      if (!v && (options & 1)) {
-        walk_registry(node, registered_plane_bit(plane), options, [&](int entry) {
-          v = node_properties(entry, snapshot, nullptr, nm == "PerformanceStatistics").get(nm.c_str());
-          return v != nullptr;
-        });
+      if (options & 2) {
+        for (int c = g_nodes[node].parent; c >= 0 && !v; c = g_nodes[c].parent)
+          v = node_properties(c, snapshot, nullptr, nm == "PerformanceStatistics").get(nm.c_str());
+      } else if (options & 1) {
+        const int bit = registered_plane_bit(plane);
+        if (!v && bit && (g_nodes[node].planes & bit)) {
+          std::vector<uint8_t> visited(g_nodes.size(), 0);
+          std::deque<int> q;
+          q.push_back(node);
+          visited[static_cast<size_t>(node)] = 1;
+          while (!q.empty() && !v) {
+            int c = q.front();
+            q.pop_front();
+            for (int ch : children_in(c, bit)) {
+              if (visited[static_cast<size_t>(ch)]) continue;
+              visited[static_cast<size_t>(ch)] = 1;
+              v = node_properties(ch, snapshot, nullptr, nm == "PerformanceStatistics")
+                      .get(nm.c_str());
+              if (v) break;
+              q.push_back(ch);
+            }
+          }
+        }
       }
       if (log_services()) profile_log::registry("property", nm, v != nullptr);
       // Once a process for each: the compositor asks its display for two of them (underrun,

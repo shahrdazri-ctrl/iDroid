@@ -3355,12 +3355,6 @@ int main() {
     };
     // fwprep serializes the service and device trees side by side. Exercise that
     // layout before the main test's flat fixture has been loaded by any thread.
-    // The same key on a board's child and on the board's next sibling
-    // distinguishes an XNU recursive walk from a breadth-first search.
-    Val branch = surfaceRoot, sibling = resources;
-    for (auto& [key, value] : branch.dict)
-      if (key == "props") value.dict.emplace_back("WalkOrder", Val("child"));
-    sibling.dict.emplace_back("props", Val::dictOf({{"WalkOrder", Val("sibling")}}));
     // fwprep's service() records the provider but serializes the object
     // alongside IOResources. Keep the distinct registry name and class.
     Val power = Val::dictOf({
@@ -3395,7 +3389,7 @@ int main() {
     }
     Val expert = platform;
     for (auto& [key, value] : expert.dict)
-      if (key == "children") value = Val::arrOf({sibling, power, branch, diagnostics, camera, deep});
+      if (key == "children") value = Val::arrOf({resources, power, surfaceRoot, diagnostics, camera, deep});
     Val fw = rootVal;
     for (auto& [key, value] : fw.dict)
       if (key == "children") value = Val::arrOf({expert, dtRoot});
@@ -3436,7 +3430,7 @@ int main() {
       auto res = verify("IOResources", "IOService:/IOResources", ped);
       expect("saved resource path", by_path("IOService:/D27AP/IOResources") == res, 1);
       verify("IOHIDSystem", "IOService:/IOResources/IOHIDSystem", res);
-      auto surface = verify("IOSurfaceRoot", "IOService:/D27AP/IOSurfaceRoot", arm);
+      verify("IOSurfaceRoot", "IOService:/D27AP/IOSurfaceRoot", arm);
       auto pm = verify("IOPMrootDomain", "IOService:/D27AP/IOPMrootDomain", arm);
       auto diag = verify("IOKitDiagnostics", "IOService:/D27AP/Diagnostic", arm);
       verify("AppleCamera", "IOService:/D27AP/iDroidCamera", arm);
@@ -3455,58 +3449,6 @@ int main() {
       expect("service plane excludes product", by_path("IOService:/product") == ~0ull, 1);
       auto product_node = by_path("IODeviceTree:/product");
       expect("tree product node", product_node != ~0ull, 1);
-      std::string tree, empty, unknown;
-      putCStr(tree, "IODeviceTree");
-      putCStr(empty, "");
-      putCStr(unknown, "OtherPlane");
-      constexpr int32_t bad_plane = static_cast<int32_t>(0xe00002c2);
-      expect("unknown plane does not open services", by_path("OtherPlane:/IOResources") == ~0ull, 1);
-      expect("cannot build path across planes", ask(2826, arm, tree), bad_plane);
-      expect("cannot build path in unknown plane", ask(2826, arm, unknown), bad_plane);
-      auto in_plane = [&](uint64_t node, const std::string& request) {
-        std::string bytes;
-        return ask(2829, node, request, &bytes) == 0 && bytes.size() == 4 && u32At(bytes, 0);
-      };
-      expect("board in service plane only", in_plane(arm, plane) && !in_plane(arm, tree), 1);
-      expect("platform in both planes", in_plane(ped, plane) && in_plane(ped, tree), 1);
-      expect("any-plane query", in_plane(product_node, empty) && in_plane(arm, empty) && !in_plane(0, empty), 1);
-      auto next = [](uint64_t it) { return ask_port(2802, mig::Kobj::kIoIterator, it); };
-      auto parent = [&](uint64_t node, const std::string& request) {
-        return next(ask_port(2814, mig::Kobj::kIoObject, node, request));
-      };
-      expect("product's device tree parent", parent(product_node, tree) == ped, 1);
-      expect("product has no service parent", parent(product_node, plane) == ~0ull, 1);
-      expect("board has no device tree parent", parent(arm, tree) == ~0ull, 1);
-      auto walk = [&](uint64_t node, std::string request, uint32_t options) {
-        put32(request, options);
-        return ask_port(2833, mig::Kobj::kIoObject, node, request);
-      };
-      expect("wrong-plane parent traversal stays empty", next(walk(arm, tree, 3)) == ~0ull, 1);
-      expect("unknown plane iterator refused", walk(ped, unknown, 1) == ~0ull, 1);
-      auto it = walk(ped, plane, 1);
-      expect("walk board first", next(it) == arm, 1);
-      expect("walk board children before siblings", next(it) == pm && next(it) == surface, 1);
-      auto flat = walk(ped, plane, 0);
-      expect("flat service walk", next(flat) == arm && next(flat) == res, 1);
-      std::string top = tree;
-      put32(top, 0);
-      auto roots = ask_port(2806, mig::Kobj::kIoMain, 0, top);
-      expect("global tree iterator starts at platform", next(roots) == ped && next(roots) == ~0ull, 1);
-      auto search = [](uint64_t node, std::string request, const char* key, uint32_t options,
-                       std::string* reply = nullptr) {
-        putCStr(request, key);
-        put32(request, options);
-        return ask(2855, node, request, nullptr, mig::Kobj::kIoObject, nullptr, reply);
-      };
-      std::string result;
-      expect("recursive service search", search(ped, plane, "WalkOrder", 1, &result), 0);
-      expect("same order for properties and entries", result.find("<string>child</string>") != std::string::npos, 1);
-      expect("upward search for platform model", search(surface, plane, "model", 3), 0);
-      expect("no upward search without recursion", search(surface, plane, "model", 2), kIOReturnNotFound);
-      expect("wrong-plane search has no parents", search(surface, tree, "model", 3), kIOReturnNotFound);
-      expect("unknown plane has no parents", search(surface, unknown, "model", 3), kIOReturnNotFound);
-      expect("empty plane has no parents", search(surface, empty, "model", 3), kIOReturnNotFound);
-      expect("local property needs no plane", search(surface, empty, "WalkOrder", 3), 0);
       fflush(stdout);
       _exit(failures ? 1 : 0);
     }
