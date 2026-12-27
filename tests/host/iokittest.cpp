@@ -3430,10 +3430,34 @@ int main() {
       auto res = verify("IOResources", "IOService:/IOResources", ped);
       expect("saved resource path", by_path("IOService:/D27AP/IOResources") == res, 1);
       verify("IOHIDSystem", "IOService:/IOResources/IOHIDSystem", res);
-      verify("IOSurfaceRoot", "IOService:/D27AP/IOSurfaceRoot", arm);
+      auto surface = verify("IOSurfaceRoot", "IOService:/D27AP/IOSurfaceRoot", arm);
       auto pm = verify("IOPMrootDomain", "IOService:/D27AP/IOPMrootDomain", arm);
       auto diag = verify("IOKitDiagnostics", "IOService:/D27AP/Diagnostic", arm);
-      verify("AppleCamera", "IOService:/D27AP/iDroidCamera", arm);
+      auto capture = verify("AppleCamera", "IOService:/D27AP/iDroidCamera", arm);
+      auto next = [](uint64_t it) { return ask_port(2802, mig::Kobj::kIoIterator, it); };
+      auto children = ask_port(2813, mig::Kobj::kIoObject, arm, plane);
+      expect("published children in order", next(children) == pm && next(children) == surface &&
+             next(children) == diag && next(children) == capture, 1);
+      auto deep_child = next(children);
+      expect("child after camera", deep_child != ~0ull, 1);
+      auto recursive = plane;
+      put32(recursive, 1);
+      auto it = ask_port(2806, mig::Kobj::kIoMain, 0, recursive);
+      expect("recursive service walk retains both branches",
+             next(it) == ped && next(it) == arm && next(it) == res, 1);
+      expect("reset recursive walk", ask(2803, it, {}, nullptr, mig::Kobj::kIoIterator), 0);
+      expect("replay first entry", next(it) == ped, 1);
+      std::string location;
+      expect("visible camera counts in location", ask(2854, deep_child, plane, &location) == 0 &&
+             cstrFrom(location) == "5", 1);
+      gpu::hosted = false;
+      auto no_camera = ask_port(2833, mig::Kobj::kIoObject, arm, recursive);
+      expect("skip camera on next walk after renderer exit",
+             next(no_camera) == pm && next(no_camera) == surface &&
+             next(no_camera) == diag && next(no_camera) == deep_child, 1);
+      expect("hidden camera does not count in location", ask(2854, deep_child, plane, &location) == 0 &&
+             cstrFrom(location) == "4", 1);
+      gpu::hosted = true;
       expect("no resource alias for a board device with default metadata",
              by_path("IOService:/IOResources/iDroidCamera") == ~0ull, 1);
       expect("power service path by class", by_path("IOService:/AppleARMPE/IOPMrootDomain") == pm, 1);

@@ -25,6 +25,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <ranges>
 #include <set>
 #include <new>
 #include <span>
@@ -2157,11 +2158,12 @@ int registered_plane_bit(const std::string& plane) {
   return 0;
 }
 
-std::vector<int> children_in(int i, int bit) {
-  std::vector<int> r;
-  for (int c : g_nodes[i].children)
-    if ((g_nodes[c].planes & bit) && published(g_nodes[c])) r.push_back(c);
-  return r;
+// The child lists are fixed once the registry has loaded. Check hotplug
+// visibility as we walk them, without allocating a list for each parent.
+auto children_in(int i, int bit) {
+  return g_nodes[i].children | std::views::filter([bit](int c) {
+    return (g_nodes[c].planes & bit) && published(g_nodes[c]);
+  });
 }
 
 const std::string& effective_name(const Node& n, std::string& storage) {
@@ -6475,9 +6477,11 @@ bool serve(Kobj kind, const Request& rq, ReplySpec& out) {
       std::string plane = rd.cstr();
       int parent = g_nodes[node].parent;
       if (parent < 0) { out.ret = kIOReturnNotFound; return true; }
-      std::vector<int> sib = children_in(parent, plane_bit(plane));
       size_t k = 0;
-      while (k < sib.size() && sib[k] != node) ++k;
+      for (int sibling : children_in(parent, plane_bit(plane))) {
+        if (sibling == node) break;
+        ++k;
+      }
       char loc[16];
       snprintf(loc, sizeof loc, "%zu", k + 1);
       out.cstr(loc, strlen(loc) + 1);
@@ -6527,7 +6531,8 @@ bool serve(Kobj kind, const Request& rq, ReplySpec& out) {
       std::string plane = rd.cstr();
       int bit = plane_bit(plane);
       std::vector<int> items;
-      if (rq.id == 2813 && node >= 0) items = children_in(node, bit);
+      if (rq.id == 2813 && node >= 0)
+        for (int child : children_in(node, bit)) items.push_back(child);
       if (rq.id == 2814 && node >= 0 && g_nodes[node].parent >= 0) items.push_back(g_nodes[node].parent);
       if (rq.id == 2833 || rq.id == 2806) {
         uint32_t options = rd.u32();
@@ -6539,14 +6544,12 @@ bool serve(Kobj kind, const Request& rq, ReplySpec& out) {
               if (!(options & 1)) break;
             }
           } else {
-            std::vector<int> stack = children_in(start, bit);
-            while (!stack.empty()) {
-              int c = stack.front();
-              stack.erase(stack.begin());
-              items.push_back(c);
-              if (options & 1)
-                for (int k : children_in(c, bit)) stack.push_back(k);
-            }
+            // Keep the guest's existing level order. The unvisited tail
+            // of the result is the queue. Use indices across reallocations.
+            for (int child : children_in(start, bit)) items.push_back(child);
+            if (options & 1)
+              for (size_t i = 0; i < items.size(); ++i)
+                for (int child : children_in(items[i], bit)) items.push_back(child);
           }
         }
       }
@@ -6605,7 +6608,7 @@ bool serve(Kobj kind, const Request& rq, ReplySpec& out) {
               v = node_properties(ch, snapshot, nullptr, nm == "PerformanceStatistics")
                       .get(nm.c_str());
               if (v) break;
-              q.push_back(ch);
+              if (!g_nodes[ch].children.empty()) q.push_back(ch);
             }
           }
         }
