@@ -256,9 +256,14 @@ func TestInstalledAccountServices(t *testing.T) {
 		}
 		seen[label] = true
 		job, _ := after[key].(map[string]any)
-		if job["Label"] != label || jobProgram(job) != jobProgram(source) || overrides[label] == true ||
-			!reflect.DeepEqual(job["MachServices"], source["MachServices"]) {
-			t.Errorf("%s missing, disabled or changed", label)
+		if overrides[label] == true {
+			t.Errorf("%s disabled", label)
+		}
+		for _, attr := range []string{"Label", "Program", "ProgramArguments", "UserName", "GroupName",
+			"Disabled", "_LimitLoadToDeviceTree", "MachServices"} {
+			if !reflect.DeepEqual(job[attr], source[attr]) {
+				t.Errorf("%s changed %s", label, attr)
+			}
 		}
 		if slices.Contains(storeDownloadClients, label) {
 			events, _ := job["LaunchEvents"].(map[string]any)

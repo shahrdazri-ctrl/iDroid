@@ -803,9 +803,6 @@ func intactAccountJobs(live, original map[string]any, appCryptex bool) bool {
 		source, _ := value.(map[string]any)
 		label, _ := source["Label"].(string)
 		program := jobProgram(source)
-		if !appCryptex && strings.HasPrefix(program, appCryptexPrefix) {
-			continue
-		}
 		client := slices.Contains(storeDownloadClients, label)
 		if !client && !slices.Contains(storeDownloadServices, label) &&
 			label != "com.apple.accountsd" && label != "com.apple.amsaccountsd" &&
@@ -813,10 +810,23 @@ func intactAccountJobs(live, original map[string]any, appCryptex bool) bool {
 			!strings.HasSuffix(program, "/AuthenticationServicesAgent") {
 			continue
 		}
+		if !appCryptex && strings.HasPrefix(program, appCryptexPrefix) &&
+			!launchdCoreKeepLabels[label] && !launchdEagerLabels[label] {
+			// Match pruneLaunchdDocWith in both directions. Publishing the
+			// endpoint of a missing helper leaves its clients waiting for it.
+			if _, stale := live[key]; stale {
+				return false
+			}
+			continue
+		}
 		job, _ := live[key].(map[string]any)
-		if job["Label"] != label || jobProgram(job) != program ||
-			!reflect.DeepEqual(job["MachServices"], source["MachServices"]) {
-			return false
+		// Check the executable and its arguments separately. A job can
+		// name the expected binary but lose its mode, user or restrictions.
+		for _, attr := range []string{"Label", "Program", "ProgramArguments", "UserName", "GroupName",
+			"Disabled", "_LimitLoadToDeviceTree", "MachServices"} {
+			if !reflect.DeepEqual(job[attr], source[attr]) {
+				return false
+			}
 		}
 		if client {
 			events, _ := job["LaunchEvents"].(map[string]any)
@@ -835,7 +845,8 @@ func intactAccountJobs(live, original map[string]any, appCryptex bool) bool {
 // .orig is the recovery copy. An unchanged, verified live table must still
 // boot even if the recovery copy has since become unreadable.
 func checkedLaunchdStamp(version string, raw []byte) string {
-	return version + launchdChecksum(raw)
+	// Recheck older tables once without forcing a clean root to be rewritten.
+	return "jobs-v2\n" + version + launchdChecksum(raw)
 }
 
 // pruneLaunchdCache rewrites /System/Library/xpc/launchd.plist (the firmware's sole job

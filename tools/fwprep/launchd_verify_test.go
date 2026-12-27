@@ -11,7 +11,8 @@ import (
 )
 
 func TestRepairMissingAccountJobs(t *testing.T) {
-	for _, kind := range []string{"missing", "endpoints", "program", "missing-devicecheck", "unrelated"} {
+	for _, kind := range []string{"missing", "endpoints", "program", "arguments", "disabled", "user",
+		"device-requirements", "missing-devicecheck", "stale-agent", "unrelated"} {
 		t.Run(kind, func(t *testing.T) {
 			root := t.TempDir()
 			xpc := filepath.Join(root, "System/Library/xpc")
@@ -19,12 +20,15 @@ func TestRepairMissingAccountJobs(t *testing.T) {
 				t.Fatal(err)
 			}
 			cache := filepath.Join(xpc, "launchd.plist")
-			job := map[string]any{"Label": "com.apple.appstored",
+			job := map[string]any{"Label": "com.apple.appstored", "ProgramArguments": []any{"fixture", "-service"},
 				"Program": "/usr/libexec/fixture", "MachServices": map[string]any{"fixture.store": true}}
 			device := map[string]any{"Label": "com.apple.devicecheckd", "Program": "/usr/libexec/fixture-dc",
 				"MachServices": map[string]any{"fixture.device": true}, "UserName": "mobile",
 				"_LimitLoadToDeviceTree": map[string]any{"fixture": true}}
-			jobs := map[string]any{"store": job, "device": device, "other": map[string]any{"Label": "example.native"}}
+			agent := map[string]any{"Label": "fixture.agent",
+				"ProgramArguments": []any{appCryptexPrefix + "usr/libexec/AuthenticationServicesAgent"}}
+			jobs := map[string]any{"store": job, "device": device, "agent": agent,
+				"other": map[string]any{"Label": "example.native"}}
 			if err := writePlist(cache, map[string]any{"LaunchDaemons": jobs}); err != nil {
 				t.Fatal(err)
 			}
@@ -42,8 +46,18 @@ func TestRepairMissingAccountJobs(t *testing.T) {
 				delete(live["store"].(map[string]any), "MachServices")
 			case "program":
 				live["store"].(map[string]any)["Program"] = "/usr/libexec/wrong"
+			case "arguments":
+				live["store"].(map[string]any)["ProgramArguments"] = []any{"fixture"}
+			case "disabled":
+				live["store"].(map[string]any)["Disabled"] = true
+			case "user":
+				delete(live["device"].(map[string]any), "UserName")
+			case "device-requirements":
+				delete(live["device"].(map[string]any), "_LimitLoadToDeviceTree")
 			case "missing-devicecheck":
 				delete(live, "device")
+			case "stale-agent":
+				live["agent"] = agent
 			case "unrelated":
 				live["added"] = map[string]any{"Label": "example.extra"}
 			}
@@ -52,6 +66,17 @@ func TestRepairMissingAccountJobs(t *testing.T) {
 			}
 			if !validBinaryPlist(cache) {
 				t.Fatal("a syntactically valid, changed table must reach the semantic check")
+			}
+			if kind == "stale-agent" {
+				// The older check skipped an absent App cryptex unconditionally.
+				raw, err := os.ReadFile(cache)
+				if err != nil {
+					t.Fatal(err)
+				}
+				old := launchdPruneStamp(root) + launchdChecksum(raw)
+				if err := os.WriteFile(filepath.Join(xpc, ".launchd.checked"), []byte(old), 0644); err != nil {
+					t.Fatal(err)
+				}
 			}
 			for range 2 {
 				if err := pruneLaunchdCache(root); err != nil {
@@ -63,6 +88,9 @@ func TestRepairMissingAccountJobs(t *testing.T) {
 				}
 				if !reflect.DeepEqual(got["device"], device) {
 					t.Fatal("DeviceCheck service or its device restrictions changed")
+				}
+				if _, stale := got["agent"]; stale {
+					t.Fatal("registered a missing authentication agent on an offline root")
 				}
 				if kind == "unrelated" && got["added"] == nil {
 					t.Fatal("lost unrelated job")
@@ -80,7 +108,8 @@ func TestAccountJobsRespectOfflineRoots(t *testing.T) {
 	original := map[string]any{"auth": map[string]any{
 		"Label": "fixture.auth", "ProgramArguments": []any{appCryptexPrefix + "usr/libexec/AuthenticationServicesAgent"},
 	}}
-	if !intactAccountJobs(nil, original, false) || intactAccountJobs(nil, original, true) {
+	if !intactAccountJobs(nil, original, false) || intactAccountJobs(nil, original, true) ||
+		intactAccountJobs(original, original, false) || !intactAccountJobs(original, original, true) {
 		t.Fatal("authentication agent availability did not follow the App cryptex")
 	}
 }
