@@ -822,6 +822,20 @@ public class AppleAppsTest {
         assertFalse(old.contains(normal));
     }
 
+    @Test public void onlyOfferTestFlightPageWhenIosHasTheStore() throws IOException {
+        prepare();
+        Application app = RuntimeEnvironment.getApplication();
+        NetworkCheck check = pendingCheck();
+        String store = app.getString(R.string.apple_store_help);
+        String page = app.getString(R.string.apple_testflight_help);
+        for (String local : new String[]{"++-", "+--", "+?-", "+++", "++?"}) {
+            String result = ReflectionHelpers.callInstanceMethod(check, "appleReport",
+                    ClassParameter.from(Context.class, app), ClassParameter.from(String.class, "A" + local + "++++"));
+            assertEquals(local, local.charAt(1) == '-', result.contains(store));
+            assertEquals(local, "++-".equals(local), result.contains(page));
+        }
+    }
+
     @Test public void oldAppleServiceReportDoesNotFollowAnIphoneRestart() throws IOException {
         prepare();
         MainActivity activity = Robolectric.buildActivity(MainActivity.class).get();

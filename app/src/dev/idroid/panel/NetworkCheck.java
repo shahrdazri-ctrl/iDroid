@@ -250,8 +250,11 @@ final class NetworkCheck {
             if (NetworkReport.routeIssue(codes)) details += "\n\n" + c.getString(R.string.apple_path_help);
         }
         if (codes.charAt(0) == '-') details += "\n\n" + c.getString(R.string.apple_agent_help);
+        // The catalog can answer even when the native app is missing.
+        // Only offer the TestFlight page if iOS can route it to the store.
         if (codes.charAt(1) == '-') details += "\n\n" + c.getString(R.string.apple_store_help);
-        if (codes.charAt(2) == '-') details += "\n\n" + c.getString(R.string.apple_testflight_help);
+        else if (codes.charAt(1) == '+' && codes.charAt(2) == '-')
+            details += "\n\n" + c.getString(R.string.apple_testflight_help);
         return details;
     }
 

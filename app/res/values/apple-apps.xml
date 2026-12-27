@@ -8,7 +8,7 @@
     <string name="apple_tweaks_help">Tweaks can read sign-in details and disrupt Apple services. If you enabled tweak injection, turn it off in S23 Lab → Settings → Device and restart iOS before signing in.</string>
     <string name="apple_apps">Apple Account and apps</string>
     <string name="apple_apps_detail">Find iPhone apps or open Settings, App Store or TestFlight in iOS</string>
-    <string name="apple_apps_help">In iOS Settings, tap Apple Account, then Sign In Manually or Don’t Have an Apple Account? For the store, choose Media &amp; Purchases.\n\nApple verifies sign-ins and downloads. Some services and protected apps require hardware unavailable here.</string>
+    <string name="apple_apps_help">In iOS Settings, tap Apple Account, then Sign In Manually or Don’t Have an Apple Account? For the store, choose Media &amp; Purchases.\n\nApple verifies sign-ins and downloads. S23 Lab can’t run encrypted App Store or TestFlight builds.</string>
     <string name="apple_settings">Apple Account in Settings</string>
     <string name="apple_web">Apple Account and iCloud on the web</string>
     <string name="apple_android">Open on Android</string>
@@ -29,14 +29,14 @@
     <string name="apple_report">In iOS\nSign-in helper · %1$s\nApp Store · %2$s\nTestFlight · %3$s\n\nHTTPS from iOS\naccount.apple.com · %4$s\napps.apple.com · %5$s\ntestflight.apple.com · %6$s\nwww.icloud.com · %7$s\n\nThese checks cannot confirm sign-in, device approval or permission to install an app.</string>
     <string name="apple_agent_ok">Present</string>
     <string name="apple_agent_missing">Missing</string>
-    <string name="apple_registered">Registered</string>
-    <string name="apple_unregistered">Not registered</string>
+    <string name="apple_registered">Installed</string>
+    <string name="apple_unregistered">Not installed</string>
     <string name="apple_dns">Name lookup failed</string>
     <string name="apple_offline">iOS reports no connection</string>
     <string name="apple_redirect">Redirect received</string>
     <string name="apple_agent_help">The sign-in helper is missing or incomplete. Prepare a repair on unmetered Wi-Fi, then restart iOS when ready.</string>
     <string name="apple_store_help">Check iOS Settings for Screen Time restrictions on installing apps. If the store is still missing, restart iOS to refresh its app registrations.</string>
-    <string name="apple_testflight_help">Open TestFlight from this menu to see its App Store page. On first use, finish the App Store welcome screen, then reopen the link. After installation, open your invitation in iOS.</string>
+    <string name="apple_testflight_help">Open TestFlight in this menu to request its App Store page. Beta invitations require the TestFlight app. S23 Lab can’t run encrypted App Store or TestFlight builds.</string>
     <string name="apple_link">Open an App Store or TestFlight link</string>
     <string name="apple_link_help">Review or paste an App Store listing from apps.apple.com or a public invitation from testflight.apple.com/join. You can also share the link to Send to iOS from Android. Only the app ID or invitation code goes to iOS. Review and confirm any install there.</string>
     <string name="apple_link_hint">Paste an Apple link</string>
@@ -63,7 +63,7 @@
     <string name="catalog_apps">Apps</string>
     <string name="catalog_games">Games</string>
     <string name="catalog_title">App Store listings</string>
-    <string name="catalog_help">Browse Apple’s public catalog for %1$s even if iOS shows “Cannot Connect”. Search sends the name and region to Apple. Sign-in and downloads happen in iOS.</string>
+    <string name="catalog_help">Browse Apple’s public catalog for %1$s even if iOS shows “Cannot Connect”. Searches send the name and region to Apple. This catalog can’t install apps.</string>
     <string name="catalog_hint">Enter an app name, such as TestFlight</string>
     <string name="catalog_free">Top free apps</string>
     <string name="catalog_paid">Top paid apps</string>
@@ -83,7 +83,7 @@
     <string name="catalog_review">Check price and availability in the App Store. Apple handles sign-in and downloads in iOS. Protected apps cannot run here.</string>
     <string name="catalog_web">Web page</string>
     <string name="apple_content_consent">Check the iPhone model, board and system services locally. Test TLS to itunes.apple.com, amp-api-edge.apps.apple.com, is1-ssl.mzstatic.com and apptrailers.itunes.apple.com. The hardware checks send no data to Apple.</string>
-    <string name="apple_profile_report">Local iPhone checks\nModel and board agree · %1$s\nHardware and service paths · %2$s</string>
+    <string name="apple_profile_report">Local iPhone records\nModel and board agree · %1$s\nRegistry paths found · %2$s</string>
     <string name="apple_profile_help">Save your work and restart iOS. Startup checks the local hardware records and can repair missing entries from the saved firmware.</string>
     <string name="apple_content_report">App Store connections (TLS)\nitunes.apple.com · %1$s\namp-api-edge.apps.apple.com · %2$s\nis1-ssl.mzstatic.com · %3$s\napptrailers.itunes.apple.com · %4$s</string>
 </resources>

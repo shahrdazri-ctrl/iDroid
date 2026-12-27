@@ -8,7 +8,7 @@
     <string name="apple_tweaks_help">外掛模組可能讀取登入資訊或干擾 Apple 服務。如果已啟用外掛注入，請在 S23 Lab → 設定 → 裝置中關閉，然後重新啟動 iOS 再登入。</string>
     <string name="apple_apps">Apple 帳號與 App</string>
     <string name="apple_apps_detail">尋找 iPhone App，或在 iOS 中打開「設定」、App Store 或 TestFlight</string>
-    <string name="apple_apps_help">在 iOS 的「設定」中點一下「Apple 帳號」，然後選擇「手動登入」或「沒有 Apple 帳號？」。若要管理商店帳號，請選擇「媒體與購買項目」。\n\n登入和下載須經 Apple 驗證。部分服務和受保護的 App 需要此環境不具備的硬體。</string>
+    <string name="apple_apps_help">在 iOS 的「設定」中點一下「Apple 帳號」，然後選擇「手動登入」或「沒有 Apple 帳號？」。若要管理商店帳號，請選擇「媒體與購買項目」。\n\n登入和下載須經 Apple 驗證。S23 Lab 無法執行來自 App Store 或 TestFlight 的加密 App。</string>
     <string name="apple_settings">「設定」中的 Apple 帳號</string>
     <string name="apple_web">網頁版 Apple 帳號和 iCloud</string>
     <string name="apple_android">在 Android 中開啟</string>
@@ -29,14 +29,14 @@
     <string name="apple_report">iOS 狀態\n登入輔助程式 · %1$s\nApp Store · %2$s\nTestFlight · %3$s\n\niOS 的 HTTPS 連線\naccount.apple.com · %4$s\napps.apple.com · %5$s\ntestflight.apple.com · %6$s\nwww.icloud.com · %7$s\n\n這些檢查無法確認是否已登入、裝置是否已獲核准，或是否有權安裝 App。</string>
     <string name="apple_agent_ok">存在</string>
     <string name="apple_agent_missing">遺失</string>
-    <string name="apple_registered">已註冊</string>
-    <string name="apple_unregistered">未註冊</string>
+    <string name="apple_registered">已安裝</string>
+    <string name="apple_unregistered">未安裝</string>
     <string name="apple_dns">網域名稱查詢失敗</string>
     <string name="apple_offline">iOS 回報沒有網路連線</string>
     <string name="apple_redirect">收到重新導向</string>
     <string name="apple_agent_help">登入輔助程式遺失或不完整。請在無流量限制的 Wi-Fi 環境中準備修復，再於方便時重新啟動 iOS。</string>
     <string name="apple_store_help">請檢查 iOS「設定」中「螢幕使用時間」對安裝 App 的限制。如果仍找不到商店，請重新啟動 iOS 來更新 App 註冊資訊。</string>
-    <string name="apple_testflight_help">在此選單中打開 TestFlight，前往其 App Store 頁面。首次使用時，請先完成 App Store 歡迎畫面的設定，然後重新打開連結。安裝後，在 iOS 中打開邀請。</string>
+    <string name="apple_testflight_help">在選單中選擇 TestFlight 可要求打開其 App Store 頁面。接受測試邀請需要安裝 TestFlight。S23 Lab 無法執行來自 App Store 或 TestFlight 的加密 App。</string>
     <string name="apple_link">打開 App Store 或 TestFlight 連結</string>
     <string name="apple_link_help">檢查或貼上來自 apps.apple.com 的 App 連結或來自 testflight.apple.com/join 的公開邀請。也可在 Android 中將連結分享到 iOS。只有 App ID 或邀請碼會傳到 iOS。請在 iOS 中檢查並確認安裝。</string>
     <string name="apple_link_hint">貼上 Apple 連結</string>
@@ -63,7 +63,7 @@
     <string name="catalog_apps">App</string>
     <string name="catalog_games">遊戲</string>
     <string name="catalog_title">App Store 目錄</string>
-    <string name="catalog_help">即使 iOS 顯示「無法連線」，也可瀏覽 Apple 在 %1$s 的公開目錄。搜尋時會將名稱和地區傳送給 Apple。請在 iOS 中登入和下載。</string>
+    <string name="catalog_help">即使 iOS 顯示「無法連線」，也可瀏覽 Apple 在 %1$s 的公開目錄。搜尋時會將名稱和地區傳送給 Apple。無法透過此目錄安裝 App。</string>
     <string name="catalog_hint">請輸入 App 名稱，例如 TestFlight</string>
     <string name="catalog_free">免費 App 排行榜</string>
     <string name="catalog_paid">付費 App 排行榜</string>
@@ -83,7 +83,7 @@
     <string name="catalog_review">請在 App Store 中查看價格和供應情況。登入和下載由 Apple 在 iOS 中處理。受保護的 App 無法在此執行。</string>
     <string name="catalog_web">開啟網頁</string>
     <string name="apple_content_consent">在本機檢查 iPhone 機型、主機板和系統服務。測試與 itunes.apple.com、amp-api-edge.apps.apple.com、is1-ssl.mzstatic.com 和 apptrailers.itunes.apple.com 的 TLS 連線。硬體檢查不會向 Apple 傳送任何資料。</string>
-    <string name="apple_profile_report">iPhone 本機檢查\n機型與主機板資訊一致 · %1$s\n硬體與服務路徑 · %2$s</string>
+    <string name="apple_profile_report">iPhone 本機記錄\n機型與主機板資訊一致 · %1$s\n找到登錄檔路徑 · %2$s</string>
     <string name="apple_profile_help">請儲存工作並重新啟動 iOS。啟動時會檢查本機硬體記錄，並可從已儲存的韌體中修復遺漏的項目。</string>
     <string name="apple_content_report">App Store 連線（TLS）\nitunes.apple.com · %1$s\namp-api-edge.apps.apple.com · %2$s\nis1-ssl.mzstatic.com · %3$s\napptrailers.itunes.apple.com · %4$s</string>
 </resources>
