@@ -48,13 +48,25 @@ inline const char* registry_group(std::string_view key) {
       key == "AppleSmartBattery") return "power";
   if (key == "IOMobileFramebufferShim" || key == "IOFramebuffer" ||
       key == "IODisplay" || key == "display-scale") return "display";
-  if (key == "IOAccelerator" || key == "IOGPU" || key == "AGXAccelerator") return "graphics";
+  if (key == "IOResources") return "resources";
+  if (key == "AGXAccelerator") return "agx";
+  if (key == "IOAccelerator" || key == "IOGPU" || key == "IOGraphicsAccelerator2" ||
+      key == "IOAcceleratorES") return "graphics";
   return "other";
 }
 
 inline const char* path_group(std::string_view path) {
   if (path.starts_with("IOPower:")) return "power";
-  if (path.starts_with("IOService:")) return "service";
+  if (path.starts_with("IOService:")) {
+    path.remove_prefix(sizeof("IOService:") - 1);
+    if (path.empty() || path == "/") return "root";
+    if (!path.starts_with('/')) return "relative";
+    auto first = path.substr(0, path.find('/', 1));
+    if (first == "/IOResources") return "resources";
+    if (first == "/AppleARMPE" || first == "/IOPlatformExpertDevice" ||
+        first == "/device-tree" || first == "/D27AP") return "platform";
+    return "service";
+  }
   if (!path.starts_with("IODeviceTree:")) return "other";
   path.remove_prefix(sizeof("IODeviceTree:") - 1);
   if (path.empty() || path == "/") return "root";

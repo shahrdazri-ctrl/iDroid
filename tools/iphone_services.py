@@ -157,7 +157,7 @@ SYSTEM_QUERY = re.compile(
     rb"\[profile ([1-9])\] sysctl (model|release|memory|feature|cluster[01]?|cores|clock|cpu|cache|other) ([0-9]{1,3})\n")
 REGISTRY_QUERY = re.compile(
     rb"\[profile ([1-9])\] (match|property|path) (model|platform|network|storage|power|display|graphics|"
-    rb"service|root|relative|chosen|cpu|options|peripheral|tree|other) ([01])\n")
+    rb"agx|resources|service|root|relative|chosen|cpu|options|peripheral|tree|other) ([01])\n")
 
 
 def profile_sample(line):
