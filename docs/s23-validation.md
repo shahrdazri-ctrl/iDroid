@@ -7,6 +7,49 @@ after merging upstream `28f0e57`.
 For first setup, keeping an existing installation and running the guest apps,
 see [sideload testing](sideload-testing.md).
 
+## Current App Store results
+
+On build `2d65a4e4`, long-press S23 Lab and choose **Find apps** or
+**App Store listings**. This opens the public catalog in S23 Lab’s Android
+settings, with the iOS guest stopped or running. **Web page** opens
+a browser chooser. **Open in iOS** requires a configured iPhone and
+uses the existing link review. No Apple Account credentials enter this
+catalog.
+
+| Check | Result |
+| --- | --- |
+| [Android 16 emulator](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/52037253859/job/160897566652) | Apple returned 25 free and 25 paid chart entries, ten results per search, and one result per fixed TestFlight and GarageBand ID. Both IDs, publishers, details and iPhone commands matched. |
+| Regional product lookups | On Linux, the production Java catalog also fetched both products for the UK, Japan, Germany and France. All eight replies matched the Apple developer name, fixed ID and regional URL. Each supplied a price, minimum OS, size, version and category. |
+| Regional web pages | A Linux HTTP client with an Android user agent checked Today, Apps, Games, TestFlight and GarageBand for the US, UK and Japan. All 15 pages returned HTTP 200 and regional product links or the requested app. |
+| [App Finder in iOS](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/52036559199/job/160897515236) | The unencrypted IPA installed and launched. The guest displayed Top Free and Top Paid, the TestFlight suggestion, the search result and Apple’s free TestFlight details. The test stopped at the details page. The tested IPA matched the one in the APK byte for byte. |
+| [App Finder web menu](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/52033774635/job/160893617396) | The test recognized the Web control and saw the names of all three sections. It could not verify the complete menu, so it did not select Today. |
+| [Native store and account](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/52030901766/job/160884115286) | The public lookup confirmed TestFlight was free. The iOS links and account shortcut reached a connection error. Apple Media Services reported error 12 with “Failed to fetch hardware info” during these steps. There was no verified Get button, installation or launch. |
+
+The Android emulator kept its test file and app UID when replacing a
+lower-version fixture signed in the same job. The iPhone 14 setup guide
+appeared at 1440 × 3088, 1080 × 2316 and 720 × 1544. All 66 pipe and
+IPA checks and 32 camera orientation checks passed. All 86 Robolectric
+UI tests passed on Android 16 and 17, including a repeat with the full
+APK’s resources and bundled App Finder IPA. Separately, 51 host tests
+exercised IPA validation and staging. No test used a physical Galaxy
+S23 Ultra.
+
+Two signed-out iPhone 14 sessions used the same revision, `1ed87cf1`.
+The [standard guest](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/52034837729/job/160891777623)
+recorded 60 failed FairPlay service lookups by store clients and stopped
+at an error on the introduction. The [comparison guest](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/52034860440/job/160895343696)
+registered the original firmware job on demand. The lookup failures
+disappeared, but none of 22 observations identified usable controls.
+Both guests could fetch the public TestFlight record. The counts describe
+log entries and screen reads. They do not identify a missing device
+property or prove that any particular request failed.
+
+The shipped configuration retains the [upstream service policy](../tools/fwprep/launchd.go).
+The [guest loader](../kernel/loader.cpp) rejects executables with
+[App Store encryption](../kernel/macho.h). The guest has no support
+for running those protected binaries. Native account approval and
+downloads remain unverified. Neither GarageBand nor TestFlight ran.
+
 ## Apple Account and apps on ARM64 Linux
 
 The [first StoreKit run](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/51930166253)
@@ -440,13 +483,19 @@ and do not involve an Apple Account.
 
 ### Public browsing from iOS
 
-The [App Finder chart test](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/52028702817/job/160874743459)
+The [initial App Finder chart test](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/52028702817/job/160874743459)
 installed the regular, unencrypted App Finder IPA through the iPhone
 inbox. Both Top Free and Top Paid showed at least three names from the
 corresponding public Apple feed in two reads of each page. Search showed
 the TestFlight and GarageBand suggestions. The test did not confirm a
 tap on a suggestion, results or product details. This separate app cannot
 confirm sign-in or install apps from the App Store.
+
+The [later run](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/52036559199/job/160897515236)
+discarded screen reads during a loading transition. It confirmed both
+charts, selected **Search → TestFlight**, matched Apple and Free on the
+result row, and confirmed the app’s version and iOS requirement on the
+details screen. No input was sent from that screen.
 
 ### Public browsing from Android
 
