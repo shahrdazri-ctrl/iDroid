@@ -41,17 +41,23 @@ static int interval_ctl(unsigned op, uint64_t id, void* p, size_t n) {
 static void invalid_groups(void) {
   struct { uint64_t id; mach_port_t port; uint32_t flags; } info = {0, 0, 1};
   uint64_t timing[5] = {0};
+  // os_workgroup_interval_start in the iOS guest calls operation 6
+  // with a 96-byte argument, separate from the older NOTIFY above.
+  uint64_t instance[12] = {0};
   check(interval_ctl(4, 1, &info, sizeof info) == EINVAL, "create refuses an existing id");
   check(interval_ctl(5, mach_task_self(), NULL, 0) == EINVAL, "task port cannot join a work group");
   check(interval_ctl(4, 0, &info, sizeof info) == 0 && MACH_PORT_VALID(info.port), "make joinable interval");
   if (!MACH_PORT_VALID(info.port)) return;
   check(interval_ctl(3, info.id, timing, sizeof timing) == EINVAL, "no notification before the first join");
+  check(interval_ctl(6, info.id, instance, sizeof instance) == EINVAL, "no interval start before the first join");
   check(interval_ctl(5, info.port, &info, 0) == EINVAL, "join has no parameter buffer");
   check(interval_ctl(5, info.port, NULL, 0) == 0, "join a live work group");
   check(interval_ctl(3, info.id + 1, timing, sizeof timing) == EINVAL, "notification must name the joined interval");
   check(interval_ctl(3, info.id, timing, sizeof timing) == 0, "notify on a joined render thread");
   check(interval_ctl(3, info.id, timing, sizeof timing - 1) == EINVAL, "no partial audio notification");
   check(interval_ctl(3, info.id, (void*)1, sizeof timing) == EFAULT, "notification requires readable times");
+  check(interval_ctl(6, info.id, instance, sizeof instance - 1) == EINVAL, "no partial interval instance");
+  check(interval_ctl(6, info.id, (void*)1, sizeof instance) == EFAULT, "interval instance must be readable");
   check(interval_ctl(10, info.port, timing, 31) == EINVAL, "name needs a full buffer");
   check(interval_ctl(11, info.port, timing, 4) == EINVAL, "workload needs a full header");
   check(interval_ctl(5, 0, NULL, 0) == 0, "leave with the null port");
@@ -90,6 +96,8 @@ static void* member(void* p) {
       r = os_workgroup_interval_start(interval, start, start + ticks, NULL);
       check(r == 0, "begin a 256-frame audio buffer");
       if (r) break;
+      r = os_workgroup_interval_update(interval, start + 2 * ticks, NULL);
+      check(r == 0, "extend the buffer deadline");
       r = os_workgroup_interval_finish(interval, NULL);
       check(r == 0, "finish the audio buffer");
       if (r) break;

@@ -691,6 +691,19 @@ bool misc_call(Ctx& c, int n, const uint64_t* a, Sys* out) {
           *out = Sys::ok();
           return true;
         }
+        case 6:
+        case 7:
+        case 8: {
+          // Interval instances (start, update and finish) are separate
+          // from NOTIFY. The iOS 27 workgroup guest uses a 96-byte
+          // record at start. libdispatch bounds the lifetime of each
+          // instance. Treat the timing as advisory on Android, without
+          // interpreting private fields or changing the render policy.
+          uint64_t instance[12];
+          if (!current || !a[2] || a[3] < sizeof instance) { *out = Sys::fail(d::EINVAL_); return true; }
+          *out = copy_in(instance, a[2], sizeof instance) ? Sys::ok() : Sys::fail(d::EFAULT_);
+          return true;
+        }
         case 9: {  // GET_FLAGS: id is the port's name
           uint32_t flags;
           if (!a[2] || a[3] < sizeof(CreateParams) || !ipc::work_interval_id(port, &flags)) {
