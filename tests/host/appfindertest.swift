@@ -11,8 +11,18 @@ struct AppFinderTests {
                      "testflight.apple.com/join/code", "https://example.invalid", String(repeating: "a", count: 101)] {
             precondition((try? CatalogQuery(.search, region: "US", term: term)) == nil)
         }
-        for region in ["ZZ", "us/", "U", "ɪs", "a1", "u\u{0000}"] {
+        for region in ["ZZ", "us/", "U", "ɪs", "ß", "a1", "u\u{0000}", "../us", "US?term=test"] {
             precondition((try? CatalogQuery(.free, region: region)) == nil)
+            precondition(CatalogQuery.WebPage.today.url(region: region) == nil)
+            precondition(CatalogQuery.initialRegion(region) == "US")
+        }
+        let pages = CatalogQuery.WebPage.allCases
+        precondition(pages.map(\.id) == ["Today", "Apps", "Games"])
+        for region in ["us", "GB", "Jp", "tr", "Ca"] {
+            for (page, path) in zip(pages, ["today", "apps", "games"]) {
+                precondition(page.url(region: region)?.absoluteString ==
+                             "https://apps.apple.com/\(region.lowercased())/iphone/\(path)")
+            }
         }
         precondition(CatalogQuery.initialRegion(nil) == "US")
         precondition(CatalogQuery.initialRegion("xk") == "XK")

@@ -270,7 +270,7 @@ private final class StoreCard: ObservableObject {
     }
 }
 
-private struct WebListing: UIViewControllerRepresentable {
+struct WebListing: UIViewControllerRepresentable {
     let url: URL
     func makeUIViewController(context: Context) -> SFSafariViewController {
         SFSafariViewController(url: url)

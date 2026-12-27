@@ -23,6 +23,21 @@ struct Listing: Identifiable, Equatable {
 }
 
 struct CatalogQuery: Hashable {
+    // Apple serves the editorial pages separately from the charts.
+    // Only a region goes to Safari. Never forward a search or invitation.
+    enum WebPage: String, CaseIterable, Identifiable {
+        case today = "Today"
+        case apps = "Apps"
+        case games = "Games"
+
+        var id: String { rawValue }
+
+        func url(region: String) -> URL? {
+            guard let country = CatalogQuery.country(region) else { return nil }
+            return URL(string: "https://apps.apple.com/\(country.lowercased())/iphone/\(rawValue.lowercased())")
+        }
+    }
+
     enum Section: String, CaseIterable {
         case free = "Top Free"
         case paid = "Top Paid"
@@ -36,9 +51,14 @@ struct CatalogQuery: Hashable {
     static let maxBytes = 768 * 1024
 
     static let regions = Set(Locale.Region.isoRegions.map(\.identifier).filter { $0.utf8.count == 2 } + ["XK"])
+    private static func country(_ code: String) -> String? {
+        guard code.utf8.count == 2, code.utf8.allSatisfy({ (65...90).contains($0) || (97...122).contains($0) }),
+              regions.contains(code.uppercased()) else { return nil }
+        return code.uppercased()
+    }
+
     static func initialRegion(_ code: String?) -> String {
-        if let code = code, regions.contains(code.uppercased()) { return code.uppercased() }
-        return "US"
+        code.flatMap(country) ?? "US"
     }
 
     private static func label(_ raw: Any?, limit: Int = 160) -> String? {
@@ -53,10 +73,9 @@ struct CatalogQuery: Hashable {
     }
 
     init(_ section: Section, region: String, term: String = "") throws {
-        guard region.utf8.count == 2, region.utf8.allSatisfy({ (65...90).contains($0) || (97...122).contains($0) }),
-              Self.regions.contains(region.uppercased()) else { throw CatalogError.invalidRegion }
+        guard let country = Self.country(region) else { throw CatalogError.invalidRegion }
         self.section = section
-        self.region = region.lowercased()
+        self.region = country.lowercased()
         self.lookupID = nil
         if section == .search {
             guard let text = Self.label(term, limit: 100),

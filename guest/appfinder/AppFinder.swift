@@ -16,6 +16,7 @@ struct AppFinder: App {
 private struct BrowseView: View {
     @State private var region = CatalogQuery.initialRegion(Locale.current.region?.identifier)
     @State private var chooseRegion = false
+    @State private var webPage: CatalogQuery.WebPage?
     @State private var section = CatalogQuery.Section.free
     @State private var draft = ""
     @State private var search = ""
@@ -58,13 +59,31 @@ private struct BrowseView: View {
                         Label(region, systemImage: "globe").labelStyle(.titleAndIcon)
                     }.accessibilityLabel("Catalog region, \(region)")
                 }
-                ToolbarItem(placement: .navigationBarTrailing) {
+                ToolbarItemGroup(placement: .navigationBarTrailing) {
+                    Menu("Web") {
+                        Section("Apple’s iPhone catalog") {
+                            ForEach(CatalogQuery.WebPage.allCases) { page in
+                                Button(page.rawValue) {
+                                    typing = false
+                                    webPage = page
+                                }
+                            }
+                        }
+                    }
+                    .accessibilityLabel("Browse Apple’s website")
                     Button { reload() } label: {
                         Label("Refresh", systemImage: "arrow.clockwise")
                     }.disabled(section == .search && search.isEmpty)
                 }
             }
             .sheet(isPresented: $chooseRegion) { RegionPicker(selected: $region) }
+            .sheet(item: $webPage) { page in
+                if let url = page.url(region: region) {
+                    WebListing(url: url).ignoresSafeArea()
+                } else {
+                    Text("Choose a catalog region to open Apple’s website.").padding()
+                }
+            }
             .onChange(of: region) { _ in charts.removeAll() }
             .onChange(of: section) { _ in
                 typing = false
