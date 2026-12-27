@@ -70,6 +70,18 @@ enum { kSpeaker, kActuator, kInput, kDeviceCount };  // the devices, as the arra
 #define kMinBufferFrames 64
 #define kMaxBufferFrames 4096
 #if IDROID_AUDIO_MAC
+enum {
+  kSelBufferFrameSize = kAudioDevicePropertyBufferFrameSize,
+  kSelBufferFrameSizeRange = kAudioDevicePropertyBufferFrameSizeRange,
+};
+#else
+// CoreAudio/AudioHardware.h is macOS-only in the SDK; use the standard FourCCs on iOS.
+enum {
+  kSelBufferFrameSize = 0x6673697au,       // 'fsiz'
+  kSelBufferFrameSizeRange = 0x66737a23u,  // 'fsz#'
+};
+#endif
+#if IDROID_AUDIO_MAC
 #define kDefaultBufferFrames 512
 #define kSafetyOffsetFrames 128
 #define kMinVolumeDB (-96.0f)
@@ -544,13 +556,13 @@ static OSStatus property(AudioObjectID object, const AudioObjectPropertyAddress*
 #else
           PUT(UInt32, index == kActuator ? 0 : kSafetyOffsetFrames);
 #endif
-        case kAudioDevicePropertyBufferFrameSize: {
+        case kSelBufferFrameSize: {
           pthread_mutex_lock(&gLock);
           UInt32 frames = gBufferFrames;
           pthread_mutex_unlock(&gLock);
           PUT(UInt32, frames);
         }
-        case kAudioDevicePropertyBufferFrameSizeRange: {
+        case kSelBufferFrameSizeRange: {
           static const AudioValueRange kRange = {(Float64)kMinBufferFrames, (Float64)kMaxBufferFrames};
           PUT(AudioValueRange, kRange);
         }
@@ -723,7 +735,7 @@ static OSStatus property(AudioObjectID object, const AudioObjectPropertyAddress*
 static bool settable(AudioObjectID object, AudioObjectPropertySelector selector) {
 #if IDROID_AUDIO_MAC
   if (object == kObjDevice)
-    return selector == kAudioDevicePropertyNominalSampleRate || selector == kAudioDevicePropertyBufferFrameSize;
+    return selector == kAudioDevicePropertyNominalSampleRate || selector == kSelBufferFrameSize;
   if (object == kObjStream)
     return selector == kAudioStreamPropertyIsActive || selector == kAudioStreamPropertyVirtualFormat ||
            selector == kAudioStreamPropertyPhysicalFormat;
@@ -734,7 +746,7 @@ static bool settable(AudioObjectID object, AudioObjectPropertySelector selector)
   if ((object == kObjInput || object == kObjMic) && !mic_available()) return false;
   if (is_apple_tv() && (object == kObjActuator || object == kObjActuatorStream)) return false;
   if (object == kObjDevice || object == kObjActuator || object == kObjInput)
-    return selector == kAudioDevicePropertyNominalSampleRate || selector == kAudioDevicePropertyBufferFrameSize;
+    return selector == kAudioDevicePropertyNominalSampleRate || selector == kSelBufferFrameSize;
   if (object == kObjStream || object == kObjActuatorStream || object == kObjMic)
     return selector == kAudioStreamPropertyIsActive || selector == kAudioStreamPropertyVirtualFormat ||
            selector == kAudioStreamPropertyPhysicalFormat;
@@ -802,7 +814,7 @@ static OSStatus SetPropertyData(AudioServerPlugInDriverRef driver, AudioObjectID
       return *(const Float64*)inData == kSampleRate ? kAudioHardwareNoError : kAudioHardwareIllegalOperationError;
     case kAudioStreamPropertyIsActive:
       return kAudioHardwareNoError;
-    case kAudioDevicePropertyBufferFrameSize: {
+    case kSelBufferFrameSize: {
       if (inDataSize != sizeof(UInt32)) return kAudioHardwareBadPropertySizeError;
       UInt32 frames = *(const UInt32*)inData;
       if (frames < kMinBufferFrames) frames = kMinBufferFrames;
@@ -816,7 +828,7 @@ static OSStatus SetPropertyData(AudioServerPlugInDriverRef driver, AudioObjectID
       pthread_mutex_unlock(&gLock);
       if (changed && gHost) {
         static const AudioObjectPropertyAddress addr = {
-            kAudioDevicePropertyBufferFrameSize, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain};
+            kSelBufferFrameSize, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain};
         gHost->PropertiesChanged(gHost, object, 1, &addr);
       }
       return kAudioHardwareNoError;
