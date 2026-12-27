@@ -364,6 +364,10 @@ request outcome, volume, sample rate, buffer size and iOS output latency
 estimate. The latency estimate excludes the Android playback path.
 The calibration compares the right channel to an inverted copy of the
 left at half amplitude, reporting relative gain and phase errors at 997 Hz.
+An irregular cycle differs from the expected crossing period by more
+than three samples. A silent interval requires at least 96 consecutive
+frames (2 ms) within one 16-bit step of zero in both channels, between
+the first and last loud samples. The test reports the longest such interval.
 Check the independent tones on the host as well as
 the channel count reported by iOS. A low-level report includes the
 left channel peak when the entire recording on that channel stayed at or

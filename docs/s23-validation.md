@@ -870,9 +870,11 @@ a device measurement.
 
 In the [three-boot audio comparison](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/52009532433/job/160815230502)
 the test app requested a 256-frame buffer on the third launch. iOS
-reported 256 frames at 48 kHz with 7 ms output latency, but the speaker
-capture had 518 gaps and missed one of the two independent tones.
-The two runs at 1,024 frames had zero gaps. Measurement mode separated
+reported 256 frames at 48 kHz with 7 ms output latency. The speaker
+capture had 518 irregular cycles and missed one of the two independent
+tones. That test measured the time between positive zero crossings.
+It did not measure silence. The two runs at 1,024 frames had no
+irregular cycles. Measurement mode separated
 the channels better than the default but produced a quiet signal. These
 are software guest results on a shared Linux runner. The Android defaults
 do not force a smaller buffer in AVAudioSession.

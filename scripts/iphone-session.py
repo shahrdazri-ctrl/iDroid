@@ -1404,9 +1404,20 @@ def audio_signal(pcm, bits, *, threshold=.01):
     first = last = None
     previous = 0
     crossings, stereo, loud = [], 0, 0
+    quiet, silences = 0, []
+    floor = scale / 32768
     for i, (l, r) in enumerate(frames):
         if not math.isfinite(l) or not math.isfinite(r):
             return "invalid"
+        # An irregular cycle need not mean that samples were missing.
+        # Count at least 2 ms of digital silence in both channels. Keep
+        # padding outside the audible part of the tone out of the count.
+        if first is not None and abs(l) <= floor and abs(r) <= floor:
+            quiet += 1
+        else:
+            if quiet >= 96:
+                silences.append((i, quiet))
+            quiet = 0
         if abs(l) > threshold * scale:
             if first is None:
                 first = i
@@ -1424,10 +1435,12 @@ def audio_signal(pcm, bits, *, threshold=.01):
         return "no cycles"
     duration = (last - first) / 48000
     hz = (len(cycles) - 1) * 48000 / (cycles[-1] - cycles[0])
-    breaks = sum(abs((b - a) - 48000 / 997) > 3 for a, b in zip(cycles, cycles[1:]))
-    ok = 1.90 < duration < 2.1 and abs(hz - 997) < 2 and not breaks and stereo > .95 * loud
+    irregular = sum(abs((b - a) - 48000 / 997) > 3 for a, b in zip(cycles, cycles[1:]))
+    gaps = [length for end, length in silences if end <= last]
+    ok = 1.90 < duration < 2.1 and abs(hz - 997) < 2 and not irregular and not gaps and stereo > .95 * loud
     return (f"{'ok' if ok else 'unexpected'}  {duration:.3f} s  {hz:.1f} Hz  "
-            f"{breaks} gaps  stereo {stereo / loud:.1%}  {bits} bit")
+            f"{irregular} irregular cycles  {len(gaps)} silent intervals  "
+            f"longest {max(gaps, default=0) / 48:.2f} ms  stereo {stereo / loud:.1%}  {bits} bit")
 
 
 def tone_components(pcm, bits, *frequency):

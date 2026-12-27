@@ -693,6 +693,16 @@ class SessionTest(unittest.TestCase):
         pcm32 = b"".join(struct.pack("<ff", .18 * x, -.09 * x) for x in wave)
         for bits, pcm in ((16, pcm16), (32, pcm32)):
             self.assertTrue(signal(2 * pcm, bits).startswith("ok  2.000 s  997.0 Hz"))
+            size = bits // 4
+            padding = bytes(720 * size)
+            self.assertIn("0 irregular cycles  0 silent intervals", signal(padding + pcm * 2 + padding, bits))
+            # The first sample of pcm is a simultaneous zero crossing.
+            middle = signal(pcm + bytes(95 * size) + pcm, bits)
+            self.assertIn("1 silent intervals  longest 2.00 ms", middle)
+            self.assertIn("0 silent intervals", signal(pcm + bytes(94 * size) + pcm, bits))
+            right = struct.pack("<hh", 0, 32) if bits == 16 else struct.pack("<ff", 0, .001)
+            distorted = signal(pcm + right * 192 + pcm, bits)
+            self.assertIn("1 irregular cycles  0 silent intervals", distorted)
             balance = check["calibration_balance"](pcm, bits)
             self.assertRegex(balance, r"^R gain error [+-]0.0 dB  phase error 0.0 degrees$")
             self.assertTrue(signal(pcm, bits).startswith("unexpected"))
