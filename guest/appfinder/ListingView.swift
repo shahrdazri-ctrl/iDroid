@@ -91,15 +91,23 @@ struct ListingView: View {
                         }
                     }
                     Button {
+                        // A recommendation can still be loading when the
+                        // user decides to open the native store directly.
+                        card.dismiss()
                         storeLinkFailed = false
                         openURL(entry.storeURL) { accepted in
                             storeLinkFailed = !accepted
                         }
                     } label: {
-                        Label("Open in App Store", systemImage: "arrow.up.right.square")
-                            .font(.headline).frame(maxWidth: .infinity, minHeight: 32)
+                        Text("Open in App Store")
+                            .font(.headline)
+                            .foregroundStyle(.primary)
+                            .multilineTextAlignment(.center)
+                            .frame(maxWidth: .infinity, minHeight: 48)
+                            .background(.indigo.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
+                            .contentShape(Rectangle())
                     }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(.plain)
                     .disabled(sheet.busy)
                     if storeLinkFailed {
                         Text("iOS couldn’t open the App Store. Try Preview with StoreKit or view Apple’s web page.")

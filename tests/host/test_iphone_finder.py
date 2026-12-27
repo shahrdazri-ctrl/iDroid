@@ -68,7 +68,11 @@ class FinderTest(unittest.TestCase):
             label("testflight", 330, 230), label("apple", 320, 292), label("free", 296, 354)]
         row = line("open in app store", 177, 464)
         preview = line("preview with storekit", 267, 575)
-        page = title + row + preview
+        # The details below the buttons also mention the App Store.
+        # Only the standalone action can ever become a tap location.
+        detail = (line("app store", 410, 680) + line("version 4.4.1", 244, 890)
+                  + line("requires ios 16.0", 244, 980))
+        page = title + row + preview + detail
         read = mock.Mock(return_value=screen(page))
 
         def choose():
@@ -80,7 +84,9 @@ class FinderTest(unittest.TestCase):
         self.assertAlmostEqual(x, 386/800)
         self.assertAlmostEqual(y, 478/1600)
         self.tap.reset_mock()
-        for invalid in (title + preview, title + row, page + row[:1], page + [label("$1.99", 360, 330)],
+        for invalid in (title + preview + detail, title + row, page + row[:1], page + [label("$1.99", 360, 330)],
+                        title + [(*row[0][:-1], 54)] + row[1:] + preview + detail,
+                        title + row + line("open in app store", 177, 490) + preview + detail,
                         title + row[:3] + line("store", 507, 524) + preview,
                         title + row[1:] + preview, title[:-1] + row + preview, page + [label("help", 390, 464)]):
             read.return_value = screen(invalid)

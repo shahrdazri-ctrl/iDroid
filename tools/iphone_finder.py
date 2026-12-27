@@ -148,8 +148,8 @@ def report(page, mode, boxes, width, height, names):
               "try again", "couldn t load", "connection", "version", "category", "size",
               "app store", "open in app store", "apps apple com", "iphone catalog", "web",
               "apps", "games", "today", "safari", "view", "preview", "storekit") if " " + key + " " in text))
-    if page in ("suggestions", "results"):
-        for name in ("testflight", "garageband", "apple", "free"):
+    if page in ("suggestions", "results", "open-store", "preview"):
+        for name in ("testflight", "garageband", "apple", "free", "open", "preview", "storekit"):
             positions = [(int(10 * x), int(10 * y), int(b[5] // 10)) for b in boxes if words([b[0]]) == name
                          for x, y in [store.center(b, width, height)]]
             if positions:
