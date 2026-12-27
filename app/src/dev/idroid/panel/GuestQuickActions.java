@@ -159,7 +159,7 @@ final class GuestQuickActions {
             new AppRow(R.string.apple_testflight, () -> openWhenReady('T')),
             new AppRow(R.string.apple_create, () -> openWhenReady('U')),
             new AppRow(R.string.catalog_title, this::findApps),
-            new AppRow(R.string.apple_catalog, this::webCatalog),
+            new AppRow(R.string.apple_catalog, () -> openOnAndroid(ApplePage.CATALOG)),
             new AppRow(R.string.apple_link, () -> whenReady(() -> showAppleLink(null))),
             new AppRow(R.string.apple_web, this::webAccounts),
             new AppRow(R.string.apple_check, () -> whenReady(() -> NetworkCheck.showApple(activity)))
@@ -193,13 +193,22 @@ final class GuestQuickActions {
         }).setNegativeButton(android.R.string.cancel, null).show());
     }
 
-    // A public catalog, including when the iPhone is booting or signed out.
-    // Let Apple choose the storefront. Never send a product, pending share,
-    // invitation or account state along with the request to the browser.
-    private void webCatalog() {
+    private enum ApplePage {
+        CATALOG("https://apps.apple.com/"),
+        ACCOUNT("https://account.apple.com/"),
+        CREATE("https://account.apple.com/account"),
+        ICLOUD("https://www.icloud.com/");
+
+        final Uri url;
+        ApplePage(String url) { this.url = Uri.parse(url); }
+    }
+
+    // Fixed HTTPS destinations only. Keep sign-in outside the panel.
+    // Never attach a pending share, invitation or guest account data.
+    private void openOnAndroid(ApplePage page) {
         if (!active || restarting) return;
         try {
-            activity.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("https://apps.apple.com/"))
+            activity.startActivity(new Intent(Intent.ACTION_VIEW, page.url)
                     .addCategory(Intent.CATEGORY_BROWSABLE));
         } catch (ActivityNotFoundException | SecurityException blocked) {
             unavailable();
@@ -219,9 +228,24 @@ final class GuestQuickActions {
         String[] choices = {"account.apple.com", "iCloud.com"};
         track(Dialogs.builder(activity).setTitle(R.string.apple_web)
                 .setMessage(accountHelp(Kernel.generation(), R.string.apple_web_help))
+                .setNeutralButton(R.string.apple_android, (d, which) -> {
+                    close();
+                    if (active && !restarting) androidAccounts();
+                })
                 .setItems(choices, (d, which) -> {
                     close();
                     openWhenReady(which == 0 ? 'H' : 'O');
+                }).setNegativeButton(android.R.string.cancel, null).show());
+    }
+
+    private void androidAccounts() {
+        String[] choices = {"account.apple.com", activity.getString(R.string.apple_create), "iCloud.com"};
+        ApplePage[] pages = {ApplePage.ACCOUNT, ApplePage.CREATE, ApplePage.ICLOUD};
+        track(Dialogs.builder(activity).setTitle(R.string.apple_android)
+                .setMessage(R.string.apple_android_help)
+                .setItems(choices, (d, which) -> {
+                    close();
+                    openOnAndroid(pages[which]);
                 }).setNegativeButton(android.R.string.cancel, null).show());
     }
 

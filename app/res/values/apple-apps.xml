@@ -11,6 +11,8 @@
     <string name="apple_apps_help">In iOS Settings, tap Apple Account, then Sign In Manually or Don’t Have an Apple Account? For the store, choose Media &amp; Purchases.\n\nApple verifies sign-ins and downloads. Some services and protected apps require hardware unavailable here.</string>
     <string name="apple_settings">Apple Account in Settings</string>
     <string name="apple_web">Apple Account and iCloud on the web</string>
+    <string name="apple_android">Open on Android</string>
+    <string name="apple_android_help">Choose a page to open outside S23 Lab. Check the Apple or iCloud address before signing in. This signs you in on the web only. Settings and the App Store in iOS stay separate.</string>
     <string name="apple_web_help">Manage your account or access iCloud in iOS Safari. Web sign-in does not sign you in to Settings or the App Store.</string>
     <string name="apple_store">Open App Store</string>
     <string name="apple_catalog">Browse apps.apple.com in Android</string>

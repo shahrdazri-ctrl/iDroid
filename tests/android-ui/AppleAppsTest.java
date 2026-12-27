@@ -246,6 +246,51 @@ public class AppleAppsTest {
         Kernel.stats = null;
     }
 
+    @Test public void externalAccountPagesAreOptionalAndIsolatedFromIos() throws IOException {
+        prepare();
+        MainActivity activity = Robolectric.buildActivity(MainActivity.class).get();
+        PanelView panel = new PanelView(activity);
+        GuestQuickActions actions = new GuestQuickActions(activity, panel);
+        actions.setActive(true);
+        String[] labels = {"account.apple.com", activity.getString(R.string.apple_create), "iCloud.com"};
+        String[] urls = {"https://account.apple.com/", "https://account.apple.com/account", "https://www.icloud.com/"};
+        for (int i = 0; i < labels.length; i++) {
+            actions.showApps(null);
+            tap(R.string.apple_web);
+            row(R.string.apple_web_help);
+            tap(R.string.apple_android);
+            row(R.string.apple_android_help);
+            assertNull(shadowOf(activity).getNextStartedActivity());
+            assertTrue(row(labels[i]).performClick());
+            idle();
+            Intent page = shadowOf(activity).getNextStartedActivity();
+            assertNotNull(page);
+            assertEquals(Intent.ACTION_VIEW, page.getAction());
+            assertTrue(page.hasCategory(Intent.CATEGORY_BROWSABLE));
+            assertEquals(urls[i], page.getDataString());
+            assertNull(page.getExtras());
+            assertNull(page.getClipData());
+            assertNull(page.getComponent());
+            assertNull(AppleLink.fromView(page.getDataString()));
+            assertFalse(ShadowDialog.getLatestDialog().isShowing());
+        }
+        actions.showApps(null);
+        tap(R.string.apple_web);
+        tap(R.string.apple_android);
+        tap(android.R.string.cancel);
+        assertNull(shadowOf(activity).getNextStartedActivity());
+        actions.showApps(null);
+        tap(R.string.apple_web);
+        assertTrue(row("account.apple.com").performClick());
+        idle();
+        row(R.string.apple_wait);
+        assertNull(shadowOf(activity).getNextStartedActivity());
+        actions.setActive(false);
+        actions.homeReady();
+        idle();
+        assertNull(shadowOf(activity).getNextStartedActivity());
+    }
+
     @Test public void publicCatalogOpensInAndroidBeforeHomeWithNoUserData() throws IOException {
         prepare();
         MainActivity activity = Robolectric.buildActivity(MainActivity.class).get();

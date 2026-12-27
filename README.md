@@ -46,7 +46,13 @@ or open [account creation](https://account.apple.com/account) in Safari.
 If you enabled tweak injection, turn it off in **S23 Lab → Settings →
 Device** and restart iOS before signing in. Tweaks can read sign-in
 details and interfere with Apple services.
-Web sign-in and system sign-in are separate. **Check Apple services**
+For [account creation on Android](https://support.apple.com/en-us/108647),
+account management or iCloud, choose **Apple Account and iCloud on the web
+→ Open on Android**. This opens the selected Apple page outside S23 Lab,
+even before iOS has started. Web sign-in does not sign the guest in to
+Settings, the App Store or TestFlight.
+
+**Check Apple services**
 tests helper files, registrations and connectivity from inside the guest,
 including TLS to the four [Apple Account hosts](https://support.apple.com/en-gb/101555).
 It cannot establish whether Apple will authorize a sign-in.
