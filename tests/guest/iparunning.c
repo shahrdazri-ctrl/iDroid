@@ -4,9 +4,17 @@
 #include <stdio.h>
 #include <unistd.h>
 
+// Include before the fakes so this test also checks the installer's
+// declarations on an SDK without libproc.h.
+#define proc_listpids list
+#define proc_pidpath stubPath
+#include "../../guest/installer/ipa_running.h"
+#undef proc_listpids
+#undef proc_pidpath
+
 static const char *running;
 static int unavailable, zeroResult;
-static int list(uint32_t type, uint32_t arg, void *buffer, int size) {
+int list(uint32_t type, uint32_t arg, void *buffer, int size) {
   assert(type == 1 && !arg);
   if (unavailable) return unavailable - 1;
   assert(size >= 12);
@@ -17,18 +25,12 @@ static int list(uint32_t type, uint32_t arg, void *buffer, int size) {
   return 12;
 }
 
-static int stubPath(int pid, void *buffer, uint32_t size) {
+int stubPath(int pid, void *buffer, uint32_t size) {
   assert(pid != 1);
   if (pid == 99 || !running) return 0; // exited since the snapshot
   int n = snprintf(buffer, size, "%s", running);
   return zeroResult ? 0 : n;
 }
-
-#define proc_listpids list
-#define proc_pidpath stubPath
-#include "../../guest/installer/ipa_running.h"
-#undef proc_listpids
-#undef proc_pidpath
 
 int main(void) {
   const char *container = "/var/containers/Bundle/Application/ABC/";

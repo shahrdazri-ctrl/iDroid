@@ -6,6 +6,11 @@
 #include <stdint.h>
 #include <string.h>
 
+// Darwin libproc entry points used by the IPA update check. The iOS
+// SDK does not declare these in the installer's public headers.
+extern int proc_listpids(uint32_t type, uint32_t typeinfo, void *buffer, int buffersize);
+extern int proc_pidpath(int pid, void *buffer, uint32_t buffersize);
+
 // The installer runs as guest root. PROC_ALL_PIDS and proc_pidpath read the
 // guest's process table (kernel/bsd_proc.cpp), never Android's /proc.
 static inline const char *ipaContainerPath(const char *path) {
