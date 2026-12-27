@@ -53,6 +53,12 @@ final class TlsReport {
                 if ("Certificate chain too long".equals(message)) return "chain length limit";
                 if ("Path-building iteration limit exceeded".equals(message)) return "chain search limit";
                 if ("Pin verification failed".equals(message)) return "certificate pin check";
+                if (message != null && message.startsWith("Certificate blocklisted by public key: "))
+                    return "blocked certificate";
+                if (message != null && message.startsWith("Unacceptable certificate: "))
+                    return "unacceptable certificate";
+                if ("Trust anchor for certification path not found.".equals(message))
+                    return "no trust anchor";
                 certificate = true;
             }
             if (error instanceof SSLPeerUnverifiedException) return "unverified peer";

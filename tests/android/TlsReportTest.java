@@ -48,6 +48,12 @@ public final class TlsReportTest {
         check(new IOException(new CertificateException("Certificate chain too long")), true, "chain length limit");
         check(new IOException(new CertificateException("Path-building iteration limit exceeded")), true, "chain search limit");
         check(new IOException(new CertificateException("Pin verification failed")), true, "certificate pin check");
+        check(new IOException(new CertificateException("Certificate blocklisted by public key: " + detail)),
+                true, "blocked certificate");
+        check(new IOException(new CertificateException("Unacceptable certificate: " + detail)),
+                true, "unacceptable certificate");
+        check(new IOException(new CertificateException("Trust anchor for certification path not found.")),
+                true, "no trust anchor");
         check(new IOException(new CertificateExpiredException(detail)), true, "expired certificate");
         check(new IOException(new CertificateNotYetValidException(detail)), true, "early certificate");
         SSLHandshakeException outer = new SSLHandshakeException(detail);

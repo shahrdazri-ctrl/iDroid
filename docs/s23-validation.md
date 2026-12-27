@@ -616,6 +616,12 @@ layout or measure performance on an S23 Ultra.
   and Android's own resolver. The other seven passed. The iPhone guest
   uses its own TLS stack and completed this handshake in a separate Linux
   job. These comparisons do not test authentication on a Samsung phone.
+- With [explicit SNI on Android 16](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/52061838481/job/160976499335),
+  both Android paths and the Linux runner's TLS client failed certificate
+  verification for gsa.apple.com. All other Android TLS checks passed.
+  The same emulator passed the public catalog, 66 pipe and IPA checks,
+  32 camera orientation checks, synthetic streams, camera resume, music
+  startup and AudioTrack drain. The job failed its eight-host requirement.
 - In a local Linux socket test, the buffered Android DNS reader in
   `8e0cb8d7` took one receive call instead of 34 to parse eight queued
   IPv4 and IPv6 answers. With 32 answers it took two calls instead of

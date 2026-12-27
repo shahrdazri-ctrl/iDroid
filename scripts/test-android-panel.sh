@@ -136,9 +136,16 @@ try:
         with context.wrap_socket(raw, server_hostname=host):
             label = "TLS ok"
 except ssl.SSLCertVerificationError as error:
-    label = {9: "early certificate", 10: "expired certificate",
-             20: "unknown issuer", 21: "unverified chain",
-             62: "hostname mismatch"}.get(error.verify_code, "certificate check")
+    # OpenSSL's X509_V_ERR_* numbers are fixed. Never include a peer's
+    # certificate, address or an exception message in the report.
+    code = error.verify_code
+    label = {2: "unknown issuer", 9: "early certificate", 10: "expired certificate",
+             18: "self-signed leaf", 19: "untrusted root in chain",
+             20: "unknown local issuer", 21: "unverified chain",
+             23: "revoked certificate", 27: "untrusted certificate",
+             62: "hostname mismatch"}.get(code, "certificate check")
+    if type(code) is int and 0 < code < 256:
+        label += f" (X509 {code})"
 except ssl.SSLError:
     label = "TLS failure"
 except OSError:
