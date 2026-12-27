@@ -794,6 +794,76 @@ func TestRefreshRegistryRebuildsCorruptOrMissing(t *testing.T) {
 	}
 }
 
+func TestRefreshPhoneRegistryChecksBothPlanes(t *testing.T) {
+	root := t.TempDir()
+	tree := filepath.Join(t.TempDir(), "DeviceTree")
+	dt := &dtNode{props: []dtProp{
+		{name: "name", value: []byte("device-tree\x00")},
+		{name: "model", value: []byte(phoneModel + "\x00")},
+		{name: "compatible", value: []byte("D27AP\x00iPhone14,7\x00AppleARM\x00")},
+	}}
+	if err := os.WriteFile(tree, encodeDT(dt), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := installRegistry(root, tree); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(root, registryDir, registryFile)
+	original, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fresh := buildRegistry(dt, false)
+	if !phoneRegistryMatches(nodeValue(fresh), dt) {
+		t.Fatal("the initial registry failed validation")
+	}
+	fresh.children[1] = fresh.children[0]
+	if phoneRegistryMatches(nodeValue(fresh), dt) {
+		t.Fatal("two copies of the same plane accepted")
+	}
+	placeholder := &dtNode{props: slices.Clone(dt.props)}
+	placeholder.props[2].placeholder = true
+	if !phoneRegistryMatches(nodeValue(buildRegistry(placeholder, false)), placeholder) {
+		t.Fatal("a firmware placeholder would force a rebuild at every boot")
+	}
+	for _, tc := range []struct {
+		name  string
+		plane int
+		key   string
+		bad   value
+	}{
+		{"platform model absent", 0, "model", nil},
+		{"platform board wrong type", 0, "compatible", vStr("D27AP")},
+		{"tree model zeroed", 1, "model", vData(make([]byte, len(phoneModel)+1))},
+		{"tree compatible truncated", 1, "compatible", vData("D27AP\x00")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := buildRegistry(dt, false)
+			p := &r.children[tc.plane].props
+			if tc.bad == nil {
+				p.del(tc.key)
+			} else {
+				p.set(tc.key, tc.bad)
+			}
+			if err := os.WriteFile(path, serializeRegistry(nodeValue(r)), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := readRegistry(path); err != nil {
+				t.Fatal("fixture must still decode", err)
+			}
+			if made, err := refreshRegistry(root, ""); err != nil || !made {
+				t.Fatalf("damaged registry: made=%v, err=%v", made, err)
+			}
+			if got, err := os.ReadFile(path); err != nil || !bytes.Equal(got, original) {
+				t.Fatal("registry differs from initial install", err)
+			}
+			if made, err := refreshRegistry(root, ""); err != nil || made {
+				t.Fatalf("second refresh: made=%v, err=%v", made, err)
+			}
+		})
+	}
+}
+
 // The framebuffer service says it has one full-frame layer, in a registry made now and in one
 // an older fwprep made without it, which the migration gives it.
 func TestFramebufferHasOneLayer(t *testing.T) {

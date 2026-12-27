@@ -1122,6 +1122,59 @@ const (
 	registryTree  = "DeviceTree"
 )
 
+// A registry can still decode after losing a hardware property. On the
+// iPhone compare just the two copies of the firmware's model and board
+// list at the top of the registry. Leave mutable values such as the
+// configured region and all per-install settings out of this check.
+func phoneRegistryMatches(reg value, dt *dtNode) bool {
+	// dtToNodes leaves out unfilled placeholders. Only compare source
+	// data that is actually copied into both planes.
+	var model, board []byte
+	for _, p := range dt.props {
+		if !p.placeholder {
+			switch p.name {
+			case "model":
+				model = p.value
+			case "compatible":
+				board = p.value
+			}
+		}
+	}
+	if cstr(model) != phoneModel {
+		return true
+	}
+	_, roots, _ := registryNodes(reg)
+	var seen vNum
+	for _, root := range roots {
+		node, _, _ := registryNodes(root)
+		planes, _ := node.get("planes")
+		plane, _ := planes.(vNum)
+		if plane != 1 && plane != 2 {
+			continue
+		}
+		if class, _ := node.get("class"); seen&plane != 0 ||
+			(plane == 1 && class != vStr("AppleARMPE")) || (plane == 2 && class != vStr("IOService")) {
+			return false
+		}
+		seen |= plane
+		p, _ := node.get("props")
+		props, _ := p.(vDict)
+		raw, _ := props.get("model")
+		m, _ := raw.(vData)
+		if !bytes.Equal(m, model) {
+			return false
+		}
+		if len(board) > 1 && !isAllZero(board) {
+			raw, _ := props.get("compatible")
+			b, _ := raw.(vData)
+			if !bytes.Equal(b, board) {
+				return false
+			}
+		}
+	}
+	return seen == 3
+}
+
 // refreshRegistry makes the root's registry again when an older fwprep made it, or when
 // registry.bin is missing or corrupt (e.g. zero-filled after a host crash while its tiny
 // stamp survived): from the kept device tree, from a downloaded tree, or by updating the
@@ -1132,11 +1185,11 @@ func refreshRegistry(root, tree string) (bool, error) {
 	if err != nil && !os.IsNotExist(err) {
 		return false, err
 	}
-	_, regErr := readRegistry(filepath.Join(dir, registryFile))
+	reg, regErr := readRegistry(filepath.Join(dir, registryFile))
 	regOK := regErr == nil
 	dt, _, keptErr := readDeviceTree(filepath.Join(dir, registryTree))
 	if keptErr == nil {
-		if regOK && string(stamp) == stampFor(dt) {
+		if regOK && string(stamp) == stampFor(dt) && phoneRegistryMatches(reg, dt) {
 			return false, nil
 		}
 		if err := writeRegistry(root, dir, dt, nil); err != nil {

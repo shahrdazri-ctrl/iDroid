@@ -224,6 +224,18 @@ func TestInstalledAccountServices(t *testing.T) {
 	if !phoneRoot(root) || !hasAppCryptex(root) {
 		t.Fatal("expected an iPhone root with AuthenticationServicesAgent")
 	}
+	dir := filepath.Join(root, registryDir)
+	dt, _, err := readDeviceTree(filepath.Join(dir, registryTree))
+	if err != nil {
+		t.Fatal(err)
+	}
+	reg, err := readRegistry(filepath.Join(dir, registryFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if model, _ := dt.prop("model"); cstr(model) != phoneModel || !phoneRegistryMatches(reg, dt) {
+		t.Error("iPhone hardware registry disagrees with the installed device tree")
+	}
 	const cache = "System/Library/xpc/launchd.plist"
 	before := sessionPlist(t, root, cache+".orig")["LaunchDaemons"].(map[string]any)
 	after := sessionPlist(t, root, cache)["LaunchDaemons"].(map[string]any)

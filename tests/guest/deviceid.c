@@ -74,7 +74,31 @@ static int get_data_prop(io_registry_entry_t entry, CFStringRef key, uint8_t* bu
   return ok;
 }
 
+// IOKit publishes a NUL-separated list in "compatible". The first
+// item is the board. Check what an app actually sees, without logging
+// any property values.
+static int matches_hw(io_registry_entry_t entry, CFStringRef key, const char* name) {
+  uint8_t data[256];
+  size_t len;
+  char hw[64];
+  size_t n = sizeof hw;
+  return get_data_prop(entry, key, data, sizeof data, &len) &&
+         sysctlbyname(name, hw, &n, NULL, 0) == 0 && n > 1 && n <= sizeof hw && hw[n - 1] == 0 &&
+         strnlen((const char*)data, len) == n - 1 && !memcmp(hw, data, n - 1);
+}
+
+static void check_model(io_registry_entry_t entry) {
+  check(matches_hw(entry, CFSTR("model"), "hw.machine"), "registry model matches hw.machine");
+  check(matches_hw(entry, CFSTR("compatible"), "hw.model"), "registry board matches hw.model");
+}
+
 int main(void) {
+  io_service_t platform = IOServiceGetMatchingService(0, IOServiceMatching("AppleARMPE"));
+  check(platform != 0, "AppleARMPE found");
+  if (platform) {
+    check_model(platform);
+    IOObjectRelease(platform);
+  }
   io_service_t ped = IOServiceGetMatchingService(0, IOServiceMatching("IOPlatformExpertDevice"));
   check(ped != 0, "IOPlatformExpertDevice found");
 
@@ -85,6 +109,7 @@ int main(void) {
   uint8_t mlb_data[64] = {0};
   size_t mlb_data_len = 0;
   if (ped) {
+    check_model(ped);
     check(get_str_prop(ped, CFSTR("IOPlatformSerialNumber"), serial, sizeof serial) && strlen(serial) >= 8,
           "IOPlatformSerialNumber present");
     check(get_data_prop(ped, CFSTR("serial-number"), serial_data, sizeof serial_data, &serial_data_len),
