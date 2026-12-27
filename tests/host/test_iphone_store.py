@@ -572,6 +572,8 @@ class StoreTest(unittest.TestCase):
                 b"[profile 1] sysctl model 0\n[profile 3] sysctl memory 12\n"
                 b"[profile 9] match network 0\n[profile 1] property model 1\n"
                 b"[profile 1] match agx 0\n[profile 1] path resources 1\n"
+                b"[profile 1] path resource-child 0\n[profile 1] path diagnostics 1\n"
+                b"[profile 2] path input 0\n[profile 2] path diagnostics.private 0\n"
                 b"[profile 1] match agx/private 0\n[profile 1] path resources/private 1\n"
                 b"[profile 5] path other 0\n[profile 8] sysctl cpu 2\n"
                 b"[profile 1] sysctl cluster1 2\n[profile 7] path chosen 1\n[profile 8] path relative 0\n"
@@ -586,6 +588,8 @@ class StoreTest(unittest.TestCase):
                 "AppStore sysctl model ok": 1, "amsaccountsd sysctl memory short": 1,
                 "jetpackassetd registry match network absent": 1, "AppStore registry property model present": 1,
                 "AppStore registry match agx absent": 1, "AppStore registry path resources present": 1,
+                "AppStore registry path resource-child absent": 1, "AppStore registry path diagnostics present": 1,
+                "appstored registry path input absent": 1,
                 "nsurlsessiond registry path other absent": 1, "appleaccountd sysctl cpu absent": 1,
                 "AppStore sysctl cluster1 absent": 1, "akd registry path chosen present": 1,
                 "appleaccountd registry path relative absent": 1,

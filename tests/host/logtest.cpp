@@ -167,7 +167,11 @@ static void test_log_init_and_is_log_file() {
   profile_log::registry("property", "private.example", false);
   profile_log::registry("path", "IODeviceTree:/chosen/private.example", true);
   profile_log::registry("path", "IODeviceTree:private.example", false);
-  profile_log::registry("path", "IOService:/IOResources/private.example", true);
+  profile_log::registry("path", "IOService:/IOResources", true);
+  profile_log::registry("path", "IOService:/IOResources/private.example", false);
+  profile_log::registry("path", "IOService:/IOResources/IOPMrootDomain", true);
+  profile_log::registry("path", "IOService:/IOResources/IOHIDSystem/private.example", false);
+  profile_log::registry("path", "IOService:/IOResources/IOKitDiagnostics.private", false);
   profile_log::registry("path", "IOService:/IOResources.private", false);
   profile_log::registry("path", "IOService:/AppleARMPE/private.example", false);
   profile_log::registry("match", "AGXAccelerator", false);
@@ -176,7 +180,9 @@ static void test_log_init_and_is_log_file() {
   pn = read(pfd[0], pbuf, sizeof pbuf - 1);
   const char expected[] = "[profile 4] sysctl model 0\n[profile 4] sysctl other 2\n[profile 4] property other 0\n"
                           "[profile 4] path chosen 1\n[profile 4] path relative 0\n"
-                          "[profile 4] path resources 1\n[profile 4] path service 0\n[profile 4] path platform 0\n"
+                          "[profile 4] path resources 1\n[profile 4] path resource-child 0\n"
+                          "[profile 4] path power 1\n[profile 4] path input 0\n[profile 4] path resource-child 0\n"
+                          "[profile 4] path service 0\n[profile 4] path platform 0\n"
                           "[profile 4] match agx 0\n[profile 4] match graphics 1\n[profile 4] sysctl cluster1 2\n";
   check(pn == sizeof expected - 1 && !memcmp(pbuf, expected, sizeof expected - 1),
         "profile log omits private query names and all values");

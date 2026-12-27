@@ -62,7 +62,18 @@ inline const char* path_group(std::string_view path) {
     if (path.empty() || path == "/") return "root";
     if (!path.starts_with('/')) return "relative";
     auto first = path.substr(0, path.find('/', 1));
-    if (first == "/IOResources") return "resources";
+    if (first == "/IOResources") {
+      path.remove_prefix(first.size());
+      if (path.empty() || path == "/") return "resources";
+      const auto child = path.substr(1, path.find('/', 1) - 1);
+      if (child == "IOPMrootDomain" || child == "AppleSmartBattery") return "power";
+      if (child == "IOHIDSystem" || child == "IOHIDResource") return "input";
+      if (child == "IONetworkStack" || child == "IONetworkingFamily") return "network";
+      if (child == "IOKitDiagnostics" || child == "IOUserServer") return "diagnostics";
+      if (child == "IOSurfaceRoot" || child == "IOCoreSurfaceRoot") return "graphics";
+      if (child == "IODTNVRAM" || child == "IONVRAM") return "options";
+      return "resource-child";
+    }
     if (first == "/AppleARMPE" || first == "/IOPlatformExpertDevice" ||
         first == "/device-tree" || first == "/D27AP") return "platform";
     return "service";
