@@ -621,28 +621,89 @@ func hasAppCryptex(root string) bool {
 	}
 	defer f.Close()
 	agent, err := f.Stat()
-	if err != nil || !agent.Mode().IsRegular() || agent.Size() < 40 {
-		return false
-	}
+	return err == nil && agent.Mode().IsRegular() && completeAgent(f, agent.Size())
+}
+
+// Match the first in-bounds arm64 slice selected by the phone loader. The
+// public mach-o/{fat,loader}.h layouts also describe the file-backed ranges
+// of LC_SEGMENT_64. An interrupted extraction can have an intact command
+// table and still be missing some of those ranges. Do not read executable
+// contents. The limits only apply to this one firmware helper.
+func completeAgent(f io.ReaderAt, size int64) bool {
 	var h [32]byte
-	if _, err := io.ReadFull(f, h[:]); err != nil {
+	if size < 104 {
 		return false
 	}
-	// Same inexpensive truncation check as AppCryptex.present on Android.
-	// Public mach-o/{loader,fat}.h header sizes and field offsets.
+	if _, err := f.ReadAt(h[:], 0); err != nil {
+		return false
+	}
+	var start int64
 	be, le := binary.BigEndian, binary.LittleEndian
-	switch be.Uint32(h[:]) {
-	case 0xcafebabe, 0xcafebabf:
+	if magic := be.Uint32(h[:]); magic == 0xcafebabe || magic == 0xcafebabf {
 		width := int64(20)
-		if be.Uint32(h[:]) == 0xcafebabf {
+		if magic == 0xcafebabf {
 			width = 32
 		}
-		n := be.Uint32(h[4:])
-		return n > 0 && int64(n) <= (agent.Size()-8)/width
+		n := int64(be.Uint32(h[4:]))
+		if n == 0 || n > 256 || n > (size-8)/width {
+			return false
+		}
+		var arch [32]byte
+		for i := int64(0); i < n; i++ {
+			if _, err := f.ReadAt(arch[:width], 8+i*width); err != nil {
+				return false
+			}
+			if be.Uint32(arch[:]) != 0x0100000c {
+				continue
+			}
+			off, length := uint64(be.Uint32(arch[8:])), uint64(be.Uint32(arch[12:]))
+			if width == 32 {
+				off, length = be.Uint64(arch[8:]), be.Uint64(arch[16:])
+			}
+			if off > uint64(size) || length > uint64(size)-off {
+				continue
+			}
+			start, size = int64(off), int64(length)
+			break
+		}
+		if start < 8+n*width || size < 104 {
+			return false
+		}
+		if _, err := f.ReadAt(h[:], start); err != nil {
+			return false
+		}
 	}
-	n, size := le.Uint32(h[16:]), le.Uint32(h[20:])
-	return le.Uint32(h[:]) == 0xfeedfacf && le.Uint32(h[4:]) == 0x0100000c &&
-		le.Uint32(h[12:]) == 2 && n > 0 && n <= size/8 && int64(size) <= agent.Size()-32
+	n, bytes := le.Uint32(h[16:]), le.Uint32(h[20:])
+	if le.Uint32(h[:]) != 0xfeedfacf || le.Uint32(h[4:]) != 0x0100000c || le.Uint32(h[12:]) != 2 ||
+		n == 0 || n > bytes/8 || bytes > 1<<20 || int64(bytes) > size-32 {
+		return false
+	}
+	cmds := make([]byte, bytes)
+	if _, err := f.ReadAt(cmds, start+32); err != nil {
+		return false
+	}
+	covered := false
+	for ; n != 0; n-- {
+		if len(cmds) < 8 {
+			return false
+		}
+		width := le.Uint32(cmds[4:])
+		if width < 8 || width > uint32(len(cmds)) {
+			return false
+		}
+		if le.Uint32(cmds) == 0x19 {
+			if width < 72 {
+				return false
+			}
+			off, length := le.Uint64(cmds[40:]), le.Uint64(cmds[48:])
+			if length != 0 && (off > uint64(size) || length > uint64(size)-off) {
+				return false
+			}
+			covered = covered || off == 0 && length >= 32+uint64(bytes)
+		}
+		cmds = cmds[width:]
+	}
+	return covered && len(cmds) == 0
 }
 
 // A migrated phone can have a good App image but lack the System volume

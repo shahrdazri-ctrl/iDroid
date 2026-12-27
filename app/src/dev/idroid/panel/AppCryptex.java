@@ -38,21 +38,57 @@ final class AppCryptex {
         if (!agent.isFile()) return false;
         try (FileInputStream in = new FileInputStream(agent)) {
             long length = in.getChannel().size();
-            if (length < 40) return false;
+            if (length < 104) return false; // mach_header_64 + segment_command_64
             byte[] header = new byte[32];
-            new DataInputStream(in).readFully(header);
-            // Public mach-o/{loader,fat}.h layouts, as in fwprep's hasAppCryptex.
-            // Check for an interrupted extraction, without loading the executable.
+            DataInputStream source = new DataInputStream(in);
+            source.readFully(header);
+            // Match fwprep's completeAgent and the iPhone loader's first
+            // in-bounds arm64 slice. Public mach-o/{loader,fat}.h layouts.
             ByteBuffer h = ByteBuffer.wrap(header);
             int magic = h.getInt(0);
             if (magic == 0xcafebabe || magic == 0xcafebabf) {
-                int count = h.getInt(4);
-                return count > 0 && count <= (length - 8) / (magic == 0xcafebabe ? 20 : 32);
+                int count = h.getInt(4), width = magic == 0xcafebabe ? 20 : 32;
+                if (count <= 0 || count > 256 || count > (length - 8) / width) return false;
+                in.getChannel().position(8);
+                long start = 0;
+                for (int i = 0; i < count; ++i) {
+                    source.readFully(header, 0, width);
+                    if (h.getInt(0) != 0x0100000c) continue;
+                    long offset = width == 32 ? h.getLong(8) : Integer.toUnsignedLong(h.getInt(8));
+                    long size = width == 32 ? h.getLong(16) : Integer.toUnsignedLong(h.getInt(12));
+                    if (offset < 0 || size < 0 || offset > length || size > length - offset) continue;
+                    start = offset;
+                    length = size;
+                    break;
+                }
+                if (start < 8 + count * width || length < 104) return false;
+                in.getChannel().position(start);
+                source.readFully(header);
             }
             h.order(ByteOrder.LITTLE_ENDIAN);
             int count = h.getInt(16), bytes = h.getInt(20);
-            return h.getInt(0) == 0xfeedfacf && h.getInt(4) == 0x0100000c && h.getInt(12) == 2
-                    && count > 0 && count <= bytes / 8 && bytes <= length - 32;
+            if (h.getInt(0) != 0xfeedfacf || h.getInt(4) != 0x0100000c || h.getInt(12) != 2
+                    || count <= 0 || count > bytes / 8 || bytes > (1 << 20) || bytes > length - 32) return false;
+            ByteBuffer commands = ByteBuffer.allocate(bytes).order(ByteOrder.LITTLE_ENDIAN);
+            source.readFully(commands.array());
+            // A complete header alone cannot establish a complete extraction.
+            // Check every file-backed LC_SEGMENT_64, including the last one.
+            int at = 0;
+            boolean covered = false;
+            for (int i = 0; i < count; ++i) {
+                if (at > bytes - 8) return false;
+                int width = commands.getInt(at + 4);
+                if (width < 8 || width > bytes - at) return false;
+                if (commands.getInt(at) == 0x19) {
+                    if (width < 72) return false;
+                    long offset = commands.getLong(at + 40), size = commands.getLong(at + 48);
+                    if (size != 0 && (offset < 0 || size < 0 || offset > length || size > length - offset))
+                        return false;
+                    if (offset == 0 && size >= 32 + bytes) covered = true;
+                }
+                at += width;
+            }
+            return covered && at == bytes;
         } catch (IOException e) {
             return false;
         }

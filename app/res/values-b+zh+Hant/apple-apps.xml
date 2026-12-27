@@ -34,7 +34,7 @@
     <string name="apple_dns">網域名稱查詢失敗</string>
     <string name="apple_offline">iOS 回報沒有網路連線</string>
     <string name="apple_redirect">收到重新導向</string>
-    <string name="apple_agent_help">缺少登入輔助程式。請在無流量限制的 Wi-Fi 環境中準備修復，再於方便時重新啟動 iOS。</string>
+    <string name="apple_agent_help">登入輔助程式遺失或不完整。請在無流量限制的 Wi-Fi 環境中準備修復，再於方便時重新啟動 iOS。</string>
     <string name="apple_store_help">請檢查 iOS「設定」中「螢幕使用時間」對安裝 App 的限制。如果仍找不到商店，請重新啟動 iOS 來更新 App 註冊資訊。</string>
     <string name="apple_testflight_help">在此選單中打開 TestFlight，前往其 App Store 頁面。首次使用時，請先完成 App Store 歡迎畫面的設定，然後重新打開連結。安裝後，在 iOS 中打開邀請。</string>
     <string name="apple_link">打開 App Store 或 TestFlight 連結</string>

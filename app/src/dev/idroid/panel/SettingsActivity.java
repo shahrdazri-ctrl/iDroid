@@ -3850,7 +3850,7 @@ public final class SettingsActivity extends Activity {
         if (Device.current(c) == Device.PHONE) {
             File app = new File(Kernel.home(c), "root/private/preboot/Cryptexes/App");
             s.append("- Local AuthenticationServicesAgent: ")
-                    .append(AppCryptex.present(app) ? "present" : "missing or empty").append('\n');
+                    .append(AppCryptex.present(app) ? "present" : "missing or incomplete").append('\n');
             s.append("- Camera permission granted: ")
                     .append(c.checkSelfPermission(android.Manifest.permission.CAMERA)
                             == android.content.pm.PackageManager.PERMISSION_GRANTED).append('\n');

@@ -50,11 +50,22 @@ public class AppCryptexTest {
                 throw new AssertionError("empty agent");
             Files.write(file, new byte[]{1});
             if (AppCryptex.present(staging)) throw new AssertionError("truncated header");
-            ByteBuffer agent = ByteBuffer.allocate(40).order(ByteOrder.LITTLE_ENDIAN);
-            agent.putInt(0xfeedfacf).putInt(0x0100000c).putInt(0).putInt(2).putInt(1).putInt(16);
+            ByteBuffer agent = ByteBuffer.allocate(240).order(ByteOrder.LITTLE_ENDIAN);
+            agent.putInt(0xfeedfacf).putInt(0x0100000c).putInt(0).putInt(2).putInt(2).putInt(216);
             Files.write(file, agent.array());
             if (AppCryptex.present(staging)) throw new AssertionError("truncated commands");
-            agent.putInt(20, 8);
+            agent.putInt(20, 144);
+            agent.putInt(32, 0x19).putInt(36, 72).putLong(80, 192);
+            agent.putInt(104, 0x19).putInt(108, 72).putLong(144, 192).putLong(152, 48);
+            Files.write(file, java.util.Arrays.copyOf(agent.array(), 239));
+            if (AppCryptex.present(staging)) throw new AssertionError("truncated final segment");
+            agent.putLong(144, Long.MAX_VALUE);
+            Files.write(file, agent.array());
+            if (AppCryptex.present(staging)) throw new AssertionError("overflowing segment offset");
+            agent.putLong(144, 192).putInt(108, 0);
+            Files.write(file, agent.array());
+            if (AppCryptex.present(staging)) throw new AssertionError("invalid load command");
+            agent.putInt(108, 72);
             Files.write(file, agent.array());
             if (!AppCryptex.replace(app, staging, old) || !AppCryptex.present(app) || !old.isDirectory())
                 throw new AssertionError("replacement");
@@ -65,7 +76,8 @@ public class AppCryptexTest {
             Files.write(backup, agent.array());
             if (!AppCryptex.restoreBackup(app, staging, old) || !old.isDirectory())
                 throw new AssertionError("replaced a working agent");
-            Files.write(app.toPath().resolve("usr/libexec/AuthenticationServicesAgent"), new byte[40]);
+            Files.write(app.toPath().resolve("usr/libexec/AuthenticationServicesAgent"),
+                        java.util.Arrays.copyOf(agent.array(), 239));
             if (AppCryptex.plan(directory, "member.dmg", false, false, false) != AppCryptex.Repair.READY)
                 throw new AssertionError("missed local backup");
             if (!staging.mkdir() || AppCryptex.restoreBackup(app, staging, old)
@@ -74,12 +86,29 @@ public class AppCryptexTest {
             if (!AppCryptex.restoreBackup(app, staging, old) || !AppCryptex.present(app)
                     || old.exists() || AppCryptex.present(staging))
                 throw new AssertionError("failed to restore the last working agent");
-            agent.order(ByteOrder.BIG_ENDIAN).putInt(0, 0xcafebabe).putInt(4, Integer.MAX_VALUE);
-            Files.write(file, agent.array());
-            if (AppCryptex.present(staging)) throw new AssertionError("invalid fat header");
-            agent.putInt(4, 1);
-            Files.write(file, agent.array());
-            if (!AppCryptex.present(staging)) throw new AssertionError("universal agent header");
+            for (boolean wide : new boolean[] {false, true}) {
+                int second = 8 + (wide ? 32 : 20);
+                ByteBuffer fat = ByteBuffer.allocate(128 + agent.capacity());
+                fat.putInt(wide ? 0xcafebabf : 0xcafebabe).putInt(Integer.MAX_VALUE);
+                Files.write(file, fat.array());
+                if (AppCryptex.present(staging)) throw new AssertionError("invalid fat header");
+                fat.putInt(4, 2);
+                fat.position(128);
+                fat.put(agent.array());
+                if (wide) fat.putLong(second + 8, 128).putLong(second + 16, 240);
+                else fat.putInt(second + 8, 128).putInt(second + 12, 240);
+                Files.write(file, fat.array());
+                if (AppCryptex.present(staging)) throw new AssertionError("no compatible slice");
+                fat.putInt(second, 0x0100000c);
+                Files.write(file, java.util.Arrays.copyOf(fat.array(), fat.capacity() - 1));
+                if (AppCryptex.present(staging)) throw new AssertionError("truncated universal agent");
+                Files.write(file, fat.array());
+                if (!AppCryptex.present(staging)) throw new AssertionError("universal agent");
+                if (wide) fat.putLong(second + 16, 239);
+                else fat.putInt(second + 12, 239);
+                Files.write(file, fat.array());
+                if (AppCryptex.present(staging)) throw new AssertionError("segment outside selected slice");
+            }
         } finally {
             try (java.util.stream.Stream<Path> paths = Files.walk(dir)) {
                 for (Path path : paths.sorted(java.util.Comparator.reverseOrder()).toArray(Path[]::new))

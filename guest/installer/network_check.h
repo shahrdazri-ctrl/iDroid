@@ -4,6 +4,7 @@
 #include "network_addresses.h"
 #import "apple_path.h"
 #import "hardware_check.h"
+#include "agent_image.h"
 
 // A fixed destination. Even a server redirect must not trigger a second request.
 @interface IDroidNetworkCheck : NSObject <NSURLSessionDataDelegate>
@@ -150,26 +151,12 @@ static void checkCatalog(void (^done)(char)) {
   [session finishTasksAndInvalidate];
 }
 
-// Keep the report consistent with fwprep's launchd decision and AppCryptex.present.
-// Public mach-o/{loader,fat}.h layouts on little-endian iOS.
-static BOOL agentHeaderPresent(const uint32_t h[8], int64_t size) {
-  if (size < 40) return NO;
-  if (h[0] == 0xbebafeca || h[0] == 0xbfbafeca) {
-    uint32_t count = __builtin_bswap32(h[1]);
-    return count && count <= (size - 8) / (h[0] == 0xbebafeca ? 20 : 32);
-  }
-  return h[0] == 0xfeedfacf && h[1] == 0x0100000c && h[3] == 2 &&
-         h[4] && h[4] <= h[5] / 8 && h[5] <= size - 32;
-}
-
 static BOOL hasSignInAgent(void) {
   int fd = open("/System/Cryptexes/App/usr/libexec/AuthenticationServicesAgent",
                 O_RDONLY | O_CLOEXEC | O_NONBLOCK);
   if (fd < 0) return NO;
   struct stat agent;
-  uint32_t header[8];
-  BOOL present = !fstat(fd, &agent) && S_ISREG(agent.st_mode) &&
-                 read(fd, header, sizeof header) == sizeof header && agentHeaderPresent(header, agent.st_size);
+  BOOL present = !fstat(fd, &agent) && S_ISREG(agent.st_mode) && agentImagePresent(fd, agent.st_size);
   close(fd);
   return present;
 }

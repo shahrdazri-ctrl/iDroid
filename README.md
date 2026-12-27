@@ -64,8 +64,9 @@ TLS connections to the four [Apple Account hosts](https://support.apple.com/en-g
 from four App Store content hosts. Successful connections cannot
 establish whether Apple will authorize sign-in or a download.
 
-On an older iPhone installation the menu may offer **Repair sign-in helper**.
-This prepares the missing component from the matching firmware. Restart
+If the iPhone sign-in helper is missing or incomplete, the menu may
+offer **Repair sign-in helper**. S23 Lab checks for a complete local
+backup before fetching the component from the matching firmware. Restart
 iOS to install it. The repair does not change your Apple Account or
 authorize the guest.
 

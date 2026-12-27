@@ -34,7 +34,7 @@
     <string name="apple_dns">域名解析失败</string>
     <string name="apple_offline">iOS 报告无网络连接</string>
     <string name="apple_redirect">收到重定向</string>
-    <string name="apple_agent_help">缺少登录助手。请在不限流量的无线局域网下准备修复，然后在方便时重启 iOS。</string>
+    <string name="apple_agent_help">登录助手缺失或不完整。请在不限流量的无线局域网下准备修复，然后在方便时重启 iOS。</string>
     <string name="apple_store_help">请检查 iOS“设置”中“屏幕使用时间”对安装应用的限制。如果仍找不到商店，请重新启动 iOS 以刷新应用注册信息。</string>
     <string name="apple_testflight_help">在此菜单中打开 TestFlight，前往其 App Store 页面。首次使用时，请先完成 App Store 欢迎页面的设置，然后重新打开链接。安装后，在 iOS 中打开邀请。</string>
     <string name="apple_link">打开 App Store 或 TestFlight 链接</string>

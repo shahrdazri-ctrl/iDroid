@@ -5,6 +5,7 @@
 #include <assert.h>
 #include <dlfcn.h>
 #include <fcntl.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -39,6 +40,40 @@
 
 #import "../../guest/installer/apple_apps.h"
 #import "../../guest/installer/network_check.h"
+
+static void checkAgentImage(void) {
+  FILE *tmp = tmpfile();
+  assert(tmp);
+  int fd = fileno(tmp);
+  uint32_t agent[60] = {
+    0xfeedfacf, 0x0100000c, 0, 2, 2, 144,
+    [8] = 0x19, 72, [20] = 192, [26] = 0x19, 72, [36] = 192, 0, 48
+  };
+  assert(pwrite(fd, agent, sizeof agent, 0) == sizeof agent);
+  assert(agentImagePresent(fd, 240) && !agentImagePresent(fd, 239));
+  assert(!agentImagePresent(fd, 39) && !agentImagePresent(fd, 175));
+  agent[37] = UINT32_MAX;
+  assert(pwrite(fd, agent, sizeof agent, 0) == sizeof agent && !agentImagePresent(fd, 240));
+  agent[37] = 0;
+  agent[27] = 0;
+  assert(pwrite(fd, agent, sizeof agent, 0) == sizeof agent && !agentImagePresent(fd, 240));
+  agent[27] = 72;
+  for (int wide = 0; wide <= 1; ++wide) {
+    uint32_t fat[32 + 60] = {wide ? 0xbfbafeca : 0xbebafeca, __builtin_bswap32(2)};
+    uint32_t *second = &fat[wide ? 10 : 7];
+    second[wide ? 3 : 2] = __builtin_bswap32(128);
+    second[wide ? 5 : 3] = __builtin_bswap32(240);
+    memcpy(fat + 32, agent, sizeof agent);
+    assert(pwrite(fd, fat, sizeof fat, 0) == sizeof fat && !agentImagePresent(fd, sizeof fat));
+    second[0] = __builtin_bswap32(0x0100000c);
+    assert(pwrite(fd, fat, sizeof fat, 0) == sizeof fat);
+    assert(agentImagePresent(fd, sizeof fat) && !agentImagePresent(fd, sizeof fat - 1));
+    second[wide ? 5 : 3] = __builtin_bswap32(239);
+    assert(pwrite(fd, fat, sizeof fat, 0) == sizeof fat && !agentImagePresent(fd, sizeof fat));
+  }
+  assert(ftruncate(fd, 96) == 0 && !agentImagePresent(fd, 368));
+  fclose(tmp);
+}
 
 static void networkAddresses(void) {
   struct sockaddr_in v4 = {.sin_family = AF_INET};
@@ -162,13 +197,7 @@ static void checks(void) {
   assert(profilePropertyMatches(profile, board, sizeof board));
   assert(!profilePropertyMatches(profile, board, sizeof board - 1));
   CFRelease(profile);
-  uint32_t agent[8] = {0xfeedfacf, 0x0100000c, 0, 2, 1, 8};
-  assert(agentHeaderPresent(agent, 40) && !agentHeaderPresent(agent, 39));
-  agent[5] = 4096;
-  assert(!agentHeaderPresent(agent, 40));
-  agent[0] = 0xbebafeca;
-  agent[1] = __builtin_bswap32(2);
-  assert(agentHeaderPresent(agent, 48) && !agentHeaderPresent(agent, 47));
+  checkAgentImage();
   NSURLSession *session = diagnosticSession();
   NSURLSessionConfiguration *config = session.configuration;
   assert(!config.HTTPShouldSetCookies && !config.HTTPCookieStorage && !config.URLCredentialStorage);

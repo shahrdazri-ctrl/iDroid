@@ -34,7 +34,7 @@
     <string name="apple_dns">Name lookup failed</string>
     <string name="apple_offline">iOS reports no connection</string>
     <string name="apple_redirect">Redirect received</string>
-    <string name="apple_agent_help">The sign-in helper is missing. Prepare a repair on unmetered Wi-Fi, then restart iOS when ready.</string>
+    <string name="apple_agent_help">The sign-in helper is missing or incomplete. Prepare a repair on unmetered Wi-Fi, then restart iOS when ready.</string>
     <string name="apple_store_help">Check iOS Settings for Screen Time restrictions on installing apps. If the store is still missing, restart iOS to refresh its app registrations.</string>
     <string name="apple_testflight_help">Open TestFlight from this menu to see its App Store page. On first use, finish the App Store welcome screen, then reopen the link. After installation, open your invitation in iOS.</string>
     <string name="apple_link">Open an App Store or TestFlight link</string>

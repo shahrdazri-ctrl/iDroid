@@ -4665,12 +4665,60 @@ func TestAppCryptexJobsPrunedWhenAbsentAndRestoredWhenPresent(t *testing.T) {
 	if _, err := os.Lstat(link); !os.IsNotExist(err) {
 		t.Fatalf("link supplied for truncated helper: %v", err)
 	}
-	header := make([]byte, 40)
+	header := make([]byte, 240)
 	binary.LittleEndian.PutUint32(header, 0xfeedfacf)
 	binary.LittleEndian.PutUint32(header[4:], 0x0100000c)
 	binary.LittleEndian.PutUint32(header[12:], 2)
-	binary.LittleEndian.PutUint32(header[16:], 1)
-	binary.LittleEndian.PutUint32(header[20:], 8)
+	binary.LittleEndian.PutUint32(header[16:], 2)
+	binary.LittleEndian.PutUint32(header[20:], 144)
+	binary.LittleEndian.PutUint32(header[32:], 0x19)
+	binary.LittleEndian.PutUint32(header[36:], 72)
+	binary.LittleEndian.PutUint64(header[80:], 192)
+	binary.LittleEndian.PutUint32(header[104:], 0x19)
+	binary.LittleEndian.PutUint32(header[108:], 72)
+	binary.LittleEndian.PutUint64(header[144:], 192)
+	binary.LittleEndian.PutUint64(header[152:], 48)
+	checkAgent := func(b []byte, want bool) {
+		t.Helper()
+		if err := os.WriteFile(sentinel, b, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if hasAppCryptex(root) != want {
+			t.Fatalf("unexpected sign-in helper decision for size %d, want %v", len(b), want)
+		}
+	}
+	checkAgent(header[:239], false)
+	binary.LittleEndian.PutUint64(header[144:], ^uint64(0))
+	checkAgent(header, false)
+	binary.LittleEndian.PutUint64(header[144:], 192)
+	binary.LittleEndian.PutUint32(header[108:], 0)
+	checkAgent(header, false)
+	binary.LittleEndian.PutUint32(header[108:], 72)
+	for _, width := range []int{20, 32} {
+		fat := append(make([]byte, 128), header...)
+		be := binary.BigEndian
+		second := fat[8+width:]
+		be.PutUint32(fat[4:], 2)
+		if width == 20 {
+			be.PutUint32(fat, 0xcafebabe)
+			be.PutUint32(second[8:], 128)
+			be.PutUint32(second[12:], 240)
+		} else {
+			be.PutUint32(fat, 0xcafebabf)
+			be.PutUint64(second[8:], 128)
+			be.PutUint64(second[16:], 240)
+		}
+		checkAgent(fat, false)
+		be.PutUint32(second, 0x0100000c)
+		checkAgent(fat[:len(fat)-1], false)
+		checkAgent(fat, true)
+		if width == 20 {
+			be.PutUint32(second[12:], 239)
+		} else {
+			be.PutUint64(second[16:], 239)
+		}
+		checkAgent(fat, false)
+	}
 	if err := os.WriteFile(sentinel, header, 0o755); err != nil {
 		t.Fatal(err)
 	}
