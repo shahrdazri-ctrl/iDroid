@@ -19,6 +19,7 @@ struct Listing: Identifiable, Equatable {
     let size: Int64?
     let webURL: URL
     let artwork: URL?
+    let details: CatalogQuery?
 }
 
 struct CatalogQuery: Hashable {
@@ -31,6 +32,7 @@ struct CatalogQuery: Hashable {
     let section: Section
     let region: String
     let term: String
+    private let lookupID: Int64?
     static let maxBytes = 768 * 1024
 
     static let regions = Set(Locale.Region.isoRegions.map(\.identifier).filter { $0.utf8.count == 2 } + ["XK"])
@@ -55,6 +57,7 @@ struct CatalogQuery: Hashable {
               Self.regions.contains(region.uppercased()) else { throw CatalogError.invalidRegion }
         self.section = section
         self.region = region.lowercased()
+        self.lookupID = nil
         if section == .search {
             guard let text = Self.label(term, limit: 100),
                   !["://", "testflight.apple.com/", "itms-apps:"].contains(where: { text.lowercased().contains($0) })
@@ -65,7 +68,19 @@ struct CatalogQuery: Hashable {
         }
     }
 
+    // Construct only from a validated chart item. The lookup response
+    // uses the software search schema, including regional metadata.
+    private init(region: String, lookupID: Int64) {
+        self.section = .search
+        self.region = region
+        self.term = ""
+        self.lookupID = lookupID
+    }
+
     var url: URL {
+        if let id = lookupID {
+            return URL(string: "https://itunes.apple.com/lookup?entity=software&id=\(id)&country=\(region)")!
+        }
         if section != .search {
             let list = section == .free ? "top-free" : "top-paid"
             return URL(string: "https://rss.marketingtools.apple.com/api/v2/\(region)/apps/\(list)/25/apps.json")!
@@ -136,7 +151,8 @@ struct CatalogQuery: Hashable {
                        genre: Self.label(data["primaryGenreName"]), version: Self.version(data["version"]),
                        minimumOS: Self.version(data["minimumOsVersion"]),
                        size: Self.decimal(data["fileSizeBytes"] as? String ?? ""), webURL: canonical,
-                       artwork: Self.artwork(row["artworkUrl100"]))
+                       artwork: Self.artwork(row["artworkUrl100"]),
+                       details: search ? nil : CatalogQuery(region: region, lookupID: id))
     }
 
     func parse(_ data: Data) throws -> [Listing] {
@@ -155,6 +171,11 @@ struct CatalogQuery: Hashable {
                   let items = feed["results"] as? [Any], (1...25).contains(items.count)
             else { throw CatalogError.unexpectedData }
             rows = items
+        }
+        if let id = lookupID {
+            guard rows.count == 1, let row = rows[0] as? [String: Any],
+                  let item = listing(row), item.id == id else { throw CatalogError.unexpectedData }
+            return [item]
         }
         var seen = Set<Int64>()
         var result = [Listing]()

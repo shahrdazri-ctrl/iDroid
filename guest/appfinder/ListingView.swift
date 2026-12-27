@@ -61,9 +61,17 @@ struct Artwork: View {
 }
 
 struct ListingView: View {
-    let entry: Listing
+    let summary: Listing
+    @State private var metadata: Listing?
+    @State private var retry = 0
+    @State private var failed = false
     @State private var showPage = false
     @StateObject private var card = StoreCard()
+
+    private var entry: Listing {
+        if let metadata, metadata.webURL == summary.webURL { return metadata }
+        return summary
+    }
 
     var body: some View {
         List {
@@ -89,7 +97,16 @@ struct ListingView: View {
                 Text("Check the price in the App Store. Apple handles sign-in and downloads. Protected apps can’t run in this guest.")
             }
 
-            if entry.version != nil || entry.minimumOS != nil || entry.genre != nil || entry.size != nil {
+            if entry.details != nil {
+                Section("Details") {
+                    if failed {
+                        Text("Price and version details are unavailable.").foregroundStyle(.secondary)
+                        Button("Try Again") { retry += 1 }
+                    } else {
+                        ProgressView("Loading details…")
+                    }
+                }
+            } else if entry.version != nil || entry.minimumOS != nil || entry.genre != nil || entry.size != nil {
                 Section("Details") {
                     if let category = entry.genre { LabeledContent("Category", value: category) }
                     if let version = entry.version { LabeledContent("Version", value: version) }
@@ -111,6 +128,22 @@ struct ListingView: View {
         }
         .navigationTitle("App Details")
         .navigationBarTitleDisplayMode(.inline)
+        .task(id: retry) {
+            // Fetch one selected chart item, never the entire chart.
+            // Retain links and the original title if the lookup fails.
+            guard let query = entry.details else { return }
+            failed = false
+            do {
+                let products = try await query.fetch()
+                try Task.checkCancellation()
+                guard let product = products.first, product.webURL == summary.webURL else {
+                    throw CatalogError.unexpectedData
+                }
+                metadata = product
+            } catch {
+                if !Task.isCancelled { failed = true }
+            }
+        }
         .sheet(isPresented: $showPage) { WebListing(url: entry.webURL).ignoresSafeArea() }
         .onDisappear { card.dismiss() }
     }

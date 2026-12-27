@@ -145,7 +145,7 @@ private struct BrowseView: View {
                 Section {
                     ForEach(Array(rows.enumerated()), id: \.element.id) { index, entry in
                         NavigationLink {
-                            ListingView(entry: entry)
+                            ListingView(summary: entry)
                         } label: {
                             HStack(spacing: 11) {
                                 if section != .search {

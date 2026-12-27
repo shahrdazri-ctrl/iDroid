@@ -26,6 +26,7 @@ struct AppFinderTests {
         precondition(product.id == 12345 && product.webURL.absoluteString == "https://apps.apple.com/us/app/id12345")
         precondition(product.developer == "Studio" && product.name == "Travel" && product.version == "1.4.1")
         precondition(product.price == "Free" && product.size == 40000 && product.minimumOS == "17.0")
+        precondition(product.details == nil)
         for host in ["is1-ssl.mzstatic.com", "is1-ssl.mzstatic.com.example.org", "is1-ssl.mzstatic.com@invalid"] {
             let picture = "https://\(host)/image/thumb/path/100x100bb.png"
             let pictured = try search(row.replacingOccurrences(of: "{", with: "{\"artworkUrl100\":\"\(picture)\","))
@@ -52,6 +53,19 @@ struct AppFinderTests {
                 "https://rss.marketingtools.apple.com/api/v2/jp/apps/top-\(path)/25/apps.json")
             let apps = try source.parse(data)
             precondition(apps.count == 1 && apps[0].id == 97 && apps[0].price == nil)
+            guard let lookup = apps[0].details else { preconditionFailure("missing item lookup") }
+            precondition(lookup.url.absoluteString == "https://itunes.apple.com/lookup?entity=software&id=97&country=jp")
+            let detail = row.replacingOccurrences(of: "12345", with: "97").replacingOccurrences(of: "/us/", with: "/jp/")
+            func resolve(_ rows: String, count: Int = 1) throws -> [Listing] {
+                try lookup.parse(Data(#"{"resultCount":\#(count),"results":[\#(rows)]}"#.utf8))
+            }
+            let found = try resolve(detail)
+            precondition(found.count == 1 && found[0].webURL == apps[0].webURL &&
+                         found[0].price == "Free" && found[0].details == nil)
+            precondition((try? resolve(detail.replacingOccurrences(of: "/jp/", with: "/us/"))) == nil)
+            precondition((try? resolve(detail.replacingOccurrences(of: "97", with: "98"))) == nil)
+            precondition((try? resolve(detail + "," + detail, count: 2)) == nil)
+            precondition((try? resolve("", count: 0)) == nil)
             precondition((try? source.parse(Data(chart.replacingOccurrences(of: "jp", with: "ca").utf8))) == nil)
         }
         precondition((try? request.parse(data)) == nil)

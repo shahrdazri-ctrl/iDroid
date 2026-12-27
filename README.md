@@ -98,7 +98,10 @@ If the optional app is missing from your build, open `AppFinder.ipa` from
 the **app-finder** build artifact with S23 Lab.
 
 Open **App Finder** on the iPhone Home Screen. Choose a chart or search
-by name, then open a result for Apple's web page or the App Store.
+by name. Opening a chart result asks Apple for that app’s price, version,
+minimum iOS version and size in the selected region. Search results
+already include those fields when available. Links to Apple's web page
+and the App Store remain available if a details request fails.
 The StoreKit card is optional and can fail even when the public page
 loads. App Finder does not collect credentials, install other apps or
 run protected executables.

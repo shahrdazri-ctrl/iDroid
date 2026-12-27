@@ -487,6 +487,12 @@ reads the archive at its offset in the APK, checks the app and records
 the result in the regular install history. The worker does not download
 anything. To test the standalone IPA, share it from Android Files instead.
 Only App Finder's chart, search, artwork and product actions need a network.
+Open a chart item and check the price, size and minimum iOS version against
+the listing for that region. A chart selection requests a single product
+from Apple's lookup API. A response for a different country or item, an
+empty result and duplicate results are rejected. **Try Again** retries
+the details without reloading the chart. Search results use their own
+metadata without an additional lookup.
 
 For the optional **app_finder** comparison choose **iphone_session** and
 **iphone_gpu** only. The guest installs the uninstrumented App Finder
