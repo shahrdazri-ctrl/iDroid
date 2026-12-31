@@ -20,7 +20,7 @@ class AppDragTest(unittest.TestCase):
                 "input": "touch dragged",
                 "dumpsys": """
 case "$1 $2" in
-    "window ") echo 'mCurrentFocus=dev.idroid.panel/.MainActivity';;
+    "window ") echo 'mCurrentFocus=dev.shahrdazri.s23lab/dev.idroid.panel.MainActivity';;
     "SurfaceFlinger --list") echo "$LAYER";;
     "SurfaceFlinger --latency")
         echo 10000000

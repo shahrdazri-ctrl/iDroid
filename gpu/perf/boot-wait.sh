@@ -26,7 +26,7 @@ else
   # A failed boot can leave frame records from the previous run behind.
   (set -o pipefail; timeout 170 bash "$S/boot-gpu.sh" --log frames "$@" 2>&1 | tail -1) || exit $?
 fi
-adb shell 'am start -n dev.idroid.panel/.MainActivity >/dev/null 2>&1'
+adb shell 'am start -n dev.shahrdazri.s23lab/dev.idroid.panel.MainActivity >/dev/null 2>&1'
 dsh "
   i=0
   while [ \$i -lt 45 ]; do

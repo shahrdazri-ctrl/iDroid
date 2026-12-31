@@ -57,7 +57,7 @@ class Installer(unittest.TestCase):
         adb.write_text("""#!/bin/sh
 case "$4" in
   "su -c true") exit 1 ;;
-  "run-as dev.idroid.panel true") exit 0 ;;
+  "run-as dev.shahrdazri.s23lab true") exit 0 ;;
   *) cat > "$OUTPUT" ;;
 esac
 """)
@@ -561,9 +561,9 @@ class DeviceSelection(unittest.TestCase):
             adb.write_text("""#!/bin/sh
 case "$4" in
   "su -c true") exit 1 ;;
-  "run-as dev.idroid.panel true") exit 0 ;;
-  "run-as dev.idroid.panel sh -c "*)
-    cmd="${4#run-as dev.idroid.panel sh -c }"
+  "run-as dev.shahrdazri.s23lab true") exit 0 ;;
+  "run-as dev.shahrdazri.s23lab sh -c "*)
+    cmd="${4#run-as dev.shahrdazri.s23lab sh -c }"
     cmd="${cmd#\\'}"
     cmd="${cmd%\\'}"
     (cd "$FAKE_HOME" && sh -c "$cmd")
