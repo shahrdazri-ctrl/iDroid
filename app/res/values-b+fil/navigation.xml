@@ -1,9 +1,8 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <resources>
-    <string name="nav_wifi">Mga setting ng Wi-Fi</string>
-    <string name="nav_location">Mga setting ng lokasyon</string>
-    <string name="nav_switch">Magpalit ng system</string>
-    <string name="nav_restart">Pindutin nang matagal upang i-restart ang iOS</string>
+    <string name="nav_wifi">Wi-Fi</string>
+    <string name="nav_location">Lokasyon</string>
+    <string name="nav_restart">Pindutin nang matagal para i-restart</string>
     <string name="nav_unavailable">Hindi magagamit ang shortcut</string>
     <string name="nav_control">Control Center</string>
     <string name="nav_offline">Offline</string>
@@ -20,8 +19,8 @@
     <string name="nav_confirm_restart">I-restart ang kasalukuyang iOS guest?</string>
     <string name="nav_back">Bumalik</string>
     <string name="nav_switcher">App Switcher</string>
-    <string name="nav_output">Output ng media ng Android</string>
-    <string name="nav_pin">I-pin ang screen (i-block ang mga galaw sa Android)</string>
+    <string name="nav_output">Output ng media</string>
+    <string name="nav_pin">I-pin ang screen</string>
     <string name="nav_unpin">I-unpin ang screen</string>
     <string name="nav_pin_unavailable">I-enable muna ang App Pinning sa mga setting ng Seguridad ng Android</string>
 </resources>

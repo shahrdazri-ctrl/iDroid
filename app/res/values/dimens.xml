@@ -1,6 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
-<resources>
-    <!-- The corners of a Dialog of its own: see Idroid.Dialog. -->
-    <dimen name="overlay_corner">12dp</dimen>
-</resources>

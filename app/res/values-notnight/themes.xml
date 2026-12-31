@@ -16,6 +16,5 @@
         <item name="android:colorControlNormal">@color/text_secondary</item>
         <item name="android:textColorPrimary">@color/text_primary</item>
         <item name="android:textColorSecondary">@color/text_secondary</item>
-        <item name="android:alertDialogTheme">@style/Idroid.Dialog</item>
     </style>
 </resources>

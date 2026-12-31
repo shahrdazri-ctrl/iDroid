@@ -1,8 +1,7 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <resources>
-    <string name="nav_wifi">Nastavení Wi-Fi</string>
-    <string name="nav_location">Nastavení polohy</string>
-    <string name="nav_switch">Přepnout systém</string>
+    <string name="nav_wifi">Wi-Fi</string>
+    <string name="nav_location">Poloha</string>
     <string name="nav_restart">Podržením restartujete iOS</string>
     <string name="nav_unavailable">Zkratka není k dispozici</string>
     <string name="nav_control">Control Center</string>
@@ -20,8 +19,8 @@
     <string name="nav_confirm_restart">Restartovat aktuálního hosta iOS?</string>
     <string name="nav_back">Zpět</string>
     <string name="nav_switcher">Přepínač aplikací</string>
-    <string name="nav_output">Zvukový výstup Androidu</string>
-    <string name="nav_pin">Připnout obrazovku (blokovat gesta Androidu)</string>
+    <string name="nav_output">Zvukový výstup</string>
+    <string name="nav_pin">Připnout obrazovku</string>
     <string name="nav_unpin">Odepnout obrazovku</string>
     <string name="nav_pin_unavailable">Nejprve povolte Připínání aplikací v nastavení zabezpečení Androidu</string>
 </resources>

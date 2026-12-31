@@ -1,8 +1,7 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <resources>
-    <string name="nav_wifi">Pengaturan Wi-Fi</string>
-    <string name="nav_location">Pengaturan lokasi</string>
-    <string name="nav_switch">Ganti sistem</string>
+    <string name="nav_wifi">Wi-Fi</string>
+    <string name="nav_location">Lokasi</string>
     <string name="nav_restart">Tahan untuk memulai ulang iOS</string>
     <string name="nav_unavailable">Pintasan tidak tersedia</string>
     <string name="nav_control">Pusat Kontrol</string>
@@ -20,8 +19,8 @@
     <string name="nav_confirm_restart">Mulai ulang sistem iOS yang sedang berjalan?</string>
     <string name="nav_back">Kembali</string>
     <string name="nav_switcher">Pengalih App</string>
-    <string name="nav_output">Output media Android</string>
-    <string name="nav_pin">Sematkan layar (blokir gestur Android)</string>
+    <string name="nav_output">Output media</string>
+    <string name="nav_pin">Sematkan layar</string>
     <string name="nav_unpin">Lepas sematan layar</string>
     <string name="nav_pin_unavailable">Aktifkan Penyematan aplikasi di Pengaturan Keamanan Android terlebih dahulu</string>
     <string name="companion_auto_float">Buka Apple Watch bersama iPhone</string>

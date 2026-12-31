@@ -17,6 +17,8 @@ import android.window.BackEvent;
 import android.window.OnBackAnimationCallback;
 import android.window.OnBackInvokedDispatcher;
 
+import dev.idroid.panel.ui.Floating;
+
 /**
  * The iPhone (or the Apple Watch: Device) that runs on this device: boots it (Kernel) and shows its screen, on the whole
  * of this one's, with its sound. The Android volume keys are the phone's volume keys; there
@@ -630,13 +632,9 @@ public class MainActivity extends Activity {
             button.setText(icons[i]);
             button.setContentDescription(getString(labels[i]));
             button.setGravity(android.view.Gravity.CENTER);
-            button.setTextColor(0xfff4f8ff);
+            button.setTextColor(Floating.INK);
             button.setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP, i == 1 ? 18 : 24);
-            android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable();
-            bg.setShape(android.graphics.drawable.GradientDrawable.OVAL);
-            bg.setColor(0xb32a3142);
-            bg.setStroke(Math.max(1, Math.round(density)), 0x5577dfff);
-            button.setBackground(bg);
+            button.setBackground(Floating.button(this, 22));
             if (i == 0) button.setOnClickListener(v -> {
                 visionKeyboard.close();
                 panel.home();

@@ -2,7 +2,6 @@
 <resources>
     <string name="settings_advanced_graphics">Grafik lanjutan</string>
     <string name="settings_developer_diagnostics">Diagnostik pembangun</string>
-    <string name="settings_help_button">Bantuan untuk %1$s</string>
     <string name="settings_mac_resolution_help">Mengehadkan resolusi pemaparan macOS pada skrin terbina dalam peranti ini sambil mengekalkan nisbah aspeknya. Menurunkannya mengurangkan beban GPU dan memori pada tablet beresolusi tinggi dan GPU kelas pertengahan.</string>
     <string name="settings_turnip_help">Tetapan ini hanya terpakai apabila iDroid menggunakan pemacu grafik Turnip. Jika anda melihat titik hitam atau grafik herot, pilih Selamat (Tanpa UBWC) dan mulakan semula tetamu.</string>
     <string name="rebuild_icons">Bina semula ikon aplikasi</string>

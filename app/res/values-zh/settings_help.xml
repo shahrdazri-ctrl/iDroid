@@ -2,7 +2,6 @@
 <resources>
     <string name="settings_advanced_graphics">高级图形选项</string>
     <string name="settings_developer_diagnostics">开发者诊断</string>
-    <string name="settings_help_button">查看“%1$s”的说明</string>
     <string name="settings_mac_resolution_help">调低分辨率可减轻 GPU 和内存的负担。仅影响本机的内置屏幕。</string>
     <string name="settings_turnip_help">仅对 Turnip 驱动有效。画面出现黑点或失真时，请选择“安全模式（禁用 UBWC）”。</string>
     <string name="rebuild_icons">重建应用图标</string>

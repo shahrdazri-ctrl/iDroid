@@ -1,9 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <resources>
-    <string name="nav_wifi">Настройки Wi-Fi</string>
-    <string name="nav_location">Настройки геолокации</string>
-    <string name="nav_switch">Переключить систему</string>
+    <string name="nav_wifi">Wi-Fi</string>
+    <string name="nav_location">Геолокация</string>
     <string name="nav_restart">Удерживайте для перезапуска iOS</string>
     <string name="nav_unavailable">Ярлык недоступен</string>
     <string name="nav_control">Пункт управления</string>
@@ -20,6 +19,6 @@
     <string name="nav_button_detail">Нажмите для открытия быстрых действий гостевой системы. Удерживайте для перехода на Домашний экран iOS. Перетаскивайте для перемещения кнопки.</string>
     <string name="nav_back">Назад</string>
     <string name="nav_confirm_restart">Перезапустить текущую гостевую систему iOS?</string>
-    <string name="nav_output">Медиавыход Android</string>
+    <string name="nav_output">Медиавыход</string>
     <string name="nav_switcher">Переключатель приложений</string>
 </resources>

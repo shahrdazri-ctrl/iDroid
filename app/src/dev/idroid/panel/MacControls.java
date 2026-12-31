@@ -35,6 +35,8 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import dev.idroid.panel.ui.Floating;
+
 import java.util.function.Supplier;
 
 /**
@@ -217,7 +219,7 @@ final class MacControls extends FrameLayout {
         bar.setOrientation(LinearLayout.HORIZONTAL);
         bar.setGravity(Gravity.CENTER_VERTICAL);
         bar.setPadding(dp(6), dp(4), dp(6), dp(4));
-        bar.setBackground(pill(0xEB0A0A0C, dp(16)));
+        bar.setBackground(pill(Floating.BAR, dp(18)));
 
         trackpadBtn = new ImageButton(context);
         trackpadBtn.setImageResource(R.drawable.ic_mac_trackpad);
@@ -279,7 +281,7 @@ final class MacControls extends FrameLayout {
         LinearLayout edit = new LinearLayout(context);
         edit.setGravity(Gravity.CENTER_VERTICAL);
         edit.setPadding(dp(6), dp(4), dp(6), dp(4));
-        edit.setBackground(pill(0xEB0A0A0C, dp(16)));
+        edit.setBackground(pill(Floating.BAR, dp(18)));
         edit.addView(shortcut(android.R.string.selectAll, 'a'));
         edit.addView(shortcut(android.R.string.cut, 'x'));
         edit.addView(shortcut(android.R.string.copy, 'c'));
@@ -307,9 +309,9 @@ final class MacControls extends FrameLayout {
         toggleBtn = new TextView(context);
         toggleBtn.setText("⌨");
         toggleBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18);
-        toggleBtn.setTextColor(0xFFF5F5F7);
+        toggleBtn.setTextColor(Floating.INK);
         toggleBtn.setGravity(Gravity.CENTER);
-        toggleBtn.setBackground(pill(0x991C1C1E, dp(20)));
+        toggleBtn.setBackground(Floating.button(context, 20));
         toggleBtn.setOnClickListener(v -> setKeyboardOpen(!keyboardOpen));
         LayoutParams btnLp = new LayoutParams(dp(44), dp(40), Gravity.BOTTOM | Gravity.END);
         btnLp.rightMargin = dp(14);
@@ -320,6 +322,8 @@ final class MacControls extends FrameLayout {
         externalBtn = new TextView(context);
         externalBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
         externalBtn.setSingleLine(true);
+        externalBtn.setTextColor(Floating.INK);
+        externalBtn.setBackground(Floating.button(context, 18));
         externalBtn.setEllipsize(TextUtils.TruncateAt.END);
         externalBtn.setMaxWidth(dp(240));
         externalBtn.setPadding(dp(12), dp(8), dp(12), dp(8));
@@ -347,12 +351,8 @@ final class MacControls extends FrameLayout {
             if (active) {
                 externalBtn.setText(label != null && !label.isEmpty() ? label
                         : getContext().getString(R.string.mac_external_display));
-                externalBtn.setTextColor(0xFFF5F5F7);
-                externalBtn.setBackground(pill(0x991C1C1E, dp(18)));
             } else {
                 externalBtn.setText(R.string.mac_use_external_display);
-                externalBtn.setTextColor(0xFFAEAEB2);
-                externalBtn.setBackground(pill(0x992C2C2E, dp(18)));
             }
         }
         if (externalDisplayActive) {
@@ -740,9 +740,9 @@ final class MacControls extends FrameLayout {
         }
         trackpadBtn.setVisibility(VISIBLE);
         MacTouchMode mode = MacTouchMode.get(panelPrefs);
-        trackpadBtn.setColorFilter(mode == MacTouchMode.TOUCHSCREEN ? 0xFFF5F5F7 : Color.BLACK);
-        int color = mode == MacTouchMode.MOUSE ? 0xFF70C5FF
-                : mode == MacTouchMode.TRACKPAD ? 0xFF3DDC84 : 0xFF232326;
+        trackpadBtn.setColorFilter(Floating.INK);
+        int color = mode == MacTouchMode.MOUSE ? Floating.ACTIVE
+                : mode == MacTouchMode.TRACKPAD ? Floating.ACTIVE_TOO : Floating.KEY;
         trackpadBtn.setBackground(pill(color, dp(10)));
         String desc = getContext().getString(mode.label);
         trackpadBtn.setContentDescription(desc);
@@ -944,8 +944,8 @@ final class MacControls extends FrameLayout {
     }
 
     private void styleChip(TextView tv, boolean active) {
-        tv.setTextColor(active ? Color.BLACK : 0xFFF5F5F7);
-        tv.setBackground(pill(active ? 0xFF3DDC84 : 0xFF232326, dp(10)));
+        tv.setTextColor(Floating.INK);
+        tv.setBackground(pill(active ? Floating.ACTIVE : Floating.KEY, dp(10)));
     }
 
     private GradientDrawable pill(int color, int radius) {

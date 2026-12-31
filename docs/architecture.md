@@ -254,6 +254,11 @@ benchmarking, and [docs/gpu/README.md](gpu/README.md) for driver workaround deep
   12, solid before it and where the user turned blurs off or saves power.
   `Dialogs.kt` is the same alert made of views, in a window of its own, so that it can also stand
   over a running iOS.
+- **What stands over a running system.** Views and not Compose, whose start would cost the picture
+  below it frames; `Views.kt` has their part of the kit. `GuestQuickActions.kt` is the quick panel,
+  which the floating `QuickButton.java` and the settings open, `BootHelp.java` the button of a slow boot,
+  `MacControls.java`, `TvControls.java` and `VisionKeyboard.java` what those systems need besides
+  touch. Buttons that float are dark in both themes (`Floating`).
 - **The setup guide (`SetupActivity.kt`, `Setup.java`).** Five pages: which system, the check of
   the device and its GPU, Android's limits, the firmware, the first start. Each is made from one
   snapshot of the state (`Seen`), read anew twice a second, and `settle` moves on from a page

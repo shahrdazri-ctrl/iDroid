@@ -1,8 +1,7 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <resources>
-    <string name="nav_wifi">Impostazioni Wi‑Fi</string>
-    <string name="nav_location">Impostazioni posizione</string>
-    <string name="nav_switch">Cambia sistema</string>
+    <string name="nav_wifi">Wi-Fi</string>
+    <string name="nav_location">Posizione</string>
     <string name="nav_restart">Tieni premuto per riavviare iOS</string>
     <string name="nav_unavailable">Scorciatoia non disponibile</string>
     <string name="nav_control">Centro di Controllo</string>
@@ -20,8 +19,8 @@
     <string name="nav_confirm_restart">Riavviare l’attuale ospite iOS?</string>
     <string name="nav_back">Indietro</string>
     <string name="nav_switcher">Selettore app</string>
-    <string name="nav_output">Uscita multimediale Android</string>
-    <string name="nav_pin">Fissa schermo (blocca gesti Android)</string>
+    <string name="nav_output">Uscita multimediale</string>
+    <string name="nav_pin">Fissa schermo</string>
     <string name="nav_unpin">Rimuovi blocco app</string>
     <string name="nav_pin_unavailable">Attiva prima il blocco app nelle impostazioni di sicurezza di Android</string>
 </resources>

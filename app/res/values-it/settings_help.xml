@@ -2,7 +2,6 @@
 <resources>
     <string name="settings_advanced_graphics">Grafica avanzata</string>
     <string name="settings_developer_diagnostics">Diagnostica sviluppatore</string>
-    <string name="settings_help_button">Aiuto per %1$s</string>
     <string name="settings_mac_resolution_help">Limita la risoluzione di rendering di macOS sullo schermo integrato di questo dispositivo mantenendo le proporzioni. Ridurla diminuisce il carico di GPU e memoria su tablet ad alta risoluzione e GPU di fascia media.</string>
     <string name="settings_turnip_help">Questa impostazione si applica solo quando iDroid usa il driver grafico Turnip. Se vedi punti neri o grafica distorta, scegli Sicuro (senza UBWC) e riavvia l’ospite.</string>
     <string name="rebuild_icons">Ricostruisci icone app</string>

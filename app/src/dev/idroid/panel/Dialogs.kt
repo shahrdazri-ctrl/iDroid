@@ -11,7 +11,6 @@ import android.content.res.ColorStateList
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.InsetDrawable
-import android.graphics.drawable.RippleDrawable
 import android.os.Build
 import android.util.TypedValue
 import android.view.Gravity
@@ -33,6 +32,10 @@ import android.widget.TextView
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import dev.idroid.panel.ui.Palette
+import dev.idroid.panel.ui.dp
+import dev.idroid.panel.ui.label
+import dev.idroid.panel.ui.pressed
+import dev.idroid.panel.ui.shape
 import dev.idroid.panel.ui.typeface
 
 /**
@@ -111,11 +114,6 @@ object Dialogs {
     private fun orDisabled(color: Color) = ColorStateList(
         arrayOf(intArrayOf(-android.R.attr.state_enabled), intArrayOf()),
         intArrayOf(color.copy(alpha = color.alpha * .45f).toArgb(), color.toArgb()),
-    )
-
-    private fun pressed(palette: Palette, content: GradientDrawable?) = RippleDrawable(
-        ColorStateList.valueOf(palette.ink.copy(alpha = .12f).toArgb()), content,
-        if (content == null) shape(Color.White, 0) else null,
     )
 
     class Builder internal constructor(private val context: Context, internal val sheet: Boolean) {
@@ -284,15 +282,7 @@ object Dialogs {
         }
 
         private fun text(text: CharSequence?, size: Float, line: Float, weight: Int, color: Color = palette.ink) =
-            TextView(from).apply {
-                typeface = typeface(from, weight)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, size)
-                if (Build.VERSION.SDK_INT >= 28) lineHeight =
-                    TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, line, resources.displayMetrics).toInt()
-                setTextColor(color.toArgb())
-                textAlignment = View.TEXT_ALIGNMENT_VIEW_START
-                say(text)
-            }
+            label(from, null, size, line, weight, color).apply { say(text) }
 
         private fun TextView.say(words: CharSequence?) {
             text = words
@@ -434,16 +424,7 @@ object Dialogs {
         }
     }
 
-    private fun palette(context: Context) = if (ThemePrefs.isDark(context)) Palette.Dark else Palette.Light
-
-    private fun shape(fill: Color, radius: Int) = GradientDrawable().apply {
-        setColor(fill.toArgb())
-        cornerRadius = radius.toFloat()
-    }
-
-    private fun View.dp(value: Int) = context.dp(value)
-
-    private fun Context.dp(value: Int) = Math.round(value * resources.displayMetrics.density)
+    internal fun palette(context: Context) = if (ThemePrefs.isDark(context)) Palette.Dark else Palette.Light
 
     private fun activity(context: Context): Activity? {
         var at: Context? = context

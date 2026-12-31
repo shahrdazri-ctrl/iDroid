@@ -2,6 +2,5 @@
 <resources>
     <string name="settings_advanced_graphics">グラフィックスの詳細設定</string>
     <string name="settings_developer_diagnostics">開発者向け診断</string>
-    <string name="settings_help_button">「%1$s」の説明を表示</string>
     <string name="settings_turnip_help">この設定は iDroid が Turnip グラフィックスドライバーを使う場合にのみ有効です。画面に黒い点や乱れが出た場合は「セーフ（UBWC オフ）」を選び、ゲスト OS を再起動してください。</string>
 </resources>

@@ -3,7 +3,6 @@
 <resources>
     <string name="settings_advanced_graphics">उन्नत ग्राफ़िक्स</string>
     <string name="settings_developer_diagnostics">डेवलपर निदान</string>
-    <string name="settings_help_button">%1$s के लिए सहायता</string>
     <string name="settings_mac_resolution_help">इस डिवाइस की अंतर्निहित स्क्रीन पर macOS रेंडर रेज़ोल्यूशन को उसके आसपेक्ट रेशियो को बनाए रखते हुए सीमित करता है। इसे कम करने से उच्च-रेज़ोल्यूशन टैबलेट और मिड-रेंज GPU पर GPU और मेमोरी लोड कम होता है।</string>
     <string name="settings_turnip_help">यह सेटिंग केवल तभी लागू होती है जब iDroid Turnip ग्राफ़िक्स ड्राइवर का उपयोग करता है। यदि आपको काले बिंदु या विकृत ग्राफ़िक्स दिखाई देते हैं, तो सुरक्षित (बिना UBWC) चुनें और गेस्ट को पुनरारंभ करें।</string>
     <string name="rebuild_icons">ऐप आइकन फिर से बनाएं</string>

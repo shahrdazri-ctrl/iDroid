@@ -1,8 +1,7 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <resources>
-    <string name="nav_wifi">إعدادات Wi-Fi</string>
-    <string name="nav_location">إعدادات الموقع</string>
-    <string name="nav_switch">تبديل النظام</string>
+    <string name="nav_wifi">Wi-Fi</string>
+    <string name="nav_location">الموقع</string>
     <string name="nav_restart">اضغط مطولًا لإعادة تشغيل iOS</string>
     <string name="nav_unavailable">الاختصار غير متاح</string>
     <string name="nav_control">مركز التحكم</string>
@@ -20,5 +19,5 @@
     <string name="nav_confirm_restart">إعادة تشغيل نظام iOS الضيف الحالي؟</string>
     <string name="nav_back">رجوع</string>
     <string name="nav_switcher">مبدّل التطبيقات</string>
-    <string name="nav_output">مخرج الوسائط في Android</string>
+    <string name="nav_output">مخرج الوسائط</string>
 </resources>

@@ -1,10 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <resources>
-    <string name="nav_wifi">Wi-Fi सेटिंग्स</string>
-    <string name="nav_location">स्थान सेटिंग्स</string>
-    <string name="nav_switch">सिस्टम बदलें</string>
-    <string name="nav_restart">iOS को पुनरारंभ करने के लिए दबाए रखें</string>
+    <string name="nav_wifi">Wi-Fi</string>
+    <string name="nav_location">स्थान</string>
+    <string name="nav_restart">iOS रीस्टार्ट के लिए दबाए रखें</string>
     <string name="nav_unavailable">शॉर्टकट उपलब्ध नहीं है</string>
     <string name="nav_control">Control Center</string>
     <string name="nav_offline">ऑफ़लाइन</string>
@@ -21,8 +20,8 @@
     <string name="nav_confirm_restart">वर्तमान iOS गेस्ट को पुनरारंभ करें?</string>
     <string name="nav_back">पीछे</string>
     <string name="nav_switcher">ऐप स्विचर</string>
-    <string name="nav_output">Android मीडिया आउटपुट</string>
-    <string name="nav_pin">स्क्रीन पिन करें (Android जेस्चर ब्लॉक करें)</string>
+    <string name="nav_output">मीडिया आउटपुट</string>
+    <string name="nav_pin">स्क्रीन पिन करें</string>
     <string name="nav_unpin">स्क्रीन अनपिन करें</string>
     <string name="nav_pin_unavailable">पहले Android सुरक्षा सेटिंग्स में ऐप पिनिंग सक्षम करें</string>
 </resources>

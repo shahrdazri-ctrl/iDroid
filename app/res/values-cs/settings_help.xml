@@ -2,7 +2,6 @@
 <resources>
     <string name="settings_advanced_graphics">Pokročilá grafika</string>
     <string name="settings_developer_diagnostics">Vývojářská diagnostika</string>
-    <string name="settings_help_button">Nápověda pro %1$s</string>
     <string name="settings_mac_resolution_help">Omezuje vykreslovací rozlišení macOS na vestavěné obrazovce tohoto zařízení při zachování poměru stran. Snížení snižuje zátěž GPU a paměti na tabletech s vysokým rozlišením a GPU střední třídy.</string>
     <string name="settings_turnip_help">Toto nastavení platí pouze tehdy, když iDroid používá grafický ovladač Turnip. Pokud vidíte černé tečky nebo zkreslenou grafiku, zvolte Bezpečný (bez UBWC) a restartujte hosta.</string>
     <string name="rebuild_icons">Znovu vytvořit ikony aplikací</string>

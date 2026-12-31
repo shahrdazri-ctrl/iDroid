@@ -1,9 +1,8 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <resources>
-    <string name="nav_wifi">Wi-Fi ayarları</string>
-    <string name="nav_location">Konum ayarları</string>
-    <string name="nav_switch">Sistemi değiştir</string>
-    <string name="nav_restart">iOS\'u yeniden başlatmak için basılı tutun</string>
+    <string name="nav_wifi">Wi-Fi</string>
+    <string name="nav_location">Konum</string>
+    <string name="nav_restart">iOS\'u yeniden başlatmak için basılı tut</string>
     <string name="nav_unavailable">Kısayol kullanılamıyor</string>
     <string name="nav_control">Denetim Merkezi</string>
     <string name="nav_offline">Çevrimdışı</string>
@@ -20,5 +19,5 @@
     <string name="nav_confirm_restart">Geçerli iOS konuğu yeniden başlatılsın mı?</string>
     <string name="nav_back">Geri</string>
     <string name="nav_switcher">Uygulama Değiştirici</string>
-    <string name="nav_output">Android medya çıkışı</string>
+    <string name="nav_output">Medya çıkışı</string>
 </resources>

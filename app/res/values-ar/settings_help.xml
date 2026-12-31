@@ -2,6 +2,5 @@
 <resources>
     <string name="settings_advanced_graphics">رسوميات متقدمة</string>
     <string name="settings_developer_diagnostics">تشخيصات المطورين</string>
-    <string name="settings_help_button">مساعدة حول %1$s</string>
     <string name="settings_turnip_help">لا ينطبق هذا الإعداد إلا عندما يستخدم iDroid برنامج تشغيل الرسوميات Turnip. إذا رأيت نقاطًا سوداء أو رسوميات مشوّهة، فاختر «آمن (بدون UBWC)» وأعد تشغيل النظام الضيف.</string>
 </resources>
