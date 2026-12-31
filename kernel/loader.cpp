@@ -1745,6 +1745,12 @@ static int map_macho(const char* guest_path, uint32_t filetype, Image* out) {
   register_file(dev, st.st_ino, canonical);
   out->dev = dev;
   out->ino = st.st_ino;
+  // Only the main image can opt into low mappings. Keep the normal segment
+  // mapping threshold throughout loading, including the PIE slide above.
+  if (filetype == 2 && identity::mac()) {
+    if (uint64_t size = macho::small_mac_pagezero(header, cmds, limit, vm::kPage, vm::kGuestLo))
+      vm::set_pagezero(size);
+  }
   return 0;
 }
 

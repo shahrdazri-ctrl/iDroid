@@ -143,6 +143,7 @@ EXPECTED_HOST_ORDER = [
     "diskimagetest",
     "dirstatstest",
     "methodreplytest",
+    "mmapfixedtest",
     "mmaptailtest",
     "workermasktest",
     "workqueue_pending",
@@ -155,6 +156,7 @@ EXPECTED_HOST_ORDER = [
     "qosnicetest",
     "pthreadcanceltest",
     "stacklayouttest",
+    "writenofollowtest",
     "workqtest",
     "locktest",
 ]

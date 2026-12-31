@@ -488,7 +488,8 @@ Sys proc_info(Ctx& c, const uint64_t* a) {
           if (fd < 0) return Sys::fail(d::ESRCH_);
           uint8_t b[96 + 1176] = {};
           bool found = false;
-          const uint64_t glo = vm::kGuestLo, ghi = vm::guest_hi();
+          // The target can have a different __PAGEZERO. Unused reservation pages are PROT_NONE.
+          const uint64_t glo = vm::reserved_lo(), ghi = vm::guest_hi();
           auto check_vma = [&](uint64_t lo, uint64_t hi, uint64_t off, int prot, bool shared,
                                const char* p) -> bool {
             if (lo >= ghi) return false;

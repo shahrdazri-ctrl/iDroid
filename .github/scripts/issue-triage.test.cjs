@@ -238,6 +238,17 @@ test('reads the issue form, with "_No response_" as no answer', () => {
     assert.deepEqual(parseFields('just text'), { version: null, device: null, stage: null, what: null, logs: null });
 });
 
+test('an unexpected first-run check failure keeps its stage and logs in triage', () => {
+    const body = FORM()
+        .replace('### App version', '- [X] I read the known issues and searched the issues, closed ones too.\n'
+            + '- [X] The first-run checks passed, or a check itself failed unexpectedly on supported hardware (I describe which check and include its logs below).\n\n### App version')
+        .replace('After the Home Screen shows', 'First-run device checks')
+        .replace('The screen freezes about 20 seconds after the Home Screen.', 'The GPU probe fails to start on supported hardware.');
+    assert.equal(parseFields(body).stage, 'First-run device checks');
+    assert.equal(parseFields(body).what, 'The GPU probe fails to start on supported hardware.');
+    assert.deepEqual(attachments(issue(1700, { body }), []), [LOG_URL]);
+});
+
 test('split uploads keep kernel and Android logs within the five attachment limit', () => {
     const upload = name => 'https://github.com/user-attachments/files/123/' + name;
     const files = ['device.txt', 'fwprep-job.log', 'fwprep-registry.log', 'fwprep.log', 'gpu-host.log',

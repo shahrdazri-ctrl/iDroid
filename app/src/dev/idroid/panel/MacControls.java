@@ -890,10 +890,8 @@ final class MacControls extends FrameLayout {
 
     private void tapHid(int usage, boolean shift) {
         if (pressedKeys.get(HID_LSHIFT) || latched.get(HID_LSHIFT) != null) shift = false;
-        if (shift) sendHid(HID_LSHIFT, true);
-        sendHid(usage, true);
-        sendHid(usage, false);
-        if (shift) sendHid(HID_LSHIFT, false);
+        PanelLink link = linkSupplier.get();
+        if (link != null && usage != 0) link.keyboardTap(usage, shift);
         if (!MacKeyMap.isModifier(usage)) releaseLatchedModifiers();
     }
 

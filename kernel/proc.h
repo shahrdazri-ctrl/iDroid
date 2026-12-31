@@ -320,6 +320,7 @@ bool exec_of(int32_t pid, char* path, size_t path_cap, uint32_t* argc, char* out
 // process has not entered an image yet).
 struct ExecImage {
   uint8_t uuid[16];
+  uint64_t min_address;  // guest VM floor, zero until the image has been mapped
   uint64_t dev, ino, size;
   int64_t mtime_ns;
   int32_t host_pid;
@@ -376,9 +377,9 @@ struct ShedLevels {
   long ondemand_pct;     // below it, idle on-demand extensions (widgets, posters) whatever
                          // their number (12% where memory is ample, 1.2 GB at least)
   long interactive_pct;  // below it, interactive extensions too (Share.appex, Folder.appex): 12%
-  long severe_pct;       // below it, WebKit helpers and non-core daemons (6%, 600 MB at least,
-                         // but always under interactive_pct: 11% at most)
-  long critical_pct;     // below it, busy daemons too (DirtyState::busy): half of severe_pct
+  long severe_pct;       // below it, non-core daemons (tier 1) and then WebKit helpers (tier 2)
+                         // (6%, 600 MB at least, but always under interactive_pct: 11% at most)
+  long critical_pct;     // below it, busy daemons too (tier 3, DirtyState::busy): half of severe_pct
 };
 ShedLevels shed_levels(long total_kb);
 // The tier a guest process at path is shed in with pct% of host memory available (0 first,
@@ -664,6 +665,11 @@ extern const char* g_e_core_programs;
 extern bool g_packages_enabled;  // read-only boot decision for the installer
 extern bool g_tweaks_enabled;
 bool safe_mode_active();         // true after SpringBoard crashes twice with tweaks
+// Writes the marker this boot's HomeReady reads and consumes to know why SpringBoard was put in
+// safe mode: how many times it crashed with tweaks, whether the culprit is exact, and the
+// culprit's path. A later boot clears any marker left over before it starts a fresh system, so
+// the file speaks for the boot that wrote it, not for the next one.
+void write_safe_mode_marker(const char* culprit, bool exact, uint32_t crashes);
 // --refresh HZ, as the variable Core Animation reads its display's beat from (null: none):
 // added to the environment of every program.
 extern const char* g_panel_env;

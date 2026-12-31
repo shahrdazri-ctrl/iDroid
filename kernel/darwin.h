@@ -35,10 +35,10 @@ enum : int {
 };
 int open_flags_to_linux(int darwin_flags, const char* host_path = nullptr);
 
-// mmap(2).
+// mmap(2), Darwin <sys/mman.h>.
 enum : int {
   MAP_SHARED_ = 0x1, MAP_PRIVATE_ = 0x2, MAP_FIXED_ = 0x10, MAP_NORESERVE_ = 0x40,
-  MAP_JIT_ = 0x800, MAP_ANON_ = 0x1000, MAP_TPRO_ = 0x80000,
+  MAP_JIT_ = 0x800, MAP_ANON_ = 0x1000, MAP_UNIX03_ = 0x40000, MAP_TPRO_ = 0x80000,
 };
 
 inline constexpr int AT_FDCWD_ = -2;
