@@ -112,7 +112,8 @@ int main() {
   // own, and so is a reply that moves a null or another task's port.
   printf("this task %d, pid %d, euid %d\n", ipc::current_task(), static_cast<int>(getpid()),
          static_cast<int>(geteuid()));
-  const uint32_t self_task_port = ipc::task_port_name(ipc::current_task());
+  const uint32_t self_task_port =
+      ipc::task_port_name(ipc::current_task(), static_cast<int32_t>(getpid()));
   uint64_t self_data = 0;
   const mig::Kobj self_kind =
       self_task_port ? ipc::kobject_of(self_task_port, &self_data) : mig::Kobj::kNone;

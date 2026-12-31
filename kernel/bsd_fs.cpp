@@ -3511,6 +3511,8 @@ bool fs_call(Ctx& c, int n, const uint64_t* a, Sys* out) {
       if (fl & ~0x37u) { *out = Sys::fail(d::EINVAL_); return true; }
       if ((e = at(fd1, a[isat ? 1 : 0], false, hp, nullptr, no_links)) ||
           (e = at(fd2, a[isat ? 3 : 1], false, hp2, nullptr, no_links))) { *out = Sys::fail(e); return true; }
+      // Two spellings of one file's name give one path here, and the rename does nothing. So does
+      // XNU's, on a volume that minds case, as iOS's do (vfs_syscalls.c, renameat_internal).
       if (sandbox::host_path_denied(hp, true) || sandbox::host_path_denied(hp2, true)) {
         *out = Sys::fail(d::EPERM_);
         return true;

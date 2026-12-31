@@ -276,7 +276,8 @@ bool color_matrix(const float m[9], uint64_t generation) {
 }
 }  // namespace gpu
 
-static int g_changed_calls = 0;
+static int g_changed_calls = 0;       // the panel link's own pictures
+static int g_host_changed_calls = 0;  // changed(true)
 
 static struct {
   int img_calls = 0;
@@ -338,7 +339,12 @@ void set_scanout(bool (*lock)(Picture*), void (*unlock)()) {
 }
 void share_scanout(bool (*lock)(Picture*), void (*unlock)()) { set_scanout(lock, unlock); }
 static void (*g_changed_hook)() = nullptr;
-void changed(bool) {
+void changed(bool shown_by_host) {
+  // The GPU host's picture, or that the link's clients dropped its last one for that: no picture of the link's.
+  if (shown_by_host) {
+    ++g_host_changed_calls;
+    return;
+  }
   ++g_changed_calls;
   if (g_changed_hook) g_changed_hook();
 }
@@ -4084,6 +4090,7 @@ int main() {
   const int32_t zero_dst[4] = {0, 0, 0, 0};
   expect("SwapEnd desktop-only preserves cursor", sendSwap(d_ids, zero_dst, 1), 0);
   expect("desktop swap ran present", g_changed_calls, 1);
+  expect("the first one hides the GPU host's layer, so it is sent again if it is the last", g_host_changed_calls, 1);
   expect("cursor still visible after desktop swap", g_cursor_rec.visible ? 1 : 0, 1);
 
   const uint32_t move_ids[5] = {3, 7, 9, 0, 0};
@@ -4112,6 +4119,7 @@ int main() {
   const uint32_t both_ids[5] = {4, 7, 9, 0, 0};
   expect("SwapEnd desktop and cursor", sendSwap(both_ids, c_dst1, 3), 0);
   expect("combined swap presented desktop", g_changed_calls, 2);
+  expect("with the layer hidden no picture is sent again", g_host_changed_calls, 1);
   expect("combined swap moved cursor", g_cursor_rec.x, 100);
 
   const uint32_t h_ids[5] = {5, 7, 0, 0, 0};
