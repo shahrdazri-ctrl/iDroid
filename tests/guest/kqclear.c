@@ -12,8 +12,6 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
-#include "fd_compat.h"
-
 struct race {
   int fd, replacement, use_dup3;
   atomic_int go;

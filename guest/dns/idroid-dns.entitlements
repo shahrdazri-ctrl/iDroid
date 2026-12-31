@@ -11,7 +11,6 @@
 		<key>keys</key>
 		<array>
 			<string>State:/Network/Service/dev.idroid.en0/IPv4</string>
-			<string>State:/Network/Service/dev.idroid.en0/IPv6</string>
 			<string>State:/Network/Service/dev.idroid.en0/DNS</string>
 			<string>State:/Network/Global/Proxies</string>
 		</array>

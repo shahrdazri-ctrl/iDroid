@@ -82,19 +82,6 @@ final class DisplayLink {
     }
 
     /** How many frames the layer has been given, all told (0 where there is no layer). */
-    private static native long[] presentationStats();
-
-    static String presentationReport() {
-        if (!LOADED) return "unavailable";
-        long[] s = presentationStats();
-        if (s == null || s[0] == 0) return "no timed presents";
-        String timing = s.length < 8 ? "" : ", intervals (<12.5 / 12.5–20.83 / ≥20.83 ms)="
-                + s[3] + "/" + s[4] + "/" + s[5]
-                + (s[7] > 0 ? ", over half a refresh late=" + s[6] + "/" + s[7] : "");
-        return s[0] + " unique timed presents, " + s[1] + " gaps over 25 ms, longest "
-                + s[2] + " us (excludes gaps over 250 ms)" + timing;
-    }
-
     static long frames() {
         return LOADED ? frameCount() : 0;
     }
@@ -113,9 +100,9 @@ final class DisplayLink {
         return LOADED && view == owner && onScreenNative();
     }
 
-    /** Whether a native SurfaceControl layer is currently attached for this view. */
-    static synchronized boolean hasLayer(PanelView view) {
-        return LOADED && view == owner && hasLayerNative();
+    /** The row-major 3x3 display colour matrix baked into the GPU layer's current frame, or null. */
+    static synchronized float[] bakedColor(PanelView view) {
+        return LOADED && view == owner ? bakedColorNative() : null;
     }
 
     /** The physical display's live presented refresh rate (bounded by its active mode), for ADPF targets. */
@@ -138,6 +125,25 @@ final class DisplayLink {
         if (view != null) view.post(view::onLayerShown);
     }
 
+    /** Called when GPU display-colour ownership changes on the active layer (API 29-33 fallback). */
+    private static void onColorApplied() {
+        PanelView view = owner;
+        if (view != null) view.post(view::syncColorTransform);
+    }
+
+    /**
+     * Called synchronously on the display-link thread (API 34+) when colour ownership or the baked
+     * matrix changes so parent SurfaceControl colour/corner-radius changes commit atomically with
+     * the incoming GPU buffer or visibility transaction.
+     */
+    private static boolean applyWithColor(float[] baked, long nativeCtx) {
+        PanelView view = owner;
+        if (view == null) return false;
+        return view.applyWithColor(baked, nativeCtx);
+    }
+
+    static native boolean commitNativeTx(long nativeCtx, SurfaceControl.Transaction tx);
+
     /** How many pictures a second the layer gets at most: what it asks the screen to refresh at. */
     static synchronized void frameRate(PanelView view, float hz) {
         if (view == owner) setFrameRate(hz);
@@ -145,9 +151,7 @@ final class DisplayLink {
 
     static synchronized void press(PanelView view, int guestHz) {
         if (view != owner || Build.VERSION.SDK_INT < 31) return;
-        // Only a matched 120 Hz press can preserve a commit deadline.
-        // Still clear the native ticket for a capped or unfocused panel.
-        Display d = guestHz == 120 ? view.getDisplay() : null;
+        Display d = view.getDisplay();
         onPress(ScrollPacing.retouchPeriodNanos(guestHz, d == null ? 0 : d.getRefreshRate()));
     }
 
@@ -184,7 +188,7 @@ final class DisplayLink {
 
     private static native boolean onScreenNative();
 
-    private static native boolean hasLayerNative();
+    private static native float[] bakedColorNative();
 
     private static native boolean listeningNative(String path);
 

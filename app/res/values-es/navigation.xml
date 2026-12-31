@@ -15,7 +15,6 @@
     <string name="nav_enable_assist">Activar AssistiveTouch en iOS</string>
     <string name="nav_control_hint">Toca para abrir el Centro de control; mantén presionado para abrir el Centro de notificaciones</string>
     <string name="nav_title">Acciones rápidas del sistema invitado</string>
-    <string name="nav_detail">AssistiveTouch, Wi-Fi, ubicación y controles del sistema invitado</string>
     <string name="nav_button">Botón flotante de acciones rápidas</string>
     <string name="nav_button_detail">Toca para abrir las acciones rápidas del sistema invitado. Mantén presionado para ir a la pantalla de inicio de iOS. Arrastra para mover el botón.</string>
     <string name="nav_confirm_restart">¿Reiniciar el sistema invitado iOS actual?</string>

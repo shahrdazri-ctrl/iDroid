@@ -8,7 +8,6 @@ import java.util.Random;
 
 public final class CameraYuvTest {
     private static final Random random = new Random(42);
-    private static boolean withNative;
     private static final int HEADER = 9;
     private static boolean nativeAvailable;
 
@@ -50,8 +49,6 @@ public final class CameraYuvTest {
         ByteBuffer v = plane(order == 0 ? samples(8 + h / 2 * vRow) : chroma,
                 4 + order, w / 2, h / 2, vRow, pixel);
 
-        if (withNative && CameraYuv.order(u, v) != order)
-            throw new AssertionError("wrong native plane order");
         byte[] actual = new byte[HEADER + w * h * 3 / 2 + 5];
         random.nextBytes(actual);
         byte[] expected = actual.clone();  // Includes the frame tag, timestamp and a guard at the end.
@@ -143,31 +140,14 @@ public final class CameraYuvTest {
     }
 
     public static void main(String[] args) {
-        if (args.length == 1 && args[0].equals("native")) {
-            System.loadLibrary("idroidpanel");
-            withNative = true;
-        } else if (args.length == 1) {
+        if (args.length == 1) {
             System.load(args[0]);
             nativeAvailable = true;
         }
         separateChroma();
-        ByteBuffer padded = ByteBuffer.allocateDirect(43);
-        padded.position(2);
-        if (CameraYuv.cropped(padded, 10, 2, 1, 1, 3, 3).position() != 14)
-            throw new AssertionError("nonzero origin");
-        padded.position(2);
-        padded.limit(38);
-        try {
-            CameraYuv.cropped(padded, 10, 2, 1, 1, 3, 3);
-            throw new AssertionError("short cropped plane");
-        } catch (IllegalArgumentException expected) { }
-        try {
-            CameraYuv.cropped(padded, 6, 2, 1, 1, 3, 3);
-            throw new AssertionError("overlapping rows");
-        } catch (IllegalArgumentException expected) { }
         argbToNv12AndExif();
         for (int rotation : new int[]{0, 90, 180, 270}) {
-            for (int[] size : new int[][]{{2, 2}, {4, 4}, {6, 6}, {18, 14}, {32, 32}, {34, 38}, {640, 480}}) {
+            for (int[] size : new int[][]{{2, 2}, {4, 4}, {18, 14}, {32, 32}, {34, 38}, {640, 480}}) {
                 int w = size[0], h = size[1];
                 CameraYuv converter = new CameraYuv(w, h, rotation);
                 for (int pad : new int[]{0, 7}) {

@@ -100,17 +100,12 @@ func parseDT(b []byte) (*dtNode, error) {
 		}
 		nprops, nchildren := int(le.Uint32(b[off:])), int(le.Uint32(b[off+4:]))
 		off += 8
-		// Validate the minimum stored size before reserving the property
-		// table. Defer child allocation until each subtree actually parses.
-		if nprops < 0 || nchildren < 0 || nprops > (len(b)-off)/36 || nchildren > (len(b)-off-36*nprops)/8 {
-			return nil, 0, fmt.Errorf("short device tree")
-		}
-		n := &dtNode{props: make([]dtProp, nprops)}
+		n := &dtNode{}
 		for i := 0; i < nprops; i++ {
 			if off+36 > len(b) {
 				return nil, 0, fmt.Errorf("short device tree")
 			}
-			name := cstr(b[off : off+32])
+			name := string(bytes.SplitN(b[off:off+32], []byte{0}, 2)[0])
 			length := le.Uint32(b[off+32:])
 			placeholder := length&0x80000000 != 0
 			length &= 0x7FFFFFFF
@@ -118,7 +113,7 @@ func parseDT(b []byte) (*dtNode, error) {
 			if off+36+int(padded) > len(b) {
 				return nil, 0, fmt.Errorf("short device tree")
 			}
-			n.props[i] = dtProp{name, b[off+36 : off+36+int(length)], placeholder}
+			n.props = append(n.props, dtProp{name, b[off+36 : off+36+int(length)], placeholder})
 			off += 36 + int(padded)
 		}
 		for i := 0; i < nchildren; i++ {
@@ -303,6 +298,18 @@ var homeViewFills = map[string][]byte{
 	"board-id":          u32(0x02),
 }
 
+// N301AP, board/chip from the 24N124 restore manifest. As with the other
+// profiles ensureDeviceIdentity supplies the installation's own serials.
+var visionFills = map[string][]byte{
+	"serial-number":           []byte("F2LXJ0NNN301\x00"),
+	"mlb-serial-number":       []byte("C07N30100000000AB\x00"),
+	"region-info":             []byte("LL/A\x00"),
+	"model-number":            []byte("MQL83\x00"),
+	"regulatory-model-number": []byte("A2117\x00"),
+	"chip-id":                 u32(0x8112),
+	"board-id":                u32(0x42),
+}
+
 var deviceFills map[string][]byte
 var deviceAdded map[string][]kv
 
@@ -315,12 +322,7 @@ var removed = map[string]bool{"xART": true, "ane": true}
 func u32(v uint32) []byte { return binary.LittleEndian.AppendUint32(nil, v) }
 func u64(v uint64) []byte { return binary.LittleEndian.AppendUint64(nil, v) }
 
-func cstr(b []byte) string {
-	if i := bytes.IndexByte(b, 0); i >= 0 {
-		b = b[:i]
-	}
-	return string(b)
-}
+func cstr(b []byte) string { return string(bytes.SplitN(b, []byte{0}, 2)[0]) }
 
 var base = []string{"IOService", "IORegistryEntry", "OSObject"}
 
@@ -349,14 +351,6 @@ func fillProp(name string, primary, fallback map[string][]byte) ([]byte, bool) {
 	return nil, false
 }
 
-func deviceTreeNodeName(n *dtNode) string {
-	v, _ := n.prop("name")
-	if name := cstr(v); name != "" {
-		return name
-	}
-	return "device-tree"
-}
-
 func dtToNodes(n *dtNode, id *ids) *regNode {
 	var props vDict
 	for _, p := range n.props {
@@ -374,7 +368,10 @@ func dtToNodes(n *dtNode, id *ids) *regNode {
 		}
 		props.set(p.name, vData(p.value))
 	}
-	name := deviceTreeNodeName(n)
+	name := "device-tree"
+	if v, ok := n.prop("name"); ok && cstr(v) != "" {
+		name = cstr(v)
+	}
 	for _, e := range added[name] {
 		props.set(e.k, e.v)
 	}
@@ -464,6 +461,19 @@ func buildRegistryWithIdentity(dt *dtNode, camera bool, devID *deviceIdentity) *
 	tv := cstr(m) == "AppleTV14,1"
 	if tv {
 		deviceFills, deviceAdded = tvFills, doubleScaleAdded()
+	}
+	vision := cstr(m) == visionDevice
+	if vision {
+		// This tree may omit the board fields altogether. Override only
+		// the virtual display scale and the N301 hardware identifiers.
+		deviceFills = visionFills
+		deviceAdded = map[string][]kv{
+			"chosen": {
+				{"display-scale", vData(u32(2))},
+				{"board-id", vData(visionFills["board-id"])},
+				{"chip-id", vData(visionFills["chip-id"])},
+			},
+		}
 	}
 	if devID != nil {
 		deviceFills = applyIdentityFills(deviceFills, devID)
@@ -598,6 +608,16 @@ func buildRegistryWithIdentity(dt *dtNode, camera bool, devID *deviceIdentity) *
 	// The watch panel feeds the raw accelerometer without locationd.
 	if watch {
 		services = append(services, accelerometerService(id))
+	} else if vision {
+		// The digitizer supplies simulated gaze and pinch. An always-on
+		// keyboard confines RealityKeyboard to its text preview. Let the
+		// host's real keyboards come and go through the normal HID slots.
+		services = append(services,
+			keyboardService(id),
+			hidService(id, "pointer", "Magic Trackpad", 0x01, 0x02, vDict{
+				{"Built-In", vBool(false)}, {"Transport", vStr("Bluetooth")},
+				{"VendorID", vNum(0x004c)}, {"ProductID", vNum(0x0265)},
+			}))
 	} else if !tv && !homeView {
 		services = append(services, stylusService(id))
 		services = append(services, motionServices(id)...)
@@ -651,8 +671,14 @@ func buildRegistryWithIdentity(dt *dtNode, camera bool, devID *deviceIdentity) *
 		drop(tree, "dispext0")
 	}
 	disp0 := find(tree, "disp0")
-	if disp0 == nil && tv {
+	if disp0 == nil && (tv || vision) {
 		if armIO := find(tree, "arm-io"); armIO != nil {
+			// N301AP has DCP nodes instead of disp0. Keep those nodes and
+			// attach one virtual display to the existing framebuffer client.
+			compatible := "disp0,t8110"
+			if vision {
+				compatible = "disp0,t8112"
+			}
 			disp0 = &regNode{
 				name:   "disp0",
 				class:  "IOService",
@@ -662,10 +688,14 @@ func buildRegistryWithIdentity(dt *dtNode, camera bool, devID *deviceIdentity) *
 				props: vDict{
 					{"name", vData([]byte("disp0\x00"))},
 					{"device_type", vData([]byte("display-subsystem\x00"))},
-					{"compatible", vData([]byte("disp0,t8110\x00"))},
+					{"compatible", vData([]byte(compatible + "\x00"))},
 					{"primary", vData(u32(0))},
 					{"dot-pitch-float", vData(u32(0x43100000))}, // 144.0f
 				},
+			}
+			if vision {
+				disp0.planes = 3
+				disp0.props.set("dot-pitch-float", vData(u32(0x43840000))) // 264.0f
 			}
 			armIO.children = append(armIO.children, disp0)
 		}
@@ -680,12 +710,25 @@ func buildRegistryWithIdentity(dt *dtNode, camera bool, devID *deviceIdentity) *
 			tvDisplay(fb, panels[cstr(m)])
 		}
 		disp0.children = append(disp0.children, fb)
+		if vision {
+			// CoreBrightness waits up to 180 s for this IOServiceMatched
+			// notification on backboardd's main thread (24N124). Publish
+			// the virtual display endpoint at boot. The host owns the
+			// physical backlight, so no DCP hardware methods are offered.
+			disp0.children = append(disp0.children, &regNode{
+				name: "disp0-service", class: "AFKEndpointInterface",
+				chain:  append([]string{"AFKEndpointInterface"}, base...),
+				planes: 1, id: id.take(),
+				props: vDict{{"IOClass", vStr("AFKEndpointInterface")}, {"role", vStr("bora-dcps")}},
+			})
+		}
 	}
 	if node := find(tree, "backlight"); node != nil {
 		clampBacklightEDRHeadroom(&node.props)
 		// On the OLED phone the same interface is a virtual control, not a claim
 		// about the physical panel. Without it CoreBrightness ignores slider changes.
-		if lcd(dt) || strings.HasPrefix(cstr(m), "iPhone") {
+		// Only where the tree's backlight node has its marketing table (backlightTable).
+		if lcd(dt) || strings.HasPrefix(cstr(m), "iPhone") && backlightTable(dt) {
 			node.children = append(node.children, backlightService(node, id))
 		}
 	}
@@ -803,6 +846,24 @@ func clampBacklightEDRHeadroom(props *vDict) {
 			props.set(key, vData(u32(oneFixed)))
 		}
 	}
+}
+
+// backlightTable says whether the tree's backlight node has backlight-marketing-table, the
+// nits of each slider step, which CoreBrightness reads for a display with a backlight driver
+// (-[CBBacklightNode copyMarketingTable]) unless BrightnessControl's capabilities have one.
+// On a phone whose panels' brightness is under core-brightness instead, the backlight node
+// has no marketing table and BrightnessControl's NitsToUserBrightnessTable is a list of
+// curves, not of nits: CoreBrightness takes each item for a number
+// (DisplayCreateWithCapabilitiesAndID) and backboardd crashes at startup on
+// "-[__NSFrozenArrayM floatValue]: unrecognized selector".
+func backlightTable(dt *dtNode) bool {
+	for _, c := range dt.children {
+		if n, _ := c.prop("name"); cstr(n) == "backlight" {
+			_, ok := c.prop("backlight-marketing-table")
+			return ok
+		}
+	}
+	return false
 }
 
 // The backlight's driver, which an LCD has (AppleARMBacklight), the child of the tree's
@@ -1107,7 +1168,7 @@ const registryVersion = "21\n"
 const watchRegistryVersion = "3.9\n"
 
 // The same for macOS roots.
-const macRegistryVersion = "mac-13\n"
+const macRegistryVersion = "mac-14\n"
 
 // And of an iPad's tree.
 const padRegistryVersion = "pad-12\n"
@@ -1124,6 +1185,8 @@ func stampFor(dt *dtNode) string {
 		return "homeview-3\n"
 	} else if cstr(m) == "AppleTV14,1" {
 		return "tv-3\n"
+	} else if cstr(m) == visionDevice {
+		return "vision-4\n"
 	}
 	return registryVersion
 }
@@ -1137,139 +1200,6 @@ const (
 	registryTree  = "DeviceTree"
 )
 
-func registryModelAndBoard(dt *dtNode) (model, board []byte) {
-	// dtToNodes leaves out unfilled placeholders. Only compare source
-	// data that is actually copied into both planes.
-	for _, p := range dt.props {
-		if !p.placeholder {
-			switch p.name {
-			case "model":
-				model = p.value
-			case "compatible":
-				board = p.value
-			}
-		}
-	}
-	return model, board
-}
-
-func registryRootHardware(node vDict) (plane vNum, model, board vData) {
-	planes, _ := node.get("planes")
-	plane, _ = planes.(vNum)
-	p, _ := node.get("props")
-	props, _ := p.(vDict)
-	raw, _ := props.get("model")
-	model, _ = raw.(vData)
-	raw, _ = props.get("compatible")
-	board, _ = raw.(vData)
-	return plane, model, board
-}
-
-// The retained tree belongs to this root. A separately downloaded one
-// might not. Only use it to repair a current phone when at least one
-// plane still has both matching properties.
-func matchingPhoneTree(reg value, dt *dtNode) bool {
-	model, board := registryModelAndBoard(dt)
-	if cstr(model) != phoneModel || len(board) <= 1 || isAllZero(board) {
-		return false
-	}
-	_, roots, _ := registryNodes(reg)
-	for _, root := range roots {
-		node, _, _ := registryNodes(root)
-		plane, m, b := registryRootHardware(node)
-		if (plane == 1 || plane == 2) && bytes.Equal(m, model) && bytes.Equal(b, board) {
-			return true
-		}
-	}
-	return false
-}
-
-// A registry can still decode after losing a hardware property or a path.
-// Check only the roots ikernel links at boot and their immediate lookup
-// targets. Leave region and other per-install settings out of this check.
-func phoneRegistryMatches(reg value, dt *dtNode) bool {
-	model, board := registryModelAndBoard(dt)
-	if cstr(model) != phoneModel {
-		return true
-	}
-	common, roots, _ := registryNodes(reg)
-	planes, _ := common.get("planes")
-	if len(roots) != 2 || planes != vNum(3) {
-		return false
-	}
-	haveBoard := len(board) > 1 && !isAllZero(board)
-	var seen vNum
-	for _, root := range roots {
-		node, children, _ := registryNodes(root)
-		plane, m, b := registryRootHardware(node)
-		if plane != 1 && plane != 2 {
-			return false
-		}
-		if class, _ := node.get("class"); seen&plane != 0 ||
-			(plane == 1 && class != vStr("AppleARMPE")) || (plane == 2 && class != vStr("IOService")) {
-			return false
-		}
-		seen |= plane
-		if !bytes.Equal(m, model) {
-			return false
-		}
-		if haveBoard && !bytes.Equal(b, board) {
-			return false
-		}
-		name, _ := node.get("name")
-		if plane == 1 {
-			if haveBoard && name != vStr(cstr(board)) {
-				return false
-			}
-			if registryChild(children, plane, "IOResources", "IOResources") == nil {
-				return false
-			}
-			// The provider property is also present on board devices. Check
-			// the original metadata without changing the serialized parent.
-			for _, service := range [...]struct{ name, class string }{
-				{"IOPMrootDomain", "IOPMrootDomain"},
-				{"IOKitDiagnostics", "IOKitDiagnostics"},
-				{"IOCoreSurfaceRoot", "IOSurfaceRoot"},
-			} {
-				child := registryChild(children, plane, service.name, service.class)
-				raw, _ := child.get("props")
-				props, _ := raw.(vDict)
-				if provider, _ := props.get("IOProviderClass"); provider != vStr("IOResources") {
-					return false
-				}
-			}
-			continue
-		}
-		if name != vStr(deviceTreeNodeName(dt)) {
-			return false
-		}
-		for _, child := range dt.children {
-			switch key := deviceTreeNodeName(child); key {
-			case "chosen", "product", "aliases":
-				if registryChild(children, plane, key, "IOService") == nil {
-					return false
-				}
-			}
-		}
-	}
-	return seen == 3
-}
-
-func registryChild(children vArray, plane vNum, name, class string) vDict {
-	for _, child := range children {
-		node, _, _ := registryNodes(child)
-		if n, _ := node.get("name"); n == vStr(name) {
-			p, _ := node.get("planes")
-			c, _ := node.get("class")
-			if p == plane && c == vStr(class) {
-				return node
-			}
-			return nil
-		}
-	}
-	return nil
-}
-
 // refreshRegistry makes the root's registry again when an older fwprep made it, or when
 // registry.bin is missing or corrupt (e.g. zero-filled after a host crash while its tiny
 // stamp survived): from the kept device tree, from a downloaded tree, or by updating the
@@ -1280,34 +1210,21 @@ func refreshRegistry(root, tree string) (bool, error) {
 	if err != nil && !os.IsNotExist(err) {
 		return false, err
 	}
-	reg, regErr := (registryReader{hardwareOnly: true}).readFile(filepath.Join(dir, registryFile))
+	_, regErr := readRegistry(filepath.Join(dir, registryFile))
 	regOK := regErr == nil
 	dt, _, keptErr := readDeviceTree(filepath.Join(dir, registryTree))
-	var keep []byte
-	if keptErr != nil && regOK && string(stamp) == registryVersion {
-		// Legacy roots may have no retained tree. Keep a usable registry
-		// bootable if the optional download is missing or belongs to a
-		// different device. A current stamp alone cannot validate a plane.
-		if tree == "" {
-			return false, nil
-		}
-		dt, keep, keptErr = readDeviceTree(tree)
-		if keptErr != nil || !matchingPhoneTree(reg, dt) {
-			return false, nil
-		}
-	}
 	if keptErr == nil {
-		if regOK && string(stamp) == stampFor(dt) && phoneRegistryMatches(reg, dt) {
-			if keep != nil {
-				return false, writeFileAtomic(filepath.Join(dir, registryTree), keep)
-			}
+		if regOK && string(stamp) == stampFor(dt) {
 			return false, nil
 		}
-		if err := writeRegistry(root, dir, dt, keep); err != nil {
+		if err := writeRegistry(root, dir, dt, nil); err != nil {
 			return true, err
 		}
 		clearMobileGestaltCache(root)
 		return true, nil
+	}
+	if regOK && err == nil && string(stamp) == registryVersion {
+		return false, nil
 	}
 	if tree != "" {
 		if err := installRegistry(root, tree); err != nil {

@@ -6,17 +6,6 @@ package dev.idroid.panel;
 final class CameraSelection<T> {
     enum Request { INVENTORY, FRONT, BACK, WIDE, PREFER_WIDE }
 
-    // Only an explicit photo-quality request on the 8 GB S23 Ultra may
-    // use the smaller JPEG pair. Leave room for the HAL, graphics and
-    // guest buffers even if the OS currently reports no memory pressure.
-    static boolean compactPhotoAllowed(String manufacturer, String model, String device,
-                                       long total, long available, long threshold, boolean low) {
-        final long mib = 1L << 20;
-        if (!PhonePerformance.isS23Ultra(manufacturer, model, device)) return false;
-        return !low && total >= 6656 * mib && total <= 9216 * mib && available <= total
-                && available >= 2048 * mib && threshold > 0 && available - threshold >= 1024 * mib;
-    }
-
     private final Request request;
     T front, back, wide;
 

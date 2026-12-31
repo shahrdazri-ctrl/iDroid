@@ -10,8 +10,7 @@ cd "$(dirname "$0")/.."
 O=build/guest-installer
 mkdir -p "$O"
 xcrun -sdk iphoneos clang -arch arm64e -miphoneos-version-min=27.0 -O1 -g -Wall -fobjc-arc \
-  -framework Foundation -framework Network -framework SystemConfiguration \
-  guest/installer/idroid-installd.m -o "$O/idroid-installd"
+  -framework Foundation guest/installer/idroid-installd.m -o "$O/idroid-installd"
 rm -rf "$O/idroid-installd.dSYM"
 codesign -f -s - --entitlements guest/installer/entitlements.plist "$O/idroid-installd" 2>/dev/null
 ls -l "$O/idroid-installd"
@@ -70,7 +69,7 @@ codesign -f -s - "$O/idroid-sensors.dylib"
 
 xcrun -sdk iphoneos clang -arch arm64e -miphoneos-version-min=16.0 -Os -Wall \
   -dynamiclib -install_name /usr/libexec/idroid-status-bar.dylib -framework Foundation \
-  guest/panel/StatusBar.m guest/panel/HomeLayout.m guest/panel/IconEditing.m -o "$O/idroid-status-bar.dylib"
+  guest/panel/StatusBar.m guest/panel/HomeLayout.m guest/panel/IconEditing.m guest/panel/IconKeeping.m -o "$O/idroid-status-bar.dylib"
 codesign -f -s - "$O/idroid-status-bar.dylib"
 
 # User-session input source for the Mac key bar.

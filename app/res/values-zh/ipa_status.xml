@@ -1,7 +1,6 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <resources>
     <string name="ipa_history">IPA 安装记录</string>
-    <string name="ipa_history_detail">查看解包进度、注册结果和回滚记录</string>
     <string name="ipa_status_error">无法保存安装状态，请检查可用空间。</string>
     <string name="ipa_none">当前环境暂无安装记录</string>
     <string name="ipa_note">注册完成后请打开应用验证。关闭此面板不会中断安装。</string>
@@ -30,8 +29,4 @@
     <string name="ipa_bad_info">应用的 Info.plist 缺失或格式无效。</string>
     <string name="ipa_bad_payload">Payload 目录必须包含且只包含一个应用。</string>
     <string name="ipa_no_receipt">未收到安装结果，请在主屏幕确认。</string>
-    <string name="ipa_invalid_library">必需的库无效。请向开发者索取完整的真机版本。</string>
-    <string name="ipa_library_limit">安装程序无法完成对必需库的检查。</string>
-    <string name="ipa_awaiting_exit">请在 iOS 应用切换器中关闭该应用，更新将自动继续。</string>
-    <string name="ipa_process_check">无法检查应用是否正在运行。请重试更新。</string>
 </resources>

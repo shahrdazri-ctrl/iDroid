@@ -16,7 +16,6 @@
     <string name="nav_enable_assist">iOS AssistiveTouch सक्षम करें</string>
     <string name="nav_control_hint">Control Center के लिए टैप करें, Notification Center के लिए दबाए रखें</string>
     <string name="nav_title">गेस्ट त्वरित क्रियाएं</string>
-    <string name="nav_detail">AssistiveTouch, Wi-Fi, स्थान और गेस्ट नियंत्रण</string>
     <string name="nav_button">फ़्लोटिंग त्वरित क्रिया बटन</string>
     <string name="nav_button_detail">गेस्ट त्वरित क्रियाएं खोलने के लिए टैप करें। iOS में होम पर जाने के लिए दबाए रखें। बटन को ले जाने के लिए ड्रैग करें।</string>
     <string name="nav_confirm_restart">वर्तमान iOS गेस्ट को पुनरारंभ करें?</string>

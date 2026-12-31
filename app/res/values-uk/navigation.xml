@@ -15,7 +15,6 @@
     <string name="nav_enable_assist">Увімкнути iOS AssistiveTouch</string>
     <string name="nav_control_hint">Натисніть для Control Center, утримуйте для Центру сповіщень</string>
     <string name="nav_title">Швидкі дії гостьової системи</string>
-    <string name="nav_detail">AssistiveTouch, Wi-Fi, місцезнаходження та керування гостьовою системою</string>
     <string name="nav_button">Плаваюча кнопка швидких дій</string>
     <string name="nav_button_detail">Натисніть, щоб відкрити швидкі дії. Утримуйте, щоб перейти на головний екран iOS. Перетягуйте, щоб перемістити кнопку.</string>
     <string name="nav_confirm_restart">Перезапустити поточну гостьову систему iOS?</string>

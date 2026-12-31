@@ -44,8 +44,6 @@ static bool has_exact_cpus(const cpu_set_t& set, std::initializer_list<int> want
 
 int main() {
   {
-    check(home_cores::boost_ms(120, false) == 34 && home_cores::boost_ms(120, true) == 0 &&
-              home_cores::boost_ms(60, false) == 80, "first-touch boost follows frame and heat limits");
     check(!home_cores::before_clone().owns_lock(), "no placement lock without a watcher");
     home_cores::Placement state;
     home_cores::owner = &state;
@@ -118,56 +116,6 @@ int main() {
     check(r.heterogeneous && r.e_cpus == 2 && r.p_cpus == 6 &&
               has_exact_cpus(r.e_mask, {0, 1}) && has_exact_cpus(r.p_mask, {2, 3, 4, 5, 6, 7}),
           "above 5% splits middle cluster to P");
-  }
-
-  // Synthetic Snapdragon 8 Gen 2 for Galaxy layout. Some cpufreq
-  // inventories report the two pairs of middle cores separately.
-  for (bool split : {false, true}) {
-    const cpu_topo::Policy p[] = {
-        make_policy(2000000, "0-2"), make_policy(3360000, "7"),
-        make_policy(2800000, split ? "3-4" : "3-6"), make_policy(2800000, "5-6"),
-    };
-    cpu_topo::FrequencyPolicies groups;
-    const cpu_topo::Info r = cpu_topo::classify(8, p, split ? 4 : 3, nullptr, &groups);
-    check(has_exact_cpus(r.e_mask, {0, 1, 2}) && has_exact_cpus(r.p_mask, {3, 4, 5, 6, 7}),
-          "Galaxy S23 Ultra efficiency and performance masks");
-    check(cpu_topo::qos_max_parallelism(r, 0, 0x2) == 5 && cpu_topo::qos_max_parallelism(r, 0, 0x3) == 5 &&
-              cpu_topo::qos_max_parallelism(r, 1, 0x0) == 3 && cpu_topo::qos_max_parallelism(r, 6, 0x1) == 8,
-          "Galaxy S23 Ultra real-time, background and interactive thread capacity");
-    long khz[] = {2000000, 2000000, 2000000, 2800000, 2800000, 2800000, 2800000, 3360000};
-    unsigned reads = 0;
-    auto live = [&](int c) {
-      reads |= 1u << c;
-      return khz[c];
-    };
-    check(launch_boost::p_faster_now(groups, r.p_mask, r.e_mask, live) && reads == 0x09,
-          "S23 launch needs only the E policy and one faster P policy");
-    for (int c = 3; c <= 7; ++c) khz[c] = 2000000;
-    reads = 0;
-    check(!launch_boost::p_faster_now(groups, r.p_mask, r.e_mask, live) && reads == (split ? 0xa9u : 0x89u),
-          "thermal cap takes effect on next launch, one read per policy");
-    khz[0] = 0;
-    khz[7] = 2950000;
-    reads = 0;
-    check(launch_boost::p_faster_now(groups, r.p_mask, r.e_mask, live) && reads == (split ? 0xabu : 0x8bu),
-          "unreadable sibling retries on another CPU and independent prime policy is checked");
-    cpu_set_t limited = r.p_mask;
-    CPU_CLR(3, &limited);
-    CPU_CLR(7, &limited);
-    reads = 0;
-    check(!launch_boost::p_faster_now(groups, limited, r.e_mask, live) && reads == (split ? 0x33u : 0x13u),
-          "only live members of the allowed mask supply caps");
-    khz[0] = 2000000;
-    khz[7] = 1900000;
-    reads = 0;
-    check(!launch_boost::p_faster_now({}, r.p_mask, r.e_mask, live) && reads == 0xff,
-          "unknown policy membership never merges live frequency samples");
-    const auto overlapping = make_policy(3100000, "2-7");
-    const cpu_topo::Policy invalid[] = {p[0], overlapping};
-    cpu_topo::classify(8, invalid, 2, nullptr, &groups);
-    reads = 0;
-    check(!launch_boost::p_faster_now(groups, r.p_mask, r.e_mask, live) && reads == 0xff,
-          "a failed topology refresh clears previous policy membership");
   }
 
   // 6. Exynos 2400e 4-cluster 10-core layout (SM-S731N)
@@ -540,9 +488,6 @@ int main() {
 
   // 10. Cold-launch main-thread fast-core placement (launch_boost.h)
   {
-    check(!launch_boost::should_boost("/Applications/Preferences.app/Preferences", true, true) &&
-              !launch_boost::should_boost("/var/containers/Bundle/Application/1234/Demo.app/Demo", true, true),
-          "a capped or hidden display leaves foreground launches to Android");
     check(launch_boost::should_boost("/Applications/Preferences.app/Preferences", true),
           "launch_boost accepts system UI app");
     check(launch_boost::should_boost("/var/containers/Bundle/Application/1234/Demo.app/Demo", true),
@@ -688,20 +633,6 @@ int main() {
     launch_boost::tick();
     check(!launch_boost::active() && has_exact_cpus(fake.mask, {0, 1, 2, 3, 4, 5, 6, 7}),
           "launch_boost restores original affinity on deadline expiry");
-
-    // Mid-launch battery or thermal changes should release the fast cores
-    // before the full launch deadline, even on a three-tier CPU.
-    const cpu_topo::Policy galaxy[] = {
-        make_policy(2000000, "0-2"), make_policy(2800000, "3-6"), make_policy(3360000, "7"),
-    };
-    const auto sm8550 = cpu_topo::classify(8, galaxy, 3);
-    check(launch_boost::begin_with(sm8550) && has_exact_cpus(fake.mask, {3, 4, 5, 6, 7}),
-          "cold launch uses the permitted Galaxy performance cores");
-    launch_boost::tick(true);
-    check(!launch_boost::active() && has_exact_cpus(fake.mask, {0, 1, 2, 3, 4, 5, 6, 7}),
-          "a budget change stops the launch boost without waiting for the deadline");
-    launch_boost::tick(false);
-    check(!launch_boost::active(), "a released budget does not replay the interrupted boost");
 
     // CloneGuard expiring mid-clone leaves parent on saved mask.
     fake.now = 5000000000LL;
@@ -1043,6 +974,115 @@ int main() {
           "begin_with activates again once P cluster live frequency exceeds other CPUs");
     launch_boost::end();
 
+    // Home uses the same effective/stored distinction. A successful write
+    // may also drop an unavailable CPU from the task's *stored* affinity.
+    {
+      home_cores::Placement home;
+      home.watcher = -1;  // separate, unplaced thread
+      home_cores::Affinity sys{
+          [](pid_t tid, size_t, cpu_set_t* m) {
+            *m = tid == -1 ? fake.online : fake.effective();
+            return 0;
+          },
+          launch_boost::seams().setaffinity,
+          [](cpu_set_t* m) {
+            *m = fake.mask;
+            return true;
+          }};
+      const auto full = het44.all_mask;
+      const auto reduced = set_mask({0, 1, 2, 3, 4, 5, 6});
+      fake.mask = fake.online = full;
+      home.start(het44, sys);
+      fake.set_online(reduced);
+      home.restore(sys);
+      check(!home.placed && !home.partial && CPU_EQUAL(&fake.mask, &full),
+            "Home restores the original mask when hotplug only hides a CPU");
+
+      auto clip = [](FakeAff& f) { f.mask = f.effective(); };
+      home.start(het44, sys);  // CPU 7 was already inactive before the touch.
+      fake.on_after_set = clip;
+      home.restore(sys);
+      check(!home.placed && home.partial && CPU_EQUAL(&fake.mask, &reduced),
+            "Home releases the fast cluster immediately on a clipped restore");
+      int n = fake.set_calls;
+      home.restore(sys);
+      check(home.partial && fake.set_calls == n, "Home does not rewrite a still-clipped mask");
+      home.start(het44, sys);
+      fake.on_after_set = clip;
+      home.restore(sys);
+      fake.set_online(full);
+      home.restore(sys);
+      check(!home.partial && CPU_EQUAL(&fake.mask, &full),
+            "Home preserves the full target across another touch until the CPU returns");
+
+      home.start(het44, sys);
+      fake.mask = set_mask({4, 5, 6});
+      fake.set_online(reduced);
+      home.restore(sys);
+      check(!home.placed && !home.partial && has_exact_cpus(fake.mask, {4, 5, 6}),
+            "Home leaves an externally narrowed mask alone even during hotplug");
+
+      // CPU 7 is hidden, so the new stored mask has the same visible bits.
+      fake.mask = full;
+      home.start(het44, sys);
+      fake.mask = het44.p_mask;
+      home.restore(sys);
+      check(!home.placed && CPU_EQUAL(&fake.mask, &het44.p_mask),
+            "Home respects a change hidden from getaffinity");
+
+      fake.mask = fake.online = full;
+      fake.on_set = [](FakeAff& f) {
+        CPU_CLR(7, &f.online);
+        CPU_CLR(6, &f.online);
+        CPU_CLR(5, &f.online);
+      };
+      fake.on_after_set = clip;
+      home.start(het44, sys);
+      check(!home.placed && CPU_EQUAL(&fake.mask, &full),
+            "Home releases a placement clipped to one fast CPU during set");
+
+      fake.mask = fake.online = full;
+      home.start(het44, sys);
+      fake.set_online(reduced);
+      fake.on_after_set = clip;
+      home.restore(sys);
+      fake.mask = set_mask({0, 2, 4});
+      fake.set_online(full);
+      home.restore(sys);
+      check(!home.partial && has_exact_cpus(fake.mask, {0, 2, 4}),
+            "Home abandons a pending restore on an external change");
+
+      fake.mask = fake.online = full;
+      home.start(het44, sys);
+      fake.set_online(reduced);
+      fake.on_after_set = clip;
+      home.restore(sys);
+      fake.set_online(full);
+      auto unreadable = sys;
+      unreadable.stored = [](cpu_set_t*) { return false; };
+      n = fake.set_calls;
+      home.restore(unreadable);
+      check(home.partial && fake.set_calls == n && CPU_EQUAL(&fake.mask, &reduced),
+            "Home keeps a pending restore without writing when reading the stored mask fails");
+      home.restore(sys);
+      check(!home.partial && CPU_EQUAL(&fake.mask, &full),
+            "Home completes the pending restore once the stored mask is readable again");
+
+      // A CPU disappears during placement. The kernel first stores a
+      // smaller mask, then brings back the exact fast request before end.
+      fake.mask = set_mask({0, 1, 2, 3, 4, 6, 7});
+      fake.online = full;
+      fake.on_set = [](FakeAff& f) { CPU_CLR(6, &f.online); };
+      fake.on_after_set = clip;
+      home.start(het44, sys);
+      check(home.placed && has_exact_cpus(fake.mask, {4, 7}),
+            "Home observes a clipped fast request");
+      fake.set_online(full);
+      fake.mask = set_mask({4, 6, 7});
+      home.restore(sys);
+      check(!home.placed && !home.partial && has_exact_cpus(fake.mask, {0, 1, 2, 3, 4, 6, 7}),
+            "Home releases the exact fast request when the kernel reinstates it");
+    }
     launch_boost::seams() = saved_seams;
 
     // Live kernel affinity test on heterogeneous hosts (e.g. pudding SM8850).

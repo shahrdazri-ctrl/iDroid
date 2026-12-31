@@ -64,14 +64,6 @@ static void append_seg64_cmd(std::vector<uint8_t>& cmds, const char* segname, ui
 }
 
 int main() {
-  check(ra::file_hint_length(8192, 0, 64) == 64 &&
-            ra::file_hint_length(INT64_MAX, INT64_MAX - 31, INT64_MAX) == 31 &&
-            ra::file_hint_length(8LL << 30, 1LL << 32, INT64_MAX) == (2LL << 20),
-        "file hints honor length, EOF and the per-hint budget on large sample files");
-  check(!ra::file_hint_length(1, -1, 1) && !ra::file_hint_length(1, 1, 1) &&
-            !ra::file_hint_length(1, 2, 1) && !ra::file_hint_length(1, 0, 0) &&
-            !ra::file_hint_length(1, 0, -1) && !ra::file_hint_length(0, 0, INT64_MAX),
-        "invalid or empty file hints never request a read to EOF");
   // 1. Darwin -> Linux madvise translation
   {
     int out = -1;

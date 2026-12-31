@@ -1,7 +1,6 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <resources>
     <string name="ipa_history">Lịch sử cài đặt IPA</string>
-    <string name="ipa_history_detail">Tiến độ, kết quả đăng ký và khôi phục</string>
     <string name="ipa_status_error">Không thể lưu trạng thái cài đặt.</string>
     <string name="ipa_none">Chưa có lượt cài đặt nào trong môi trường này.</string>
     <string name="ipa_note">Đăng ký thành công không đảm bảo lần mở đầu tiên chạy được. Bạn có thể đóng bảng này trong khi quá trình cài đặt vẫn tiếp tục.</string>
@@ -30,8 +29,4 @@
     <string name="ipa_bad_info">Thông tin trong Info.plist bị thiếu hoặc không hợp lệ.</string>
     <string name="ipa_bad_payload">Thư mục Payload phải chứa đúng một ứng dụng.</string>
     <string name="ipa_no_receipt">Không có kết quả cài đặt. Hãy kiểm tra Màn hình chính.</string>
-    <string name="ipa_invalid_library">Một thư viện bắt buộc không hợp lệ. Hãy yêu cầu nhà phát triển cung cấp bản dựng đầy đủ cho thiết bị thật.</string>
-    <string name="ipa_library_limit">Trình cài đặt không thể hoàn tất việc kiểm tra các thư viện bắt buộc.</string>
-    <string name="ipa_awaiting_exit">Đóng ứng dụng trong trình chuyển đổi ứng dụng của iOS. Quá trình cập nhật sẽ tự động tiếp tục.</string>
-    <string name="ipa_process_check">Không thể kiểm tra xem ứng dụng có đang chạy hay không. Hãy thử cập nhật lại.</string>
 </resources>

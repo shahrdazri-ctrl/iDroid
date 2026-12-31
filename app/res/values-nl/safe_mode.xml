@@ -4,5 +4,4 @@
     <string name="safe_detail">Sla eerst je werk op. Deze start gebruikt CPU-rendering, slaat camera-instellingen over en negeert aangepaste kernelargumenten en opstartopdrachten. De volgende herstart gebruikt je normale instellingen.</string>
     <string name="safe_failed">Kan veilige modus niet starten.</string>
     <string name="safe_setup">Voltooi eerst de iDroid-instelling voordat je in veilige modus start.</string>
-    <string name="safe_startup_loop">iOS startte twee keer opnieuw op vóór het beginscherm verscheen. Probeer de veilige modus in Instellingen → Apparaat.</string>
 </resources>

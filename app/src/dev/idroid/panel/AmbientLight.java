@@ -43,11 +43,10 @@ final class AmbientLight implements SensorEventListener {
         this.manager = manager;
         this.sink = sink;
         this.handler = handler;
-        lux = SensorAccess.get(manager, Sensor.TYPE_LIGHT);
+        lux = manager.getDefaultSensor(Sensor.TYPE_LIGHT);
         Sensor colour = null;
-        java.util.List<Sensor> inventory = SensorAccess.list(manager);
         for (String type : CCT_TYPES) {
-            for (Sensor s : inventory) {
+            for (Sensor s : manager.getSensorList(Sensor.TYPE_ALL)) {
                 if (type.equals(s.getStringType()) && !s.isWakeUpSensor()) {
                     colour = s;
                     break;
@@ -63,22 +62,19 @@ final class AmbientLight implements SensorEventListener {
     /** iOS wants a sample every `us` microseconds; 0: none. */
     synchronized void rate(int us) {
         if (lux == null || micros == us) return;
-        if (micros != 0) SensorAccess.stop(manager, this, null);
+        if (micros != 0) manager.unregisterListener(this);
         if (us == 0) {
             resetState();
             return;
         }
         micros = us;
         int at = Math.max(us, FASTEST_US);
-        if (!SensorAccess.listen(manager, this, lux, at, 0, handler)) {
-            resetState();
-            return;
-        }
-        if (cct != null) SensorAccess.listen(manager, this, cct, at, 0, handler);
+        manager.registerListener(this, lux, at, handler);
+        if (cct != null) manager.registerListener(this, cct, at, handler);
     }
 
     synchronized void off() {
-        SensorAccess.stop(manager, this, null);
+        manager.unregisterListener(this);
         resetState();
     }
 
@@ -98,12 +94,13 @@ final class AmbientLight implements SensorEventListener {
     }
 
     synchronized float[] updateSample(boolean isCct, float value) {
-        if (micros == 0 || !Float.isFinite(value)) return null;
+        if (micros == 0) return null;
         if (isCct) {
             // Xiaomi's front sensor: the temperature in kelvin first (then its raw channels).
             if (value >= 1000 && value <= 25000) lastKelvin = value;
             if (lastLux < 0) return null;
         } else {
+            if (!Float.isFinite(value)) return null;
             lastLux = Math.max(0, value);
         }
         float[] xy = chromaticity(lastKelvin);

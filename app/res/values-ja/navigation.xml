@@ -15,7 +15,6 @@
     <string name="nav_enable_assist">iOS の AssistiveTouch を有効にする</string>
     <string name="nav_control_hint">タップでコントロールセンター、長押しで通知センター</string>
     <string name="nav_title">ゲストクイックアクション</string>
-    <string name="nav_detail">AssistiveTouch、Wi-Fi、位置情報、ゲスト操作</string>
     <string name="nav_button">フローティングクイックアクションボタン</string>
     <string name="nav_button_detail">タップでクイックアクションを開きます。ドラッグでボタンを移動できます。</string>
     <string name="nav_confirm_restart">実行中の iOS ゲストを再起動しますか？</string>

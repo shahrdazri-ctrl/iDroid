@@ -3,15 +3,12 @@ package dev.idroid.panel;
 
 import android.app.Activity;
 import android.app.Dialog;
-import android.os.Build;
-import android.view.Gravity;
 import android.view.View;
-import android.view.Window;
-import android.view.ViewGroup;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
-import android.widget.ScrollView;
 import android.widget.TextView;
+
+import dev.idroid.panel.ui.ThemeKt;
 
 import java.util.List;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
@@ -24,7 +21,7 @@ final class InstallHistory {
     private final LinearLayout rows;
     private final ProgressBar progress;
     private final float scale;
-    private final Dialog dialog;
+    private Dialog dialog;
     private final Ui ui;
     private String last;
 
@@ -42,7 +39,6 @@ final class InstallHistory {
         progress = new ProgressBar(a, null, android.R.attr.progressBarStyleHorizontal);
         progress.setIndeterminate(true);
         progress.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(ui.accent));
-        dialog = new Dialog(a, R.style.Idroid_Dialog);
     }
 
     private int dp(int n) { return Math.round(n * scale); }
@@ -58,51 +54,26 @@ final class InstallHistory {
         v.setText(text);
         v.setTextColor(color);
         v.setTextSize(size);
+        v.setTypeface(ThemeKt.typeface(activity, 400));
         v.setPadding(0, dp(2), 0, dp(2));
         parent.addView(v, -1, -2);
         return v;
     }
 
     private void open() {
-        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
-        LinearLayout card = column();
-        card.setPadding(dp(24), dp(22), dp(24), dp(8));
-        TextView title = label(card, activity.getString(R.string.ipa_history), 22, ui.textPrimary);
-        title.setGravity(Gravity.START);
-        title.setTypeface(android.graphics.Typeface.create("sans-serif-medium",
-                android.graphics.Typeface.NORMAL));
-        card.addView(progress, -1, dp(12));
-        ScrollView scroll = new ScrollView(activity);
-        scroll.addView(rows, -1, -2);
-        card.addView(scroll, new LinearLayout.LayoutParams(-1, -2, 1));
-        label(card, activity.getString(R.string.ipa_note), 12, ui.textSecondary);
-        // M3-style right-aligned text action instead of a full-width centered label.
-        LinearLayout actions = new LinearLayout(activity);
-        actions.setGravity(Gravity.END);
-        actions.setPadding(0, dp(4), 0, dp(4));
-        TextView close = label(actions, activity.getString(android.R.string.ok), 14, ui.accent);
-        close.setLayoutParams(new LinearLayout.LayoutParams(-2, -2));
-        close.setMinHeight(dp(40));
-        close.setGravity(Gravity.CENTER);
-        close.setPadding(dp(14), 0, dp(14), 0);
-        android.util.TypedValue outValue = new android.util.TypedValue();
-        activity.getTheme().resolveAttribute(android.R.attr.selectableItemBackground, outValue, true);
-        if (outValue.resourceId != 0) close.setBackgroundResource(outValue.resourceId);
-        close.setOnClickListener(v -> dialog.dismiss());
-        card.addView(actions, -1, -2);
-        dialog.setContentView(card);
-        Window w = dialog.getWindow();
-        w.setBackgroundDrawable(ui.sheet(dp(28)));
-        if (Build.VERSION.SDK_INT >= 31) w.setBackgroundBlurRadius(dp(20));
+        LinearLayout content = column();
+        content.addView(progress, -1, dp(12));
+        content.addView(rows, -1, -2);
+        label(content, activity.getString(R.string.ipa_note), 13, ui.textSecondary);
+        dialog = Dialogs.builder(activity).setTitle(R.string.ipa_history).setView(content)
+                .setPositiveButton(android.R.string.ok, null).create();
         ScheduledThreadPoolExecutor timer = new ScheduledThreadPoolExecutor(1);
         dialog.setOnDismissListener(d -> timer.shutdownNow());
-        w.getDecorView().addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
+        dialog.getWindow().getDecorView().addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
             public void onViewAttachedToWindow(View v) { }
             public void onViewDetachedFromWindow(View v) { timer.shutdownNow(); }
         });
         dialog.show();
-        int width = Math.min(activity.getResources().getDisplayMetrics().widthPixels - dp(40), dp(390));
-        w.setLayout(width, ViewGroup.LayoutParams.WRAP_CONTENT);
         timer.scheduleWithFixedDelay(() -> {
             if (activity.isFinishing() || activity.isDestroyed()) {
                 timer.shutdownNow();
@@ -121,7 +92,7 @@ final class InstallHistory {
 
     private void render(List<InstallJobs.Job> all) {
         StringBuilder state = new StringBuilder();
-        for (InstallJobs.Job j : all) state.append(j.id).append(j.stage).append(j.bytes).append(j.detail).append(j.summary);
+        for (InstallJobs.Job j : all) state.append(j.id).append(j.stage).append(j.bytes).append(j.detail);
         if (state.toString().equals(last)) return;
         last = state.toString();
         rows.removeAllViews();
@@ -145,14 +116,9 @@ final class InstallHistory {
                     + ":" + j.id.substring(11,13) + ":" + j.id.substring(13,15);
             if (j.bytes > 0) time += "   ·   " + activity.getString(R.string.ipa_unpacked, Setup.bytes(j.bytes));
             label(item, time, 12, ui.textSecondary);
-            if (!j.summary.isEmpty())
-                label(item, j.summary, 12, ui.textSecondary).setTextIsSelectable(true);
-            if ("extension_incomplete".equals(j.detail))
-                label(item, activity.getString(R.string.ipa_extension_warning), 13, ui.warn);
-            else if (!j.detail.isEmpty() && !"installed".equals(j.stage))
-                label(item, detail(j.detail), 13, running ? ui.textSecondary : ui.warn);
+            if (!j.detail.isEmpty() && !"installed".equals(j.stage)) label(item, detail(j.detail), 13, ui.warn);
         }
-        progress.setVisibility(active ? View.VISIBLE : View.INVISIBLE);
+        progress.setVisibility(active ? View.VISIBLE : View.GONE);
     }
 
     /** The palette's colour for a stage that is not running: done, failed, or in between. */
@@ -168,26 +134,15 @@ final class InstallHistory {
     static int executableProblem(String s) {
         if (s.startsWith("Its executable is missing") || s.equals("Its executable is cut short."))
             return R.string.ipa_bad_executable;
-        if (s.equals("The main binary is not an executable.")) return R.string.ipa_wrong_type;
-        if (s.equals("This is not an iOS device build.")) return R.string.ipa_wrong_platform;
-        if (s.equals("Requires a newer iOS version.")) return R.string.ipa_newer;
-        if (s.equals("A required library is invalid.")) return R.string.ipa_invalid_library;
-        if (s.equals("The installer could not finish checking the required libraries.")) return R.string.ipa_library_limit;
-        if (s.equals("A required embedded framework is missing.")) return R.string.ipa_missing_framework;
         if (s.equals("It has no 64-bit ARM code.")) return R.string.ipa_no_arm64;
-        if (s.equals("It is encrypted by the App Store. Only decrypted IPA files can be installed.")
-                || s.equals("This app requires App Store authorization. Choose an unencrypted iOS device build from the developer."))
+        if (s.equals("It is encrypted by the App Store. Only decrypted IPA files can be installed."))
             return R.string.ipa_store_encrypted;
         return 0;
     }
 
     private String detail(String s) {
-        // Preserve the importing image and library names from the guest.
-        int split = s.indexOf(" [");
-        int problem = executableProblem(split < 0 ? s : s.substring(0, split));
-        if (problem != 0) return activity.getString(problem) + (split < 0 ? "" : s.substring(split));
-        if (s.equals("Cannot check whether the app is running. Retry the update."))
-            return activity.getString(R.string.ipa_process_check);
+        int problem = executableProblem(s);
+        if (problem != 0) return activity.getString(problem);
         if (s.startsWith("Its Info.plist")) return activity.getString(R.string.ipa_bad_info);
         if (s.startsWith("The IPA file does not have one app")) return activity.getString(R.string.ipa_bad_payload);
         if (s.startsWith("LaunchServices did not")) return device.words(activity.getString(R.string.ipa_register_reason)).toString();
@@ -200,10 +155,8 @@ final class InstallHistory {
     private static int stage(String stage) {
         switch (stage) {
             case "queued": return R.string.ipa_queued_job;
-            case "copying": return R.string.ipa_copying;
             case "unpacking": return R.string.ipa_unpacking;
             case "waiting": return R.string.ipa_waiting;
-            case "awaiting_exit": return R.string.ipa_awaiting_exit;
             case "checking": return R.string.ipa_checking;
             case "moving": return R.string.ipa_moving;
             case "registering": return R.string.ipa_registering;

@@ -39,13 +39,6 @@ inline constexpr uint64_t kMaxImageDataCold = 2ULL << 20;       // 2 MiB cold __
 inline constexpr uint64_t kMergeGapBytes = 16ULL << 10;         // coalesce <=16 KiB warm gaps
 inline constexpr size_t kMaxPrefetchImages = 256;
 
-// F_RDADVISE and F_SPECULATIVE_READ may name multi-gigabyte sample
-// banks. Bound each hint and skip zero bytes (Linux would read to EOF).
-inline int64_t file_hint_length(int64_t size, int64_t offset, int64_t count) {
-  if (offset < 0 || offset >= size || count <= 0) return 0;
-  return std::min<int64_t>({count, size - offset, 2LL << 20});
-}
-
 inline int64_t monotonic_ns() {
   struct timespec ts {};
   clock_gettime(CLOCK_MONOTONIC_COARSE, &ts);

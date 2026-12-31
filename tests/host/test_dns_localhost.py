@@ -8,42 +8,6 @@ import unittest
 
 
 class LocalhostTest(unittest.TestCase):
-    def test_disposable_lookup_categories_require_exact_names_or_label_boundaries(self):
-        code = r"""
-#include <assert.h>
-#define SESSION_DNS_HOST_TEST
-#include "SessionDns.c"
-int main(void) {
-    assert(sessionDnsClient("/Applications/AppStore.app/AppStore") == 'I');
-    assert(sessionDnsClient("/Example/AppFinder.app/AppFinder") == 'F');
-    assert(!sessionDnsClient("/Example/AppFinder.app/AppFinderExtra"));
-    assert(sessionDnsClient("/usr/libexec/appstored") == 'S');
-    assert(sessionDnsClient("/usr/libexec/nsurlsessiond") == 'N');
-    assert(sessionDnsClient("/usr/libexec/idroid-installd") == 'P');
-    assert(!sessionDnsClient("/private/AppStoreExtra"));
-    assert(sessionDnsClient("") == '?');
-    assert(idroidDnsGroup("apps.apple.com.") == 'p');
-    assert(idroidDnsGroup("itunes.apple.com") == 'l');
-    assert(idroidDnsGroup("rss.marketingtools.apple.com.") == 'r');
-    assert(idroidDnsGroup("rss.marketingtools.apple.com.invalid") == 'x');
-    assert(idroidDnsGroup("testflight.apple.com") == 't');
-    assert(idroidDnsGroup("GSA.APPLE.COM.") == 'a');
-    assert(idroidDnsGroup("amp-api-edge.apps.apple.com") == 'c');
-    assert(idroidDnsGroup("otherapps.apple.com") == 'o');
-    assert(idroidDnsGroup("a.itunes.apple.com") == 'i');
-    assert(idroidDnsGroup("art.mzstatic.com") == 'm');
-    assert(idroidDnsGroup("otherapple.com") == 'x');
-    assert(idroidDnsGroup("apps.apple.com.example.org") == 'x');
-    assert(idroidDnsGroup("") == 'x');
-}
-"""
-        with tempfile.TemporaryDirectory() as folder:
-            exe = Path(folder) / "dns-session"
-            source = Path(__file__).resolve().parents[1] / "sideload"
-            subprocess.run(["cc", "-std=c11", "-Wall", "-Werror", "-I", source, "-x", "c", "-", "-o", exe],
-                           input=code, text=True, check=True)
-            subprocess.run([exe], check=True, timeout=5)
-
     @unittest.skipUnless(sys.platform == "darwin", "requires XPC and CoreFoundation")
     def test_xpc_escaped_label(self):
         # Keep the production XPC handler. Substitute the Android resolver and
@@ -51,28 +15,15 @@ int main(void) {
         code = r"""
 #include <assert.h>
 #include <errno.h>
-#include <stdbool.h>
 #include <string.h>
 #include <sys/sysctl.h>
 #include <xpc/xpc.h>
-#include <arpa/inet.h>
-#include "../../kernel/host_resolution.h"
 static int calls;
-static bool dual;
 static dispatch_semaphore_t ready;
 static xpc_object_t results;
 static int lookup(const char *key, void *out, size_t *len, void *name, size_t n) {
-    ++calls;
-    if (dual) {
-        struct IdroidDnsAddresses *a = out;
-        assert(!strcmp(key, "net.idroid.resolve") && *len == sizeof *a);
-        a->n4=1;
-        a->n6=1;
-        assert(inet_pton(AF_INET6, "2001:db8::8", a->v6[0]) == 1);
-        assert(inet_pton(AF_INET, "192.0.2.8", a->v4) == 1);
-        return 0;
-    }
     assert(!strcmp(key, "net.idroid.resolve4"));
+    ++calls;
     errno = EINVAL;
     return -1;
 }
@@ -106,13 +57,8 @@ static void check(const char *host, bool local) {
         seen |= type == 1 ? 1 : 2;
         size_t len;
         const void *data = xpc_dictionary_get_data(rr, "rdata", &len);
-        assert(xpc_dictionary_get_int64(rr, "error") == (local || dual ? 0 : -65554));
-        if (!local && dual) {
-            uint8_t addr[16];
-            assert(inet_pton(type == 1 ? AF_INET : AF_INET6, type == 1 ? "192.0.2.8" : "2001:db8::8", addr) == 1);
-            assert(len == (type == 1 ? 4 : 16) && !memcmp(data, addr, len));
-        }
-        else if (!local) assert(!len);
+        assert(xpc_dictionary_get_int64(rr, "error") == (local ? 0 : -65554));
+        if (!local) assert(!len);
         else if (type == 1) assert(len == 4 && !memcmp(data, "\177\0\0\1", 4));
         else assert(len == 16 && !memcmp(data, &in6addr_loopback, 16));
     }
@@ -127,11 +73,6 @@ int main(void) {
     check("app.LOCALHOST.", true);
     check("app\\.localhost", false);
     check("notlocalhost", false);
-    const uint8_t path[9]={7,4,0,0,0,0x2c,0,0,0};
-    observe_path(path, sizeof path);
-    dual = true;
-    check("dual.test", false);
-    check("localhost", true);
     dispatch_release(ready);
 }
 """
@@ -144,37 +85,20 @@ int main(void) {
             subprocess.run([exe], check=True, timeout=10)
 
     def test_loopback_and_label_boundaries(self):
-        dns = Path(__file__).resolve().parents[2] / "guest/dns"
-        src = (dns / "idroid-dns.c").read_text()
+        src = (Path(__file__).resolve().parents[2] / "guest/dns/idroid-dns.c").read_text()
         helpers = src[src.index("enum { kTypeA ="):src.index("static void answer(")]
         udp = src[src.index("enum { kDnsHeader ="):src.index("static int serve_queries(void) {")]
         code = r"""
 #include <arpa/inet.h>
 #include <assert.h>
-#include <errno.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <string.h>
 #include <strings.h>
-#include "../../kernel/host_resolution.h"
 static int calls;
-static int response_mode;
 static int lookup(const char *key, void *out, size_t *len, void *name, size_t n) {
-    ++calls;
-    if (!strcmp(key, "net.idroid.resolve")) {
-        struct IdroidDnsAddresses *a = out;
-        assert(*len == sizeof *a);
-        if (response_mode==1) { errno=ENOENT; return -1; }
-        if (response_mode==2) { errno=EACCES; return -1; }
-        if (response_mode==3) return 0;
-        a->n4=1;
-        a->n6=response_mode==4 ? 17 : 1;
-        if (response_mode==5) --*len;
-        assert(inet_pton(AF_INET6, "2001:db8::40", a->v6[0]) == 1);
-        a->v4[0]=htonl(0xc000020b);
-        return 0;
-    }
     assert(!strcmp(key, "net.idroid.resolve4") && *len >= 4);
+    ++calls;
     uint32_t ip = htonl(0xc000020b);
     memcpy(out, &ip, 4);
     *len = 4;
@@ -204,17 +128,6 @@ static void check(const char *labels, int type, const char *expected, int lookup
     assert(size == q.len + 12 + len && response[q.len + 3] == type && response[q.len + 11] == len);
     assert(!memcmp(response + q.len + 12, ip, len));
 }
-static int fwd_calls;
-static size_t mock_forward(const uint8_t *q, size_t qlen, uint8_t *out, size_t cap) {
-    ++fwd_calls;
-    if (qlen < 12 || qlen + 12 > cap) return 0;
-    memcpy(out, q, qlen);
-    out[2] = 0x81;
-    out[3] = 0x80;
-    out[7] = 1; // 1 synthetic answer RR
-    memset(out + qlen, 0, 12);
-    return qlen + 12;
-}
 int main(void) {
     assert(localhost_name("localhost", 9));
     const char escaped[] = "app\\.localhost";
@@ -224,60 +137,11 @@ int main(void) {
     check("\011localhost", 65, NULL, 0);
     check("\014notlocalhost", 1, "192.0.2.11", 1);
     check("\011localhost\007example", 28, NULL, 0);
-    // Forward hook must handle non-local SRV (33), TXT (16), and HTTPS (65),
-    // but must never run for localhost or A/AAAA queries.
-    g_forward_udp = mock_forward;
-    fwd_calls = 0;
-    check("\011localhost", 33, NULL, 0);
-    assert(fwd_calls == 0);
-    check("\014notlocalhost", 1, "192.0.2.11", 1);
-    assert(fwd_calls == 0);
-    for (int t = 0; t < 3; ++t) {
-        const int types[3] = {16, 33, 65};
-        struct Query fq = {.len = 12};
-        fq.packet[0] = 0x12; fq.packet[1] = (uint8_t)(0x30 + t);
-        fq.packet[5] = 1;
-        const char *lbl = "\004push\005apple\003com";
-        memcpy(fq.packet + fq.len, lbl, strlen(lbl) + 1);
-        fq.len += strlen(lbl) + 1;
-        fq.packet[fq.len + 1] = types[t];
-        fq.packet[fq.len + 3] = 1;
-        fq.len += 4;
-        size = 0;
-        reply(&fq);
-        assert(size == fq.len + 12 && response[0] == 0x12 && response[7] == 1);
-    }
-    assert(fwd_calls == 3);
-    g_forward_udp = NULL;
-    uint8_t tlvs[16]={1,2,0,0,0,0,0,7,4,0,0,0,0x2c};
-    observe_path(tlvs, sizeof tlvs);
-    check("\003app\011localhost", 28, "::1", 0);
-    check("\004dual\004test", 28, "2001:db8::40", 1);
-    check("\004dual\004test", 1, "192.0.2.11", 1);
-    struct IdroidDnsAddresses a;
-    calls=0;
-    resolve_host("dual.test", 9, false, false, &a);
-    assert(calls==1 && a.n4==1 && a.n6==1);
-    for (response_mode=1; response_mode<=5; ++response_mode) {
-        calls=0;
-        resolve_host("dual.test", 9, false, false, &a);
-        assert(!a.n6 && a.n4==(response_mode==1) && calls==1+(response_mode==1));
-        check("\004dual\004test", 28, NULL, 1);
-    }
-    response_mode=0;
-    observe_path(tlvs, sizeof tlvs - 1); // truncated flags
-    check("\004dual\004test", 28, NULL, 0);
-    tlvs[12]=8;
-    observe_path(tlvs, sizeof tlvs); // IPv6 bit without SATISFIED
-    check("\004dual\004test", 28, NULL, 0);
-    tlvs[12]=0x24;
-    observe_path(tlvs, sizeof tlvs);
-    check("\004dual\004test", 28, NULL, 0);
 }
 """
         with tempfile.TemporaryDirectory() as folder:
             exe = Path(folder) / "dns-localhost"
-            subprocess.run(["cc", "-std=c11", "-I", dns, "-x", "c", "-", "-o", exe],
+            subprocess.run(["cc", "-std=c11", "-x", "c", "-", "-o", exe],
                            input=code, text=True, check=True)
             subprocess.run([exe], check=True, timeout=5)
 

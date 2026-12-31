@@ -224,17 +224,39 @@ final class PackageBootstrap {
         modes.setMode(tiFile, 0755, true);
 
         File[] children = dynLibs.toFile().listFiles();
-        if (children != null) {
-            for (File child : children) {
-                Path dst = tweakInject.resolve(child.getName());
-                Files.move(child.toPath(), dst, StandardCopyOption.REPLACE_EXISTING);
-            }
+        if (children == null) {
+            throw new IOException("cannot list " + dynLibs);
+        }
+        for (File child : children) {
+            moveEntryInto(child.toPath(), tweakInject.resolve(child.getName()));
         }
         File[] remaining = dynLibs.toFile().listFiles();
-        if (remaining == null || remaining.length == 0) {
+        if (remaining == null) {
+            throw new IOException("cannot list " + dynLibs);
+        }
+        if (remaining.length == 0) {
             Files.deleteIfExists(dynLibs);
             Files.createSymbolicLink(dynLibs, Paths.get("/var/jb/usr/lib/TweakInject"));
         }
+    }
+
+    private static void moveEntryInto(Path src, Path dst) throws IOException {
+        if (Files.isDirectory(src, LinkOption.NOFOLLOW_LINKS)
+                && Files.exists(dst, LinkOption.NOFOLLOW_LINKS)) {
+            if (!Files.isDirectory(dst, LinkOption.NOFOLLOW_LINKS)) {
+                throw new IOException("cannot merge directory into non-directory " + dst);
+            }
+            File[] children = src.toFile().listFiles();
+            if (children == null) {
+                throw new IOException("cannot list " + src);
+            }
+            for (File child : children) {
+                moveEntryInto(child.toPath(), dst.resolve(child.getName()));
+            }
+            Files.delete(src);
+            return;
+        }
+        Files.move(src, dst, StandardCopyOption.REPLACE_EXISTING);
     }
 
     static void ensureVirtualPackages(File statusFile) throws IOException {
@@ -368,6 +390,15 @@ final class PackageBootstrap {
     }
 
     static void extractTar(InputStream in, File destRoot, ModeSetter modes) throws IOException {
+        extractTar(in, destRoot, modes, Files::createLink);
+    }
+
+    interface HardLinker {
+        void link(Path link, Path existing) throws IOException;
+    }
+
+    static void extractTar(InputStream in, File destRoot, ModeSetter modes, HardLinker linker)
+            throws IOException {
         String rootCanon = RealPath.canonical(destRoot);
         byte[] hdr = new byte[512];
         byte[] buf = new byte[65536];
@@ -470,10 +501,10 @@ final class PackageBootstrap {
                 mkdirs0755(dst.getParentFile(), destRoot, modes);
                 Files.deleteIfExists(dst.toPath());
                 try {
-                    Files.createLink(dst.toPath(), target.toPath());
+                    linker.link(dst.toPath(), target.toPath());
                 } catch (IOException | UnsupportedOperationException e) {
                     if (target.isFile()) {
-                        copyFile(target, dst, buf, mode > 0 ? mode : 0755, modes);
+                        copyFile(target, dst, buf, posixMode(target, mode > 0 ? mode : 0644), modes);
                     }
                 }
                 skipTarPayload(in, size);
@@ -538,6 +569,25 @@ final class PackageBootstrap {
         if ((host & 0002) != 0) perms.add(PosixFilePermission.OTHERS_WRITE);
         if ((host & 0001) != 0) perms.add(PosixFilePermission.OTHERS_EXECUTE);
         Files.setPosixFilePermissions(f.toPath(), perms);
+    }
+
+    private static int posixMode(File f, int fallback) {
+        try {
+            Set<PosixFilePermission> perms = Files.getPosixFilePermissions(f.toPath());
+            int mode = 0;
+            if (perms.contains(PosixFilePermission.OWNER_READ)) mode |= 0400;
+            if (perms.contains(PosixFilePermission.OWNER_WRITE)) mode |= 0200;
+            if (perms.contains(PosixFilePermission.OWNER_EXECUTE)) mode |= 0100;
+            if (perms.contains(PosixFilePermission.GROUP_READ)) mode |= 0040;
+            if (perms.contains(PosixFilePermission.GROUP_WRITE)) mode |= 0020;
+            if (perms.contains(PosixFilePermission.GROUP_EXECUTE)) mode |= 0010;
+            if (perms.contains(PosixFilePermission.OTHERS_READ)) mode |= 0004;
+            if (perms.contains(PosixFilePermission.OTHERS_WRITE)) mode |= 0002;
+            if (perms.contains(PosixFilePermission.OTHERS_EXECUTE)) mode |= 0001;
+            return mode;
+        } catch (IOException | UnsupportedOperationException e) {
+            return fallback;
+        }
     }
 
     private static boolean readFully(InputStream in, byte[] dst) throws IOException {
@@ -642,65 +692,6 @@ final class PackageBootstrap {
                 if (r < 0) throw new EOFException("unexpected EOF while skipping tar data");
                 n -= r;
             }
-        }
-    }
-
-    static final class ExtensionState {
-        final boolean bootstrapInstalled;
-        final int launchDaemons;
-        final int iokitServices;
-        final int tweakLibraries;
-        final int daemonTargets;
-
-        ExtensionState(boolean bootstrapInstalled, int launchDaemons, int iokitServices,
-                       int tweakLibraries, int daemonTargets) {
-            this.bootstrapInstalled = bootstrapInstalled;
-            this.launchDaemons = launchDaemons;
-            this.iokitServices = iokitServices;
-            this.tweakLibraries = tweakLibraries;
-            this.daemonTargets = daemonTargets;
-        }
-    }
-
-    /** Counts installed rootless extension hooks inside {@code root} without following symlinks outside it. */
-    static ExtensionState inspectExtensions(File root) {
-        if (root == null) return new ExtensionState(false, 0, 0, 0, 0);
-        boolean installed = isInstalled(root);
-        File jb = new File(root, "private/var/jb");
-        int daemons = countFiles(new File(jb, "Library/LaunchDaemons"), ".plist");
-        int iokit = countFiles(new File(jb, "Library/idroid/IOKitServices"), ".plist");
-        int tweaks = countFiles(new File(jb, "usr/lib/TweakInject"), ".dylib");
-        if (tweaks == 0) {
-            File legacy = new File(jb, "Library/MobileSubstrate/DynamicLibraries");
-            if (!Files.isSymbolicLink(legacy.toPath())) tweaks = countFiles(legacy, ".dylib");
-        }
-        int targets = countNonEmptyLines(new File(root, "System/Library/Caches/idroid/tweak-daemons"));
-        return new ExtensionState(installed, daemons, iokit, tweaks, targets);
-    }
-
-    private static int countFiles(File dir, String suffix) {
-        if (!dir.isDirectory() || Files.isSymbolicLink(dir.toPath())) return 0;
-        File[] entries = dir.listFiles();
-        if (entries == null) return 0;
-        int n = 0;
-        for (File entry : entries) {
-            if (entry.getName().endsWith(suffix) && Files.isRegularFile(entry.toPath(), LinkOption.NOFOLLOW_LINKS))
-                n++;
-        }
-        return n;
-    }
-
-    private static int countNonEmptyLines(File file) {
-        if (!Files.isRegularFile(file.toPath(), LinkOption.NOFOLLOW_LINKS)) return 0;
-        try {
-            String text = new String(readAll(file), StandardCharsets.UTF_8);
-            int n = 0;
-            for (String line : text.split("\\r?\\n")) {
-                if (!line.trim().isEmpty()) n++;
-            }
-            return n;
-        } catch (IOException ignored) {
-            return 0;
         }
     }
 

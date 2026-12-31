@@ -15,7 +15,6 @@
     <string name="nav_enable_assist">Aktifkan AssistiveTouch iOS</string>
     <string name="nav_control_hint">Ketik untuk Control Center, tahan untuk Pusat Pemberitahuan</string>
     <string name="nav_title">Tindakan pantas tetamu</string>
-    <string name="nav_detail">AssistiveTouch, Wi-Fi, lokasi dan kawalan tetamu</string>
     <string name="nav_button">Butang tindakan pantas terapung</string>
     <string name="nav_button_detail">Ketik untuk membuka tindakan pantas tetamu. Tahan untuk ke Skrin Utama dalam iOS. Seret untuk mengalihkan butang.</string>
     <string name="nav_confirm_restart">Mulakan semula tetamu iOS semasa?</string>

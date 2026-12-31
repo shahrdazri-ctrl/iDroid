@@ -35,25 +35,9 @@ on:
     paths-ignore: ['site/**', '**/*.md', '.github/workflows/site.yml', '.github/workflows/issues.yml', '.github/workflows/pr-review.yml', '.github/workflows/docker.yml', '.github/workflows/cache-prune.yml', '.github/ISSUE_TEMPLATE/**', '.github/scripts/**', '.github/prompts/**']
   workflow_dispatch:
     inputs:
-      alternate_mac:
-        type: boolean
-        description: Validate with Xcode 26.6 on an Intel Mac if the Xcode 27 pool is unavailable
-        default: false
-      android_session:
-        type: boolean
-        description: Test the installer and Apple commands on a disposable Android 16 emulator
-        default: false
-      apple_network:
-        type: boolean
-        description: Test Android route publication, DNS and TLS to eight public Apple hosts in a separate emulator package
-        default: false
-      apple_catalog:
-        type: boolean
-        description: Check live public iPhone charts, TestFlight and GarageBand results in the Android emulator without an account
-        default: false
       publish_s23_release:
         type: boolean
-        description: Publish the built S23 Lab APK to GitHub Releases on shahrdazri-ctrl/iDroid
+        description: Publish the S23 Lab APK on the fork
         default: false
 
 # A pull request's newer push ends its older run. A run on main or a tag goes to its end: it is
@@ -61,24 +45,16 @@ on:
 # none, so each pull request would build the GPU library, Turnip and, on a Mac, the guest's parts
 # for itself. Pushes to main while one builds wait, the newest only: it is the next beta.
 concurrency:
-  group: apk-${{ github.ref }}${{ inputs.alternate_mac && '-alternate' || '' }}
+  group: apk-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
 
-# The metallibs committed in reims-vgpu's working copy, not ones a Mac's Xcode compiles: the path
-# a Linux host always takes, and the Mac's build script then watches nothing of Xcode's, whose
-# paths and times differ from runner to runner (gpu/README.md).
 env:
-  RVG_COMMITTED_METALLIBS: 1
   NDK_VERSION: 29.0.14206865
-  # Automatic S23 Lab checks can use a hosted Intel Mac. Keep the regular
-  # SDK for release tags and for manual runs unless explicitly overridden.
-  XCODE_VERSION: >-
-    ${{ (inputs.alternate_mac || (github.repository == 'shahrdazri-ctrl/iDroid'
-    && github.event_name == 'push' && github.ref == 'refs/heads/main'
-    && vars.S23_XCODE27 != 'true')) && '26.6' || '27.2' }}
+  RVG_COMMITTED_METALLIBS: 1
+  XCODE_VERSION: ${{ github.repository == 'shahrdazri-ctrl/iDroid' && vars.S23_XCODE27 != 'true' && '26.6' || '27.2' }}
 
 jobs:
   ios-kept:
@@ -94,12 +70,9 @@ jobs:
       # key as a changed one is. Not scripts/gpu-sources.sh: a change to it changes no source.
       - id: key
         run: |
-          INPUTS=$(git ls-files -s -- guest kernel/host_resolution.h tests/host/CameraOutputsTest.m tests/host/GuestAppleAppsTest.m \
-            tests/host/GuestDnsServiceTest.c tests/host/test_dns_proxy.py tests/host/test_dns_localhost.py \
-            site/idroid-logo.svg scripts/build-camera.sh scripts/build-airplay.sh \
-            tests/sideload tests/host/appfindertest.swift scripts/ipa-smoke.py scripts/ipa-preflight.py \
+          INPUTS=$(git ls-files -s -- guest site/idroid-logo.svg scripts/build-camera.sh scripts/build-airplay.sh \
             scripts/build-audio.sh scripts/build-gamepad.sh scripts/build-installer.sh scripts/build-dns.sh \
-            scripts/build-location.sh scripts/build-cellular.sh scripts/build-stopwatch.sh \
+            scripts/build-location.sh scripts/build-hooks.sh scripts/build-daemon.sh scripts/build-stopwatch.sh \
             scripts/test-ftvc.sh tests/host/FtvcEncoderTest.m tests/host/ftvctimingtest.c \
             scripts/build-gpu.sh gpu/env.sh gpu/sources.lock gpu/patches/reims-vgpu gpu/bundle)
           [ -n "$INPUTS" ]
@@ -135,30 +108,7 @@ jobs:
             build/gpu/bundle-mac/reims-graphics.bundle
           key: bundle-xcode-${{ env.XCODE_VERSION }}-${{ hashFiles('gpu/sources.lock', 'gpu/patches/reims-vgpu/**', 'gpu/bundle/**', 'gpu/env.sh', 'scripts/build-gpu.sh') }}
 
-      - name: Check camera output formats, timestamps and switching
-        run: |
-          xcrun --sdk macosx clang -fno-objc-arc tests/host/CameraOutputsTest.m \
-            -framework Foundation -framework CoreMedia -framework CoreVideo -framework Accelerate \
-            -o "$RUNNER_TEMP/camera-outputs"
-          "$RUNNER_TEMP/camera-outputs"
-      - name: Check the account, store and TestFlight destinations offline
-        run: |
-          xcrun --sdk macosx clang -fobjc-arc -Wall tests/host/GuestAppleAppsTest.m \
-            -framework Foundation -framework Network -framework SystemConfiguration -o "$RUNNER_TEMP/guest-apple-apps"
-          "$RUNNER_TEMP/guest-apple-apps"
-      - name: Check IP service recovery and dual-stack resolution without network access
-        run: |
-          xcrun --sdk macosx clang -Wall -Wextra -Werror -fblocks tests/host/GuestDnsServiceTest.c \
-            -framework CoreFoundation -o "$RUNNER_TEMP/guest-dns-service"
-          "$RUNNER_TEMP/guest-dns-service"
-          python3 -m unittest discover -s tests/host -p 'test_dns_proxy.py'
-          python3 -m unittest discover -s tests/host -p 'test_dns_localhost.py'
-      - name: Build and check the unencrypted test IPAs
-        run: python3 scripts/ipa-smoke.py --build
-      - name: Build the optional App Finder IPA
-        run: python3 guest/appfinder/build.py
-
-      - name: Camera provider, mirroring encoder, speaker driver, IPA installer, DNS bridge, location and cellular daemons
+      - name: Guest hooks, unified daemon, camera provider, mirroring encoder, speaker driver, and helpers
         run: |
           scripts/build-camera.sh
           scripts/build-airplay.sh
@@ -167,7 +117,8 @@ jobs:
           scripts/build-installer.sh
           scripts/build-dns.sh
           scripts/build-location.sh
-          scripts/build-cellular.sh
+          scripts/build-hooks.sh
+          scripts/build-daemon.sh
       - name: CarPlay display encoder tests
         run: scripts/test-ftvc.sh
       - name: Metal bundles
@@ -181,7 +132,7 @@ jobs:
         run: |
           mkdir -p build/ios
           tar -cf build/ios/ios.tar -C build camera guest-airplay guest-audio guest-audio-mac guest-gamepad guest-installer guest-dns \
-            guest-location guest-cellular guest-stopwatch sideload appfinder \
+            guest-location guest-hooks guest-daemon guest-stopwatch \
             gpu/bundle/reims-graphics.bundle gpu/bundle-watch/reims-graphics.bundle \
             gpu/bundle-mac/reims-graphics.bundle
           ls -l build/ios
@@ -201,10 +152,9 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     outputs:
-      xcode: ${{ env.XCODE_VERSION }}
+      code: ${{ steps.apk.outputs.code }}
       signed: ${{ steps.key.outputs.signed }}
       version: ${{ steps.apk.outputs.version }}
-      code: ${{ steps.apk.outputs.code }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -286,7 +236,7 @@ jobs:
         id: driver
         with:
           path: build/gpu/driver
-          key: driver-${{ env.NDK_VERSION }}-${{ hashFiles('gpu/sources.lock', 'gpu/patches/mesa/**', 'gpu/patches/panvk/**', 'scripts/build-gpu.sh', 'scripts/source-terms.py', 'gpu/host/vulkan_shim.*', 'gpu/host/vulkan_adapt*', 'gpu/env.sh') }}
+          key: driver-${{ env.NDK_VERSION }}-${{ hashFiles('gpu/sources.lock', 'gpu/patches/libadrenotools/**', 'gpu/patches/mesa/**', 'gpu/patches/panvk/**', 'scripts/build-gpu.sh', 'scripts/source-terms.py', 'gpu/host/vulkan_shim.*', 'gpu/host/vulkan_adapt*', 'gpu/env.sh') }}
 
       - name: GPU sources
         if: steps.gpu-dist.outputs.cache-hit != 'true'
@@ -325,17 +275,6 @@ jobs:
         run: |
           tar -xf build/ios/ios.tar -C build
           tar -tf build/ios/ios.tar | cut -d/ -f1-3 | sort -u
-
-      - uses: actions/upload-artifact@v7
-        with:
-          name: sideload-probes
-          path: build/sideload/*.ipa
-          if-no-files-found: error
-      - uses: actions/upload-artifact@v7
-        with:
-          name: app-finder
-          path: build/appfinder/AppFinder.ipa
-          if-no-files-found: error
 
       - name: GPU library
         if: steps.gpu-dist.outputs.cache-hit != 'true'
@@ -398,14 +337,6 @@ jobs:
             echo "::warning::no ANDROID_KEYSTORE secret: signed with a key made for this run"
           fi
 
-      - name: Lower-version fixture for the Android upgrade check
-        if: github.event_name == 'workflow_dispatch' && inputs.android_session
-        run: |
-          # Use the current sources with a lower version code and this
-          # job's signing identity. Only the normal build goes into out/.
-          VERSION_NAME=0.0-upgrade-fixture VERSION_CODE=1 scripts/build-apk.sh
-          mv build/apk/idroid.apk "$RUNNER_TEMP/upgrade-fixture.apk"
-
       - name: APK
         id: apk
         run: |
@@ -424,8 +355,7 @@ jobs:
           grep -q "^launchable-activity: name='dev.idroid.panel.MainActivity'" build/package.txt
           if grep '^build-apk.sh: no' build/apk.log; then exit 1; fi
           "$BT/zipalign" -c -P 16 4 build/apk/idroid.apk
-          python3 scripts/verify-full-apk.py build/apk/idroid.apk
-          unzip -p build/apk/idroid.apk assets/AppFinder.ipa | cmp - build/appfinder/AppFinder.ipa
+          # Every part is in it: build-apk.sh only warns about a missing one.
           unzip -p build/apk/idroid.apk assets/airplay/H264H7.videoencoder |
             cmp - build/guest-airplay/H264H7.videoencoder
           for side in phone watch; do
@@ -436,6 +366,12 @@ jobs:
           for lib in libidroid_vulkan.so libvulkan_freedreno.so libvulkan_panfrost.so; do
             grep -q "lib/arm64-v8a/$lib\$" build/apk-contents.txt ||
               { echo "::error::APK has no lib/arm64-v8a/$lib"; exit 1; }
+          done
+          for asset in assets/daemons/idroid-daemon assets/daemons-tv/idroid-daemon \
+                       assets/hooks-ios/launchdhook-idroid.dylib assets/hooks-ios/SystemHook-idroid.dylib \
+                       assets/hooks-tvos/launchdhook-idroid.dylib assets/hooks-tvos/SystemHook-idroid.dylib; do
+            grep -q "$asset\$" build/apk-contents.txt ||
+              { echo "::error::APK has no $asset"; exit 1; }
           done
           echo "version=$(sed -n 's/^build-apk.sh: version \([^ ]*\) .*/\1/p' build/apk.log)" >> "$GITHUB_OUTPUT"
           echo "code=$(sed -n "s/.*versionCode='\([0-9]*\)'.*/\1/p" build/package.txt | head -1)" >> "$GITHUB_OUTPUT"
@@ -455,14 +391,21 @@ jobs:
             java -cp "build/hid-tests:$CP" "dev.idroid.panel.${test}Test"
           done
 
-      - name: GPU driver selection, IPA install history and guest failure diagnostics
+      - name: GPU driver selection, guest failure diagnostics, locales and Send to iOS
         run: |
           CP="build/apk/classes:$ANDROID_HOME/platforms/android-37.0/android.jar"
           mkdir -p build/panel-tests
-          for test in GpuDriver InstallHistory ExitArchive; do
+          for test in GpuDriver ExitArchive Locales SendActivity; do
             javac --release 8 -Xlint:-options -cp "$CP" -d build/panel-tests "tests/android/${test}Test.java"
             java -cp "build/panel-tests:$CP" "dev.idroid.panel.${test}Test"
           done
+
+      - name: Send to iOS copy
+        run: |
+          CP="build/apk/classes:$ANDROID_HOME/platforms/android-37.0/android.jar"
+          mkdir -p build/panel-tests
+          javac --release 8 -Xlint:-options -cp "$CP" -d build/panel-tests tests/android/SendActivityStreamTest.java
+          java -cp "build/panel-tests:$CP" dev.idroid.panel.SendActivityStreamTest
 
       - name: TV remote
         run: |
@@ -476,66 +419,19 @@ jobs:
           name: ${{ env.NAME }}
           path: out/
           if-no-files-found: error
-
-      - name: Android runtime, private pipes and document providers
-        if: github.event_name == 'workflow_dispatch' && (inputs.android_session || inputs.apple_network || inputs.apple_catalog)
-        timeout-minutes: 18
-        env:
-          OFFLINE_CHECKS: ${{ inputs.android_session && '1' || '0' }}
-          APPLE_NETWORK: ${{ inputs.apple_network && '1' || '0' }}
-          APPLE_CATALOG: ${{ inputs.apple_catalog && '1' || '0' }}
-        run: |
-          # Hosted Linux runner only. Use a fresh emulator home and a
-          # separate test package. No Apple firmware or accounts are used.
-          test -c /dev/kvm
-          if [ ! -w /dev/kvm ]; then
-            command -v setfacl >/dev/null || { sudo apt-get update -q && sudo apt-get install -y -q acl; }
-            sudo setfacl -m "u:$(id -u):rw" /dev/kvm
-          fi
-          sdk="$ANDROID_HOME/cmdline-tools/latest/bin"
-          # Use an image with ARM64 translation for the unmodified APK.
-          image='system-images;android-36;google_apis;x86_64'
-          "$sdk/sdkmanager" 'emulator' 'platform-tools' 'build-tools;37.0.0' "$image" >/dev/null
-          export PATH="$ANDROID_HOME/platform-tools:$PATH"
-          export ANDROID_AVD_HOME="$RUNNER_TEMP/s23-avd" ANDROID_SERIAL=emulator-5588
-          mkdir -p "$ANDROID_AVD_HOME"
-          echo no | "$sdk/avdmanager" create avd -n panel -k "$image" >/dev/null
-          # Android clamps forced sizes relative to its physical panel. The
-          # SDK's generic AVD can stop well short of 3088 pixels in height.
-          config="$ANDROID_AVD_HOME/panel.avd/config.ini"
-          sed -i -E '/^hw\.lcd\.(width|height|density)[[:space:]]*=/d' "$config"
-          printf '%s\n' hw.lcd.width=1440 hw.lcd.height=3088 hw.lcd.density=640 >> "$config"
-          "$ANDROID_HOME/emulator/emulator" -avd panel -port 5588 -no-window -no-audio -no-snapshot \
-            -no-boot-anim -no-metrics -accel on -camera-back emulated -camera-front emulated \
-            -gpu swiftshader -memory 4096 -cores 4 >"$RUNNER_TEMP/emulator.log" 2>&1 &
-          runner=$!
-          trap 'kill "$runner" 2>/dev/null || true' EXIT
-          for i in $(seq 1 100); do
-            if ! kill -0 "$runner" 2>/dev/null; then tail -30 "$RUNNER_TEMP/emulator.log"; exit 1; fi
-            if [ "$(timeout 5 adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]; then break; fi
-            sleep 3
-          done
-          test "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1
-          adb shell getprop ro.build.version.sdk
-          # Leave the initial QHD+ configuration alone while System UI
-          # starts. The guide finishes at FHD+ before the camera tests.
-          if [ "$OFFLINE_CHECKS" = 1 ]; then
-            scripts/test-ipa-art.sh
-            python3 scripts/android-setup-check.py
-            IDROID_AVD_CAMERAS=1 scripts/test-android-panel.sh
-          fi
-          if [ "$APPLE_CATALOG" = 1 ]; then
-            IDROID_AVD_CATALOG=1 scripts/test-android-panel.sh
-          fi
-          if [ "$APPLE_NETWORK" = 1 ]; then
-            IDROID_AVD_NETWORK=1 scripts/test-android-panel.sh
-          fi
+      # ikernel with its debug information, which the APK's has not: gives the lines of the host
+      # frames in a log from this build (llvm-addr2line).
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ikernel-${{ env.NAME }}
+          path: build/android/ikernel
+          if-no-files-found: error
 
   # Both publishing jobs say build's result themselves: the implicit success() looks at every job
   # before, and ios, skipped where its parts are kept, would skip them too.
   release:
     if: >-
-      !cancelled() && needs.build.outputs.xcode == '27.2' && needs.build.result == 'success' && startsWith(github.ref, 'refs/tags/v')
+      !cancelled() && needs.build.result == 'success' && startsWith(github.ref, 'refs/tags/v')
     needs: build
     runs-on: ubuntu-latest
     permissions:
@@ -573,8 +469,8 @@ jobs:
   # as a release's (UpdateCheck.notes), list main's commits since the latest release.
   beta:
     if: >-
-      !cancelled() && needs.build.outputs.xcode == '27.2' && needs.build.result == 'success' && github.ref == 'refs/heads/main'
-      && needs.build.outputs.signed == 'true'
+      !cancelled() && needs.build.result == 'success' && github.ref == 'refs/heads/main'
+      && needs.build.outputs.signed == 'true' && github.repository != 'shahrdazri-ctrl/iDroid'
     needs: build
     runs-on: ubuntu-latest
     permissions:

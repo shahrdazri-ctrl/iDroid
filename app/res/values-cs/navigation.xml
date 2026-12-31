@@ -15,7 +15,6 @@
     <string name="nav_enable_assist">Povolit iOS AssistiveTouch</string>
     <string name="nav_control_hint">Klepnutím otevřete Control Center, podržením Oznamovací centrum</string>
     <string name="nav_title">Rychlé akce hosta</string>
-    <string name="nav_detail">AssistiveTouch, Wi-Fi, poloha a ovládání hosta</string>
     <string name="nav_button">Plovoucí tlačítko rychlých akcí</string>
     <string name="nav_button_detail">Klepnutím otevřete rychlé akce hosta. Podržením přejdete na plochu v iOS. Přetažením tlačítko přesunete.</string>
     <string name="nav_confirm_restart">Restartovat aktuálního hosta iOS?</string>

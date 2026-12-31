@@ -15,7 +15,6 @@
     <string name="nav_enable_assist">Activează iOS AssistiveTouch</string>
     <string name="nav_control_hint">Atinge pentru Centrul de control, ține apăsat pentru Centrul de notificări</string>
     <string name="nav_title">Acțiuni rapide pentru sistemul oaspete</string>
-    <string name="nav_detail">AssistiveTouch, Wi-Fi, locație și comenzi pentru sistemul oaspete</string>
     <string name="nav_button">Buton flotant de acțiuni rapide</string>
     <string name="nav_button_detail">Atinge pentru a deschide acțiunile rapide. Ține apăsat pentru a merge la ecranul principal din iOS. Trage pentru a muta butonul.</string>
     <string name="nav_confirm_restart">Repornești sistemul oaspete iOS curent?</string>

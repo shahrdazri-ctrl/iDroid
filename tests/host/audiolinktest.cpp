@@ -3,13 +3,14 @@
 // its replacement. Use real record and loopback sockets, no guest or audio device.
 // Build with kernel/hostlink.cpp and -ffunction-sections -fdata-sections -Wl,--gc-sections.
 #include <arpa/inet.h>
-#include <fcntl.h>
 #include <pthread.h>
 #include <sys/ioctl.h>
 #include <sys/socket.h>
+#include <sys/syscall.h>
 #include <sys/un.h>
 #include <unistd.h>
 
+#include <atomic>
 #include <cerrno>
 #include <cstdio>
 #include <cstdlib>
@@ -17,20 +18,61 @@
 #include <string>
 
 #include "../../kernel/hostlink.h"
-#include "../../kernel/speaker_output.h"
 
 namespace idroid {
 namespace identity { bool mac() { return false; } }
 void logf(const char*, ...) {}
 
-// Join the link thread in the test instead of detaching it.
+// Join each link thread in the test instead of detaching it.
 pthread_t link_thread;
+pthread_t volume_thread;
+bool capture_volume_thread = false;
 int create_host_thread(pthread_t* t, const pthread_attr_t*, void* (*fn)(void*), void* arg) {
   int err = pthread_create(t, nullptr, fn, arg);
-  if (!err) link_thread = *t;
+  if (!err) {
+    if (capture_volume_thread) volume_thread = *t;
+    else link_thread = *t;
+  }
   return err;
 }
 }  // namespace idroid
+
+namespace {
+// Deterministic fault injection for volume_main()'s outbound send() calls (works under -static).
+std::atomic<bool> g_inject_volume_send{false};
+std::atomic<int> g_inject_step{0};
+std::atomic<int> g_inject_hits{0};
+}  // namespace
+
+extern "C" ssize_t send(int fd, const void* buf, size_t len, int flags) {
+  if (g_inject_volume_send.load(std::memory_order_acquire) && buf != nullptr && len > 0) {
+    int step = g_inject_step.fetch_add(1, std::memory_order_acq_rel);
+    if (step == 0) {
+      g_inject_hits.fetch_add(1, std::memory_order_acq_rel);
+      errno = EINTR;
+      return -1;
+    }
+    if (step == 1 && len > 3) {
+      g_inject_hits.fetch_add(1, std::memory_order_acq_rel);
+      return syscall(SYS_sendto, fd, buf, static_cast<size_t>(3), flags, nullptr, 0);
+    }
+    if (step == 2) {
+      g_inject_hits.fetch_add(1, std::memory_order_acq_rel);
+      errno = EAGAIN;
+      return -1;
+    }
+    if (step == 3) {
+      g_inject_hits.fetch_add(1, std::memory_order_acq_rel);
+      errno = EINTR;
+      return -1;
+    }
+    if (step == 4 && len > 2) {
+      g_inject_hits.fetch_add(1, std::memory_order_acq_rel);
+      return syscall(SYS_sendto, fd, buf, static_cast<size_t>(2), flags, nullptr, 0);
+    }
+  }
+  return syscall(SYS_sendto, fd, buf, len, flags, nullptr, 0);
+}
 
 static void check(bool ok, const char* what) {
   if (!ok) {
@@ -40,61 +82,6 @@ static void check(bool ok, const char* what) {
 }
 
 static constexpr uint32_t format[] = {0x55414449, 48000, 2, 16};
-
-static void check_output() {
-  idroid::hostlink::SpeakerOutput output;
-  // The direct path must use the caller's bytes. A short stream write
-  // can split a sample, so queue the exact suffix and only that suffix.
-  uint8_t first[] = {1, 2, 3, 4, 5, 6, 7, 8};
-  uint8_t second[] = {9, 10, 11, 12};
-  int calls = 0;
-  auto send = [&](const uint8_t* bytes, size_t size) -> ssize_t {
-    if (++calls == 1) {
-      check(bytes == first && size == 8, "direct audio without a staging copy");
-      errno = EINTR;
-      return -1;
-    }
-    if (calls == 2) {
-      check(bytes == first && size == 8, "retry interrupted write");
-      return 3;
-    }
-    check(bytes == first + 3 && size == 5, "short write advances exactly once");
-    errno = EAGAIN;
-    return -1;
-  };
-  check(output.push(first, sizeof first, send) && output.size() == 5, "retain unsent suffix");
-  memset(first, 0, sizeof first);
-  check(output.push(second, sizeof second, send) && calls == 3 && output.size() == 9,
-        "preserve order during backpressure");
-  memset(second, 0, sizeof second);
-  auto slow = [&](const uint8_t* bytes, size_t size) -> ssize_t {
-    if (++calls == 4) {
-      check(size == 9 && bytes[0] == 4 && bytes[8] == 12, "queued PCM independent of reused receive buffer");
-      return 7;
-    }
-    errno = EWOULDBLOCK;
-    return -1;
-  };
-  check(output.flush(slow) && output.size() == 2, "keep partial queue head");
-  uint8_t next[] = {13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28};
-  check(output.push(next, sizeof next, send) && calls == 5, "new cycle follows partial head");
-  check(output.flush([](const uint8_t* bytes, size_t size) -> ssize_t {
-    check(size == 18, "queued PCM has the correct size");
-    for (size_t i = 0; i < size; ++i) check(bytes[i] == 11 + i, "PCM order after partial progress");
-    return static_cast<ssize_t>(size);
-  }) && output.empty(), "complete drain");
-  check(!output.push(next, sizeof next, [](const uint8_t*, size_t) -> ssize_t { errno = EPIPE; return -1; }),
-        "drop broken client");
-  check(output.push(next, sizeof next, [](const uint8_t*, size_t) -> ssize_t { errno = EAGAIN; return -1; }),
-        "delayed client");
-  check(!output.flush([](const uint8_t*, size_t) -> ssize_t { return 0; }), "zero send ends client");
-  output.clear();
-  check(output.empty() && output.push(next, sizeof next, [&](const uint8_t* bytes, size_t size) -> ssize_t {
-    check(bytes == next && size == sizeof next, "fresh client gets no stale samples");
-    return static_cast<ssize_t>(size);
-  }) && output.empty(), "direct path after handoff");
-  puts("speaker direct write, partial queue and errors: ok");
-}
 
 static int open_speaker() {
   int speaker = idroid::hostlink::audio_open(true);
@@ -124,25 +111,6 @@ static void check_record(int speaker, int client, uint32_t tag) {
   check(write(speaker, samples, sizeof samples) == sizeof samples, "guest write");
   check(recv(client, received, sizeof received, MSG_WAITALL) == sizeof received &&
             !memcmp(received, samples, sizeof samples), "PCM");
-}
-
-// A reader can stall while the guest stops a short sound. Small records
-// fill a Unix stream's socket accounting while the PCM stays below the
-// link's 200 ms lag allowance, even if the whole sound needs queueing.
-static void check_last_samples(int speaker, int client, bool read_back) {
-  uint32_t samples[1200][6], received[1200][6];
-  check(fcntl(speaker, F_SETFL, 0) == 0, "let the test producer wait for the record socket");
-  for (uint32_t i = 0; i < 1200; ++i) {
-    for (uint32_t j = 0; j < 6; ++j) samples[i][j] = i * 6 + j;
-    check(write(speaker, samples[i], sizeof samples[i]) == sizeof samples[i], "short sound packet");
-  }
-  check(shutdown(speaker, SHUT_WR) == 0, "end of guest sound");
-  if (!read_back) return;
-  usleep(30000);
-  ssize_t n = recv(client, received, sizeof received, MSG_WAITALL);
-  if (n != sizeof received) fprintf(stderr, "received %zd of %zu final PCM bytes\n", n, sizeof received);
-  check(n == sizeof received && !memcmp(samples, received, sizeof samples), "queued PCM at speaker EOF");
-  puts("speaker delayed reader at EOF: ok");
 }
 
 // The app's private connection must stay usable across TCP retries.
@@ -179,47 +147,126 @@ static void check_private_connection() {
   check_record(speaker, local, 1);
   usleep(600000);  // Keep the old port occupied through one more attempt.
   check_record(speaker, local, 2);
-  check_last_samples(speaker, local, true);
   close(local);
   close_speaker(speaker);
-  // A client which never drains the stream must not pin the link thread.
-  // The test alarm also covers the join with the reader still open.
-  speaker = open_speaker();
-  local = socket(AF_UNIX, SOCK_STREAM, 0);
-  check(local >= 0 && connect(local, reinterpret_cast<sockaddr*>(&un), sizeof un) == 0, "private reconnect");
-  check_format(local);
-  check_last_samples(speaker, local, false);
-  close_speaker(speaker);
-  close(local);
   g_audio_socket = nullptr;
   check(unlink(path.c_str()) == 0 && unlink((path + ".lock").c_str()) == 0 && rmdir(dir.c_str()) == 0, "cleanup");
 
   puts("private audio across TCP retries: ok");
 }
 
-static void check_burst_256(int speaker, int client) {
-  // 24 consecutive 256-frame stereo PCM16 cycles (128 ms, below kSpeakerLagMs = 200 ms)
-  // written non-blocking without pauses must arrive intact with zero EAGAIN drops.
-  constexpr int kCycles = 24;
-  constexpr size_t kCycleInts = 256;  // 256 frames * 2 ch * 2 bytes = 1024 bytes = 256 uint32_t
-  uint32_t sent[kCycles][kCycleInts];
-  uint32_t got[kCycles][kCycleInts];
-  for (int c = 0; c < kCycles; ++c) {
-    for (size_t i = 0; i < kCycleInts; ++i) sent[c][i] = (static_cast<uint32_t>(c) << 16) | static_cast<uint32_t>(i);
-    ssize_t w = write(speaker, sent[c], sizeof sent[c]);
-    check(w == static_cast<ssize_t>(sizeof sent[c]), "256-frame burst write without EAGAIN");
+// Verify volume_main preserves 8-byte 'IDVL'/'IDVR' framing across reconnects and bursts.
+static void check_volume_link() {
+  using namespace idroid::hostlink;
+  const char* tmp = getenv("TMPDIR");
+  if (!tmp || !*tmp) tmp = access("/data/local/tmp", W_OK) == 0 ? "/data/local/tmp" : "/tmp";
+  std::string dir = tmp;
+  dir += "/volumelink-XXXXXX";
+  check(mkdtemp(dir.data()) != nullptr, "volume directory");
+  const std::string path = dir + "/volume.sock";
+  sockaddr_un un{};
+  un.sun_family = AF_UNIX;
+  check(path.size() < sizeof un.sun_path, "volume socket path");
+  strcpy(un.sun_path, path.c_str());
+
+  int probe = socket(AF_UNIX, SOCK_STREAM, 0);
+  check(probe >= 0, "volume probe socket");
+  if (bind(probe, reinterpret_cast<sockaddr*>(&un), sizeof un) != 0) {
+    check(errno == EACCES || errno == EPERM, "volume probe bind");
+    close(probe);
+    check(rmdir(dir.c_str()) == 0, "volume probe cleanup");
+    puts("skip volume link: pathname sockets denied in test directory");
+    return;
   }
-  check(recv(client, got, sizeof got, MSG_WAITALL) == static_cast<ssize_t>(sizeof got) &&
-            !memcmp(sent, got, sizeof sent),
-        "256-frame burst received intact");
-  puts("speaker 256-frame nonblocking burst: ok");
+  close(probe);
+  check(unlink(path.c_str()) == 0, "remove volume probe socket");
+
+  g_port = 0;
+  g_audio_socket = nullptr;
+  g_volume_socket = path.c_str();
+  int speaker = open_speaker();
+  idroid::capture_volume_thread = true;
+  int volume = volume_open(true);
+  idroid::capture_volume_thread = false;
+  check(volume >= 0, "volume_open");
+
+  auto connect_client = [&]() {
+    int fd = -1;
+    for (int i = 0; i < 150; ++i) {
+      fd = socket(AF_UNIX, SOCK_STREAM, 0);
+      check(fd >= 0, "volume client socket");
+      if (connect(fd, reinterpret_cast<sockaddr*>(&un), sizeof un) == 0) return fd;
+      check(errno == ENOENT || errno == ECONNREFUSED, "volume connect");
+      close(fd);
+      usleep(10000);
+    }
+    check(false, "volume listener did not start");
+    return -1;
+  };
+  auto send_rec = [&](uint32_t magic, float level) {
+    uint8_t rec[8];
+    memcpy(rec, &magic, 4);
+    memcpy(rec + 4, &level, 4);
+    check(write(volume, rec, sizeof rec) == sizeof rec, "guest volume write");
+  };
+  auto recv_rec = [&](int fd, uint32_t* magic, float* level) {
+    uint8_t rec[8];
+    check(recv(fd, rec, sizeof rec, MSG_WAITALL) == sizeof rec, "client volume recv");
+    memcpy(magic, rec, 4);
+    memcpy(level, rec + 4, 4);
+  };
+
+  // Synchronize the initial volume update by observing it live on a probe client before
+  // verifying replay framing on a subsequent connection (no sleep-based race).
+  int c0 = connect_client();
+  send_rec(kVolumeMagic, 0.25f);
+  uint32_t m = 0;
+  float v = -1.f;
+  recv_rec(c0, &m, &v);
+  check(m == kVolumeMagic && v == 0.25f, "initial live record before replay");
+  close(c0);
+
+  int c1 = connect_client();
+  recv_rec(c1, &m, &v);
+  check(m == kVolumeReplayMagic && v == 0.25f, "volume replay record");
+
+  // Exercise EINTR, short writes, and EAGAIN across one 8-byte outbound record; the client
+  // must still receive the complete, aligned record followed by the next live record.
+  g_inject_step.store(0, std::memory_order_release);
+  g_inject_hits.store(0, std::memory_order_release);
+  g_inject_volume_send.store(true, std::memory_order_release);
+  send_rec(kVolumeMagic, 0.50f);
+  recv_rec(c1, &m, &v);
+  g_inject_volume_send.store(false, std::memory_order_release);
+  check(g_inject_hits.load(std::memory_order_acquire) == 5, "fault injection steps exercised");
+  check(m == kVolumeMagic && v == 0.50f, "volume live record across EINTR/short-write/EAGAIN");
+
+  send_rec(kVolumeMagic, 0.75f);
+  recv_rec(c1, &m, &v);
+  check(m == kVolumeMagic && v == 0.75f, "aligned record after fragmented send");
+
+  // Reconnect with a fresh client; the previous update must replay cleanly.
+  close(c1);
+  int c2 = connect_client();
+  recv_rec(c2, &m, &v);
+  check(m == kVolumeReplayMagic && v == 0.75f, "volume replay after reconnect");
+  close(c2);
+
+  close(volume);
+  check(pthread_join(idroid::volume_thread, nullptr) == 0, "volume shutdown");
+  close_speaker(speaker);
+  g_volume_socket = nullptr;
+  unlink(path.c_str());
+  unlink((path + ".lock").c_str());
+  check(rmdir(dir.c_str()) == 0, "volume cleanup");
+  puts("volume link replay and framing: ok");
 }
 
 int main() {
   using namespace idroid::hostlink;
-  check_output();
   alarm(8);
   unsetenv("IDROID_PANEL_BIND");
+  check_volume_link();
   sockaddr_in sa{};
   sa.sin_family = AF_INET;
   sa.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
@@ -251,7 +298,6 @@ int main() {
     check(client >= 0, "speaker did not recover after the old listener closed");
     check_format(client);
     check_record(speaker, client, round + 3);
-    if (round == 0) check_burst_256(speaker, client);
     close(client);
   }
   close_speaker(speaker);

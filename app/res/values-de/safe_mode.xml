@@ -4,5 +4,4 @@
     <string name="safe_detail">Speichere zuerst deine Arbeit. Dieser Start nutzt CPU-Rendering, überspringt die Kamera-Einrichtung und ignoriert eigene Kernel-Argumente und Startbefehle. Der nächste Neustart nutzt deine normalen Einstellungen.</string>
     <string name="safe_failed">Der abgesicherte Modus konnte nicht gestartet werden.</string>
     <string name="safe_setup">Schließe die iDroid-Einrichtung ab, bevor du im abgesicherten Modus startest.</string>
-    <string name="safe_startup_loop">iOS startete vor dem Home-Bildschirm zweimal neu. Versuche den sicheren Modus unter Einstellungen → Gerät.</string>
 </resources>

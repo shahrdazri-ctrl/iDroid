@@ -15,20 +15,7 @@ S=$HERE/../../scripts
 gpu_target
 # The app comes to the front: only over the launcher or itself (the phone's owner, or another
 # test, may have something else open).
-# Match the actual Home handler (including Samsung One UI Home). A launcher
-# substring could also occur in an unrelated package or an activity name.
-home=$(adb shell 'cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME' | tr -d '\r' | tail -1)
-if ! adb shell 'dumpsys activity activities | grep -a topResumedActivity' | awk -v home="$home" '
-    /topResumedActivity/ {
-        count++
-        for (i = 1; i <= NF; i++) {
-            sub(/[}]$/, "", $i)
-            if ($i ~ /^dev[.]shahrdazri[.]s23lab\/(dev[.]idroid[.]panel)?[.]MainActivity$/ ||
-                (home ~ /^[[:alnum:]_.]+\/[[:alnum:]_.$]+$/ && $i == home)) found = 1
-        }
-    }
-    END { exit !(count == 1 && found) }
-'; then
+if ! adb shell 'dumpsys activity activities | grep -a topResumedActivity' | grep -q -E 'dev\.idroid\.panel/|launcher|Launcher'; then
   echo "boot-wait.sh: something else is in front; nothing started" >&2
   exit 1
 fi
@@ -39,7 +26,7 @@ else
   # A failed boot can leave frame records from the previous run behind.
   (set -o pipefail; timeout 170 bash "$S/boot-gpu.sh" --log frames "$@" 2>&1 | tail -1) || exit $?
 fi
-adb shell 'am start -n dev.shahrdazri.s23lab/dev.idroid.panel.MainActivity >/dev/null 2>&1'
+adb shell 'am start -n dev.idroid.panel/.MainActivity >/dev/null 2>&1'
 dsh "
   i=0
   while [ \$i -lt 45 ]; do

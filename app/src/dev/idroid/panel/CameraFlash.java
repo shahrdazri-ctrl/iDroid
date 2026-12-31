@@ -197,7 +197,6 @@ final class CameraFlash {
                 }
             }
             cancelFlashShot();
-            if (!clientSurvives) plainShots = 0;
             pendingReservedStill = false;
             pendingIsPlainStill = false;
             pendingFlashMode = 0;

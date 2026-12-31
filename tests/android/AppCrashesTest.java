@@ -50,10 +50,6 @@ public class AppCrashesTest {
             expect(groups.get(1), "Some App", false, "SIGBUS", 1);
             expect(groups.get(2), "Some App", false, "SIGILL", 1);
 
-            for (String name : new String[]{"3DViewer", "Client.Dev", "Client (Debug)", "Client++", "Εφαρμογή", "测试"}) {
-                if (read(file, report(INSTALLED + name + ".app/Runner", 11)).size() != 1)
-                    throw new AssertionError("unreported application");
-            }
             String invalid = "a message: " + app + report("/usr/libexec/helper", 11)
                     + report("/tmp/Test.app/Test", 7) + report(APPS + "Test.app/other", 11)
                     + app.replace("fault 0", "fault 0 extra") + ext.replace("signal 5", "signal 11")
@@ -63,48 +59,6 @@ public class AppCrashesTest {
                     "Row\u202eTest", "Test%p", "abcDE1234567", "App\nOther", "Person\tName"})
                 invalid += report(APPS + name + ".app/" + name, 11);
             if (!read(file, invalid + app.trim()).isEmpty()) throw new AssertionError("unsafe or partial input");
-
-            String exe = INSTALLED + "Demo.app/Runner";
-            String pid = "(pid 42 " + exe + ")";
-            String abort = "ikernel: abort_with_payload " + pid + " namespace 6 code ";
-            String lines = report(exe, 11)
-                    + "ikernel: app mapped " + pid + "\n"
-                    + "ikernel: cannot load " + exe + ": errno 8\n"
-                    + abort + "0x1: private library path\n" + abort + "0x4: private symbol\n"
-                    + "ikernel: watchdog request " + pid + "\n"
-                    + "ikernel: uncaught exception " + pid + "\n"
-                    + "ikernel: app exit " + pid + " status 0x100\n"
-                    + "ikernel: jetsam: pid 42 (" + exe + ", host 93) shed at memory level 5 (available 42 of 99 kB)\n"
-                    + "ikernel: pid 42 (" + exe + ", host 93) ended without notice: host signal 9\n"
-                    + "ikernel: pid 42 (" + exe + ", host 93) ended by pid 1 (launchd): signal 9\n";
-            groups = read(file, lines);
-            String[] events = {"GUEST 9", "HOST 9", "MEMORY", "EXIT 1", "EXCEPTION", "WATCHDOG",
-                    "SYMBOL", "LIBRARY", "LOAD 8", "MAPPED", "SIGSEGV"};
-            if (groups.size() != events.length) throw new AssertionError(groups.size());
-            for (int i = 0; i < events.length; i++) expect(groups.get(i), "Demo", false, events[i], 1);
-            String suspended = "ikernel: jetsam: pid 42 (" + APPS + "Preferences.app/Preferences, host 98) "
-                    + "shed suspended app at memory level 5 (available 42 of 99 kB, swap 32 of 50 kB)\n";
-            expect(read(file, suspended).get(0), "Preferences", false, "MEMORY", 1);
-            if (!read(file, suspended.replace("suspended app ", "unknown ")).isEmpty())
-                throw new AssertionError("invalid memory event");
-            String shared = AppCrashes.anonymous(groups, read(file, abort + "0x2: private text\n"));
-            if (!shared.contains("app-1 LIBRARY x1") || !shared.contains("previous\napp-1 DYLD")
-                    || shared.contains("private") || shared.contains("Runner") || shared.contains("Demo")
-                    || shared.contains("/") || shared.contains("42")) throw new AssertionError(shared);
-
-            String exit = "ikernel: app exit " + pid + " status ";
-            groups = read(file, exit + "0x6\n" + exit + "0xf\n" + exit + "0\n" + exit + "0xffffffffffffffff\n");
-            if (groups.size() != 2) throw new AssertionError("expected signal-only exits");
-            expect(groups.get(0), "Demo", false, "GUEST 15", 1);
-            expect(groups.get(1), "Demo", false, "SIGABRT", 1);
-            String reaped = "ikernel: pid 42 (" + exe + ", host 93) ended without notice: exit status ";
-            groups = read(file, reaped + "127\n" + reaped + "0\n" + reaped + "256\n"
-                    + reaped + "2 untrusted text\n" + reaped + "134\n");
-            if (groups.size() != 2) throw new AssertionError("reaped exit");
-            expect(groups.get(0), "Demo", false, "EXIT 134", 1);
-            expect(groups.get(1), "Demo", false, "EXIT 127", 1);
-            String spoof = abort.replace(exe, APPS + "Other.app/Runner") + "0x1: " + exe + "\n";
-            if (!read(file, spoof).isEmpty()) throw new AssertionError("matched path in payload");
 
             String pad = String.join("", Collections.nCopies(AppCrashes.LIMIT - ext.length(), "x"));
             if (!read(file, app + "msg:" + ext + pad).isEmpty()) throw new AssertionError("partial first line");

@@ -12,7 +12,7 @@
 
 <p align="center">
   <a href="https://idroid.run/">Website</a> ·
-  <a href="https://github.com/shahrdazri-ctrl/iDroid/actions/workflows/apk.yml?query=branch%3Amain">S23 Lab APK builds</a> ·
+  <a href="https://github.com/tiann/iDroid/releases/latest">Download APK</a> ·
   <a href="https://youtube.com/shorts/Af5EwiU-crM">Demo Video</a> ·
   <a href="KNOWN-ISSUES.md">Known Issues</a> ·
   <a href="https://github.com/tiann/iDroid/discussions">Discussions</a>
@@ -28,130 +28,6 @@ Apple's other systems are built on the same kernel, so iDroid runs them too: see
 
 > **Work in progress.** Expect rough edges and missing features. iDroid contains no Apple
 > software: the app downloads the firmware directly from Apple's servers onto your device.
-
-## S23 Lab
-
-This fork targets the Galaxy S23 Ultra and keeps the iPhone 14 guest.
-Its Android package, `dev.shahrdazri.s23lab`, can coexist with
-[upstream iDroid](https://github.com/tiann/iDroid). Each installation
-has its own data. See the [validation record](docs/s23-validation.md)
-for the results of the Linux and ARM64 guest tests.
-
-**App Store downloads do not work in the tested iPhone guest.**
-[Settings reached the sign-in and registration forms](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/52090363614/job/161071240736).
-No test completed Apple Account sign-in, installed TestFlight or ran
-GarageBand. The [guest loader](kernel/loader.cpp) cannot run encrypted
-App Store executables. You can browse public listings and install a
-[developer-supplied unencrypted IPA](docs/sideload-testing.md).
-
-In **S23 Lab → Settings → Apps → Apple Account and apps**, choose
-**Apple Account in Settings**. Tap **Apple Account** if the Settings
-list appears, then **[Sign In Manually](https://support.apple.com/en-us/111001)**.
-The nearby-device option relies on a Bluetooth exchange with another
-Apple device. New users can choose **Don’t Have an Apple Account?**
-or open [account creation](https://account.apple.com/account) in Safari.
-If you enabled tweak injection, turn it off in **S23 Lab → Settings →
-Device** and restart iOS before signing in. Tweaks can read sign-in
-details and interfere with Apple services.
-For [account creation on Android](https://support.apple.com/en-us/108647),
-account management or iCloud, choose **Apple Account and iCloud on the web
-→ Open on Android**. This opens the selected Apple page outside S23 Lab,
-even before iOS has started. Web sign-in does not sign the guest in to
-Settings, the App Store or TestFlight.
-
-**Check Apple services** compares the iPhone model and board reported
-by iOS with its hardware registry. It also checks system paths, the
-sign-in helper and app registrations. If the local hardware checks
-fail, save your work and restart iOS. Startup can restore missing entries
-from the saved firmware. No hardware values leave the guest during
-these checks.
-
-Review the destinations before tapping **Run check**. The report separates
-TLS connections to the four [Apple Account hosts](https://support.apple.com/en-gb/101555)
-from four App Store content hosts. Successful connections cannot
-establish whether Apple will authorize sign-in or a download.
-
-If the iPhone sign-in helper is missing or incomplete, the menu may
-offer **Repair sign-in helper**. S23 Lab checks for a complete local
-backup before fetching the component from the matching firmware. Restart
-iOS to install it. The repair does not change your Apple Account or
-authorize the guest.
-
-**App Store account** asks iOS to open the store's account page. If you
-see the welcome screen first, review it in iOS and then try the shortcut
-again. You can also tap your profile in the App Store.
-
-If the App Store introduction has no **Continue** button, check the
-renderer. The S23 Ultra menu offers **GPU Driver** when the current
-iPhone uses CPU composition and the APK includes Turnip. This opens
-**Display and graphics** without changing anything. Try **Turnip**,
-save any open work and restart iOS. In the [Linux tests](docs/s23-validation.md)
-the button appeared with full Vulkan composition. Results on a physical
-S23 Ultra are still unverified.
-
-In the [native product test](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/52094992526/job/161086790987)
-all eight secure connection checks and all seven App Store model queries
-passed. The store still showed **Cannot Connect** on the TestFlight and
-account links. Apple Media Services reported **Failed to fetch hardware
-info**. The [comparison runs](docs/s23-validation.md#current-app-store-results)
-did not identify a missing model value or a network setting that fixes it.
-
-**App Store listings** works even when the native store shows **Cannot
-Connect**. Long-press the S23 Lab icon and choose **Find apps** or **App
-Store listings**. This opens the catalog without booting iOS. The same
-catalog is in **Settings → Apps** and on the optional floating panel.
-Choose a region, open **Today, Apps and Games on the web** in the
-Android browser, open **Top free apps** or
-**Top paid apps**, or type a name and choose **Search**. The **TestFlight**
-and **GarageBand** shortcuts look up the exact Apple product IDs. If the
-lookup fails, the dialog still offers the official link for that region.
-These Android requests use Apple's public charts, search and lookup services.
-Select a result to check its developer and link. Search results also
-show the regional price, category, version, minimum iOS version and size
-when Apple supplies them. **Open in iOS** sends
-only the app ID to the native App Store. **Web page** opens the listing
-in Android. Selecting a region here has no effect on an Apple Account.
-Apple determines availability, price and installation in iOS.
-
-**App Finder** is an optional, separate iPhone app for browsing the same
-public listings inside iOS. After installing the iPhone system, select
-**S23 Lab → Settings → Apps → App Finder for iOS → Install**. Start iOS
-to finish registration and check **IPA installation history** for the result.
-If the optional app is missing from your build, open `AppFinder.ipa` from
-the **app-finder** build artifact with S23 Lab.
-
-Open **App Finder** on the iPhone Home Screen. Choose a chart, search
-by name, or tap **Web** for Apple's **Today**, **Apps** and **Games** pages
-in a Safari sheet. **iPhone Catalog** shows the selected region. Close
-the sheet to choose another section or go back to the charts and search.
-The [iPhone guest test](https://github.com/shahrdazri-ctrl/iDroid/actions/runs/52083833662/job/161060101164)
-verified both charts and **Search → TestFlight → App Details**. Choosing
-**Open in App Store** brought Apple’s app to the front at **What’s New**.
-The test could not verify a native product page.
-Opening a chart result asks Apple for that app’s price, version,
-minimum iOS version and size in the selected region. Search results
-already include those fields when available. Links to Apple's web page
-and the App Store remain available if a details request fails.
-**Preview with StoreKit** asks iOS to show Apple's own product sheet
-inside App Finder. **Open in App Store** sends the app ID to the native
-store. Sharing or viewing the web page keeps the selected chart region.
-The sheet and optional recommendation card can fail even when the public
-page loads. App Finder does not collect credentials, install other apps or
-run protected executables.
-
-**Browse apps.apple.com in Android** opens Apple's public catalog in
-your Android browser, even while the iPhone is starting. Apple chooses
-the storefront. From a product page, use **Share → Send to iOS** to
-open it on the iPhone. Sharing the link requests the product page only.
-
-For an App Store listing or a public TestFlight invitation, choose S23 Lab
-in **Open with** if offered. If Android keeps the link in the browser,
-use **Share → Send to iOS**. Review the link and choose **Open in iOS**.
-Only the product ID or invitation code goes to the iPhone. The TestFlight
-shortcut requests its store page when TestFlight is absent. Initial
-setup, sign-in, invitations and downloads stay in Apple's interface.
-Native account authorization and iCloud sync are unverified. Protected
-TestFlight builds remain unsupported.
 
 ## Demo
 
@@ -176,6 +52,7 @@ TestFlight builds remain unsupported.
 | **watchOS 27.2** | Apple Watch Series 9 | Experimental | 5 GB | 24 GB |
 | **tvOS 27.3** ([guide](docs/tvos.md)) | Apple TV 4K | Experimental | 5 GB | 26 GB |
 | **HomeView Software 27.3** ([guide](docs/homeview.md)) | Apple HomeView | Experimental | 7.4 GB | 29 GB |
+| **visionOS 27.2.1** ([guide](docs/visionos.md)) | Apple Vision Pro | Experimental, single display | 12.3 GB | 45 GB |
 
 Choose one on the welcome screen, and add others later in **Settings → Device**. The app
 downloads and prepares each of them on the phone. They are installed side by side, each with
@@ -204,8 +81,7 @@ This list is about iOS; the other systems share the kernel, the graphics and the
   encrypted and will not run.) The same installer accepts IPA-format `.tipa` files.
   For downloads inside iOS, install **iDroid Assistant** in Android settings
   within iDroid, then share a file from Files to iDroid and confirm in iOS.
-  This does not provide TrollStore privileges. If an update is waiting for the old app,
-  close it in the iOS app switcher. See [testing your own builds on the Galaxy S23 Ultra](docs/sideload-testing.md#galaxy-s23-ultra-release-plan).
+  This does not provide TrollStore privileges.
 - **Browse an Android folder in Files (experimental).** Choose *Shared Android folder*
   in iDroid settings and grant read access to one folder. In the iOS assistant, tap
   *Connect or refresh Android folder*, then enable *iDroid* in *Files → Browse → … → Edit*.
@@ -242,18 +118,18 @@ The in-app setup guide checks your device automatically. See
 | --- | --- |
 | **Processor** | arm64 with LSE atomics |
 | **Kernel** | Linux 4.19+ without pointer authentication. With it, Linux 5.13+ or a kernel with PAC key control backported (e.g. Android 5.10 GKI). |
-| **Memory** | 6 GB RAM for iOS, 8 GB recommended. Support for 4 GB is experimental. Enable memory expansion if available. |
+| **Memory** | 6 GB RAM minimum (8 GB recommended). Devices with 4 GB or less are not supported. |
 | **Free storage** | 50 GB free for iOS (less when using a local IPSW file), 24 to 65 GB for [the other systems](#supported-systems) |
 | **GPU** | Android 11 or later and a supported GPU ([KNOWN-ISSUES.md](KNOWN-ISSUES.md#gpu)). Other devices are not supported: iOS starts there only once you choose CPU rendering, which is slow. |
 | **Firmware** | iOS 27.2.1 for iPhone 14, or [another system's](#supported-systems), downloaded from Apple's servers during setup (Apple's software, under Apple's license; complying with that license is up to you) |
 
 ## Getting started
 
-1. Open a successful [S23 Lab APK run on main](https://github.com/shahrdazri-ctrl/iDroid/actions/workflows/apk.yml?query=branch%3Amain)
-   and download its APK artifact while signed in to GitHub. Extract the
-   archive, verify the included checksum and install `iDroid-*.apk`.
-   Test builds may use different signing keys. Check the certificate before
-   updating. Uninstalling an existing build deletes its private guest data.
+1. Download the latest `iDroid-*.apk` from
+   [Releases](https://github.com/tiann/iDroid/releases/latest), install it, and open it.
+   Untested builds of the latest code, made at every change, are the
+   [beta](https://github.com/tiann/iDroid/releases/tag/beta) pre-release; turn on
+   **Settings → About and updates → Beta builds** to be offered them in the app.
 2. Choose a system (iOS unless you pick another) and follow the first-run setup guide:
    - **Check device:** checks processor, kernel, memory, storage, and GPU.
    - **Allow processes:** lifts Android's child-process ("phantom process") limit
@@ -367,6 +243,10 @@ Want to build iDroid from source, inspect how it works, or contribute?
 | [docs/building.md](docs/building.md) | Building from source, deploying from a computer, and host-side firmware setup |
 | [docs/development.md](docs/development.md) | Running tests, `ikernel` options, remote panel/audio tools, and debugging |
 | [docs/tvos.md](docs/tvos.md), [docs/homeview.md](docs/homeview.md) | Using the Apple TV and HomeView systems, and how their firmware is prepared |
+| [docs/visionos.md](docs/visionos.md) | Running visionOS on one display, requirements, and controls |
+| [docs/layers.md](docs/layers.md) | Layered architecture and the contracts in `docs/contracts/` |
+| [docs/pacga.md](docs/pacga.md) | Rewriting trapping `pacga` instructions to stubs on cores without PAuth |
+| [docs/settings-and-translations.md](docs/settings-and-translations.md) | Android Settings layout and translation guidelines |
 | [docs/architecture.md](docs/architecture.md) | System internals, Android app details, host links, and repository layout |
 | [gpu/README.md](gpu/README.md) | Hardware rendering, GPU build, tests, and frame-rate benchmarks |
 | [docs/gpu/README.md](docs/gpu/README.md) | GPU engineering notes and driver workarounds |
@@ -376,8 +256,8 @@ Want to build iDroid from source, inspect how it works, or contribute?
 ## Legal
 
 iDroid is an independent project, not affiliated with or endorsed by Apple or Google.
-iOS, iPhone, iPad, iPadOS, Mac, macOS, Apple Watch, watchOS, Apple TV and tvOS are trademarks
-of Apple Inc.; Android is a trademark of Google LLC.
+iOS, iPhone, iPad, iPadOS, Mac, macOS, Apple Watch, watchOS, Apple TV, tvOS,
+Apple Vision Pro and visionOS are trademarks of Apple Inc. Android is a trademark of Google LLC.
 
 This repository contains no firmware and no code of Apple's. `kernel/gen/` holds names of
 system calls and MIG routines taken from the tables in Apple's open-source XNU;

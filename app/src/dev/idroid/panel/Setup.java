@@ -197,6 +197,12 @@ final class Setup {
         return storageNeededWhole(c) - have;
     }
 
+    /** What a download that waits for Wi-Fi says: after Pause the guide's button is Download while nothing is saved. */
+    static String waitingForWifi(Context c) {
+        return c.getString(R.string.firmware_waiting_wifi, c.getString(
+                FirmwareDownload.have(c) > 0 ? R.string.firmware_resume : R.string.firmware_download));
+    }
+
     /** For testing the guide on a device without the room: a file `setup-ignore-space` beside the root. */
     static boolean storageOk(Context c) {
         return storageOk(c, storageNeeded(c));
@@ -351,9 +357,9 @@ final class Setup {
         return String.format(Locale.ROOT, "%.0f KB", n / 1e3);
     }
 
+    /** Words for "about … left": in whole minutes, one at least. */
     static String duration(Context c, long seconds) {
-        if (seconds < 60) return c.getString(R.string.seconds);
-        long minutes = (seconds + 59) / 60;
+        long minutes = Math.max(1, (seconds + 59) / 60);
         if (minutes < 60) return c.getString(R.string.minutes, (int) minutes);
         return c.getString(R.string.hours_minutes, (int) (minutes / 60), (int) (minutes % 60));
     }

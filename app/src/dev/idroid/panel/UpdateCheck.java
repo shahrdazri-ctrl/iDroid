@@ -32,7 +32,7 @@ import java.util.Locale;
  * New versions of the app: the project's latest release on GitHub (drafts and pre-releases
  * are not "latest"), compared with this one's version name. At a start (onLaunch) a newer one
  * is offered in a dialog, unless the user put it off (a day) or skipped it; the settings'
- * check (SettingsActivity) offers it always. The download is the release's APK, in the
+ * check (AboutPage) offers it always. The download is the release's APK, in the
  * browser: Android installs it over this one (same signing key).
  *
  * With beta builds on (the settings' switch), the pre-release "beta" is asked as well: the
@@ -46,6 +46,7 @@ import java.util.Locale;
  */
 final class UpdateCheck {
     static final String REPO = UpdateSite.REPO;
+    static final String SITE = "https://idroid.run", SOURCE = "https://github.com/" + REPO;
     // Gone to where the site's answer is not read: with a count of answers to an address.
     private static final String API = "https://api.github.com/repos/" + REPO + "/releases/";
     static final String BETA_TAG = UpdateSite.BETA_TAG;  // the pre-release apk.yml keeps at the latest beta build
@@ -385,21 +386,13 @@ final class UpdateCheck {
     }
 
     /**
-     * The dialog that offers a newer release; with "skip this version" at a start's (a beta
+     * The sheet that offers a newer release; with "skip this version" at a start's (a beta
      * build's has the release page instead: skipped, the next change's would be offered).
      */
     static void offer(Activity a, Release r, boolean atLaunch) {
-        TextView notes = new TextView(a);
-        notes.setText(r.notes.isEmpty() ? a.getString(R.string.update_no_notes) : r.notes);
-        notes.setTextSize(14);
-        notes.setTextColor(a.getColor(R.color.dialog_message));
-        notes.setLineSpacing(0f, 1.4f);
-        notes.setTextIsSelectable(true);
-        int pad = (int) (24 * a.getResources().getDisplayMetrics().density);
-        notes.setPadding(pad, pad / 3, pad, 0);
-        Dialogs.Builder b = Dialogs.builder(a)
+        Dialogs.Builder b = Dialogs.sheet(a)
                 .setTitle(a.getString(r.beta ? R.string.update_title_beta : R.string.update_title, r.version, currentVersion(a)))
-                .setView(notes);
+                .setMessage(r.notes.isEmpty() ? a.getString(R.string.update_no_notes) : r.notes);
         if (atLaunch) {
             // Answered (a button, or back): not shown again in this process.
             b.setPositiveButton(R.string.update_download, (d, w) -> {
@@ -427,7 +420,7 @@ final class UpdateCheck {
             b.setNegativeButton(R.string.update_later, null);
             b.setNeutralButton(R.string.update_page, (d, w) -> open(a, r.page));
         }
-        b.show();
+        b.show().<TextView>findViewById(android.R.id.message).setTextIsSelectable(true);
     }
 
     static String currentVersion(Context c) {

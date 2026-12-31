@@ -20,12 +20,7 @@
     <color name="glass_line">#77FFFFFF</color>
 
     <!-- Dialog text and filled input fields. -->
-    <color name="dialog_message">#FFD1D1D6</color>
     <color name="dialog_input_fill">#FF1C1C1E</color>
-
-    <!-- Inline settings segmented control. -->
-    <color name="segment_track">#FF1C1C1E</color>
-    <color name="segment_selected">#FF2E2E30</color>
 
     <!-- Guest quick-action tiles and their floating handle. -->
     <color name="quick_ripple">#33FFFFFF</color>

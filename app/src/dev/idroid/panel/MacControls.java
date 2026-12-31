@@ -94,6 +94,7 @@ final class MacControls extends FrameLayout {
     private TextView barKeyboardBtn, unicodeBtn, swapAltCmdBtn;
     private MacInputSource inputSource;
     private boolean unicode;
+    private final UnicodeDrain unicodeDrain = new UnicodeDrain();
     private final SparseArray<TextView> latched = new SparseArray<>(4);
     private boolean swapAltCmd;
     private boolean showKeyboardButton, showTopHandle, externalDisplayAvailable, externalDisplayActive;
@@ -229,7 +230,7 @@ final class MacControls extends FrameLayout {
         trackpadBtn.setLayoutParams(tpLp);
         trackpadBtn.setOnClickListener(v -> toggleTrackpadMode());
         if (context instanceof Activity) trackpadBtn.setOnLongClickListener(v -> {
-            MacTouchMode.choose(new Ui((Activity) context), panelPrefs);
+            MacTouchMode.choose((Activity) context, panelPrefs);
             return true;
         });
         bar.addView(trackpadBtn);
@@ -344,11 +345,12 @@ final class MacControls extends FrameLayout {
         updateTrackpadChip();
         if (available) {
             if (active) {
-                externalBtn.setText(label != null && !label.isEmpty() ? label : "External");
+                externalBtn.setText(label != null && !label.isEmpty() ? label
+                        : getContext().getString(R.string.mac_external_display));
                 externalBtn.setTextColor(0xFFF5F5F7);
                 externalBtn.setBackground(pill(0x991C1C1E, dp(18)));
             } else {
-                externalBtn.setText("Use external");
+                externalBtn.setText(R.string.mac_use_external_display);
                 externalBtn.setTextColor(0xFFAEAEB2);
                 externalBtn.setBackground(pill(0x992C2C2E, dp(18)));
             }
@@ -395,13 +397,42 @@ final class MacControls extends FrameLayout {
         if (!wasOpen && onBarChange != null) onBarChange.run();
     }
 
+    // Drain state for Mac Unicode input: closing the soft keyboard while queued text is still
+    // sending defers stopUnicode() so committed text finishes, while reopening the keyboard
+    // before drain completes resumes Unicode seamlessly unless the user toggled it off.
+    static final class UnicodeDrain {
+        private boolean draining;
+        private boolean explicit;
+
+        boolean beginDrain(boolean fromUserToggle) {
+            draining = true;
+            if (fromUserToggle) explicit = true;
+            return explicit;
+        }
+
+        boolean onKeyboardReopen() {
+            if (!draining || explicit) return false;
+            draining = false;
+            return true;
+        }
+
+        void clear() {
+            draining = false;
+            explicit = false;
+        }
+
+        boolean isDraining() {
+            return draining;
+        }
+    }
+
     void closeBar() {
         removeCallbacks(autoCloseBar);
         if (keyboardOpen) {
             setKeyboardOpen(false);
             return;
         }
-        finishUnicode();
+        finishUnicode(false);
         boolean wasOpen = isBarOpen();
         barOpen = false;
         keyBar.setVisibility(GONE);
@@ -414,7 +445,15 @@ final class MacControls extends FrameLayout {
     void setKeyboardOpen(boolean open) {
         removeCallbacks(autoCloseBar);
         keyboardOpen = open;
-        if (!open) finishUnicode();
+        if (open) {
+            // Reopening while close-triggered drain is still waiting keeps Unicode active.
+            if (unicode && unicodeDrain.onKeyboardReopen()) {
+                removeCallbacks(drainText);
+                unicodeBtn.setEnabled(true);
+            }
+        } else {
+            finishUnicode(false);
+        }
         barOpen = open;
         if (open) {
             removeCallbacks(enterBlackout);
@@ -435,6 +474,7 @@ final class MacControls extends FrameLayout {
             inputSink.clearFocus();
             inputSink.setFocusable(false);
             inputSink.setFocusableInTouchMode(false);
+            getRootView().requestFocus();  // the panel's again (MainActivity.onCreate)
             scheduleBlackout();
         }
         if (onBarChange != null) onBarChange.run();
@@ -442,7 +482,7 @@ final class MacControls extends FrameLayout {
 
     private void toggleUnicode() {
         if (inputSource != null) {
-            finishUnicode();
+            finishUnicode(true);
             return;
         }
         removeCallbacks(autoCloseBar);
@@ -472,13 +512,14 @@ final class MacControls extends FrameLayout {
 
     // Hiding the IME immediately after picking a candidate must not discard it.
     // Losing focus or a guest layout change instead cancels any remaining text.
-    private final Runnable drainText = this::finishUnicode;
+    private final Runnable drainText = () -> finishUnicode(false);
 
-    private void finishUnicode() {
+    private void finishUnicode(boolean fromUserToggle) {
         if (inputSource == null) return;
         removeCallbacks(drainText);
         PanelLink link = linkSupplier.get();
         if (unicode && link != null && !link.stopped() && link.macTextBusy()) {
+            unicodeDrain.beginDrain(fromUserToggle);
             unicodeBtn.setEnabled(false);
             postDelayed(drainText, 50);
             return;
@@ -487,6 +528,7 @@ final class MacControls extends FrameLayout {
     }
 
     private void stopUnicode() {
+        unicodeDrain.clear();
         if (inputSource == null) return;
         removeCallbacks(drainText);
         PanelLink link = linkSupplier.get();
@@ -728,9 +770,7 @@ final class MacControls extends FrameLayout {
         if (swapAltCmd) usage = MacKeyMap.swapAltCmdUsage(usage);
         boolean mod = MacKeyMap.isModifier(usage);
         if (down) {
-            boolean repeat = pressedKeys.pressedBy(deviceId, usage);
-            if (mod && repeat) return;
-            if (!pressedKeys.press(deviceId, usage) && !repeat) return;
+            if (!pressedKeys.pressOrRepeat(deviceId, usage)) return;
         } else if (!pressedKeys.release(deviceId, usage)) {
             return;
         }
@@ -858,11 +898,12 @@ final class MacControls extends FrameLayout {
     }
 
     private boolean typeText(CharSequence text) {
+        boolean supported = unicode ? MacKeyMap.canTypeText(text) : MacKeyMap.canTypeKeys(text);
+        if (!supported) {
+            Toast.makeText(getContext(), R.string.mac_unicode_unsupported, Toast.LENGTH_LONG).show();
+            return false;
+        }
         if (unicode) {
-            if (!MacKeyMap.canTypeText(text)) {
-                Toast.makeText(getContext(), R.string.mac_unicode_unsupported, Toast.LENGTH_LONG).show();
-                return false;
-            }
             if (latched.size() == 0 && !pressedKeys.hasModifier()) {
                 PanelLink link = linkSupplier.get();
                 if (link != null && link.macText(text.toString())) return true;

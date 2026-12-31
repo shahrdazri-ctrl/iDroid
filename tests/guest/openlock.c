@@ -25,8 +25,6 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-#include "fd_compat.h"
-
 static int opened, open_error;
 static void *writer(void *name) {
   opened = open(name, O_RDWR | O_EXLOCK | O_TRUNC | O_CLOEXEC);

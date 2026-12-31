@@ -51,12 +51,12 @@
 #include <unistd.h>
 
 #include "adhoc_sign.h"
-#include "ipa_bundle.h"
-#include "ipa_running.h"
 #include "clipboard_restore.h"
 #import "install_transaction.h"
 #import "install_registration.h"
 #import "jb_sync.h"
+#import "network_check.h"
+#include "pkg_spawn.h"
 
 @interface LSApplicationWorkspace : NSObject
 + (instancetype)defaultWorkspace;
@@ -65,9 +65,6 @@
 - (BOOL)openSensitiveURL:(NSURL*)url withOptions:(NSDictionary*)options;
 - (BOOL)applicationIsInstalled:(NSString*)bundleID;
 @end
-
-#import "apple_apps.h"
-#import "network_check.h"
 
 @interface IDroidAXServer : NSObject
 + (instancetype)server;
@@ -124,7 +121,11 @@ static BOOL gBootOrientationPending;
 // "unlocked" whatever the lock is, and what it is told goes nowhere. So each question and
 // command runs in a process of its own (this program with kOrientationHelper), which
 // connects afresh.
+#ifdef IDROID_HOST_BRIDGE_EMBEDDED
+static const char kSelf[] = "/usr/libexec/idroid-daemon";
+#else
 static const char kSelf[] = "/usr/libexec/idroid-installd";
+#endif
 static const char kOrientationHelper[] = "--orientation-lock";
 
 // The helper: `what` is "query", "lock" or "unlock". Exits 1 locked, 0 unlocked, 2 no answer.
@@ -147,7 +148,7 @@ static int orientationLockHelper(const char *what) {
 static int runOrientationHelper(const char *what) {
   char *argv[] = {(char *)kSelf, (char *)kOrientationHelper, (char *)what, NULL};
   pid_t pid;
-  int err = posix_spawn(&pid, kSelf, NULL, NULL, argv, *_NSGetEnviron());
+  int err = pkgSpawn(&pid, kSelf, NULL, 0, argv, *_NSGetEnviron());
   if (err != 0) {
     NSLog(@"orientation-lock helper: %s", strerror(err));
     return -1;
@@ -238,27 +239,39 @@ static void alert(NSString* title, NSString* message) {
                 (__bridge CFStringRef)message, CFSTR("OK"));
 }
 
-static NSString* executableProblem(NSString* path, NSDictionary *info) {
-  NSOperatingSystemVersion v = NSProcessInfo.processInfo.operatingSystemVersion;
-  uint32_t os = (uint32_t)(v.majorVersion << 16 | v.minorVersion << 8 | v.patchVersion);
-  NSString *minimum = info[@"MinimumOSVersion"];
-  if ([minimum isKindOfClass:NSString.class] && minimum.length) {
-    NSArray *parts = [minimum componentsSeparatedByString:@"."];
-    NSOperatingSystemVersion required = {[parts[0] integerValue], parts.count > 1 ? [parts[1] integerValue] : 0,
-                                         parts.count > 2 ? [parts[2] integerValue] : 0};
-    if (![NSProcessInfo.processInfo isOperatingSystemAtLeastVersion:required]) return @"Requires a newer iOS version.";
+// What is wrong with the app's executable, or nil: no 64-bit ARM code, or code the App
+// Store encrypted (LC_ENCRYPTION_INFO_64 with a cryptid).
+static NSString* executableProblem(NSString* path) {
+  NSData* d = [NSData dataWithContentsOfFile:path options:NSDataReadingMappedIfSafe error:nil];
+  if (d.length < sizeof(struct mach_header_64)) return @"Its executable is missing.";
+  const uint8_t* base = (const uint8_t*)d.bytes;
+  NSMutableArray<NSNumber*>* slices = [NSMutableArray array];  // offsets of arm64 Mach-Os
+  uint32_t magic = *(const uint32_t*)base;
+  if (magic == FAT_CIGAM) {
+    uint32_t n = OSSwapBigToHostInt32(((const struct fat_header*)base)->nfat_arch);
+    const struct fat_arch* a = (const struct fat_arch*)(base + sizeof(struct fat_header));
+    for (uint32_t i = 0; i < n && (const uint8_t*)(a + i + 1) <= base + d.length; ++i)
+      if ((cpu_type_t)OSSwapBigToHostInt32(a[i].cputype) == CPU_TYPE_ARM64) [slices addObject:@(OSSwapBigToHostInt32(a[i].offset))];
+  } else if (magic == MH_MAGIC_64 && ((const struct mach_header_64*)base)->cputype == CPU_TYPE_ARM64) {
+    [slices addObject:@0];
   }
-  struct IpaProblem problem;
-  enum IpaIssue issue = ipaBundle(path.stringByDeletingLastPathComponent.fileSystemRepresentation,
-                                 path.fileSystemRepresentation, os, &problem);
-  const char *message = ipaReason(issue, problem.library[0] != 0);
-  if (!message) return nil;
-  NSString *reason = [NSString stringWithUTF8String:message];
-  if (!problem.library[0]) return reason;
-  NSString *owner = [NSString stringWithUTF8String:problem.owner];
-  NSString *library = [NSString stringWithUTF8String:problem.library];
-  if (!owner.length || !library.length) return reason;
-  return [NSString stringWithFormat:@"%@ [%@ → %@]", reason, owner, library];
+  if (!slices.count) return @"It has no 64-bit ARM code.";
+  for (NSNumber* o in slices) {
+    uint64_t at = o.unsignedLongLongValue;
+    if (at + sizeof(struct mach_header_64) > d.length) return @"Its executable is cut short.";
+    const struct mach_header_64* mh = (const struct mach_header_64*)(base + at);
+    uint64_t end = at + sizeof *mh + mh->sizeofcmds;
+    if (end > d.length) return @"Its executable is cut short.";
+    at += sizeof *mh;
+    for (uint32_t i = 0; i < mh->ncmds && at + sizeof(struct encryption_info_command_64) <= end; ++i) {
+      const struct load_command* lc = (const struct load_command*)(base + at);
+      if (lc->cmdsize < sizeof *lc) break;
+      if (lc->cmd == LC_ENCRYPTION_INFO_64 && ((const struct encryption_info_command_64*)lc)->cryptid)
+        return @"It is encrypted by the App Store. Only decrypted IPA files can be installed.";
+      at += lc->cmdsize;
+    }
+  }
+  return nil;
 }
 
 static NSURL* container(NSString* cls, NSString* bundleID, NSError** err) {
@@ -351,23 +364,108 @@ static NSDictionary* bundleInfo(NSString* dir, NSMutableDictionary<NSString*, id
   return ok ? info : nil;
 }
 
+static NSString* frameworkNeedleForRel(NSString* relUnderFrameworks) {
+  NSRange slash = [relUnderFrameworks rangeOfString:@"/"];
+  if (slash.location != NSNotFound) {
+    NSString* top = [relUnderFrameworks substringToIndex:slash.location];
+    if ([top hasSuffix:@".framework"]) return [NSString stringWithFormat:@"/%@/", top];
+  }
+  NSString* base = relUnderFrameworks.lastPathComponent;
+  if (base.length) return [NSString stringWithFormat:@"/%@", base];
+  return nil;
+}
+
+static void ensureSharedFwScan(NSString* appDir, NSArray<NSString*>* appEntries,
+                               AdhocFrameworkScan* sharedScan, BOOL* sharedScanned) {
+  if (!sharedScan || !sharedScanned || *sharedScanned) return;
+  *sharedScanned = YES;
+  if (!appDir || !appEntries.count) return;
+  for (NSString* rel in appEntries) {
+    if (![rel hasPrefix:@"Frameworks/"]) continue;
+    NSString* sub = [rel substringFromIndex:11 /* strlen("Frameworks/") */];
+    NSString* needle = frameworkNeedleForRel(sub);
+    if (!needle) continue;
+    NSString* full = [appDir stringByAppendingPathComponent:rel];
+    adhoc_fw_scan_add(sharedScan, full.fileSystemRepresentation, needle.UTF8String);
+  }
+}
+
+static BOOL binaryNeedsCloudKit(NSString* exePath, NSString* bundleDir, BOOL isAppex,
+                                NSString* appDir, NSArray<NSString*>* appEntries,
+                                AdhocFrameworkScan* sharedScan, BOOL* sharedScanned) {
+  if (adhoc_macho_links_dylib(exePath.fileSystemRepresentation, "/CloudKit.framework/")) return YES;
+  if (!appDir || !appEntries.count) return NO;
+  ensureSharedFwScan(appDir, appEntries, sharedScan, sharedScanned);
+  if (!isAppex) {
+    if (!sharedScan) return NO;
+    for (size_t i = 0; i < sharedScan->count; ++i) {
+      if (sharedScan->items[i].links_cloudkit) return YES;
+    }
+    return NO;
+  }
+  NSString* appSlash = [appDir hasSuffix:@"/"] ? appDir : [appDir stringByAppendingString:@"/"];
+  NSString* localFwPrefix = nil;
+  if ([bundleDir hasPrefix:appSlash]) {
+    localFwPrefix =
+        [[[bundleDir substringFromIndex:appSlash.length] stringByAppendingString:@"/"]
+            stringByAppendingString:@"Frameworks/"];
+  }
+  NSMutableArray<NSString*>* paths = [NSMutableArray array];
+  NSMutableArray<NSString*>* needles = [NSMutableArray array];
+  if (localFwPrefix) {
+    for (NSString* rel in appEntries) {
+      if (![rel hasPrefix:localFwPrefix]) continue;
+      NSString* sub = [rel substringFromIndex:localFwPrefix.length];
+      NSString* needle = frameworkNeedleForRel(sub);
+      if (!needle) continue;
+      [paths addObject:[appDir stringByAppendingPathComponent:rel]];
+      [needles addObject:needle];
+    }
+  }
+  NSUInteger count = paths.count;
+  const char** cPaths = count ? calloc(count, sizeof(const char*)) : NULL;
+  const char** cNeedles = count ? calloc(count, sizeof(const char*)) : NULL;
+  if (count && (!cPaths || !cNeedles)) {
+    free(cPaths);
+    free(cNeedles);
+    return NO;
+  }
+  for (NSUInteger i = 0; i < count; ++i) {
+    cPaths[i] = paths[i].fileSystemRepresentation;
+    cNeedles[i] = needles[i].UTF8String;
+  }
+  BOOL needed = adhoc_binary_needs_cloudkit_cached(exePath.fileSystemRepresentation, sharedScan,
+                                                   cPaths, cNeedles, count);
+  free(cPaths);
+  free(cNeedles);
+  return needed;
+}
+
 // Ad-hoc signs the Mach-O at `path` if it is unsigned, or re-signs an app/appex main
 // executable whose existing signature lacks keychain entitlements. Its signing identifier
 // is its parent bundle's CFBundleIdentifier if an Info.plist sits beside it, otherwise its
 // own name. The main executable of an app or app extension bundle gets the team and
-// keychain entitlements.
+// keychain entitlements (plus CloudKit entitlements when it or its embedded/shared
+// frameworks link CloudKit.framework, which otherwise aborts unsigned apps on launch).
 static enum AdhocSignResult signBinary(NSString* path, NSMutableDictionary<NSString*, id>* cache,
-                                         BOOL allowResign) {
+                                       BOOL allowResign, NSString* appDir,
+                                       NSArray<NSString*>* appEntries,
+                                       AdhocFrameworkScan* sharedScan, BOOL* sharedScanned) {
   NSString* dir = path.stringByDeletingLastPathComponent;
   NSDictionary* info = bundleInfo(dir, cache);
   NSString* ident = info ? info[@"CFBundleIdentifier"] : path.lastPathComponent;
   id exe = info[@"CFBundleExecutable"];
+  BOOL isApp = [dir.pathExtension isEqualToString:@"app"];
+  BOOL isAppex = [dir.pathExtension isEqualToString:@"appex"];
   BOOL main = [exe isKindOfClass:NSString.class] && [exe isEqualToString:path.lastPathComponent] &&
-              ([dir.pathExtension isEqualToString:@"app"] || [dir.pathExtension isEqualToString:@"appex"]);
+              (isApp || isAppex);
+  BOOL cloudkit = main && allowResign &&
+                  binaryNeedsCloudKit(path, dir, isAppex, appDir, appEntries,
+                                      sharedScan, sharedScanned);
   struct AdhocSignInfo sign = {ident.UTF8String, kSideloadTeam, NULL, 0, NULL, 0, !allowResign};
   uint8_t *xml = NULL, *der = NULL;
-  if (main && !adhoc_app_entitlements(kSideloadTeam, ident.UTF8String, &xml, &sign.ents_xml_len, &der,
-                                      &sign.ents_der_len))
+  if (main && !adhoc_app_entitlements_full(kSideloadTeam, ident.UTF8String, NULL, cloudkit,
+                                           &xml, &sign.ents_xml_len, &der, &sign.ents_der_len))
     return ADHOC_SIGN_ERROR;
   sign.ents_xml = xml;
   sign.ents_der = der;
@@ -375,7 +473,8 @@ static enum AdhocSignResult signBinary(NSString* path, NSMutableDictionary<NSStr
   free(xml);
   free(der);
   if (main && result == ADHOC_SIGN_SIGNED)
-    NSLog(@"%@: signed with the keychain access group %s.%@", path.lastPathComponent, kSideloadTeam, ident);
+    NSLog(@"%@: signed with the keychain access group %s.%@%@", path.lastPathComponent, kSideloadTeam, ident,
+          cloudkit ? @" and CloudKit entitlements" : @"");
   return result;
 }
 
@@ -383,35 +482,10 @@ static RegisterBundle const rebuildRegistration = ^BOOL(NSString* ident, NSStrin
   LSApplicationWorkspace* ws = [NSClassFromString(@"LSApplicationWorkspace") defaultWorkspace];
   NSDate* t0 = [NSDate date];
   BOOL rebuilt = [ws _LSPrivateRebuildApplicationDatabasesForSystemApps:YES internal:NO user:NO];
-  BOOL matched = rebuilt && awaitInstallRecord(^BOOL{
-    if (![ws applicationIsInstalled:ident]) return !required;
-    return path && registeredAt(ident, path, info);
-  });
-  NSLog(@"%@ LaunchServices rebuilt=%d matched=%d in %.1f s", ident, rebuilt, matched, -t0.timeIntervalSinceNow);
-  return matched;
+  BOOL present = [ws applicationIsInstalled:ident];
+  NSLog(@"%@ LaunchServices rebuilt=%d present=%d in %.1f s", ident, rebuilt, present, -t0.timeIntervalSinceNow);
+  return rebuilt && (present ? path && registeredAt(ident, path, info) : !required);
 };
-
-static void prepareRegisteredPlugins(NSString *ident, NSString *app) {
-  Class cls = NSClassFromString(@"LSApplicationProxy");
-  if (![cls respondsToSelector:@selector(applicationProxyForIdentifier:)]) return;
-  LSApplicationProxy *proxy = [cls applicationProxyForIdentifier:ident];
-  if (![proxy respondsToSelector:@selector(plugInKitPlugins)]) return;
-  NSArray *plugins = proxy.plugInKitPlugins;
-  if (![plugins isKindOfClass:NSArray.class]) return;
-  for (LSApplicationProxy *plugin in plugins) {
-    if (![plugin respondsToSelector:@selector(bundleURL)] ||
-        ![plugin respondsToSelector:@selector(bundleIdentifier)]) continue;
-    NSURL *url = plugin.bundleURL;
-    NSString *child = plugin.bundleIdentifier;
-    if (!url.isFileURL || !ownedPlugin(ident, app, child, url.path)) continue;
-    NSDictionary *info = installDictionary([url.path stringByAppendingPathComponent:@"Info.plist"]);
-    if (![info[@"CFBundleIdentifier"] isEqual:child] ||
-        ![info[@"NSExtension"] isKindOfClass:NSDictionary.class]) continue;
-    NSError *err = nil;
-    if (!container(@"MCMPluginKitPluginDataContainer", child, &err))
-      NSLog(@"Cannot prepare registered extension data container (%ld)", (long)err.code);
-  }
-}
 
 // A data container can outlive its app. Only a registered, clipboard-capable
 // client may receive transfers. Assistant builds before 3 only handled sharing.
@@ -564,22 +638,6 @@ static NSString* recoverInstall(NSString* entry, NSString** name, ReportInstall 
   return previous ? @"Installation was interrupted. The previous app was restored." : @"Installation was interrupted.";
 }
 
-// Only the inbox worker uses this cache. The transaction remains on disk
-// until the app exits, including if the daemon or the entire guest restarts.
-static NSMutableDictionary<NSString *, NSArray<NSString *> *> *waitingForExit;
-
-static NSString *deferUpdate(enum IpaActivity activity, NSString *entry, NSString *bundleID, NSURL *bundle,
-                             BOOL *deferred, ReportInstall report) {
-  if (activity == IPA_UNKNOWN_ACTIVITY) {
-    report(@"failed", nil);
-    return @"Cannot check whether the app is running. Retry the update.";
-  }
-  waitingForExit[entry] = @[bundleID, bundle.path];
-  *deferred = YES;
-  report(@"awaiting_exit", nil);
-  return nil;
-}
-
 // Install or recover a claimed transaction. Only the daemon owns its journal and markers.
 static NSString* installEntry(NSString* entry, NSString** name, NSString** installedID, NSSet* blocked, BOOL* deferred, ReportInstall report) {
   NSFileManager* fm = NSFileManager.defaultManager;
@@ -616,26 +674,10 @@ static NSString* installEntry(NSString* entry, NSString** name, NSString** insta
   }
   id shown = info[@"CFBundleDisplayName"] ?: info[@"CFBundleName"];
   if ([shown isKindOfClass:NSString.class]) *name = shown;
-  NSString* problem = executableProblem([app stringByAppendingPathComponent:exe], info);
+  NSString* problem = executableProblem([app stringByAppendingPathComponent:exe]);
   if (problem) return problem;
-
-  // Avoid signing and walking the whole bundle twice if we already know
-  // the update has to wait. Recheck under the installer lock at the swap.
-  LSApplicationWorkspace* ws = [NSClassFromString(@"LSApplicationWorkspace") defaultWorkspace];
-  if ([ws applicationIsInstalled:bundleID]) {
-    BOOL existed = NO;
-    NSURL *current = [[NSClassFromString(@"MCMAppContainer") containerWithIdentifier:bundleID
-                          createIfNecessary:NO existed:&existed error:nil] url];
-    if (current.path.length) {
-      enum IpaActivity activity = ipaActivity(current.path.fileSystemRepresentation);
-      if (activity != IPA_IDLE) return deferUpdate(activity, entry, bundleID, current, deferred, report);
-    }
-  }
   chmod(app.fileSystemRepresentation, 0755);
-  // Sample libraries can contain tens of thousands of files. Drain each
-  // relative path in its own pool and bound the per-directory plist cache.
-  NSDirectoryEnumerator<NSString*>* entries = [fm enumeratorAtPath:app];
-  if (!entries) return @"Invalid application directory.";
+  NSArray<NSString*>* entries = [[fm enumeratorAtPath:app] allObjects];
   NSMutableDictionary<NSString*, id>* infoCache = [NSMutableDictionary dictionary];
   infoCache[app] = info;
   unsigned signedCount = 0;
@@ -643,17 +685,14 @@ static NSString* installEntry(NSString* entry, NSString** name, NSString** insta
   // kernel/bsd.cpp's folder_provider() and GuestFiles.differs() compare the bundled Assistant's
   // binaries byte-for-byte with the APK copy, so keep existing signatures intact for it.
   BOOL allowResign = ![bundleID isEqual:@"dev.idroid.install"];
-  for (;;) {
+  AdhocFrameworkScan sharedFwScan = {NULL, 0, 0};
+  BOOL sharedFwScanned = NO;
+  for (NSString* rel in entries) {
     @autoreleasepool {
-      NSString *rel = [entries nextObject];
-      if (!rel) break;
-      if (infoCache.count >= 256) {
-        [infoCache removeAllObjects];
-        infoCache[app] = info;
-      }
       NSString* full = [app stringByAppendingPathComponent:rel];
-      chmod(full.fileSystemRepresentation, 0755);
-      enum AdhocSignResult sr = signBinary(full, infoCache, allowResign);
+      makeExecutable(full);
+      enum AdhocSignResult sr =
+          signBinary(full, infoCache, allowResign, app, entries, &sharedFwScan, &sharedFwScanned);
       if (sr == ADHOC_SIGN_SIGNED) {
         ++signedCount;
       } else if (sr == ADHOC_SIGN_ERROR) {
@@ -663,6 +702,7 @@ static NSString* installEntry(NSString* entry, NSString** name, NSString** insta
       }
     }
   }
+  adhoc_fw_scan_free(&sharedFwScan);
   if (signError) return signError;
   if (signedCount > 0) NSLog(@"%@: ad-hoc signed %u unsigned Mach-O binaries", bundleID, signedCount);
 
@@ -684,21 +724,13 @@ static NSString* installEntry(NSString* entry, NSString** name, NSString** insta
              !registerAppGroup(extID, 4 /* plugin data */, bundleID, groupID))
       NSLog(@"Cannot register the Android folder group with ContainerManager.");
   }
+  LSApplicationWorkspace* ws = [NSClassFromString(@"LSApplicationWorkspace") defaultWorkspace];
   pthread_mutex_lock(&g_install_lock);
-  BOOL registered = [ws applicationIsInstalled:bundleID];
-  enum IpaActivity activity = registered ? ipaActivity(bundle.path.fileSystemRepresentation) : IPA_IDLE;
-  if (activity != IPA_IDLE) {
-    pthread_mutex_unlock(&g_install_lock);
-    return deferUpdate(activity, entry, bundleID, bundle, deferred, report);
-  }
   NSString* failure = replaceIPA(kJBRegisteredApps, entry, bundle.path, bundleID, apps[0],
-                                registered, info, rebuildRegistration, report);
+                                [ws applicationIsInstalled:bundleID], info, rebuildRegistration, report);
   pthread_mutex_unlock(&g_install_lock);
   if (!failure) {
     *installedID = bundleID;
-    // Optional extensions cannot roll back a working parent. Only initialize
-    // their private storage once LaunchServices confirms the installed bundle.
-    prepareRegisteredPlugins(bundleID, [bundle.path stringByAppendingPathComponent:apps[0]]);
     if ([bundleID isEqual:@"dev.idroid.install"] && clipboardContainer(ws, bundleID) &&
         [ws applicationIsInstalled:@"dev.idroid.clip"] &&
         !removeHelper(@"dev.idroid.clip", @"Clip.app"))
@@ -742,7 +774,7 @@ static void registerJBApps(void) {
         return b;
       },
       ^enum AdhocSignResult(NSString* binaryPath, NSMutableDictionary<NSString*, id>* infoCache) {
-        return signBinary(binaryPath, infoCache, NO);
+        return signBinary(binaryPath, infoCache, NO, nil, nil, NULL, NULL);
       },
       rebuildRegistration,
       ^BOOL(NSString* bundleID, NSString* expectedPath, NSDictionary* info) {
@@ -777,36 +809,13 @@ static void processClaim(NSString* entry, NSMutableSet* blocked) {
   NSString* name = entry.lastPathComponent;
   BOOL deferred = NO;
   NSString* why = installAndReport(entry, &name, blocked, &deferred);
-  if (deferred) {
-    NSArray *waiting = waitingForExit[entry];
-    if (waiting) [blocked addObject:waiting[0]];
-    return;
-  }
+  if (deferred) return;
   if (!retireInstall(entry)) {
     NSString* journal = [entry stringByAppendingPathComponent:@".install.plist"];
     NSString* ident = installDictionary(journal)[@"id"];
     if ([ident isKindOfClass:NSString.class]) [blocked addObject:ident];
   }
   if (why) alert([NSString stringWithFormat:@"Cannot install “%@”", name], why);
-}
-
-// Only poll while an update is blocked. Retry the scan on exit, without
-// repeatedly signing a large IPA or rebuilding the package registry.
-static int waitForInbox(int fd) {
-  for (;;) {
-    int ready = ipaPollInbox(fd, 5000);
-    if (ready != 0) return ready;
-    @autoreleasepool {
-      for (NSString *entry in waitingForExit.allKeys) {
-        NSArray<NSString *> *waiting = waitingForExit[entry];
-        if (!realDirectory(entry)) {
-          [waitingForExit removeObjectForKey:entry];
-          return 0;
-        }
-        if (ipaActivity(waiting[1].fileSystemRepresentation) != IPA_RUNNING) return 0;
-      }
-    }
-  }
 }
 
 static void scan(void) {
@@ -833,12 +842,6 @@ static void scan(void) {
     }
   }
   for (NSString* entry in ready) {
-    NSArray<NSString *> *waiting = waitingForExit[entry];
-    if (waiting && ipaActivity(waiting[1].fileSystemRepresentation) == IPA_RUNNING) {
-      [blocked addObject:waiting[0]];
-      continue;
-    }
-    [waitingForExit removeObjectForKey:entry];
     @autoreleasepool { processClaim(entry, blocked); }
   }
   NSArray* names = [[fm contentsOfDirectoryAtPath:kInbox error:nil] sortedArrayUsingSelector:@selector(compare:)];
@@ -851,7 +854,12 @@ static void scan(void) {
       if (claimInstall(drop, entry)) processClaim(entry, blocked);
     }
   }
+#ifdef IDROID_HOST_BRIDGE_EMBEDDED
+  // Bootstrap apps are registered in-place by GuestIrisinInstaller / IcliKit; do not copy them.
+  (void)registerJBApps;
+#else
   registerJBApps();
+#endif
 }
 
 // The stock manager on 24B156 connects to bluetoothd asynchronously. Only
@@ -901,15 +909,7 @@ static void turnOffGuestBluetooth(void) {
 // Only fixed actions and Settings pages are accepted.
 static void runAction(char command) {
   if (command == 'B') { turnOffGuestBluetooth(); return; }
-  if (command == 'D' || command == 'K' || command == 'Y' || command == 'Z') { checkNetwork(command); return; }
-  if (command == 'P' || command == 'I' || command == 'T' || command == 'U' || command == 'M' ||
-      command == 'H' || command == 'O') {
-    dlopen("/System/Library/Frameworks/CoreServices.framework/CoreServices", RTLD_LAZY);
-    LSApplicationWorkspace *ws = [NSClassFromString(@"LSApplicationWorkspace") defaultWorkspace];
-    if (!openAppleApp(ws, command))
-      alert(@"Apple services", @"iOS could not open this destination. Try opening it from the Home Screen.");
-    return;
-  }
+  if (command == 'D') { checkNetwork(); return; }
   if (command == 'R' || command == 'r') {
     const char *what = command == 'R' ? "lock" : "unlock";
     dispatch_async(orientationLockQueue(), ^{
@@ -970,7 +970,6 @@ static void runAction(char command) {
 static void watchControls(void) {
   dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
     const char *path = "/dev/idroid-quick-actions";
-    AppleLinkReader link = {0};
     struct pollfd p = {open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC), POLLIN, 0};
     while (p.fd >= 0) {
       if (poll(&p, 1, -1) < 0) {
@@ -982,19 +981,9 @@ static void watchControls(void) {
         char commands[64];
         ssize_t n = read(p.fd, commands, sizeof commands);
         if (n < 0 && errno != EINTR && errno != EAGAIN) break;
-        for (ssize_t i = 0; i < n; ++i) @autoreleasepool {
-          NSString *page = nil;
-          if (!readAppleLink(&link, commands[i], &page)) {
-            runAction(commands[i]);
-          } else if (page) {
-            dlopen("/System/Library/Frameworks/CoreServices.framework/CoreServices", RTLD_LAZY);
-            LSApplicationWorkspace *ws = [NSClassFromString(@"LSApplicationWorkspace") defaultWorkspace];
-            if (!openAppleLink(ws, page)) alert(@"Apple services", @"iOS could not open this link.");
-          }
-        }
+        for (ssize_t i = 0; i < n; ++i) @autoreleasepool { runAction(commands[i]); }
       }
       if (p.revents & POLLHUP) {
-        if (!(p.revents & POLLIN)) link = (AppleLinkReader){0};
         int next;
         do { next = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC); } while (next < 0 && errno == EINTR);
         close(p.fd);
@@ -1063,7 +1052,7 @@ static void prepareBootstrap(void) {
             NULL,
         };
         pid_t pid = -1;
-        int rc = posix_spawn(&pid, argv[0], NULL, NULL, argv, envp);
+        int rc = pkgSpawn(&pid, argv[0], NULL, 0, argv, envp);
         if (rc == 0) {
           int status = 0;
           while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
@@ -1078,6 +1067,58 @@ static void prepareBootstrap(void) {
   });
 }
 
+#ifdef IDROID_HOST_BRIDGE_EMBEDDED
+int idroid_orientation_helper_main(const char *what) {
+  @autoreleasepool { return orientationLockHelper(what); }
+}
+
+void idroid_host_bridge_start(void) {
+  (void)prepareBootstrap;
+  dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+    @autoreleasepool {
+      // The app removes the marker before boot, but not on a daemon restart.
+      gBootOrientationPending = access(kHomeReady, F_OK) != 0 && errno == ENOENT;
+      watchControls();
+      watchOrientationLock();
+      watchHome();  // first: SpringBoard may finish while the inbox is scanned
+      dlopen("/System/Library/PrivateFrameworks/MobileContainerManager.framework/MobileContainerManager", RTLD_NOW);
+      [NSFileManager.defaultManager createDirectoryAtPath:kInbox withIntermediateDirectories:YES attributes:nil error:nil];
+      NSString* wake = [kInbox stringByAppendingPathComponent:@".wake"];
+      struct stat st;
+      if (lstat(wake.fileSystemRepresentation, &st) != 0 || !S_ISFIFO(st.st_mode)) {
+        unlink(wake.fileSystemRepresentation);
+        mkfifo(wake.fileSystemRepresentation, 0666);
+      }
+      int fd = open(wake.fileSystemRepresentation, O_RDWR | O_CLOEXEC);
+      if (fd < 0) NSLog(@"%@: %s; looking every 10 s", wake, strerror(errno));
+      while (true) {
+        scan();
+        char buf[64];
+        if (fd < 0) sleep(10);
+        else {
+          ssize_t n = read(fd, buf, sizeof buf);
+          if (n < 0 && errno != EINTR) {
+            close(fd);
+            sleep(1);
+            fd = open(wake.fileSystemRepresentation, O_RDWR | O_CLOEXEC);
+            continue;
+          }
+          for (ssize_t i = 0; i < n; ++i) @autoreleasepool {
+            if (buf[i] == 'U') {
+              if (!removeHelper(@"dev.idroid.install", @"Install.app"))
+                alert(@"iDroid", @"Could not uninstall the assistant.");
+            } else if (buf[i] == 'C') {
+              openClipboard([NSClassFromString(@"LSApplicationWorkspace") defaultWorkspace]);
+            } else if (buf[i] == 'c') {
+              restoreClipboard([NSClassFromString(@"LSApplicationWorkspace") defaultWorkspace]);
+            }
+          }
+        }
+      }
+    }
+  });
+}
+#else
 int main(int argc, char **argv) {
   if (argc == 3 && strcmp(argv[1], kOrientationHelper) == 0) {
     @autoreleasepool { return orientationLockHelper(argv[2]); }
@@ -1103,17 +1144,11 @@ int main(int argc, char **argv) {
     }
     int fd = open(wake.fileSystemRepresentation, O_RDWR | O_CLOEXEC);
     if (fd < 0) NSLog(@"%@: %s; looking every 10 s", wake, strerror(errno));
-    waitingForExit = [NSMutableDictionary dictionary];
     while (true) {
-      @autoreleasepool { scan(); }
+      scan();
       char buf[64];
       if (fd < 0) sleep(10);
       else {
-        if (waitingForExit.count) {
-          int ready = waitForInbox(fd);
-          if (ready < 0) return 1; // launchd reopens the FIFO and rescans pending transactions
-          if (!ready) continue;
-        }
         ssize_t n = read(fd, buf, sizeof buf);
         if (n < 0 && errno != EINTR) return 1;  // launchd starts it again
         for (ssize_t i = 0; i < n; ++i) @autoreleasepool {
@@ -1130,3 +1165,4 @@ int main(int argc, char **argv) {
     }
   }
 }
+#endif

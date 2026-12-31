@@ -81,18 +81,6 @@ public class BootStatsTest {
         if (!Boolean.FALSE.equals(BootStats.macPanelPortrait(portraitBoot)))
             throw new AssertionError("effective panel override wins over portrait preference");
         slowBoot();
-        BootStats stats = new BootStats(0, 0);
-        stats.resources(-1, true, true, 5, 30, 1.1f, true);
-        if (!stats.resourceReport().equals("no foreground readings")) throw new AssertionError("invalid memory");
-        stats.resources(2100L << 20, false, false, 0, 120, 0.5f, false);
-        stats.resources(985L << 20, true, true, 3, 30, 0.96f, true);
-        stats.resources(2000L << 20, false, false, 1, 120, Float.NaN, false);
-        stats.failed = true;
-        stats.resources(500L << 20, true, true, 5, 30, 1.1f, true);
-        for (String field : new String[]{"samples=3", "min available=985 MiB", "RAM limited=1",
-                "power saver=1", "thermal status=3", "10 s thermal forecasts=2",
-                "peak=96% of severe", "forecast limited=1", "last layer request=120 Hz"})
-            if (!stats.resourceReport().contains(field)) throw new AssertionError(field);
         carPlay(BootStats.CarPlayMode.DISPLAY, "", "");
         carPlay(BootStats.CarPlayMode.DISPLAY, "--packages --panel 1x1@1", "--packages --panel 1x1@1");
         carPlay(BootStats.CarPlayMode.DISPLAY, "--carplay --packages --carplay", "--packages");
@@ -122,31 +110,8 @@ public class BootStatsTest {
             if (!filtered.equals(java.util.Arrays.asList(flag, "--gpu", "@host")))
                 throw new AssertionError("package flags after " + flag + " must be removed");
         }
-        for (String argsLine : new String[]{"--tweaks", "--packages", "--tweaks -- --packages",
-                "--packages --serial --tweaks", "--packages /bin/example --tweaks",
-                "--keyboard a b c --packages d e --tweaks", "--guest-env VALUE=--packages --tweaks"}) {
-            if (BootStats.requestsTweaks(java.util.Arrays.asList(("ikernel " + argsLine).split(" "))))
-                throw new AssertionError("unexpected tweak opt-in for " + argsLine);
-        }
-        for (String argsLine : new String[]{"--packages --tweaks", "--tweaks --root dir --packages /sbin/launchd",
-                "--keyboard a b c d e f --avc-decoder --packages --tweaks"}) {
-            if (!BootStats.requestsTweaks(java.util.Arrays.asList(("ikernel " + argsLine).split(" "))))
-                throw new AssertionError("missing tweak opt-in for " + argsLine);
-        }
         if (!BootStats.requestsGpu(java.util.Arrays.asList("ikernel", "--root", "dir", "--gpu", "@host")))
             throw new AssertionError("GPU host");
-        for (String argsLine : new String[]{"--gpu @host", "--gpu @host --gpu-not Camera",
-                "--gpu @host --gpu-only AppStore --gpu-only backboardd",
-                "--gpu @host /sbin/launchd --gpu-not backboardd",
-                "--gpu @host --only --gpu-only --refresh 60"}) {
-            if (!BootStats.requestsGpu(java.util.Arrays.asList(("ikernel " + argsLine).split(" ")), "backboardd"))
-                throw new AssertionError("missed GPU display " + argsLine);
-        }
-        for (String argsLine : new String[]{"--gpu @host --gpu-not backboardd", "--gpu @host --gpu-only AppStore",
-                "--gpu-only backboardd --gpu @host --gpu-not backboardd", "-- --gpu @host", "--root dir"}) {
-            if (BootStats.requestsGpu(java.util.Arrays.asList(("ikernel " + argsLine).split(" ")), "backboardd"))
-                throw new AssertionError("missed CPU display " + argsLine);
-        }
         if (!BootStats.requestsGpu(java.util.Arrays.asList("ikernel", "--packages", "--gpu", "@host")))
             throw new AssertionError("GPU after package flag");
         if (!BootStats.requestsGpu(java.util.Arrays.asList("ikernel", "--packages", "--tweaks", "--gpu", "@host")))

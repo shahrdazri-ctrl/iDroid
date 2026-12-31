@@ -15,7 +15,6 @@
     <string name="nav_enable_assist">تفعيل AssistiveTouch في iOS</string>
     <string name="nav_control_hint">انقر لفتح مركز التحكم، واضغط مطولًا لفتح مركز الإشعارات</string>
     <string name="nav_title">إجراءات سريعة للنظام الضيف</string>
-    <string name="nav_detail">AssistiveTouch وWi-Fi والموقع وعناصر التحكم في النظام الضيف</string>
     <string name="nav_button">زر الإجراءات السريعة العائم</string>
     <string name="nav_button_detail">انقر لفتح الإجراءات السريعة للنظام الضيف. اضغط مطولًا للانتقال إلى الشاشة الرئيسية في iOS. اسحب لتحريك الزر.</string>
     <string name="nav_confirm_restart">إعادة تشغيل نظام iOS الضيف الحالي؟</string>

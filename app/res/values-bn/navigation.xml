@@ -15,7 +15,6 @@
     <string name="nav_enable_assist">iOS AssistiveTouch চালু করুন</string>
     <string name="nav_control_hint">Control Center-এর জন্য ট্যাপ করুন, বিজ্ঞপ্তি কেন্দ্রের জন্য চেপে ধরুন</string>
     <string name="nav_title">গেস্ট দ্রুত অ্যাকশন</string>
-    <string name="nav_detail">AssistiveTouch, Wi-Fi, অবস্থান এবং গেস্ট নিয়ন্ত্রণ</string>
     <string name="nav_button">ভাসমান দ্রুত অ্যাকশন বাটন</string>
     <string name="nav_button_detail">গেস্ট দ্রুত অ্যাকশন খুলতে ট্যাপ করুন। iOS-এ হোমে যেতে চেপে ধরুন। বাটনটি সরাতে টেনে নিন।</string>
     <string name="nav_confirm_restart">বর্তমান iOS গেস্ট রিস্টার্ট করবেন?</string>

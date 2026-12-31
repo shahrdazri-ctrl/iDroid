@@ -34,13 +34,17 @@ STUBS.update({
             public void onCapabilitiesChanged(Network n, NetworkCapabilities c) {}
         }
         public Network active;
-        public boolean deny, denyVpn;
+        public boolean deny;
         public int capabilityQueries;
         public NetworkCallback primary, vpn;
         public Runnable onRegisterDefault;
         public java.util.Map<Network,LinkProperties> links = new java.util.HashMap<>();
         public java.util.Map<Network,NetworkCapabilities> caps = new java.util.HashMap<>();
-        public Network getActiveNetwork() { return active; }
+        public boolean seedFails;
+        public Network getActiveNetwork() {
+            if (seedFails) throw new SecurityException("active network unavailable");
+            return active;
+        }
         public Network[] getAllNetworks() { return new Network[0]; }
         public LinkProperties getLinkProperties(Network n) { return links.get(n); }
         public NetworkCapabilities getNetworkCapabilities(Network n) {
@@ -56,16 +60,13 @@ STUBS.update({
                 r.run();
             }
         }
-        public void registerNetworkCallback(NetworkRequest r, NetworkCallback c) { if (denyVpn) throw new SecurityException(); vpn=c; }
-        public void unregisterNetworkCallback(NetworkCallback c) {
-            if (c==primary) primary=null;
-            if (c==vpn) vpn=null;
-        }
+        public void registerNetworkCallback(NetworkRequest r, NetworkCallback c) { vpn=c; }
+        public void unregisterNetworkCallback(NetworkCallback c) {}
     """,
     "android.net.LinkAddress": """
         public java.net.InetAddress address;
         public java.net.InetAddress getAddress() { return address; }
-        public int getPrefixLength() { return address instanceof java.net.Inet6Address ? 64 : 24; }
+        public int getPrefixLength() { return 24; }
     """,
     "android.net.IpPrefix": """
         private String address="0.0.0.0";
@@ -80,15 +81,13 @@ STUBS.update({
     """,
     "android.net.RouteInfo": """
         public static final int RTN_UNICAST=1;
-        public int type = RTN_UNICAST;
-        public int getType() { return type; }
+        public int getType() { return RTN_UNICAST; }
         private IpPrefix prefix=new IpPrefix();
         public RouteInfo() {}
         public RouteInfo(String address, int bits) { prefix=new IpPrefix(address,bits); }
         public boolean isDefaultRoute() { return prefix.getPrefixLength()==0; }
         public IpPrefix getDestination() { return prefix; }
-        public java.net.InetAddress gateway;
-        public java.net.InetAddress getGateway() { return gateway; }
+        public java.net.InetAddress getGateway() { return null; }
     """,
     "android.system.Os": """
         public static int if_nametoindex(String name) {
@@ -96,13 +95,12 @@ STUBS.update({
             return Integer.parseInt(name);
         }
     """,
-    "dev.idroid.panel.WifiLink": "static void refresh() {}",
+    "dev.idroid.panel.WifiLink": "static int updates; static void refresh() { ++updates; }",
 })
 STUBS["android.net.LinkProperties"] = STUBS["android.net.LinkProperties"].replace(
     "public java.util.List<LinkAddress> getLinkAddresses() { return java.util.Collections.emptyList(); }",
-    "public String iface=\"7\"; public LinkAddress address = new LinkAddress(), extra; "
-    "public java.util.List<LinkAddress> getLinkAddresses() { return extra == null ? "
-    "java.util.Collections.singletonList(address) : java.util.Arrays.asList(address,extra); }")
+    "public String iface=\"7\"; public LinkAddress address = new LinkAddress(); "
+    "public java.util.List<LinkAddress> getLinkAddresses() { return java.util.Collections.singletonList(address); }")
 STUBS["android.net.LinkProperties"] = STUBS["android.net.LinkProperties"].replace(
     "public java.util.List<RouteInfo> getRoutes() { return java.util.Collections.emptyList(); }",
     "public java.util.List<RouteInfo> routes=new java.util.ArrayList<>(java.util.Collections.singletonList(new RouteInfo())); "
@@ -116,7 +114,6 @@ import android.net.*;
 import java.nio.*;
 import java.nio.file.*;
 import java.net.InetAddress;
-import java.util.Arrays;
 import java.util.Collections;
 public class TransportReplay {
     static Path home;
@@ -146,23 +143,8 @@ public class TransportReplay {
     }
     static void expectNoLink() throws Exception {
         expect();
-        if (Files.exists(home.resolve("network-v6"))) throw new AssertionError("stale IPv6 service");
         if (Files.size(home.resolve("network-dns")) != 0)
             throw new AssertionError("published stale default DNS");
-    }
-    static void expectV6(int flags, String source, String gateway) throws Exception {
-        byte[] bytes=Files.readAllBytes(home.resolve("network-v6"));
-        ByteBuffer b=ByteBuffer.wrap(bytes);
-        if (bytes.length != 44 || b.getInt() != 0x49584e36) throw new AssertionError("IPv6 header");
-        byte[] ip = new byte[16], gw = new byte[16];
-        b.get(ip);
-        int prefix = b.order(java.nio.ByteOrder.LITTLE_ENDIAN).getInt();
-        b.get(gw);
-        if (prefix != 64 || b.getInt() != flags
-                || !InetAddress.getByAddress(ip).equals(InetAddress.getByName(source))
-                || !InetAddress.getByAddress(gw).equals(InetAddress.getByName(gateway)))
-            throw new AssertionError("IPv6 address, gateway, prefix or flags");
-        count++;
     }
     static void select(ConnectivityManager cm, Network network) {
         cm.active = network;
@@ -174,106 +156,27 @@ public class TransportReplay {
         Network a=new Network(); cm.active=a;
         LinkProperties p=link("7","192.0.2.1","192.0.2.53"); cm.links.put(a,p);
         NetworkCapabilities wifi=new NetworkCapabilities(1<<1); cm.caps.put(a,wifi);
-        cm.denyVpn = args.length > 1;
         NetworkLink.start(c,home.toFile()); expect(0x0727);
-        if (cm.denyVpn) {
-            if (cm.primary == null || cm.vpn != null) throw new AssertionError("lost default network");
-            cm.primary.onLinkPropertiesChanged(a,link("11","203.0.113.1","203.0.113.53"));
-            expect(0x0b27);
-            if (!new String(Files.readAllBytes(home.resolve("network-dns")),"UTF-8").equals("203.0.113.53\n"))
-                throw new AssertionError("lost DNS after callback failure");
-            Network tunnel = new Network();
-            LinkProperties selected = link("9","2001:db8:5::2","2001:db8:5::53");
-            selected.routes = java.util.Arrays.asList(new RouteInfo("2000::",3));
-            selected.setUsePrivateDns(true);
-            cm.links.put(tunnel,selected);
-            cm.caps.put(tunnel,wifi);
-            select(cm,tunnel);
-            if (Files.exists(home.resolve("network-v6"))) throw new AssertionError("global-only Wi-Fi");
-            NetworkCapabilities selectedCaps = new NetworkCapabilities(1<<4);
-            selectedCaps.vpn = true;
-            cm.primary.onCapabilitiesChanged(tunnel,selectedCaps);
-            expectV6(0x09a5,"2001:db8:5::2","::");
-            if (Files.size(home.resolve("network-dns")) != 0) throw new AssertionError("private default VPN DNS");
-            return;
-        }
-        p.routes.add(new RouteInfo("::",0));
-        cm.primary.onLinkPropertiesChanged(a,p);
-        expect(0x0727);  // no IPv6 source
-        p.extra = new LinkAddress();
-        for (String unusable : new String[] {"::","::1","fe80::1","ff02::1"}) {
-            p.extra.address=InetAddress.getByName(unusable);
-            cm.primary.onLinkPropertiesChanged(a,p);
-            expect(0x0727);
-        }
-        p.extra.address=InetAddress.getByName("2001:db8:1::2");
-        cm.primary.onLinkPropertiesChanged(a,p);
-        expectLink(0x07a7,"192.0.2.1","192.0.2.53");
-        expectV6(0x07a7, "2001:db8:1::2", "::");
-        Path six = home.resolve("network-v6"), keep = home.resolve("previous-v6");
-        Files.createLink(keep, six);
-        cm.primary.onCapabilitiesChanged(a,wifi);
-        if (!Files.isSameFile(keep,six)) throw new AssertionError("duplicate IPv6 publication");
-        LinkProperties only = link("12","2001:db8:2::2","2001:db8:2::53");
-        only.routes.clear();
-        RouteInfo default6 = new RouteInfo("::",0);
-        default6.gateway = InetAddress.getByName("fe80::f");
-        only.routes.add(default6);
-        only.setUsePrivateDns(true);
-        cm.primary.onLinkPropertiesChanged(a,only);
-        expect();
-        expectV6(0x0ca7, "2001:db8:2::2", "fe80::f");
-        if (Files.isSameFile(keep,six) || Files.size(home.resolve("network-dns")) != 0)
-            throw new AssertionError("IPv6 switch missed or exposed Private DNS");
-        only.address.address = InetAddress.getByName("2001:db8:2::3");
-        cm.primary.onLinkPropertiesChanged(a,only);
-        expectV6(0x0ca7, "2001:db8:2::3", "fe80::f");
-        only.address.address = InetAddress.getByName("fe80::2");
-        cm.primary.onLinkPropertiesChanged(a,only);
-        expectNoLink();
-        p.routes.remove(1);
-        p.routes.add(new RouteInfo("2001:db8:1::",64));
-        cm.primary.onLinkPropertiesChanged(a,p);
-        expect(0x0727);  // local prefix, no default
-        if (Files.exists(six)) throw new AssertionError("IPv6 without a default route");
-        p.routes.remove(1);
-        p.extra=null;
-        Path route = home.resolve("network-v4"), hold = home.resolve("previous-v4");
-        Files.createLink(hold, route);
-        // One radio can send many capability callbacks with identical routing.
-        for (int i = 0; i < 128; i++) cm.primary.onCapabilitiesChanged(a,wifi);
-        if (!Files.isSameFile(hold,route)) throw new AssertionError("duplicate route woke the guest");
-        Path path = home.resolve("network-path");
-        byte[] originalPath = Files.readAllBytes(path);
-        if (originalPath.length != 8 || originalPath[0]!='I' || originalPath[1]!='X'
-                || originalPath[2]!='N' || originalPath[3]!='H')
-            throw new AssertionError("missing Android network generation");
-        p.setUsePrivateDns(true);
-        cm.primary.onLinkPropertiesChanged(a,p);
-        if (!Files.isSameFile(hold,route) || Files.size(home.resolve("network-dns")) != 0)
-            throw new AssertionError("DNS policy or route changed incorrectly");
-        p.setUsePrivateDns(false);
-        cm.primary.onLinkPropertiesChanged(a,p);
-        expectLink(0x0727, "192.0.2.1", "192.0.2.53");
-        p.mtu=1380;
-        cm.primary.onLinkPropertiesChanged(a,p);
-        if (Files.isSameFile(hold,route)) throw new AssertionError("MTU change was lost");
-        if (!Arrays.equals(originalPath, Files.readAllBytes(path)))
-            throw new AssertionError("DNS and MTU updates changed Android network identity");
-        Files.delete(hold);
-        Files.delete(route);
-        cm.primary.onLinkPropertiesChanged(a,p);
-        expect(0x0727);
-        Files.write(route, new byte[16]);
-        cm.primary.onLinkPropertiesChanged(a,p);
-        expect(0x0727);
-        Files.createDirectory(home.resolve("network-v4.tmp"));
-        cm.primary.onCapabilitiesChanged(a,wifi);
-        expect(0x0727);
-        Files.delete(home.resolve("network-v4.tmp"));
         NetworkCapabilities cell=new NetworkCapabilities(1); cell.metered=true; cm.caps.put(a,cell);
         cm.caps.put(a,wifi); // Deliberately stale synchronous service reply.
         cm.primary.onCapabilitiesChanged(a,cell); expect(0x076d);
+        // A repeated callback can arrive when a new staging file cannot be written.
+        Path staging = Files.createDirectory(home.resolve("network-v4.tmp"));
+        Path blocker = Files.createFile(staging.resolve("blocker"));
+        int updates = WifiLink.updates;
+        cm.primary.onCapabilitiesChanged(a,cell);
+        expectLink(0x076d, "192.0.2.1", "192.0.2.53");
+        if (WifiLink.updates == updates) throw new AssertionError("skipped Wi-Fi refresh");
+        cm.primary.onLinkPropertiesChanged(a,link("7","192.0.2.1","192.0.2.54"));
+        expectLink(0x076d, "192.0.2.1", "192.0.2.54");
+        // A genuinely changed route must still withdraw both stale files on failure.
+        cm.primary.onLinkPropertiesChanged(a,link("7","192.0.2.2","192.0.2.55"));
+        if (Files.exists(home.resolve("network-v4")) || Files.size(home.resolve("network-dns")) != 0)
+            throw new AssertionError("kept stale routes or DNS");
+        Files.delete(blocker);
+        Files.delete(staging);
+        cm.primary.onLinkPropertiesChanged(a,p);
+        expectLink(0x076d, "192.0.2.1", "192.0.2.53");
         cell.temporary=true; cm.primary.onCapabilitiesChanged(a,cell); expect(0x072d);
         cm.caps.put(a,wifi); wifi.metered=true; cm.primary.onCapabilitiesChanged(a,wifi); expect(0x0767);
         wifi.metered=false; cm.primary.onCapabilitiesChanged(a,wifi); expect(0x0727);
@@ -293,11 +196,6 @@ public class TransportReplay {
         cm.vpn.onLinkPropertiesChanged(v,vp); expect(0x0825,0x0727);
         if (!new String(Files.readAllBytes(home.resolve("network-dns")),"UTF-8").equals("198.51.100.53\n"))
             throw new AssertionError("VPN DNS precedence");
-        vp.setDnsServers(Collections.emptyList());
-        cm.vpn.onLinkPropertiesChanged(v,vp); expect(0x0825,0x0727);
-        if (Files.size(home.resolve("network-dns")) != 0)
-            throw new AssertionError("full VPN inherited underlying resolvers");
-        vp.setDnsServers(Collections.singletonList(InetAddress.getByName("198.51.100.53")));
         vpn.metered=true; cm.vpn.onCapabilitiesChanged(v,vpn); expect(0x0865,0x0727);
         // Android may select a VPN with intentional reserved-space exclusions.
         // It is still published as defaultNetwork even without complete /0 coverage.
@@ -306,63 +204,6 @@ public class TransportReplay {
         select(cm,v); expect(0x0864);
         select(cm,a); expect(0x0727);
         cm.vpn.onLost(v); expect(0x0727);
-        // An IPv6 VPN can cover the entire space without a literal ::/0.
-        // Never promote partial coverage or combine unrelated next hops.
-        Network tunnel = new Network();
-        LinkProperties v6 = link("8","2001:db8:20::1","2001:db8:20::53");
-        cm.links.put(tunnel,v6); cm.caps.put(tunnel,vpn);
-        RouteInfo upper = new RouteInfo("8000::",1);
-        v6.routes = new java.util.ArrayList<>(java.util.Arrays.asList(upper, new RouteInfo("::",2),
-                new RouteInfo("::",3), new RouteInfo("4000::",3)));
-        cm.vpn.onAvailable(tunnel);
-        expectLink(0x0727,"192.0.2.1","192.0.2.53");
-        if (Files.exists(six)) throw new AssertionError("incomplete IPv6 VPN promoted");
-        v6.routes.add(new RouteInfo("6000::",3));
-        cm.vpn.onLinkPropertiesChanged(tunnel,v6);
-        expectV6(0x08e5,"2001:db8:20::1","::");
-        expectLink(0x0727,"192.0.2.1",InetAddress.getByName("2001:db8:20::53").getHostAddress());
-        upper.gateway = InetAddress.getByName("fe80::a");
-        cm.vpn.onLinkPropertiesChanged(tunnel,v6);
-        if (Files.exists(six)) throw new AssertionError("mixed IPv6 next hops");
-        expectLink(0x0727,"192.0.2.1","192.0.2.53");
-        // The selected IPv6-only VPN can route the global unicast range
-        // while excluding local addresses. A secondary VPN cannot take
-        // precedence based on the same partial route table.
-        v6.routes = java.util.Arrays.asList(new RouteInfo("2000::",3));
-        cm.vpn.onLinkPropertiesChanged(tunnel,v6);
-        if (Files.exists(six)) throw new AssertionError("secondary global-only VPN promoted");
-        select(cm,tunnel);
-        expectV6(0x08e5,"2001:db8:20::1","::");
-        RouteInfo blocked = new RouteInfo("2800::",5);
-        blocked.type = 7;  // RTN_UNREACHABLE
-        v6.routes = java.util.Arrays.asList(new RouteInfo("2000::",3), blocked);
-        cm.primary.onLinkPropertiesChanged(tunnel,v6);
-        if (Files.exists(six)) throw new AssertionError("unreachable global subrange");
-        RouteInfo local = new RouteInfo("fc00::",7);
-        local.type = 9;  // RTN_THROW, deliberately on the local side
-        v6.routes = java.util.Arrays.asList(local, new RouteInfo("2000::",3));
-        cm.primary.onLinkPropertiesChanged(tunnel,v6);
-        expectV6(0x08e5,"2001:db8:20::1","::");
-        RouteInfo second = new RouteInfo("3000::",4);
-        v6.routes = java.util.Arrays.asList(second, new RouteInfo("2000::",4),new RouteInfo("2800::",5));
-        cm.primary.onLinkPropertiesChanged(tunnel,v6);
-        expectV6(0x08e5,"2001:db8:20::1","::");
-        second.gateway = InetAddress.getByName("fe80::1");
-        cm.primary.onLinkPropertiesChanged(tunnel,v6);
-        if (Files.exists(six)) throw new AssertionError("global range with separate gateways");
-        v6.routes = java.util.Arrays.asList(new RouteInfo("2000::",4), new RouteInfo("3800::",5));
-        cm.primary.onLinkPropertiesChanged(tunnel,v6);
-        if (Files.exists(six)) throw new AssertionError("hole in global unicast coverage");
-        select(cm,a);
-        expectLink(0x0727,"192.0.2.1","192.0.2.53");
-        v6.routes = java.util.Arrays.asList(new RouteInfo("::",1),new RouteInfo("8000::",1));
-        v6.setUsePrivateDns(true);
-        cm.vpn.onLinkPropertiesChanged(tunnel,v6);
-        expectV6(0x08e5,"2001:db8:20::1","::");
-        if (Files.size(home.resolve("network-dns")) != 0) throw new AssertionError("private VPN DNS");
-        cm.vpn.onLost(tunnel);
-        if (Files.exists(six)) throw new AssertionError("retained old IPv6 VPN");
-        expectLink(0x0727,"192.0.2.1","192.0.2.53");
         // Leave genuinely different callback capabilities cached for a before
         // selecting another default. Reselecting a must query its new Wi-Fi value.
         cell.temporary=false; cm.primary.onCapabilitiesChanged(a,cell); expect(0x076d);
@@ -370,19 +211,6 @@ public class TransportReplay {
         cm.links.put(next,link("9","192.0.2.1","192.0.2.53")); cm.caps.put(next,wifi);
         select(cm,next); expect(0x0927);
         cm.caps.put(a,cell); cm.primary.onCapabilitiesChanged(a,cell); expect(0x0927);
-        // A stale synchronous reply may lag an actual Wi-Fi handoff or a
-        // DNS update. Only the live callback can supersede the current route.
-        LinkProperties fresh=link("11","203.0.113.1","203.0.113.53");
-        cm.primary.onLinkPropertiesChanged(next,fresh); expect(0x0b27);
-        if (!new String(Files.readAllBytes(home.resolve("network-dns")),"UTF-8").equals("203.0.113.53\n"))
-            throw new AssertionError("stale DNS during route handoff");
-        cm.primary.onLinkPropertiesChanged(a,p); expect(0x0b27);
-        cm.primary.onLost(a); expect(0x0b27);
-        vp.routes=java.util.Arrays.asList(new RouteInfo("0.0.0.0",0));
-        cm.vpn.onLinkPropertiesChanged(v,vp); expect(0x0b27);
-        cm.primary.onLost(next); expect();
-        if (Files.size(home.resolve("network-dns")) != 0)
-            throw new AssertionError("lost network retained a resolver");
         Network denied=new Network(); cm.active=denied;
         cm.links.put(denied,link("10","192.0.2.1","192.0.2.53"));
         int queries=cm.capabilityQueries;
@@ -419,27 +247,6 @@ public class TransportReplay {
         cm.primary.onCapabilitiesChanged(a, wifi);
         cm.primary.onLinkPropertiesChanged(a, p);
         expectLink(0x0727, "192.0.2.1", "192.0.2.53");
-        Network sameLease = new Network();
-        byte[] firstPath = Files.readAllBytes(path);
-        long generation = NetworkLink.defaultGeneration();
-        cm.primary.onAvailable(a);
-        if (NetworkLink.defaultGeneration() != generation)
-            throw new AssertionError("duplicate network invalidated a pending service check");
-        cm.primary.onAvailable(sameLease);
-        if (NetworkLink.defaultGeneration() == generation)
-            throw new AssertionError("service check crossed an identical lease handover");
-        generation = NetworkLink.defaultGeneration();
-        cm.primary.onCapabilitiesChanged(sameLease, wifi);
-        cm.primary.onLinkPropertiesChanged(sameLease, p);
-        expectLink(0x0727, "192.0.2.1", "192.0.2.53");
-        byte[] secondPath = Files.readAllBytes(path);
-        if (Arrays.equals(firstPath, secondPath)) throw new AssertionError("identical lease handover lost");
-        cm.primary.onLost(a);
-        cm.primary.onLinkPropertiesChanged(sameLease, p);
-        if (NetworkLink.defaultGeneration() != generation)
-            throw new AssertionError("stale callback invalidated an active service check");
-        if (!Arrays.equals(secondPath, Files.readAllBytes(path)))
-            throw new AssertionError("duplicate or stale event produced another handover");
         // When a full-tunnel VPN is also the default network, the VPN loop must
         // publish defaultProperties rather than a stale synchronous lookup.
         Network defaultVpn = new Network();
@@ -456,6 +263,42 @@ public class TransportReplay {
         cm.vpn.onLost(defaultVpn);
         cm.primary.onLost(defaultVpn);
         expectNoLink();
+        // A non-default full-tunnel VPN's onLinkPropertiesChanged callback is authoritative
+        // even when synchronous cm.getLinkProperties(vpn) still returns stale routes or DNS.
+        cm.active = a;
+        cm.primary.onAvailable(a);
+        cm.primary.onCapabilitiesChanged(a, wifi);
+        cm.primary.onLinkPropertiesChanged(a, p);
+        expectLink(0x0727, "192.0.2.1", "192.0.2.53");
+        Network sideVpn = new Network();
+        LinkProperties staleSide = link("13", "198.51.100.2", "198.51.100.52");
+        staleSide.routes = java.util.Collections.singletonList(new RouteInfo("10.0.0.0", 8));
+        LinkProperties freshSide = link("13", "198.51.100.8", "198.51.100.58");
+        freshSide.routes = java.util.Arrays.asList(
+                new RouteInfo("0.0.0.1", 1), new RouteInfo("128.0.0.1", 1));
+        cm.links.put(sideVpn, staleSide);
+        cm.caps.put(sideVpn, vpn);
+        cm.vpn.onAvailable(sideVpn);
+        expectLink(0x0727, "192.0.2.1", "192.0.2.53");
+        cm.vpn.onLinkPropertiesChanged(sideVpn, freshSide);
+        expect(0x0d65, 0x0727);
+        byte[] sideBytes = Files.readAllBytes(home.resolve("network-v4"));
+        byte[] sideAddr = java.util.Arrays.copyOfRange(sideBytes, 0, 4);
+        if (!InetAddress.getByAddress(sideAddr).getHostAddress().equals("198.51.100.8"))
+            throw new AssertionError("stale non-default VPN address");
+        if (!new String(Files.readAllBytes(home.resolve("network-dns")), "UTF-8").equals("198.51.100.58\n"))
+            throw new AssertionError("stale non-default VPN DNS");
+        // An explicit null callback update withdraws the VPN instead of falling back to stale data.
+        cm.links.put(sideVpn, freshSide);
+        cm.vpn.onLinkPropertiesChanged(sideVpn, null);
+        expectLink(0x0727, "192.0.2.1", "192.0.2.53");
+        // Losing and re-adding the same Network instance clears the cached properties.
+        cm.vpn.onLost(sideVpn);
+        cm.links.put(sideVpn, freshSide);
+        cm.vpn.onAvailable(sideVpn);
+        expect(0x0d65, 0x0727);
+        cm.vpn.onLost(sideVpn);
+        expectLink(0x0727, "192.0.2.1", "192.0.2.53");
         // If the active network disappears during callback registration, start()
         // must not seed and publish its disconnected properties.
         Path startupHome = Files.createDirectory(home.resolve("startup"));
@@ -465,6 +308,35 @@ public class TransportReplay {
         cm.onRegisterDefault = () -> { cm.active = null; cm.links.remove(a); };
         NetworkLink.start(c, startupHome.toFile());
         expectNoLink();
+        // An IPv6-only default can gain a stacked CLAT route with both files still empty.
+        // Keep a hard link to the old inode to observe the rename that wakes ikernel.
+        Network v6 = new Network();
+        LinkProperties clat = link("9","2001:db8::1","2001:db8::53");
+        clat.setUsePrivateDns(true);
+        cm.primary.onAvailable(v6);
+        cm.primary.onCapabilitiesChanged(v6,cell);
+        Path route = home.resolve("network-v4");
+        Path old = Files.createLink(home.resolve("offline"), route);
+        cm.primary.onLinkPropertiesChanged(v6,clat);
+        expectNoLink();
+        if (Files.isSameFile(old,route)) throw new AssertionError("no route wakeup for CLAT");
+        staging = Files.createDirectory(home.resolve("network-v4.tmp"));
+        blocker = Files.createFile(staging.resolve("blocker"));
+        cm.primary.onLinkPropertiesChanged(v6,clat);
+        expectNoLink();
+        Files.delete(blocker);
+        Files.delete(staging);
+        // A failed synchronous seed must not unregister either live callback.
+        home = Files.createDirectory(home.resolve("denied"));
+        cm.seedFails = true;
+        cm.links.put(a, p);
+        cm.caps.put(a, wifi);
+        NetworkLink.start(c, home.toFile());
+        expectNoLink();
+        select(cm, a);
+        expectLink(0x0727, "192.0.2.1", "192.0.2.53");
+        cm.vpn.onAvailable(sideVpn);
+        expect(0x0d65, 0x0727);
         System.out.println("transport replay: "+count+" file-backed cases ok");
     }
 }
@@ -479,6 +351,5 @@ class NetworkTransportTest(unittest.TestCase):
             (folder/'TransportReplay.java').write_text(DRIVER)
             subprocess.run(['javac','--release','8','-d',str(folder),*map(str,folder.glob('*.java')),
                             str(PANEL/'NetworkLink.java')],check=True)
-            for options in ([], ["deny-vpn"]):
-                subprocess.run(['java','-cp',str(folder),'dev.idroid.panel.TransportReplay',str(folder),*options],check=True)
+            subprocess.run(['java','-cp',str(folder),'dev.idroid.panel.TransportReplay',str(folder)],check=True)
 """No real network service, application permissions or physical route is exercised."""

@@ -435,6 +435,19 @@ static void test_container_manager_auth() {
 }
 
 static void test_macos_sip_protected_paths() {
+  {
+    const sb::RootlessInstall none, holder = none.after_exec(true, false, true);
+    check("system_installd may write to SIP's paths", holder.may_write);
+    check("so may a system program it starts", holder.after_exec(true, false, false).may_write);
+    check("not a program from elsewhere that it starts", !holder.after_exec(false, false, false).may_write);
+    check("nor one that such a program starts",
+          !holder.after_exec(false, false, false).after_exec(true, false, false).may_write);
+    check("an entitlement in a program's own signature means nothing off the system volume",
+          !none.after_exec(false, true, true).may_write);
+    const sb::RootlessInstall own = none.after_exec(true, true, false);
+    check("the plain entitlement is its holder's alone",
+          own.may_write && !own.after_exec(true, false, false).may_write);
+  }
   check("XProtect.meta.plist under /Library/Apple is SIP-protected",
         sb::is_macos_sip_protected_path(
             "/Library/Apple/System/Library/CoreServices/XProtect.bundle/Contents/Resources/XProtect.meta.plist"));
@@ -470,6 +483,27 @@ static void test_macos_sip_protected_paths() {
         !sb::should_deny_macos_sip_write(false, "/Library/Apple/System/Library/CoreServices/XProtect.bundle", true));
 }
 
+static void test_approval_policy_query() {
+  check("approval query 0x10000001 cap=128",
+        sb::is_approval_policy_query(0x10000001ull, 0x1000, 0x2000, 128));
+  check("approval query 0x10000000 cap=1",
+        sb::is_approval_policy_query(0x10000000ull, 0x1000, 0x2000, 1));
+  check("approval query 0x10000000 cap=4096",
+        sb::is_approval_policy_query(0x10000000ull, 0x1000, 0x2000, 4096));
+  check("approval query missing flag 0",
+        !sb::is_approval_policy_query(0, 0x1000, 0x2000, 128));
+  check("approval query missing flag 1",
+        !sb::is_approval_policy_query(1, 0x1000, 0x2000, 128));
+  check("approval query null buf",
+        !sb::is_approval_policy_query(0x10000001ull, 0, 0x2000, 128));
+  check("approval query null len",
+        !sb::is_approval_policy_query(0x10000001ull, 0x1000, 0, 128));
+  check("approval query cap=0",
+        !sb::is_approval_policy_query(0x10000001ull, 0x1000, 0x2000, 0));
+  check("approval query cap=4097",
+        !sb::is_approval_policy_query(0x10000001ull, 0x1000, 0x2000, 4097));
+}
+
 int main() {
   auto cls = [](const char* c) { return sb::sandbox_profile_class(c, strlen(c)); };
   check("Shortcuts profile vault class", cls("shortcuts_sandbox_profile"));
@@ -484,6 +518,7 @@ int main() {
   test_extension_table_and_policy();
   test_container_manager_auth();
   test_macos_sip_protected_paths();
+  test_approval_policy_query();
   printf(failures ? "FAILED\n" : "done\n");
   return failures != 0;
 }

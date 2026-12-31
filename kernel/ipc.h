@@ -58,6 +58,11 @@ int special_port_set(int task, int which, uint32_t name);
 // Host special ports (HOST_PORT 1, HOST_PRIV_PORT 2, others set by launchd).
 int host_special_get(int which, uint32_t* name);
 int host_special_set(int which, uint32_t name);
+// host_request_notification: the send-once right `name` makes with `disposition` hears the
+// next change of the calendar of this type (calendar.h). A kern_return_t.
+int host_request_notification(int type, uint32_t name, uint32_t disposition);
+// Tells everyone who asked, once.
+void host_notify(int type);
 // Registered ports (mach_ports_register/lookup, posix_spawn PSPA_REGISTERED_PORTS).
 int registered_get(int task, int which, uint32_t* name);
 int registered_set(int task, int which, uint32_t name);
@@ -79,17 +84,26 @@ int exception_ports_set(ExcTarget target, uint64_t target_id, int32_t expected_p
 int exception_ports_swap(ExcTarget target, uint64_t target_id, int32_t expected_pid, uint32_t mask,
                          uint32_t new_port_name, int32_t behavior, int32_t flavor,
                          ExceptionPorts* out);
+// Raises an exception of the calling thread (its port's kobject_key, its thread id): `type` is
+// EXC_* and `code` its two codes. The thread's, the task's and the host's handler are asked in
+// turn, as XNU's exception_triage does; each gets a message and is waited for. True: one handled
+// it, and `state` (arm_thread_state64, sent to those that ask for the state) is what it replied.
+// False: none is set or none handled it, or the thread was ended meanwhile.
+inline constexpr uint32_t kThreadState64Words = 68;  // ARM_THREAD_STATE64_COUNT
+bool exception_raise(uint64_t thread_key, uint64_t thread_id, uint32_t type, const int64_t code[2],
+                     uint32_t state[kThreadState64Words]);
+// Whether a handler is set for it: a fault of a program with none needs no more than this.
+bool exception_has_handler(uint64_t thread_key, uint32_t type);
+
+// Lightweight corpse exception delivery (host_exc[EXC_CORPSE_NOTIFY] with
+// MACH_EXCEPTION_BACKTRACE_PREFERRED -> mach_exception_raise_backtrace).
+bool has_corpse_backtrace_handler();
+bool deliver_corpse_backtrace(uint64_t kcdata_slot, int64_t code0, int64_t code1);
 
 // Per-thread adopted Mach voucher (bsdthread_ctl SET_SELF, workqueue return,
-// thread_{get,set}_mach_voucher, persona GET/INFO and proc_pidoriginatorinfo).
-// The voucher's bank data combines the existing persona in the low word
-// with the creating process's guest pid. A zero high word has no origin.
-inline uint64_t voucher_bank_data(uint32_t persona, int32_t pid) {
-  return persona | (static_cast<uint64_t>(static_cast<uint32_t>(pid)) << 32);
-}
-inline int32_t voucher_origin(uint64_t data) { return static_cast<int32_t>(data >> 32); }
+// thread_{get,set}_mach_voucher, and persona GET/INFO).
 int thread_set_voucher_by_key(uint64_t thread_key, uint32_t voucher_name);
-bool thread_voucher_persona_by_key(uint64_t thread_key, uint32_t* out_persona, int32_t* origin = nullptr);
+bool thread_voucher_persona_by_key(uint64_t thread_key, uint32_t* out_persona);
 int thread_get_voucher(uint32_t thread_name, uint32_t* out_voucher_name);
 int thread_set_voucher(uint64_t thread_key, uint32_t voucher_name, uint32_t disposition,
                        bool allow_target);
@@ -98,7 +112,11 @@ uint32_t semaphore_create(int32_t value);
 uint64_t semaphore_destroy(uint32_t name);
 uint64_t semaphore_signal(uint32_t name, bool all);
 // timeout_ns < 0: forever. A supplied signal name (even zero) must be checked before waiting.
-uint64_t semaphore_wait(uint32_t name, int64_t timeout_ns, std::optional<uint32_t> signal_name = std::nullopt);
+// `cancel_th`: when non-null (cancelable __semwait_signal), aborts with KERN_ABORTED if
+// marked canceled before or during the wait.
+uint64_t semaphore_wait(uint32_t name, int64_t timeout_ns,
+                        std::optional<uint32_t> signal_name = std::nullopt,
+                        idroid::ThreadHost* cancel_th = nullptr);
 // How many threads are in semaphore_wait on it, asleep or about to be (tests/host); -1: no semaphore.
 int semaphore_waiters(uint32_t name);
 
@@ -122,10 +140,6 @@ uint64_t eventlink_wait(uint32_t name, uint64_t* count, bool signal, int64_t tim
 // A new kernel-object port (thread, semaphore, ...) with a send right in the task's
 // space; returns its name.
 uint32_t kobject_port(mig::Kobj kind, uint64_t data);
-// A work interval and its flags travel with the send right. Neither an
-// exhausted space nor a stale name can identify a live group (return 0).
-uint32_t work_interval_port(uint64_t interval, uint32_t flags);
-uint64_t work_interval_id(uint32_t name, uint32_t* flags = nullptr);
 // A send right to IOKit's main port, the same port for every task.
 uint32_t io_main_port();
 // A send right to the wall-clock service (CALENDAR_CLOCK), one port like the main port above.
@@ -233,6 +247,10 @@ int port_request_notification(uint32_t name, int32_t msgid, uint32_t sync, uint3
                               uint32_t disposition, uint32_t* previous);
 int port_get_attributes(uint32_t name, int32_t flavor, uint64_t info, uint64_t count_ptr);
 int port_set_attributes(uint32_t name, int32_t flavor, const int32_t* info, uint32_t count);
+// mach_port_set_attributes on `name` in task's space, if task is still expected_pid's (this
+// task's own: any pid). port_set_attributes is this for this task.
+int port_set_attributes_task(int task, int32_t expected_pid, uint32_t name, int32_t flavor,
+                             const int32_t* info, uint32_t count);
 int port_get_context(uint32_t name, uint64_t* context);
 // mach_port_peek: the queued message at *seqno (0: the head) of `name`'s receive right in
 // task's space, if task is still expected_pid's (-1: any). 0, or KERN_FAILURE when there is

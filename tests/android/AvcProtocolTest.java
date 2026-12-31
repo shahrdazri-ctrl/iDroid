@@ -277,31 +277,6 @@ public final class AvcProtocolTest {
         return copy;
     }
 
-    private static void linearNv12() throws IOException {
-        AvcProtocol stream = open(header());
-        int stride = 336, rows = 208, offset = 11;
-        int length = offset + (rows + 95) * stride + 320;
-        ByteBuffer src = ByteBuffer.allocateDirect(length);
-        byte[] pixels = new byte[320 * 288];
-        byte[] expected = new byte[pixels.length];
-        for (int i = 0; i < 288; i++) {
-            int base = offset + (i < 192 ? i : rows + (i - 192)) * stride;
-            for (int x = 0; x < 320; x++) {
-                byte value = (byte)(i + x + 1);
-                src.put(base + x, value);
-                expected[i * 320 + x] = value;
-            }
-        }
-        src.position(offset);
-        stream.packLinearNv12(pixels, src.asReadOnlyBuffer(), stride, rows);
-        if (!Arrays.equals(pixels, expected)) throw new AssertionError("NV12 padding or plane offset");
-        reject("missing stride", IOException.class, () -> stream.packLinearNv12(pixels, src, 0, rows));
-        reject("absent slice height", IOException.class, () -> stream.packLinearNv12(pixels, src, stride, 0));
-        reject("overflow", IOException.class, () -> stream.packLinearNv12(pixels, src, 1 << 30, 1 << 30));
-        src.limit(length - 1);
-        reject("short chroma", IOException.class, () -> stream.packLinearNv12(pixels, src, stride, rows));
-    }
-
     private static void croppedP010() throws IOException {
         AvcProtocol stream = open(hevc(SPS10));
         int row = stream.width * 2, h = stream.height, top = 4, left = 6;
@@ -464,12 +439,45 @@ public final class AvcProtocolTest {
         submit(hstream, 1, hevcSample);
     }
 
+    private static void flexibleInput() throws IOException {
+        byte[] src = {1,2,3,4, 5,6,7,8, 9,10,11,12, 13,14,15,16, 17,18,19,20, 21,22,23,24};
+        // Four visible rows in a six-row luma allocation. Chroma ends beyond
+        // the packed 24 bytes, and the codec exposes only part of the buffer.
+        ByteBuffer input = ByteBuffer.allocate(40);
+        input.position(2).limit(34);
+        int offset = input.position();
+        int size = AvcProtocol.flexibleInputSize(input, src.length);
+        ByteBuffer v = input.duplicate();
+        v.position(offset + 6 * 4 + 1);
+        AvcProtocol.copyPlane(src, 4, 4, 2, v, 4, 2);
+        if (size != 32 || input.get(offset + size - 1) != 24)
+            throw new AssertionError("queued range misses last padded chroma sample");
+        ByteBuffer y = ByteBuffer.allocate(22);
+        AvcProtocol.copyPlane(src, 4, 4, 0, y, 6, 1);
+        if (y.get(4) != 0 || y.get(6) != 5 || y.get(21) != 16) throw new AssertionError("Y padding");
+        for (int step : new int[]{1, 2}) {
+            for (int plane = 1; plane <= 2; plane++) {
+                ByteBuffer out = ByteBuffer.allocate(8);
+                out.position(1);
+                AvcProtocol.copyPlane(src, 4, 4, plane, out, 4, step);
+                if (out.get(0) != 0 || out.get(1) != 16 + plane || out.get(1 + step) != 18 + plane
+                        || out.get(5) != 20 + plane || out.get(5 + step) != 22 + plane)
+                    throw new AssertionError("chroma plane " + plane);
+            }
+        }
+        try {
+            AvcProtocol.copyPlane(src, 4, 4, 2, ByteBuffer.allocate(6), 4, 2);
+            throw new AssertionError("short chroma plane");
+        } catch (IOException expected) {}
+    }
+
     public static void main(String[] args) throws IOException {
         // AVC is independent. Main alone cannot guarantee Main 10 before the SPS arrives.
         int[] masks = {0x80, 0x81, 0x80, 0x81, 0x80, 0x81, 0x82, 0x83};
         for (int i = 0; i < masks.length; i++)
             if (AvcProtocol.admission((i & 1) != 0, (i & 2) != 0, (i & 4) != 0) != masks[i])
                 throw new AssertionError("decoder admission " + i);
+        flexibleInput();
         videoRange();
         encoderParameters();
         if (args.length == 1) {
@@ -483,7 +491,6 @@ public final class AvcProtocolTest {
         packets();
         aerial();
         p010();
-        linearNv12();
         croppedP010();
         trailingNonVcl();
         ByteBuffer data = header();

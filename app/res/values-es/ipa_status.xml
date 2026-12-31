@@ -1,7 +1,6 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <resources>
     <string name="ipa_history">Historial de instalación de IPA</string>
-    <string name="ipa_history_detail">Progreso, registro y resultados de la restauración</string>
     <string name="ipa_status_error">No se puede guardar el estado de la instalación.</string>
     <string name="ipa_none">Aún no hay instalaciones en este entorno.</string>
     <string name="ipa_note">El registro no comprueba que la app se abra por primera vez. Puedes cerrar este panel mientras continúa la instalación.</string>
@@ -30,8 +29,4 @@
     <string name="ipa_bad_info">Los metadatos de la app en Info.plist faltan o no son válidos.</string>
     <string name="ipa_bad_payload">Payload debe contener exactamente una app.</string>
     <string name="ipa_no_receipt">El resultado de la instalación no está disponible. Comprueba la pantalla de inicio.</string>
-    <string name="ipa_invalid_library">Una biblioteca necesaria no es válida. Pide al desarrollador una compilación completa para dispositivos físicos.</string>
-    <string name="ipa_library_limit">El instalador no pudo terminar de comprobar las bibliotecas necesarias.</string>
-    <string name="ipa_awaiting_exit">Cierra la app en el selector de apps de iOS. La actualización continuará automáticamente.</string>
-    <string name="ipa_process_check">No se pudo comprobar si la app está en ejecución. Vuelve a intentar la actualización.</string>
 </resources>

@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "cred.h"
+#include "path.h"
 #include "trap.h"
 
 struct rusage;
@@ -77,6 +78,9 @@ void event_states(EventState* st, int n);
 // while that process has a signal watch. All of them take the process table lock, so none may
 // be called while it is held: post after releasing it.
 void post_signal(int32_t pid, int dsig);
+// A signal the kernel sends the calling process (a finished aio request's): posted, and
+// delivered as kill() of the own process is, so not to a pid 1 that does not catch it.
+void signal_self(int dsig);
 uint32_t signal_posts(int32_t pid, int dsig);
 // signal_posts of every signal number to `pid` in one lock hold (out[0] is 0).
 void signal_posts_all(int32_t pid, uint32_t (&out)[32]);
@@ -89,9 +93,10 @@ uint32_t watch_signal(int32_t dsig);
 // Resolves `guest_path` to its canonical guest path (falling back to `guest_path` if resolution
 // fails), opens and holds the executable for csops, and stores path, comm, and image under the
 // process table lock, with the exec's arguments (argv, argc of them: see exec_of). Writes the
-// stored path to `canonical_out` when non-null.
+// stored path to `canonical_out` when non-null. With own_responsibility the process answers for
+// itself from this image on (responsible_of).
 void record_exec_image(const char* guest_path, char* canonical_out, size_t canonical_cap,
-                       int argc = 0, const char* const* argv = nullptr);
+                       int argc = 0, const char* const* argv = nullptr, bool own_responsibility = false);
 
 // Read the 16-byte _posix_spawnattr prefix, plus process type (+36) and jetsam flags/priority
 // (+64/+68) when present. A zero size ignores attr; absent fields are zero.
@@ -183,12 +188,14 @@ struct DirtyState {
   bool by_self;         // dirty, as the process itself says
   bool by_other;        // and as another one said of it (launchd, shutting down)
   int64_t clean_at_ns;  // when it last went clean, or began to be tracked
+  int64_t tracked_at_ns;  // when it began to be tracked: soon after it started
 
   bool dirty() const { return by_self || by_other; }
   // In the middle of its work, or so shortly after it that more may follow: a daemon goes
   // clean between the requests of one sign-in, and many go dirty and clean several times a second.
-  // Supply the executable path for the longer wait between interactive account requests.
-  bool busy(int64_t now_ns, const char* path = nullptr, int64_t idle_since_ns = 0) const;
+  bool busy(int64_t now_ns) const {
+    return (flags & kTracked) && (dirty() || now_ns - clean_at_ns < kIdleAfterNs);
+  }
   // Each returns 0 or a Darwin errno; get, kGet's answer.
   int track(uint32_t want, int64_t now_ns);
   int set(bool self, bool on, int64_t now_ns);
@@ -224,6 +231,7 @@ struct MemoryStatus {
   static constexpr uint32_t kPriorityAssertion = 1u << 2;  // P_MEMSTAT_PRIORITY_ASSERTION
   static constexpr uint32_t kElevatedInactive = 1u << 3;   // P_MEMSTAT_USE_ELEVATED_INACTIVE_BAND
   static constexpr uint32_t kEffectiveInit = 1u << 4;      // effective_priority initialized
+  static constexpr uint32_t kMemlimitSet = 1u << 5;        // explicit memlimit_active set
 
   // posix_spawnattr psa_jetsam_flags bits (XNU bsd/sys/spawn_internal.h).
   static constexpr uint16_t kSpawnJetsamSet = 0x8000;
@@ -237,6 +245,7 @@ struct MemoryStatus {
   static constexpr uint32_t kCmdGetPriorityList = 1;
   static constexpr uint32_t kCmdSetPriorityProperties = 2;
   static constexpr uint32_t kCmdGetJetsamSnapshot = 3;
+  static constexpr uint32_t kCmdSetMemlimitProperties = 7;
   static constexpr uint32_t kCmdElevatedInactiveEnable = 14;
   static constexpr uint32_t kCmdElevatedInactiveDisable = 15;
   static constexpr uint32_t kCmdSetProcessIsManaged = 16;
@@ -248,6 +257,8 @@ struct MemoryStatus {
   int32_t requested_priority;
   int32_t effective_priority;
   int32_t assertion_priority;
+  int32_t memlimit_active;    // MB (-1 = system default / unlimited)
+  int32_t memlimit_inactive;  // MB (-1 = system default / unlimited)
   int64_t idle_since_ns;  // steady_clock ns when effective_priority last entered kPrioIdle
   uint64_t user_data;
   uint32_t state;
@@ -288,6 +299,12 @@ struct MemoryStatus {
 trap::Sys memorystatus_control(uint32_t cmd, int32_t pid, uint32_t flags, uint64_t buffer,
                                uint64_t buffersize);
 trap::Sys getppid();
+// The process that answers for this one (libquarantine's responsible process): the one its
+// parent answers to, or itself where launchd started it or that one is gone. 0: no such process.
+int32_t responsible_of(int32_t pid);
+// Has `responsible` answer for pid from now on (0 or pid: itself). false, and nothing changed:
+// one of the two is no live process.
+bool set_responsible(int32_t pid, int32_t responsible);
 // The canonical guest path of a process's executable (false: no such process).
 bool path_of(int32_t pid, char* out, size_t cap);
 // The executable's path (as path_of) and the arguments of the process's exec (the first
@@ -302,11 +319,11 @@ bool exec_of(int32_t pid, char* path, size_t path_cap, uint32_t* argc, char* out
 // process can still read it once the path names another file. ino 0: not known (the
 // process has not entered an image yet).
 struct ExecImage {
+  uint8_t uuid[16];
   uint64_t dev, ino, size;
   int64_t mtime_ns;
   int32_t host_pid;
   int32_t fd;
-  uint8_t uuid[16];  // LC_UUID at exec, inherited at fork, zero if the image has none
 };
 // The guest path and the image of a process's executable (false: no such process).
 bool image_of(int32_t pid, char* path, size_t cap, ExecImage* out);
@@ -359,7 +376,7 @@ struct ShedLevels {
   long ondemand_pct;     // below it, idle on-demand extensions (widgets, posters) whatever
                          // their number (12% where memory is ample, 1.2 GB at least)
   long interactive_pct;  // below it, interactive extensions too (Share.appex, Folder.appex): 12%
-  long severe_pct;       // below it, WebKit, system sign-in helpers and non-core daemons (6%, 600 MB,
+  long severe_pct;       // below it, WebKit helpers and non-core daemons (6%, 600 MB at least,
                          // but always under interactive_pct: 11% at most)
   long critical_pct;     // below it, busy daemons too (DirtyState::busy): half of severe_pct
 };
@@ -369,13 +386,12 @@ ShedLevels shed_levels(long total_kb);
 // its work, which goes last and only once memory is critical. Its client would lose the
 // request (akd, a sign-in), and launchd starts it again for the client's next one.
 int shed_tier(const char* path, long pct, const ShedLevels& levels, bool busy = false);
-// Use the same priority and idle clock at selection and under the lock
-// before a kill. An assertion can cover the gap between two XPC requests.
-inline int shed_tier(const char* path, long pct, const ShedLevels& levels, const DirtyState& dirty,
-                     const MemoryStatus& memstat, int64_t now_ns) {
-  return shed_tier(path, pct, levels, memstat.has_assertion() ||
-                   dirty.busy(now_ns, path, memstat.idle_since_ns));
-}
+// The oom_score_adj a guest process runs with, to bias Linux OOM victim selection where the host
+// runs out before jetsam has acted. Scores cannot guarantee a kill order or prevent Android from
+// terminating the entire app cgroup, but left alike the largest process is favored (gpu-host or
+// SpringBoard). 0 (as the app and gpu-host have) for what iOS cannot run without; then the app in
+// use, WebKit's helpers, and persistent system UI hosts; other daemons; extensions; suspended apps.
+int oom_score_adj(const char* path, bool suspended);
 // Maximum processes to shed this tick given host memory and the live count of
 // restartable widget, poster and wallpaper extensions. Zero leaves them alone.
 int shed_budget(long total_kb, long avail_kb, long swap_total_kb, long swap_free_kb,
@@ -387,6 +403,7 @@ struct SwapPressurePolicy {
   int keep_suspended_apps = -1;     // -1: do not shed user apps; >=0: keep N most-recent LRU
   int keep_suspended_helpers = -1;  // -1: do not shed helper .apps; >=0: keep N most-recent LRU
   int64_t min_suspended_ns = 0;     // minimum continuous suspension age before shedding an app
+  bool expedite_idle_exit = false;  // shorten only the clean idle-exit window on a crowded guest
   bool shed_idle_daemons = false;   // shed clean non-core idle daemons even above severe_pct
   int early_appex_limit = 16;       // tighter cap on early-shed extensions under swap/background pressure
   int swap_budget = 0;              // per-tick cap for swap/background shedding
@@ -410,6 +427,9 @@ bool is_sheddable_suspended_helper_app(const char* path, bool held, int64_t held
 // RunningBoard priority assertion or elevated inactive band.
 bool is_early_shed_idle_daemon(const char* path, const DirtyState& dirty, int64_t now_ns,
                                const MemoryStatus& memstat = {});
+// Physical RAM threshold (6.5 GiB) at or below which Jetsam and proactive idle-exit use tighter
+// low-RAM policies (matching Gpu.java and metal2vulkan PoolSizing for 4 GB and 6 GB Android phones).
+inline constexpr long kLowRamTotalKb = 13L * 512 * 1024;
 // Proactive XNU-style idle-exit policy for daemons and restartable extensions that opted into
 // PROC_DIRTY_ALLOWS_IDLE_EXIT (DirtyState::kIdleExit): reaps clean, long-idle processes even
 // before host memory drops to severe levels, keeping resident process count and ZRAM growth
@@ -419,7 +439,8 @@ struct IdleExitPolicy {
   int budget = 0;           // per-tick cap, independent of orig_budget and swap_budget
 };
 IdleExitPolicy idle_exit_policy(int64_t uptime_ns, int64_t hidden_for_ns, int live_procs,
-                                bool is_mac);
+                                bool is_mac, long total_kb = 0);
+int effective_idle_exit_budget(const IdleExitPolicy& iep, const SwapPressurePolicy& sp);
 bool is_reapable_idle_exit(const char* path, const DirtyState& dirty, const MemoryStatus& memstat,
                            int64_t now_ns, int64_t min_idle_ns, bool allow_early_appex = true);
 // True when a RunningBoard-managed .appex extension (which does not use DirtyState::kIdleExit)
@@ -434,7 +455,9 @@ bool is_reapable_idle_managed_appex(const char* path, const DirtyState& dirty,
 class IdleExitHistory {
  public:
   static constexpr int64_t kFastRespawnNs = 300000000000LL;  // 5 minutes
-  bool may_reap(const char* path, int64_t clean_at_ns);
+  // back_ns: when the process was first seen again, on reaped()'s clock. Idle-exit gives when it
+  // last went idle, a swap shed when it began to be tracked, however long it worked after that.
+  bool may_reap(const char* path, int64_t back_ns);
   void reaped(const char* path, int64_t now_ns);
 
  private:
@@ -449,10 +472,6 @@ class IdleExitHistory {
 };
 // Notify jetsam whether the Android panel is currently attached/visible.
 void set_panel_visible(bool visible);
-// Suppress cold launch acceleration across processes for as long as a
-// persistent panel reports a power, thermal or memory limit.
-void set_panel_boost_limited(bool limited);
-bool panel_boost_limited();
 // Notify resident shell UI processes (e.g. SpringBoard) that the display panel resumed after
 // being hidden in the background so they can asynchronously warm their swapped-out pages.
 // `skip_host_pid` excludes the calling process when it already runs a local panel warm pass.
@@ -515,6 +534,9 @@ DiskIO disk_io(int host_pid);
 // Track the process-wide virtual working directory in the shared process table for cross-process queries.
 void set_cwd(const char* guest_cwd);
 bool cwd_of(int32_t pid, char* out, size_t cap);
+void set_root();
+void sync_root();
+bool root_of(int32_t pid, char* out, size_t cap);
 
 bool coalition_of_pid(int32_t pid, uint64_t (&ids)[2]);
 struct CoalitionEntry {
@@ -641,6 +663,7 @@ extern const char* g_p_core_programs;
 extern const char* g_e_core_programs;
 extern bool g_packages_enabled;  // read-only boot decision for the installer
 extern bool g_tweaks_enabled;
+bool safe_mode_active();         // true after SpringBoard crashes twice with tweaks
 // --refresh HZ, as the variable Core Animation reads its display's beat from (null: none):
 // added to the environment of every program.
 extern const char* g_panel_env;
@@ -652,6 +675,9 @@ extern const char* g_panel_env;
 inline constexpr uint32_t kNoPersona = 0xffffffffu;
 inline constexpr uint32_t kSystemPersona = 99;  // PERSONA_SYSTEM_UID
 uint32_t persona_of_pid(int32_t pid);
+// The calling process's, without the process table's lock: it is set before the process runs
+// and never changes after that (posix_spawn takes no persona with POSIX_SPAWN_SETEXEC).
+uint32_t self_persona();
 // The audit session id (au_asid_t) of this process or another (default 100000).
 int32_t asid();
 void set_asid(int32_t id);
@@ -693,6 +719,22 @@ void issue_container(int32_t pid, const char* path);
 bool consume_container(const char* path);
 // Another process's credentials (false: no such process).
 bool cred_of_pid(int32_t pid, Cred* out);
+// The process responsible_of names and what is said of it, all of one moment: it can end while
+// pid runs on.
+struct ResponsibleProcess {
+  int32_t pid, asid;
+  Cred cred;
+  char path[path::kMax];
+};
+bool responsible_process_of(int32_t pid, ResponsibleProcess* out);
+// The guest process with this host PID, read under one hold of the process table's lock (the
+// LOCAL_PEER* socket options). False: it is no guest process, or one that has been reaped.
+struct PeerIdentity {
+  int32_t pid;
+  Cred cred;
+  bool exited;  // ended, and not reaped yet
+};
+bool peer_identity_of_host_pid(int32_t host_pid, PeerIdentity* out);
 // RUSAGE_CHILDREN: the usage of the guest children this process's wait4 collected (Linux
 // layout). ikernel's own helper processes are not among them.
 void children_usage(struct rusage* out);

@@ -60,7 +60,7 @@ Besides the device and build requirements ([README.md](../README.md),
   `v1.r56p0`, Android 17). A watch's system draws with less: where no driver's device is
   over the floor, the app starts its host once more under the small floor
   (`M2V_SMALL_FLOOR`; floor.rs, `small`: `shaderOutputLayer` not required, compute
-  workgroups of 512), and the GPU then draws for the apps alone, the window server
+  workgroups of 384), and the GPU then draws for the apps alone, the window server
   compositing on the CPU (`--gpu-not backboardd`, with fwprep's `idroid-restore-apps`).
   On ARM Mali-G78 (Google Pixel 6 / Tensor, driver `v1.r54p3`, Vulkan 1.4.305),
   apps and wallpaper extensions can use Metal under the small floor while
@@ -152,14 +152,11 @@ scripts/gpu-sources.sh && scripts/build-gpu.sh && scripts/build.sh && scripts/bu
 scripts/demo.sh                 # installs the app and the firmware, and opens it
 ```
 
-On a Mac with the command line tools and no Xcode, `scripts/build-gpu.sh lib host` has no Metal
-compiler to run (`xcrun: unable to find utility "metal"`); `RVG_COMMITTED_METALLIBS=1` in its
-environment takes the metallibs committed in the working copy instead, the path a Linux host always
-takes, whose record is checked against these sources the same way. It is the opt-in and nothing else:
-a Mac whose Xcode has a compiler that runs takes the committed metallibs too when the variable is
-set, and the build says so, because those are the ones it then links. The APK workflow builds the
-library on a Linux runner, which takes them anyway; only the guest's parts and the Metal bundles
-are built on a Mac there.
+For the host library, reims-vgpu checks the committed metallibs against their sources and uses
+them on both Mac and Linux. A Mac only needs Xcode's Metal toolchain for this step if a shader
+has changed or the committed files fail verification. On Linux a mismatch stops the build.
+After editing a shader, run `cargo xtask metallibs` in the reims-vgpu working copy on a Mac
+with Xcode to regenerate the libraries and their source record.
 
 ### Vulkan adapter
 
@@ -187,7 +184,7 @@ same standard-gamut PNG snapshots in adapted mode as in services-only mode.
 On Vulkan 1.1 and 1.2, the adapter implements the Vulkan 1.3 operations used by
 metal2vulkan through extensions or equivalent older commands. Device creation
 still checks features such as buffer device addresses, timeline semaphores
-and descriptor indexing, and the small floor still needs 512 invocations per
+and descriptor indexing, and the small floor still needs 384 invocations per
 compute workgroup. A version number alone cannot establish compatibility.
 
 ## The development boot
@@ -201,7 +198,7 @@ scripts/build-apk.sh            # the app (its package carries the display's rel
 export ANDROID_SERIAL=...       # the phone
 adb install -r build/apk/idroid.apk
 scripts/boot-gpu.sh             # scripts/boot-gpu.sh stop
-adb shell am start -n dev.shahrdazri.s23lab/dev.idroid.panel.MainActivity
+adb shell am start -n dev.idroid.panel/.MainActivity
 ```
 
 `boot-gpu.sh` expects the device as `scripts/boot.sh` leaves it (the root file system in
@@ -273,7 +270,7 @@ Keep the diagnostic window short, then remove the option so the next host boot
 is back to its defaults. For the app (its `files/` directory):
 
 ```sh
-adb shell -T "run-as dev.shahrdazri.s23lab sh" <<'EOF'
+adb shell -T "run-as dev.idroid.panel sh" <<'EOF'
 set -e
 if [ -e files/gpu-host.args.before ]; then
   echo 'files/gpu-host.args.before already exists; restore it first' >&2
@@ -290,8 +287,8 @@ EOF
 #  - blanking or backgrounding: the app hides its display; the requests record
 #    state=none (an explicit clear is surface 0 with result 0; a hidden-display
 #    fallback reports IOReturn 0xe00002c7 for an individual present, or swap 0x2).
-adb shell run-as dev.shahrdazri.s23lab cat files/gpu-host.log > gpu-host-trace.log
-adb shell "run-as dev.shahrdazri.s23lab sh -c 'if [ -e files/gpu-host.args.before ]; then mv files/gpu-host.args.before files/gpu-host.args; else rm -f files/gpu-host.args; fi'"
+adb shell run-as dev.idroid.panel cat files/gpu-host.log > gpu-host-trace.log
+adb shell "run-as dev.idroid.panel sh -c 'if [ -e files/gpu-host.args.before ]; then mv files/gpu-host.args.before files/gpu-host.args; else rm -f files/gpu-host.args; fi'"
 ```
 
 For a development boot, use `HOST_FLAGS='--trace-frames -v' scripts/boot-gpu.sh`
@@ -314,6 +311,7 @@ while the host's ordinary lines remain.
 ```sh
 scripts/build-guest.sh                           # tests/guest: metaldev, metaltri, metalsurf, metalblur, metalfetch
 scripts/test-gpu.sh /usr/local/bin/metaltri      # a triangle and a compute pass, read back
+scripts/test-gpu.sh /usr/local/bin/metalevent    # a shared event passed to another process and signalled both ways
 scripts/test-gpu.sh --record /usr/local/bin/metaldev   # a device object from the record
 scripts/test-gpu.sh /usr/local/bin/metalsurf --publish # publish twice under one write lock (surfaces in place, cached)
 scripts/test-gpu.sh --script gpu/tests/regress.sh      # ikernel's tests with a host beside them
@@ -505,9 +503,7 @@ one per line, which replaces the host's `-v` for that boot.
 
 ## Frame timing
 
-On Android 13+, eligible hardware-rendered 120 Hz phone boots pass
-`--adaptive-phase` to ikernel automatically. For a manual trial at other
-rates, pass the same flag. The app
+For an opt-in trial on Android 13+, pass `--adaptive-phase` to ikernel. The app
 looks up the Android FrameTimeline matching the swap's target and marks the
 transaction with its vsync ID if its deadline is still ahead. It keeps the
 existing desired presentation time. Feedback goes back only for an identified
@@ -559,13 +555,20 @@ never contributes to this distribution. `--log frames` prints the individual
 measurement in `frame phase:` and the rolling budget in `frame pace:`.
 
 Three missed or predicted late frames in the last six feedback records at
-the current depth add one refresh. To remove one refresh during motion,
-16 consecutive frames must have enough time to reach the earlier latch with
-at least 1/12 refresh to spare. When Android deadline data is available,
-the same margin must hold there too. A pause of four refreshes lets four
-such frames suffice. A gap of 120 refreshes or a change of guest period
-resets the estimate and depth. Only frames issued at the current depth
-contribute to these decisions.
+the current depth add one refresh. Send time is checked against
+SurfaceFlinger's latch lead, while GPU readiness (`send + budget`) is checked
+against a learned display deadline lead that starts at zero, rises at step-up
+from non-cascaded late frames whose GPU finished after latch, and lowers when
+an on-time frame finishes closer to glass. After 16 consecutive frames with at
+least 1/12 refresh to spare against both deadlines, depth steps down on the
+next swap whose earlier target clears the previous swap's target by at least
+3/4 refresh (a skipped beat or brief gap), so two consecutive transactions
+never share one `desiredPresentTime`. When Android deadline data is available,
+the same margin must hold for send time on sampled frames (or raw slack when
+delivery is unsampled). A pause of four refreshes lets four such frames
+suffice. A gap of 120 refreshes or a change of guest period resets the
+estimate and depth. Only frames issued at the current depth contribute to
+these decisions.
 
 Each side says what it does, so an ikernel, a host and an app of different builds still show
 frames. The app says in 'IDSH' whether it tells glass times and keeps frames to their times. A
@@ -582,7 +585,7 @@ time, and the earliest swap it may be of is reported with none, in its frame's t
 - `adb shell kill -USR1 $(adb shell cat /data/local/tmp/idroid-gpu/host.pid)`: the host's
   rings, queues, each buffer's operations, the display's events and the surfaces, into
   `host.log`. `-USR2`: every thread's frames; one at a time (sampled every 130 ms, it
-  ended the host once). The app's host: `adb shell run-as dev.shahrdazri.s23lab sh -c 'kill
+  ended the host once). The app's host: `adb shell run-as dev.idroid.panel sh -c 'kill
   -USR1 $(pidof libgpuhost.so)'`, into `files/gpu-host.log`.
   The surface poll counters track batches, IDs checked and deferred checks (including
   retries). With a host advertising `kSurfacePolling`, the kernel keeps the pages of
@@ -609,9 +612,11 @@ time, and the earliest swap it may be of is reported with none, in its frame's t
 ## Things to know
 
 - The frames go to the app's layer only while the app is in front; while the app is
-  connected in the background, presents are paced to about 10 per second and the panel
-  link gets those copied pictures (with no app connected they fall back to the panel link
-  at full rate). `adb install` ends the app and moves the
+  connected in the background, `ikernel` paces `SwapEnd` to about 2 per second while
+  keeping the latest picture available on the panel link for reconnecting and independent
+  panel clients (CPU-composed YCbCr swaps continue through the panel link; older kernels
+  without hidden `SwapEnd` pacing fall back to about 10 per second; with no app connected
+  frames fall back to the panel link at full rate). `adb install` ends the app and moves the
   package, and with it the relay; the host starts the relay anew from where the package
   is then, so opening the app again is enough.
 - With frames on the display link, a panel link client's `shot` gets a picture only once
@@ -825,10 +830,17 @@ A `set_bytes` copy read as a 64-bit integer exposed a separate compiler issue on
 Adreno 840. See [splitting a 64-bit integer on Adreno 840](../docs/gpu/adreno-integer-words.md)
 for the two Vulkan operations that separate the words without losing bits.
 
-On Linux and Android the completion thread can wait on a submission's
-`SYNC_FD` and a host wakeup `eventfd`. This avoids busy polling in some
-drivers' timeline waits. The thread uses the timeline wait when it needs to
-watch event semaphores or the device cannot export a fence for that submission.
+The runtime's completion thread waits for the oldest submission on one progress
+semaphore. Waiting for any of several semaphores can spin in the driver. A second
+thread handles work that becomes ready on the host during that wait, including
+shared event notifications and command buffer handlers.
+
+On Adreno 840 (Qualcomm 512.842.3), the GPU check's two 32-lane SIMD groups in
+one 64-lane subgroup left all 128 matrix result words untouched. Using
+`OpBitFieldUExtract` for the low five bits of the subgroup lane in both matrix
+loads and stores produced the expected words. The emulated 32-thread case already
+passed. The subgroup lane cannot be inferred from `LocalInvocationIndex`, even
+when the pipeline requires full subgroups.
 
 ## What does not work yet
 
@@ -920,30 +932,6 @@ it reports the existing Qualcomm and ARM driver checks and the `M2V_DUMP_SPIRV`
 diagnostic in pipeline creation. Upstream requires a single path selected by
 Vulkan capabilities. Keep the driver workarounds separate from changes submitted
 upstream. The device-specific reasons are recorded in [GPU notes](../docs/gpu/README.md).
-
-### Rebuilding the display shader from Linux
-
-The Linux and Android builds consume a compiled Metal library and check its source
-key. In this fork a maintainer without a Mac can use **Display shader** to compile
-only the display library before exporting a patch. It accepts the public project
-shader as a workflow input. Use it only for that file. The job has no repository
-permissions and returns a two-day build artifact.
-
-```sh
-crate=work/src/reims-vgpu/crates/reims-vgpu-vulkan
-mkdir -p build/display
-base64 < "$crate/src/gpu/shaders.metal" | tr -d '\n' > build/display/source.b64
-gh workflow run display-shader.yml --repo shahrdazri-ctrl/iDroid --ref main \
-    -F source=@build/display/source.b64
-```
-
-Download the `display-shader` artifact from that run and compare its source and
-library SHA-256 values with the build log. Copy the library into the crate's
-`metallibs/` directory and use the returned `shaders.source-key` for the
-`"shaders.metallib"` entry in `metallibs.toml`. The crate checks this value
-against the local source during the build. Test the color pass and lookup table
-on Vulkan, then include the source, library and manifest together in one patch.
-On macOS, `cargo xtask metallibs` in the reims-vgpu checkout rebuilds the full set.
 
 ## Licenses
 

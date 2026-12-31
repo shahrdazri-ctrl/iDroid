@@ -30,6 +30,8 @@
 #include "../../kernel/vm.h"
 
 static std::atomic<int> g_recoveries{0};
+static bool vision_guest;
+namespace idroid::identity { bool vision() { return vision_guest; } }
 
 namespace idroid {
 void logf(const char* fmt, ...) {
@@ -649,8 +651,6 @@ int main() {
     const char* share = "/private/var/containers/Bundle/Application/X/iDroid.app/PlugIns/Share.appex/Share";
     const char* folder = "/Applications/Files.app/PlugIns/Folder.appex/Folder";
     const char* webkit = "/System/Library/ExtensionKit/Extensions/com.apple.WebKit.WebContent.appex/com.apple.WebKit.WebContent";
-    const char* sso = "/System/Library/PrivateFrameworks/AuthKit.framework/PlugIns/AKAppSSOExtension.appex/AKAppSSOExtension";
-    const char* otherSso = "/private/var/containers/Bundle/Application/X/Foo.app/PlugIns/AKAppSSOExtension.appex/AKAppSSOExtension";
     const char* daemon = "/usr/libexec/duetexpertd";
     const char* settings = "/System/Library/ExtensionKit/Extensions/Wallpaper.appex/Contents/MacOS/Wallpaper";
     const char* image = "/System/Library/ExtensionKit/Extensions/WallpaperImageExtension.appex/Contents/MacOS/WallpaperImageExtension";
@@ -666,7 +666,6 @@ int main() {
         {settings, 33, -1}, {settings, 14, -1}, {settings, 11, 0},
         {image, 33, -1}, {aerial, 33, -1}, {image, 11, 0}, {aerial, 11, 0},
         {photosPoster, 33, -1}, {photosPoster, 14, -1}, {photosPoster, 11, 0},
-        {sso, 11, -1}, {sso, 9, -1}, {sso, 8, 1}, {otherSso, 11, 0},
         {share, 11, 0},  {folder, 11, 0}, {webkit, 11, -1}, {daemon, 11, -1},
         {webkit, 8, 1},  {daemon, 8, 1},  {app, 8, -1},     {widget, 8, 0},
     };
@@ -676,6 +675,36 @@ int main() {
         printf("shed_tier(8 GB, %ld%%, %s): FAILED (got %d, expected %d)\n", c.pct, c.path, got, c.want);
         failures++;
       }
+    }
+    // The host's own choice, where it runs out first: never what iOS cannot run without, and a
+    // suspended app before the one in use.
+    const int order[] = {
+        proc::oom_score_adj("/sbin/launchd", false),
+        proc::oom_score_adj(app, false),
+        proc::oom_score_adj(daemon, false),
+        proc::oom_score_adj(widget, false),
+        proc::oom_score_adj(app, true),
+    };
+    const char* ids_app =
+        "/System/Library/PrivateFrameworks/IDS.framework/identityservicesd.app/identityservicesd";
+    bool ordered = order[0] == 0 && order[4] <= 1000 && proc::oom_score_adj("", false) == 0 &&
+                   proc::oom_score_adj("/usr/libexec/backboardd", false) == 0 &&
+                   proc::oom_score_adj("/System/Library/CoreServices/SpringBoard.app/SpringBoard", true) == 0 &&
+                   proc::oom_score_adj(webkit, false) == order[1] &&
+                   proc::oom_score_adj("/System/Library/Frameworks/WebKit.framework/Versions/A/XPCServices/"
+                                       "com.apple.WebKit.GPU.xpc/Contents/MacOS/com.apple.WebKit.GPU",
+                                       false) == order[1] &&
+                   proc::oom_score_adj("/Applications/PosterBoard.app/PosterBoard", true) == order[1] &&
+                   proc::oom_score_adj("/Applications/InputUI.app/InputUI", true) == order[1] &&
+                   proc::oom_score_adj("/Applications/Spotlight.app/Spotlight", true) == order[1] &&
+                   proc::oom_score_adj("/System/Library/CoreServices/Carousel.app/Carousel", false) == order[1] &&
+                   proc::oom_score_adj("/System/Library/CoreServices/Carousel.app/Carousel", true) == order[1] &&
+                   proc::oom_score_adj(ids_app, false) == order[2] &&
+                   proc::oom_score_adj(ids_app, true) == order[2];
+    for (size_t i = 1; i < sizeof order / sizeof *order; ++i) ordered &= order[i - 1] < order[i];
+    if (!ordered) {
+      printf("oom_score_adj: FAILED\n");
+      failures++;
     }
     // A 16 GB host still keeps WebKit until 6%.
     if (proc::shed_tier(webkit, 8, big) != -1 || proc::shed_tier(webkit, 5, big) != 1) {
@@ -691,6 +720,38 @@ int main() {
           calm.shed_idle_daemons || calm.swap_budget != 0 || calm.elevated_pressure) {
         printf("swap_pressure_policy(calm): FAILED\n");
         failures++;
+      }
+      // Small swap: tighten the idle window before the general swap policy can run.
+      auto tight = [](long free, long avail, int live, bool mac = false, int64_t hidden = 0) {
+        return proc::swap_pressure_policy(7504588, avail, 3752288, free, hidden, mac, live);
+      };
+      const auto near = tight(938072, 1250700, 180);
+      if (!near.expedite_idle_exit || near.shed_idle_daemons ||
+          tight(938073, 1250700, 180).expedite_idle_exit ||
+          tight(800000, 1250700, 140).expedite_idle_exit ||
+          tight(800000, 1250700, 180, true).expedite_idle_exit ||
+          tight(800000, 1250700, 180, false, kSec).expedite_idle_exit ||
+          tight(800000, 1700000, 180).expedite_idle_exit ||
+          tight(-1, 1250700, 180).expedite_idle_exit ||
+          proc::swap_pressure_policy(7504588, 1250700, 0, 0, 0, false, 180).expedite_idle_exit ||
+          proc::swap_pressure_policy(7504588, 1250700, 1024000, 5000, 0, false, 180).expedite_idle_exit ||
+          !tight(222184, 651148, 180).shed_idle_daemons) {
+        printf("swap_pressure_policy(small swap): FAILED\n");
+        failures++;
+      }
+      // Tight swap expediting must not shrink a larger <= 6.5 GiB idle-exit budget (4 -> 2).
+      {
+        proc::IdleExitPolicy low_iep{};
+        low_iep.budget = 4;
+        proc::IdleExitPolicy zero_iep{};
+        proc::SwapPressurePolicy calm_sp{};
+        if (proc::effective_idle_exit_budget(low_iep, near) != 4 ||
+            proc::effective_idle_exit_budget(zero_iep, near) != 2 ||
+            proc::effective_idle_exit_budget(low_iep, calm_sp) != 4 ||
+            proc::effective_idle_exit_budget(zero_iep, calm_sp) != 0) {
+          printf("effective_idle_exit_budget: FAILED\n");
+          failures++;
+        }
       }
       // Pudding foreground high swap: 12 GB RAM (ram_gb=11), 19% avail, 60% swap used -> keep 8
       // most-recent user apps (>=180s), at most 1 helper .app, shed clean idle daemons, tighten
@@ -740,18 +801,25 @@ int main() {
         printf("swap_pressure_policy(severe 12GB): FAILED\n");
         failures++;
       }
-      // Scaling across RAM tiers: 6 GB (5.7M kB, ram_gb=5) vs 8 GB (7.8M kB, ram_gb=7) vs 16 GB (15.5M kB, ram_gb=15).
+      // Scaling across RAM tiers: 6 GB (5.7M kB, <= 6.5 GiB low-RAM policy) vs 8 GB (7.8M kB,
+      // ram_gb=7) vs 16 GB (15.5M kB, ram_gb=15).
       const auto fg6 = proc::swap_pressure_policy(5700000, 1500000, 6000000, 3000000, 0, false, 120);
       const auto bg6 = proc::swap_pressure_policy(5700000, 1500000, 6000000, 4000000, 35 * kSec, false, 120);
+      const auto low6 = proc::swap_pressure_policy(5585000, 880000, 4194300, 1200000, 0, false, 150);
       const auto fg8 = proc::swap_pressure_policy(7800000, 2000000, 8000000, 4000000, 0, false, 120);
       const auto bg8 = proc::swap_pressure_policy(7800000, 2000000, 8000000, 5500000, 35 * kSec, false, 120);
       const auto fg16 = proc::swap_pressure_policy(15500000, 4000000, 16000000, 8000000, 0, false, 120);
       const auto bg16 = proc::swap_pressure_policy(15500000, 4000000, 16000000, 11000000, 35 * kSec, false, 120);
-      if (fg6.keep_suspended_apps != 4 || bg6.keep_suspended_apps != 3 ||
+      if (fg6.keep_suspended_apps != 2 || fg6.keep_suspended_helpers != 0 ||
+          fg6.min_suspended_ns != 60 * kSec || !fg6.shed_idle_daemons ||
+          fg6.early_appex_limit != 4 || fg6.swap_budget != 6 ||
+          bg6.keep_suspended_apps != 2 || bg6.min_suspended_ns != 45 * kSec ||
+          low6.keep_suspended_apps != 1 || low6.min_suspended_ns != 30 * kSec ||
+          !low6.shed_idle_daemons || low6.early_appex_limit != 4 || low6.swap_budget != 6 ||
           fg8.keep_suspended_apps != 5 || bg8.keep_suspended_apps != 4 ||
           fg16.keep_suspended_apps != 11 || bg16.keep_suspended_apps != 8) {
-        printf("swap_pressure_policy(ram scaling): FAILED (6G=%d/%d 8G=%d/%d 16G=%d/%d)\n",
-               fg6.keep_suspended_apps, bg6.keep_suspended_apps,
+        printf("swap_pressure_policy(ram scaling): FAILED (6G=%d/%d/low=%d 8G=%d/%d 16G=%d/%d)\n",
+               fg6.keep_suspended_apps, bg6.keep_suspended_apps, low6.keep_suspended_apps,
                fg8.keep_suspended_apps, bg8.keep_suspended_apps,
                fg16.keep_suspended_apps, bg16.keep_suspended_apps);
         failures++;
@@ -763,6 +831,14 @@ int main() {
         printf("is_protected_daemon(idroid bridges): FAILED\n");
         failures++;
       }
+      vision_guest = true;
+      if (!proc::is_protected_daemon("/System/Library/CoreServices/SurfBoard.app/SurfBoard") ||
+          !proc::is_protected_daemon("/usr/libexec/wakeboardd") ||
+          !proc::is_resume_warm_shell("/System/Library/CoreServices/SurfBoard.app/SurfBoard")) {
+        printf("visionOS shell protection: FAILED\n");
+        return 1;
+      }
+      vision_guest = false;
       if (!proc::is_resume_warm_shell("/System/Library/CoreServices/SpringBoard.app/SpringBoard") ||
           !proc::is_resume_warm_shell("/System/Library/CoreServices/Carousel.app/Carousel") ||
           !proc::is_resume_warm_shell("/Applications/PineBoard.app/PineBoard") ||
@@ -792,34 +868,6 @@ int main() {
         launching.track(D::kTracked | D::kIdleExit | D::kLaunching, 10 * kSec);
         D recent{};
         recent.track(D::kTracked | D::kIdleExit, now - 5 * kSec);
-        D waiting{};
-        waiting.track(D::kTracked | D::kIdleExit, now - 60 * kSec);
-        for (const char* service : {"/usr/libexec/accountsd",
-                                   "/System/Library/PrivateFrameworks/AuthKit.framework/akd",
-                                   "/System/Library/PrivateFrameworks/CoreADI.framework/adid",
-                                   "/System/Library/PrivateFrameworks/ApplePushService.framework/apsd",
-                                   "/usr/libexec/amsaccountsd", "/usr/libexec/appleaccountd",
-                                   "/usr/libexec/appleidsetupd", "/usr/libexec/appstored",
-                                   "/System/Library/PrivateFrameworks/CoreCDP.framework/cdpd",
-                                   "/usr/libexec/itunesstored", "/usr/libexec/installd",
-                                   "/System/Library/PrivateFrameworks/InstallCoordination.framework/Support/installcoordinationd",
-                                   "/usr/libexec/mobileactivationd", "/usr/libexec/nsurlsessiond",
-                                   "/System/Library/Frameworks/StoreKit.framework/Support/storekitd"}) {
-          if (!waiting.busy(now - 1, service) || waiting.busy(now, service) ||
-              proc::is_early_shed_idle_daemon(service, waiting, now - 1) ||
-              !proc::is_early_shed_idle_daemon(service, waiting, now)) {
-            printf("interactive account wait (%s): FAILED\n", service);
-            failures++;
-          }
-        }
-        if (!waiting.busy(now - 1, sso) || waiting.busy(now, sso) ||
-            waiting.busy(now - 1, otherSso) || waiting.busy(now - 1, daemon) ||
-            waiting.busy(now - 1, "/usr/libexec/myaccountsd") ||
-            waiting.busy(now - 1, "/private/var/containers/Bundle/Application/X/Foo.app/akd") ||
-            untracked.busy(now - 1, sso)) {
-          printf("interactive account wait (scope): FAILED\n");
-          failures++;
-        }
         D dirty_d{};
         dirty_d.track(D::kTracked | D::kIdleExit, 10 * kSec);
         dirty_d.set(true, true, 10 * kSec);
@@ -831,9 +879,6 @@ int main() {
             proc::is_early_shed_idle_daemon("/usr/libexec/duetexpertd", recent, now) ||
             proc::is_early_shed_idle_daemon("/usr/libexec/duetexpertd", dirty_d, now) ||
             proc::is_early_shed_idle_daemon("/usr/libexec/idroid-location", idle_d, now) ||
-            proc::is_early_shed_idle_daemon("/var/jb/usr/libexec/ext-anisetted", idle_d, now) ||
-            proc::is_early_shed_idle_daemon("/private/var/jb/usr/libexec/ext-fairplayd", idle_d, now) ||
-            proc::is_early_shed_idle_daemon("/System/Cryptexes/App/usr/libexec/AuthenticationServicesAgent", idle_d, now) ||
             proc::is_early_shed_idle_daemon("/Applications/Photos.app/Photos", idle_d, now) ||
             !proc::is_early_shed_idle_daemon("/usr/libexec/duetexpertd", idle_d, now)) {
           printf("is_early_shed_idle_daemon: FAILED\n");
@@ -855,9 +900,19 @@ int main() {
         const auto fg_iep = proc::idle_exit_policy(120 * kSec, 0, 120, false);
         // Background >= 15 s with > 65 procs: 30 s clean window, budget 3.
         const auto bg_iep = proc::idle_exit_policy(120 * kSec, 20 * kSec, 90, false);
+        // Low-RAM (<= 6.5 GiB, e.g. 6 GB phone with 5.33 GiB MemTotal): shorter boot grace (60 s),
+        // tighter foreground/background thresholds, and higher budget (4) while 8 GB+ keeps defaults.
+        const auto low_boot = proc::idle_exit_policy(55 * kSec, 0, 120, false, 5585000);
+        const auto low_fg = proc::idle_exit_policy(65 * kSec, 0, 70, false, 5585000);
+        const auto low_bg = proc::idle_exit_policy(65 * kSec, 20 * kSec, 55, false, 5585000);
+        const auto hi_fg = proc::idle_exit_policy(120 * kSec, 0, 120, false, 7800000);
         if (mac_iep.budget != 0 || boot_iep.budget != 0 || lean_iep.budget != 0 ||
             fg_iep.budget != 2 || fg_iep.min_idle_ns != 120 * kSec ||
-            bg_iep.budget != 3 || bg_iep.min_idle_ns != 30 * kSec) {
+            bg_iep.budget != 3 || bg_iep.min_idle_ns != 30 * kSec ||
+            low_boot.budget != 0 ||
+            low_fg.budget != 4 || low_fg.min_idle_ns != 45 * kSec ||
+            low_bg.budget != 4 || low_bg.min_idle_ns != 20 * kSec ||
+            hi_fg.budget != 2 || hi_fg.min_idle_ns != 120 * kSec) {
           printf("idle_exit_policy: FAILED\n");
           failures++;
         }
@@ -931,33 +986,6 @@ int main() {
         deferred_old.track(D::kTracked | D::kIdleExit | D::kDefer, now - 250 * kSec);
         D launching_ie{};
         launching_ie.track(D::kTracked | D::kIdleExit | D::kLaunching, 10 * kSec);
-        D awaiting_approval{};
-        awaiting_approval.track(D::kTracked | D::kIdleExit, now - 30 * kSec);
-        // At severe pressure, selection must use the same assertion clock
-        // as early reclaim and the final check under the process table lock.
-        for (const char* service : {"/usr/libexec/akd", "/usr/libexec/appstored", sso}) {
-          if (proc::shed_tier(service, 5, small, ready_ie, ms_assert, now) != -1 ||
-              proc::shed_tier(service, 3, small, ready_ie, ms_assert, now) != 2 ||
-              proc::shed_tier(service, 5, small, ready_ie, ms_assert_relinquished, now) != -1 ||
-              proc::shed_tier(service, 3, small, ready_ie, ms_assert_relinquished, now) != 2 ||
-              proc::shed_tier(service, 5, small, ready_ie, ms_assert_relinquished, now + 10 * kSec) != 1 ||
-              proc::shed_tier(daemon, 5, small, ready_ie, ms_assert_relinquished, now) != 1) {
-            printf("shed_tier(account priority assertion, %s): FAILED\n", service);
-            failures++;
-          }
-        }
-        if (proc::is_reapable_idle_exit("/usr/libexec/akd", awaiting_approval, ms_default, now, bg_iep.min_idle_ns) ||
-            proc::is_reapable_idle_exit("/usr/libexec/appstored", awaiting_approval, ms_default, now, bg_iep.min_idle_ns) ||
-            !proc::is_reapable_idle_exit("/usr/libexec/passd", awaiting_approval, ms_default, now, bg_iep.min_idle_ns) ||
-            proc::is_reapable_idle_exit("/usr/libexec/akd", ready_ie, ms_assert_relinquished,
-                                        now, bg_iep.min_idle_ns) ||
-            !proc::is_reapable_idle_exit("/usr/libexec/akd", ready_ie, ms_assert_relinquished,
-                                         now + 10 * kSec, bg_iep.min_idle_ns) ||
-            !proc::is_reapable_idle_exit("/usr/libexec/akd", awaiting_approval, ms_default, now + 30 * kSec,
-                                         bg_iep.min_idle_ns)) {
-          printf("is_reapable_idle_exit(account handoff): FAILED\n");
-          failures++;
-        }
         if (proc::is_reapable_idle_exit("/usr/libexec/passd", no_idle_exit, ms_default, now, 120 * kSec) ||
             proc::is_reapable_idle_exit("/usr/libexec/passd", deferred, ms_default, now, 120 * kSec) ||
             !proc::is_reapable_idle_exit("/usr/libexec/passd", deferred_old, ms_default, now, 120 * kSec) ||
@@ -1020,17 +1048,6 @@ int main() {
             "com.apple.WebKit.WebContent.xpc/com.apple.WebKit.WebContent";
         const int64_t held_old = now - 140 * kSec;
         const int64_t held_recent = now - 40 * kSec;
-        auto reap_background = [&](const char* path, const M& status, int64_t held_since) {
-          return proc::is_reapable_idle_managed_appex(path, empty_dirty, status, true,
-                                                        held_since, now, 30 * kSec);
-        };
-        if (reap_background(sso, ms_appex_idle, now - 60 * kSec + 1) ||
-            reap_background(sso, ms_appex_recent, held_old) ||
-            !reap_background(sso, ms_appex_idle, now - 60 * kSec) ||
-            !reap_background(otherSso, ms_appex_idle, held_recent)) {
-          printf("is_reapable_idle_managed_appex(account approval): FAILED\n");
-          failures++;
-        }
         if (proc::is_reapable_idle_managed_appex(kPoster, empty_dirty, ms_appex_idle, false,
                                                  held_old, now, 120 * kSec) ||
             proc::is_reapable_idle_managed_appex(kPoster, empty_dirty, ms_appex_idle, true,
@@ -1153,7 +1170,7 @@ int main() {
       }
     }
     // A daemon at work stays below the severe level, and goes last once memory is critical;
-    // the system SSO extension follows the same policy as the daemon handling the sign-in.
+    // nothing else is spared for being busy.
     const char* akd = "/System/Library/PrivateFrameworks/AuthKit.framework/akd";
     struct {
       const char* path;
@@ -1161,8 +1178,6 @@ int main() {
       const proc::ShedLevels& levels;
       int want;
     } busy_cases[] = {
-        {sso, 8, small, -1}, {sso, 4, small, -1}, {sso, 3, small, 2}, {otherSso, 11, small, 0},
-        {sso, 5, big, -1}, {sso, 2, big, 2},
         {akd, 8, small, -1}, {akd, 4, small, -1}, {akd, 3, small, 2},
         {akd, 5, big, -1},   {akd, 3, big, -1},   {akd, 2, big, 2},
         {akd, 5, tiny, -1},  {akd, 4, tiny, 2},   {daemon, 4, small, -1},

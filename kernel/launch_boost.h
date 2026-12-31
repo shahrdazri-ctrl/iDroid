@@ -107,36 +107,18 @@ inline long sys_read_cpu_scaling_max_khz(int cpu) {
 // remaining allowed cores (e.g., 2668 MHz on prime vs 2745 MHz on performance cores): when both
 // sets report live scaling_max_freq and `fast` is not faster than `other`, keep the full mask
 // instead of pinning cold-launch work onto fewer, slower cores. Unreadable sysfs stays permissive.
-template <typename Read>
-inline bool p_faster_now(const cpu_topo::FrequencyPolicies& groups, const cpu_set_t& fast,
-                        const cpu_set_t& other, Read read_khz) {
-  // Sample only CPUs in the current affinity mask. Retry on a sibling
-  // after hotplug or a failed read. No sample survives this call.
-  auto maximum = [&](const cpu_set_t& mask, long stop_above) {
-    bool seen[cpu_topo::FrequencyPolicies::kMax + 1]{};
-    int remaining = CPU_COUNT(&mask);
-    long best = 0;
-    for (int c = 0; remaining && c < CPU_SETSIZE; ++c) {
-      if (!CPU_ISSET(c, &mask)) continue;
-      --remaining;
-      const auto group = groups.by_cpu[c];
-      if (group && seen[group]) continue;
-      const long khz = read_khz(c);
-      if (khz <= 0) continue;
-      seen[group] = true;
-      if (khz > best) best = khz;
-      if (stop_above && best > stop_above) break;
-    }
-    return best;
-  };
-  const long other_max = maximum(other, 0);
-  if (!other_max) return true;
-  const long fast_max = maximum(fast, other_max);
-  return !fast_max || fast_max > other_max;
-}
-
 inline bool sys_p_faster_now(const cpu_set_t& fast, const cpu_set_t& other) {
-  return p_faster_now(cpu_topo::g_frequency_policies, fast, other, sys_read_cpu_scaling_max_khz);
+  long fast_max = 0, other_max = 0;
+  for (int c = 0; c < CPU_SETSIZE; ++c) {
+    const bool in_fast = CPU_ISSET(c, &fast);
+    const bool in_other = CPU_ISSET(c, &other);
+    if (!in_fast && !in_other) continue;
+    const long khz = sys_read_cpu_scaling_max_khz(c);
+    if (khz <= 0) continue;
+    if (in_fast && khz > fast_max) fast_max = khz;
+    if (in_other && khz > other_max) other_max = khz;
+  }
+  return !(fast_max > 0 && other_max > 0 && fast_max <= other_max);
 }
 
 inline Seams& seams() {
@@ -148,8 +130,8 @@ inline Seams& seams() {
 // True for user-facing foreground .app bundles spawned as iOS apps, excluding
 // extensions (.appex), framework helpers, background UI/widget services, and
 // persistent system UI shells.
-inline bool should_boost(const char* path, bool app, bool limited = false) {
-  if (limited || !app || !path || !*path) return false;
+inline bool should_boost(const char* path, bool app) {
+  if (!app || !path || !*path) return false;
   const std::string_view gp(path);
   if (gp.find(".app/") == std::string_view::npos || gp.find(".appex/") != std::string_view::npos)
     return false;
@@ -309,10 +291,10 @@ inline void end() {
   st.deadline_ns = 0;
 }
 
-inline void tick(bool limited = false) {
+inline void tick() {
   State& st = tls_state;
   if (!st.active) return;
-  if (limited || seams().now_ns() >= st.deadline_ns) end();
+  if (seams().now_ns() >= st.deadline_ns) end();
 }
 
 // Children inherit the creator's CPU affinity. Temporarily restore the saved

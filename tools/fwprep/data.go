@@ -26,6 +26,12 @@ import (
 // computer): what the system has made since is kept, except where it says otherwise.
 // lockscreen leaves the phone's lock screen as the firmware has it.
 func prepareData(root, ikernel string, lockscreen bool, islandFill string) error {
+	vision := isVision(root)
+	if vision {
+		if err := checkVisionRoot(root); err != nil {
+			return err
+		}
+	}
 	v := filepath.Join(root, "private/var")
 	devID, err := ensureDeviceIdentity(root)
 	if err != nil {
@@ -101,9 +107,18 @@ func prepareData(root, ikernel string, lockscreen bool, islandFill string) error
 				map[string]any{"WatchListButtonEnabled": false}); err != nil {
 				return err
 			}
+			// Never auto-sleep tvOS: Android owns screen power, and PineBoard's HDMI/CEC
+			// idle sleep overlay can stall input on wake. Preserve any choice in Settings.
+			if err := ensureTVNoAutoSleep(root); err != nil {
+				return err
+			}
 		}
 		if err := disableTVEnhanceDialogue(root); err != nil {
 			fmt.Fprintf(os.Stderr, "fwprep: cannot disable TV EnhanceDialogue DSP: %v\n", err)
+		}
+	} else if vision {
+		if err := seedVisionHome(v); err != nil {
+			return fmt.Errorf("visionOS Home: %w", err)
 		}
 	} else if !isWatch(root) {
 		seedScreenRecording(root)
@@ -117,23 +132,37 @@ func prepareData(root, ikernel string, lockscreen bool, islandFill string) error
 	if err := os.MkdirAll(managed, 0o755); err != nil {
 		return err
 	}
-	disableHomeDoublePress := !isWatch(root) && !isTV(root)
-	if islandFill == "keep" {
-		if _, err := os.Lstat(filepath.Join(root, springBoardManagedRelPath)); !os.IsNotExist(err) {
-			if err != nil {
-				fmt.Fprintf(os.Stderr, "fwprep: cannot stat SpringBoard managed preferences: %v\n", err)
+	if !vision { // SurfBoard has no SpringBoard or Dynamic Island preferences.
+		disableHomeDoublePress := !isWatch(root) && !isTV(root)
+		if islandFill == "keep" {
+			if _, err := os.Lstat(filepath.Join(root, springBoardManagedRelPath)); !os.IsNotExist(err) {
+				if err != nil {
+					fmt.Fprintf(os.Stderr, "fwprep: cannot stat SpringBoard managed preferences: %v\n", err)
+				}
+			} else if err := syncSpringBoardManagedPrefs(root, true, lockscreen, boolPtr(false), disableHomeDoublePress); err != nil {
+				fmt.Fprintf(os.Stderr, "fwprep: cannot update SpringBoard managed preferences: %v\n", err)
 			}
-		} else if err := syncSpringBoardManagedPrefs(root, true, lockscreen, boolPtr(false), disableHomeDoublePress); err != nil {
+		} else if err := syncSpringBoardManagedPrefs(root, true, lockscreen, boolPtr(islandFill == "yes" && !isWatch(root)), disableHomeDoublePress); err != nil {
 			fmt.Fprintf(os.Stderr, "fwprep: cannot update SpringBoard managed preferences: %v\n", err)
 		}
-	} else if err := syncSpringBoardManagedPrefs(root, true, lockscreen, boolPtr(islandFill == "yes" && !isWatch(root)), disableHomeDoublePress); err != nil {
-		fmt.Fprintf(os.Stderr, "fwprep: cannot update SpringBoard managed preferences: %v\n", err)
 	}
 	if err := seedManagedGlobalPrefs(root, isWatch(root)); err != nil {
 		if !errors.Is(err, errMalformedManagedGlobalPrefs) {
 			return err
 		}
 		fmt.Fprintf(os.Stderr, "fwprep: keeping damaged managed global preferences: %v\n", err)
+	}
+	// The privacy indicators (the camera's and the microphone's dots) are Core Animation's own
+	// layers. Where the chip has Medina (an iPhone Duo's T8160) they are the exclave's instead:
+	// SILManager looks them up in the ExclaveOS cryptex's assets and draws them through its
+	// display pipe, none of which is here, so SpringBoard's first commit throws "Invalid
+	// indicator name Camera". The firmware's own switch for it, CAEnableMedina in
+	// com.apple.coreanimation, keeps them Core Animation's; a chip without Medina has none to turn off.
+	if err := seedManagedCoreAnimationPrefs(root); err != nil {
+		if !errors.Is(err, errMalformedManagedCoreAnimationPrefs) {
+			return err
+		}
+		fmt.Fprintf(os.Stderr, "fwprep: keeping damaged managed Core Animation preferences: %v\n", err)
 	}
 	if err := stageSystemApps(root); err != nil {
 		if !errors.Is(err, errLaunchIndex) {
@@ -144,13 +173,16 @@ func prepareData(root, ikernel string, lockscreen bool, islandFill string) error
 	if err := markMigrated(root, v); err != nil {
 		return err
 	}
+	if vision {
+		return prepareVisionServices(root)
+	}
 	if err := pruneLaunchdCache(root); err != nil {
 		return err
 	}
 	if err := ensureOwnJobs(root); err != nil {
 		return err
 	}
-	return disableDaemonsBut(filepath.Join(v, "db/com.apple.xpc.launchd"), isWatch(root), isTV(root), nil)
+	return disableSystemDaemons(filepath.Join(v, "db/com.apple.xpc.launchd"), isWatch(root), isTV(root), false, nil)
 }
 
 const (
@@ -158,7 +190,31 @@ const (
 	arkitPlaneMLKey    = "com.apple.arkit.planeEstimation.mlOnANEDevices"
 )
 
-var errMalformedManagedGlobalPrefs = errors.New("malformed managed global preferences")
+var (
+	errMalformedManagedGlobalPrefs        = errors.New("malformed managed global preferences")
+	errMalformedManagedCoreAnimationPrefs = errors.New("malformed managed Core Animation preferences")
+)
+
+// seedManagedCoreAnimationPrefs sets CAEnableMedina=false in
+// /private/var/Managed Preferences/mobile/com.apple.coreanimation.plist while keeping any
+// unrelated managed preferences and file metadata. Malformed or non-dictionary files are
+// left untouched and reported as errMalformedManagedCoreAnimationPrefs so scripted boots
+// can continue.
+func seedManagedCoreAnimationPrefs(root string) error {
+	path := filepath.Join(root, "private/var/Managed Preferences/mobile/com.apple.coreanimation.plist")
+	if raw, err := os.ReadFile(path); err == nil {
+		var doc any
+		if _, err := plist.Unmarshal(raw, &doc); err != nil {
+			return fmt.Errorf("%w: %s: %v", errMalformedManagedCoreAnimationPrefs, path, err)
+		}
+		if _, ok := doc.(map[string]any); !ok {
+			return fmt.Errorf("%w: %s: not a dictionary", errMalformedManagedCoreAnimationPrefs, path)
+		}
+	} else if !os.IsNotExist(err) {
+		return err
+	}
+	return mergePlist(path, map[string]any{"CAEnableMedina": false})
+}
 
 // seedManagedGlobalPrefs writes the managed global preferences a root needs, keeping any
 // values already set in /private/var/Managed Preferences/mobile/.GlobalPreferences.plist:
@@ -627,11 +683,15 @@ func checkDiskHeader(image string) error {
 // enabled makes launchd hold their MachServices while respawning them every 10 s, stalling
 // clients such as appstored (45 s SystemAppMigrator timeout) and generating crash loops
 // during boot. Labels the system has disabled itself are kept.
-func disableDaemons(dir string, watch bool) error { return disableDaemonsBut(dir, watch, false, nil) }
+func disableDaemons(dir string, watch bool) error { return disableDaemonsBut(dir, watch, nil) }
 
 // disableDaemonsBut leaves enabled the jobs a package's IOKit service brings back
 // (iokitsvc.go, restoredJobs).
-func disableDaemonsBut(dir string, watch, tv bool, restored map[string]bool) error {
+func disableDaemonsBut(dir string, watch bool, restored map[string]bool) error {
+	return disableSystemDaemons(dir, watch, false, false, restored)
+}
+
+func disableSystemDaemons(dir string, watch, tv, vision bool, restored map[string]bool) error {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
@@ -650,17 +710,16 @@ func disableDaemonsBut(dir string, watch, tv bool, restored map[string]bool) err
 	for _, label := range launchdReenabledLabels {
 		delete(disabled, label)
 	}
+	if vision {
+		// Restore the buffer service on roots prepared by the first preview.
+		delete(disabled, "com.apple.polarisd")
+	}
 	if watch {
 		// Older watch roots disabled healthlited because it requires a
 		// 125/3 Mach timebase. ikernel now scales host ticks to 24 MHz.
 		delete(disabled, "com.apple.healthlited")
 	}
-	if !watch && !tv {
-		for _, label := range iosAccountClients {
-			delete(disabled, label)
-		}
-	}
-	for _, label := range disabledLabels(watch, tv) {
+	for _, label := range systemDisabledLabels(watch, tv, vision) {
 		if restored[label] {
 			delete(disabled, label)
 			continue
@@ -927,6 +986,68 @@ func dataCmd(args []string) error {
 // ReplayKit otherwise asks for HEVC at the first sample, which the guest
 // cannot encode (AVFoundation -11834). Its SDR H.264 writer is available.
 // Keep explicit choices, and never make a bad override prevent a boot.
+// ensureTVNoAutoSleep seeds SleepTimeoutInSeconds=-1 in com.apple.PineBoard.plist when the key
+// is absent, preserving unrelated preferences, file permissions, guest metadata xattrs, and any
+// explicit sleep timeout chosen in Settings. Leaves malformed or non-dictionary preference files
+// untouched with a warning, skips HomeView (BreadBoard.app) roots, and rejects symlinks.
+func ensureTVNoAutoSleep(root string) error {
+	if _, err := os.Stat(filepath.Join(root, "System/Library/CoreServices/BreadBoard.app")); err == nil {
+		return nil
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	path := filepath.Join(root, "private/var/mobile/Library/Preferences/com.apple.PineBoard.plist")
+	doc := map[string]any{}
+	var info os.FileInfo
+	var xattrs map[string][]byte
+	linfo, lerr := os.Lstat(path)
+	if lerr == nil {
+		if linfo.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("refusing symlink at %s", path)
+		}
+		f, err := os.Open(path)
+		if err != nil {
+			return err
+		}
+		info, err = f.Stat()
+		if err != nil {
+			f.Close()
+			return err
+		}
+		xattrs = readGuestMetaXattrs(int(f.Fd()))
+		raw, err := io.ReadAll(f)
+		f.Close()
+		if err != nil {
+			return err
+		}
+		if _, err := plist.Unmarshal(raw, &doc); err != nil {
+			fmt.Fprintf(os.Stderr, "fwprep: skipping malformed %s: %v\n", path, err)
+			return nil
+		}
+		if doc == nil {
+			fmt.Fprintf(os.Stderr, "fwprep: skipping non-dictionary %s\n", path)
+			return nil
+		}
+		if _, exists := doc["SleepTimeoutInSeconds"]; exists {
+			return nil
+		}
+	} else if !errors.Is(lerr, os.ErrNotExist) {
+		return lerr
+	}
+	doc["SleepTimeoutInSeconds"] = -1
+	data, err := plist.Marshal(doc, plist.BinaryFormat)
+	if err != nil {
+		return err
+	}
+	if info != nil {
+		return writeFileAtomicWithXattrs(path, data, info.Mode().Perm(), xattrs)
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	return writeFileAtomic(path, data)
+}
+
 func seedScreenRecording(root string) {
 	if err := seedRecordingCodec(root); err != nil {
 		fmt.Fprintf(os.Stderr, "fwprep: cannot set the screen recording codec: %v\n", err)

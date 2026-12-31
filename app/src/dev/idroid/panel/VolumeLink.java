@@ -29,7 +29,6 @@ final class VolumeLink {
     private final String path;  // ikernel's socket, in this app's files directory
     private final Listener listener;
     private final Runnable onConnected;  // optional: the answer said before a record is read
-    private final VolumePoll poll;
     private final LinkedBlockingQueue<Float> outgoing = new LinkedBlockingQueue<>();
     private volatile boolean running = true;
     private volatile LocalSocket socket;
@@ -41,14 +40,9 @@ final class VolumeLink {
     }
 
     VolumeLink(String socketPath, Listener listener, Runnable onConnected) {
-        this(socketPath, listener, onConnected, null);
-    }
-
-    VolumeLink(String socketPath, Listener listener, Runnable onConnected, VolumePoll poll) {
         this.path = socketPath;
         this.listener = listener;
         this.onConnected = onConnected;
-        this.poll = poll;
     }
 
     /** The phone's media volume, 0..1: iOS's own follows it. */
@@ -63,7 +57,6 @@ final class VolumeLink {
 
     void stop() {
         running = false;
-        if (poll != null) poll.connected(false);
         LocalSocket s = socket;
         if (s != null) {
             try { s.close(); } catch (IOException ignored) { }
@@ -83,29 +76,23 @@ final class VolumeLink {
                 s.connect(new LocalSocketAddress(path, LocalSocketAddress.Namespace.FILESYSTEM));
                 attempt = 0;
                 socket = s;
-                if (!running) return;
                 outgoing.clear();  // a step of a link that went is not this link's
                 if (onConnected != null) onConnected.run();
-                if (poll != null) poll.connected(true);
-                if (!running) return;
                 w = new Thread(() -> write(s), "volume-link-out");
                 writer = w;
                 w.start();
                 DataInputStream in = new DataInputStream(new LocalSocketInput(s.getInputStream()));
-                java.nio.ByteBuffer b = java.nio.ByteBuffer.wrap(record).order(java.nio.ByteOrder.LITTLE_ENDIAN);
                 while (running) {
                     in.readFully(record);
-                    int magic = b.getInt(0);
-                    float volume = b.getFloat(4);
-                    if ((magic == MAGIC || magic == REPLAY) && volume >= 0 && volume <= 1 && running) {
-                        if (poll != null) poll.changed();
-                        listener.onVolume(volume, magic == REPLAY);
-                    }
+                    java.nio.ByteBuffer b = java.nio.ByteBuffer.wrap(record).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+                    int magic = b.getInt();
+                    float volume = b.getFloat();
+                    if (magic == MAGIC) listener.onVolume(volume, false);
+                    else if (magic == REPLAY) listener.onVolume(volume, true);
                 }
             } catch (IOException e) {
                 // Not up yet, or gone: try again.
             } finally {
-                if (poll != null) poll.connected(false);
                 socket = null;
                 if (w != null) {
                     if (writer == w) writer = null;
@@ -124,12 +111,11 @@ final class VolumeLink {
     private void write(LocalSocket s) {
         try {
             OutputStream out = s.getOutputStream();
-            java.nio.ByteBuffer b = java.nio.ByteBuffer.allocate(8).order(java.nio.ByteOrder.LITTLE_ENDIAN);
-            b.putInt(0, MAGIC);
             while (running && socket == s) {
                 Float v = outgoing.take();
                 if (!running || socket != s) break;
-                b.putFloat(4, v);
+                java.nio.ByteBuffer b = java.nio.ByteBuffer.allocate(8).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+                b.putInt(MAGIC).putFloat(v);
                 out.write(b.array());
                 out.flush();
             }

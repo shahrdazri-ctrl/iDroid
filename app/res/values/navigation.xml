@@ -15,7 +15,6 @@
     <string name="nav_enable_assist">Enable iOS AssistiveTouch</string>
     <string name="nav_control_hint">Tap for Control Center, hold for Notification Center</string>
     <string name="nav_title">Guest quick actions</string>
-    <string name="nav_detail">AssistiveTouch, Wi-Fi, location and guest controls</string>
     <string name="nav_button">Floating quick actions button</string>
     <string name="nav_button_detail">Tap to open guest quick actions. Hold to go Home in iOS. Drag to move the button.</string>
     <string name="nav_confirm_restart">Restart the current iOS guest?</string>
@@ -46,5 +45,5 @@
     <string name="companion_pip">Float</string>
     <string name="companion_pip_failed">Picture-in-picture is unavailable. Check the Android permission for iDroid.</string>
     <string name="companion_alarms">Sync new Apple Watch alarms</string>
-    <string name="companion_alarms_detail">Restart both systems and open both alarm lists. While connected, new one-time alarms sync time, switches and deletions. Stopping one during the first minute can stop both. Snooze stays local. Both may still ring after a disconnect.</string>
+    <string name="companion_alarms_detail">New one-time alarms stay in step while both are connected. After a restart, open the alarm list on each of them first. Stopping one in its first minute can stop both.</string>
 </resources>

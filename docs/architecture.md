@@ -241,8 +241,31 @@ benchmarking, and [docs/gpu/README.md](gpu/README.md) for driver workaround deep
 
 ## The Android app (`app/`)
 
-`app/` (package `dev.idroid.panel`, plain Java + JNI, built without Gradle via
+`app/` (package `dev.idroid.panel`, Java and Kotlin + JNI, built with Gradle by
 `scripts/build-apk.sh`):
+
+- **The app's own screens (`ui/`, `ScreenActivity.kt`).** The setup guide (`SetupActivity.kt`) and
+  the settings (`SettingsActivity.kt`) are Compose. `ui/` is the kit: `Theme.kt` (colours, Inter, text
+  sizes), `Page.kt` (a scrolling page under a glass header), `Guide.kt` (the pages of a guide),
+  `Settings.kt` (the rows), `Overlay.kt` (menus and alerts), `Controls.kt`, `Signs.kt` and
+  `Glass.kt`. A page says what is on it, as `Section`s of `SwitchItem`, `ChoiceItem`, `RowItem`,
+  `NoteItem` and `CustomItem`; the kit decides how they look. Only what floats over a page is glass, in
+  three grades (`GlassTier`): blurred and bent at the edge from Android 13, blurred on Android
+  12, solid before it and where the user turned blurs off or saves power.
+  `Dialogs.kt` is the same alert made of views, in a window of its own, so that it can also stand
+  over a running iOS.
+- **The setup guide (`SetupActivity.kt`, `Setup.java`).** Five pages: which system, the check of
+  the device and its GPU, Android's limits, the firmware, the first start. Each is made from one
+  snapshot of the state (`Seen`), read anew twice a second, and `settle` moves on from a page
+  that has nothing left to do: while a download runs it is the firmware's, and once the firmware
+  is installed the last one.
+- **The settings (`SettingsActivity.kt`, `SettingsPage.kt`, a class for each page).** A page tells
+  what is on it now as data (`sections()`), made anew at every change. The activity draws that,
+  and the search on the first page (`SettingsSearch.kt`) reads the same from every page. What
+  shuts systems down or deletes them is in `SystemActions.kt`.
+- **Settings that wait for a boot (`BootedSettings.java`).** `Kernel.boot` keeps what the settings
+  that iOS takes only as it boots were; the settings count those that differ now and offer the
+  restart. A new setting of that kind goes into `BootedSettings.now`.
 
 - **Display & input (`PanelView.java`, `DisplayLink.java`, `PanelLink.java`, `OrientationLockSync.java`).** Shows the
   panel full-screen under Android's hidden system bars and around camera cutouts (sized as
@@ -295,6 +318,19 @@ benchmarking, and [docs/gpu/README.md](gpu/README.md) for driver workaround deep
   Release modifiers before committing composed text.
   Closing the keyboard restores the previous layout. A manual layout change or loss of
   focus cancels pending text. The regular keyboard remains available without the agent.
+- **Desktop windows (Samsung DeX, Android's desktop on a monitor; `DesktopWindow.java`,
+  `DesktopShape.java`, `DesktopReshape.java`).** A desktop window is any window, not
+  picture-in-picture, on a display not the device's own (DeX or Android's desktop on a
+  monitor), split screen there included; on the device's own screen, split screen and a
+  phone's pop-up windows are not. A free-form window on the device's own screen (a tablet's
+  or a Googlebook's desktop windowing) is not one yet: Android has no public call for a
+  window's mode, and it has not been tried on such a device. Such a window opens in the
+  device's shape (an iPhone portrait; a Mac its panel's, the running Mac's or else the one
+  its next boot takes on that monitor, 16:9 when neither is known) unless the person resized
+  it before: an app may not resize its own window, but it may say where a new one opens, so
+  the first window is opened again shaped, through `DesktopReshape`'s task. Each device keeps
+  its own size (full screen, the size a window opened or arrived at, and the app's own shape
+  are not taken for one). iOS stays upright in it: the panel does not turn with the monitor.
 - **Mac shortcuts.** Tap **⌘** to show editing actions such as Select All, Copy, Undo
   and Save. **Full Screen** sends **⌃⌘F** to enter or leave full screen in supported apps.
   These use the foreground Mac app's keyboard shortcuts and its own clipboard.
@@ -391,13 +427,22 @@ benchmarking, and [docs/gpu/README.md](gpu/README.md) for driver workaround deep
   as XYZ, and `ikernel` reports them as ambient light events in colour space 1. True Tone
   follows them; without a colour sensor the light is taken for daylight and True Tone leaves
   the screen as it is.
-- **Display colour (`ColorTransform.java`).** The matrix CoreBrightness gives the display
-  for Night Shift and True Tone (`IOMobileFramebufferSetMatrix`, the framebuffer client's
-  selector 55) goes to clients of the panel link that ask for it ('IDCO', then 'IDCX'), and the
-  app sets it as SurfaceFlinger's colour transform on the panel's SurfaceView, which the GPU's
-  layer inherits. Some hardware composers take a layer's colour transform without applying
-  it, so while the matrix is not neutral the layer has a 1 px rounded corner, which has
-  SurfaceFlinger compose it itself.
+- **Display colour (`ColorTransform.java`, `gpu-host`).** The matrix CoreBrightness gives
+  the display for Night Shift and True Tone (`IOMobileFramebufferSetMatrix`, the framebuffer
+  client's selector 55) goes both to the GPU host (`kDisplayColor`) and to clients of the
+  panel link that ask for it ('IDCO', then 'IDCX'). When hardware rendering is active and the
+  app advertises `kDisplayDefersColor`, `gpu-host` stages the matrix on linear RGB inside
+  `reims-vgpu`'s display present pass (`RGFX_CMD_DISPLAY_COLOR`) for the next guest frame,
+  reports the baked matrix over the display link (`IDFC`), and tags frames with
+  `kDisplayColorApplied`. While the on-screen GPU frame matches the latest `IDCX` target,
+  `ColorTransform.java` stays neutral with zero corner radius so SurfaceFlinger keeps the GPU
+  layer on HWC hardware overlay; if `IDCX` changes while the screen is static (no new GPU
+  frame within 50 ms), `ColorTransform.java` applies the relative correction
+  ($M_{\text{target}} \cdot M_{\text{baked}}^{-1}$) on SurfaceFlinger until the next GPU frame
+  catches up. On CPU fallback (or older GPU hosts), `ColorTransform.java` sets SurfaceFlinger's
+  colour transform directly on the panel's SurfaceView with a 1 px rounded corner so hardware
+  composers that ignore layer colour transforms still show the tint via SurfaceFlinger
+  composition.
 - **Mac files (`IosFiles.java`).** Android's Files app and system file picker list **Mac Downloads**
   for an installed Mac. Open or save files there to work with the same files as Finder's
   **Downloads** folder, even when the Mac is off. Refresh or reopen a folder after changes
@@ -406,20 +451,21 @@ benchmarking, and [docs/gpu/README.md](gpu/README.md) for driver workaround deep
   fused (or GPS and network) provider's fixes go over the battery link, each with the time
   Android made it. `ikernel` keeps the latest in the shared arena and serves it as
   `net.idroid.location` only to a program signed with `dev.idroid.location.read`:
-  `idroid-location` (`guest/location`), which hands it to `locationd` as its simulated
+  `idroid-daemon` (`guest/daemon/`, embedding `guest/location/` on iOS/iPadOS; standalone
+  `idroid-location` on macOS), which hands it to `locationd` as its simulated
   location (CoreLocation's `CLSimulationManager`) and switches Location Services on once per
-  root. While a GPS accessory is connected, `idroid-location` stops its simulation so
+  root. While a GPS accessory is connected, the location bridge stops its simulation so
   `locationd` can use the receiver. It resumes from the latest Android fix two seconds after
   the last receiver disconnects, allowing a short reconnect. Apps still ask `locationd`,
   which answers as the user allowed each of them.
 - **Mobile signal (`CellularLink.java`).** iOS has no baseband here. Where the user turns this on,
   the phone's SIM cards (signal bars, carrier, network type) go over the battery link while
-  iDroid is in front, and `idroid-cellular` (`guest/cellular`) waits for each report in
+  iDroid is in front, and `idroid-daemon` (embedding `guest/cellular/`) waits for each report in
   `net.idroid.cellular` and publishes it as an override of iOS's status bar data
   (SystemStatus's `STStatusBarOverridesStatusDomainPublisher`). Only the status bar and Control
   Center's header change: CoreTelephony still reports no SIM card. SpringBoard keeps the
   overrides in `StatusBarOverrides.archive` over a restart, so `GuestFiles` deletes that before
-  each boot, and installs the daemon only while the setting is on.
+  each boot.
 - **Audio (`AudioLink.java`).** Plays speaker audio from the audio link through an Android
   `AudioTrack` while the app is on screen. iOS controls its own volume with the volume keys,
   and Android's media volume scales on top.
@@ -448,13 +494,27 @@ benchmarking, and [docs/gpu/README.md](gpu/README.md) for driver workaround deep
   processes launchd left behind end, and the panel says that iOS did not start or, where it had
   come up, that it stopped, with the log's last word on it. A companion watch goes on. Coming
   back to iDroid boots iOS.
+- **Unified guest daemon & bootstrap (`guest/daemon/`, `guest/hooks/`, `DaemonClient.java`).**
+  On iOS, iPadOS, and tvOS, a single root daemon `/usr/libexec/idroid-daemon` (`dev.idroid.daemon`,
+  aligned with `vphoned` + `IcliKit`) replaces the four legacy daemons (`idroid-installd`,
+  `idroid-dns`, `idroid-location`, `idroid-cellular`). It listens on
+  `/private/var/idroid/daemon.sock` (HTTP/WebSocket API), manages RootHide (default on
+  iOS/iPadOS/tvOS) and Rootless (deprecated, iOS/iPadOS) bootstraps in-place without
+  synthetic `launchd.plist` keys, loads bootstrap `Library/LaunchDaemons/*.plist` by real path,
+  and embeds the DNS, location, cellular, IPA inbox, Home Screen readiness, and orientation
+  lock bridges. Process-tree hook injection runs through `/usr/lib/launchdhook-idroid.dylib`
+  (loaded into PID 1 by `ikernel`) and `/usr/lib/SystemHook-idroid.dylib`.
+  RootHide's root and mobile come with a default password, and so does rootless's mobile (its
+  root is locked). The app looks for it in the bootstrap's `etc/master.passwd`
+  (`BootstrapAccounts.java`), warns before it starts such a system, and writes another one there;
+  the daemon makes the account databases again from that file as it starts, or at once on
+  `bootstrap.accounts`. A database has the time of the file it was made from. While one is older
+  than the file, the change is not in effect: Settings says so, and the daemon does not start SSH.
 - **IPA installer (`InstallActivity.java`, `Installer.java`, `guest/installer/`).** Sharing
   or opening an `.ipa` with iDroid ("Install in iOS") unpacks the `.app` into an inbox in
-  the root; the guest daemon `dev.idroid.installd` (`guest/installer/idroid-installd.m`)
-  checks the device executable and required embedded libraries, prepares the containers,
-  and rebuilds the app database after moving the bundle. If the previous main app is
-  still running, its replacement waits in the transaction directory. Only unencrypted
-  builds are supported. See [IPA testing](sideload-testing.md).
+  the root; `idroid-daemon` (embedding `guest/installer/idroid-installd.m`)
+  creates its containers, moves it in, and triggers an app database rebuild so it appears on
+  the last Home Screen page. Only unencrypted apps run (App Store downloads are encrypted).
 
 ### Bluetooth discovery, pairing and GATT
 
@@ -759,7 +819,8 @@ The panel maps the advertised services to a small ATT table on LE handle
 2, separate from the temporary Classic pairing handle. The socket carries
 one ATT packet per message. The bearer uses MTU 23 and supports reads,
 writes with response and notifications (up to 20 bytes per write or
-notification). Characteristic values come from Android GATT callbacks.
+notification). A value of 22 bytes or more is read in parts (Read Blob), all
+from one read of the peripheral. Characteristic values come from Android GATT callbacks.
 After a reconnect, cached accesses to reassigned handles and repeated
 service/characteristic UUID pairs require fresh discovery.
 The panel drops the client on loss of focus, disconnect, reset, a stalled
@@ -771,12 +832,6 @@ Darwin interface ioctls, routing sysctls and IOKit expose an Ethernet interface 
 at the same index (4) as NECP. `kernel/bsd_if.cpp` selects the source address with a
 UDP connect which sends no traffic. The panel writes the default network's IPv4
 addresses, masks, gateways and default route presence to `network-v4` beside the root.
-The flags also describe the transport, cost, host interface index and availability
-of an IPv6 unicast address and default route on that link. A connected UDP socket
-supplies the effective IPv4 MTU, capped at the virtual Ethernet MTU of 1500.
-The optional [`network-v6` snapshot](contracts/links.md#s23-lab-network-snapshots)
-records IPv6 sources, prefix lengths and next hops independently. This lets
-the guest report a routed interface when a cellular network supplies only IPv6.
 If the active source is absent (for example on a stacked 464XLAT link), the kernel
 queries Linux for that address and its route. A directly connected default route
 identifies the link itself and has no IPv4 gateway.
@@ -792,16 +847,11 @@ the app's network access:
 - Outbound access is enabled by default for every guest app and background service,
   including daemons started before an app is opened.
 - An NECP descriptor is readable while any client has an unread path result.
-  The process's epoll thread watches the panel's route snapshots through
-  inotify and checks the effective route again, even while clients are
+  The process's epoll thread watches the panel's atomic replacement of `network-v4`
+  through inotify and checks the effective IPv4 route again, even while clients are
   waiting. Its timer thread also checks every three seconds while clients exist,
-  as the file can outlive the panel. Changes to the source, gateway, MTU, transport,
-  cost, supported address families or DNS make the results unread again. The last
-  route can survive a brief handover for 15 seconds. Plaintext DNS servers are
-  withdrawn as soon as the live source or publisher no longer matches. The NECP
-  DNSAgent checks IPv4 and IPv6 sources separately. The app skips identical route
-  publications, while a DNS-only change in either family still wakes listeners.
-  Duplicates surviving a fork share the client and
+  as the file can outlive the panel. A change of the route (its availability or
+  the source address it selects) makes all their results unread again. Duplicates surviving a fork share the client and
   flow tables with the parent, along with the descriptor's readiness.
 - The process that adds an NECP client may hand it to another by its id, as `airplayd` hands
   the screen's stream to `avconferenced`: the parameters are kept in a table shared by all
@@ -814,35 +864,21 @@ the app's network access:
 - A socket's low-water marks (`SO_SNDLOWAT`, `SO_RCVLOWAT`) are kept as XNU keeps them, at
   most the buffer's size. Linux refuses to set the send mark, which `Network.framework` sets to
   a datagram's size when the datagram would block, before it waits to send it again.
-- On a matching dual-stack path or a stacked 464XLAT link with an effective IPv4
-  source, NECP checks IPv6 routing with a second datagram socket before reporting
-  IPv6 to the guest. The check sends no traffic. A link-local IPv6 address alone is
-  insufficient. On IPv6-only networks a matching source and default route
-  let configd publish an IPv6 service without inventing an IPv4 lease.
-- The optional `idroid-dns` daemon uses Android's resolver for IPv4 lookups. A
-  satisfied IPv6-capable NECP path enables A and AAAA results from a single Android
-  `getaddrinfo(AF_UNSPEC)` request for each DNS-SD lookup. This uses the app's
-  network, including Private DNS. The older IPv4-only operation stays available.
-  A negative Android response never falls through to plaintext DNS. If the Android
-  resolver socket is unreachable, the optional UDP fallback checks for a matching
-  live route and a host-published server list. An empty list disables the fallback.
-  On a dual-family request it sends A and AAAA on separate sockets with a single
-  deadline. Only a standalone host without the panel files uses `/etc/resolv.conf`.
-  The daemon answers
+- The optional `idroid-dns` daemon uses Android's resolver for IPv4 lookups. It answers
   `Network.framework` on `com.apple.dnssd.service`. For libc's `getaddrinfo`, it answers
   `mDNSResponder` on the guest's private UDP port `127.0.0.1:53`. It starts at boot so a
   libc lookup can be the first request. If the private UDP listener fails to start,
   the daemon retries it every 10 seconds while continuing to serve DNS-SD over XPC.
-- Once that socket is listening, the daemon publishes `en0`'s IPv4, IPv6 and DNS service keys
+- Once that socket is listening, the daemon publishes `en0`'s IPv4 and DNS service keys
   in configd's store. On iOS it also publishes the real en0 service's enabled proxy
   settings from `preferences.plist` to `State:/Network/Global/Proxies` for CFNetwork.
   When the user clears the proxy, `fwprep` mirrors the disabled dictionary to the
   synthetic service and `idroid-dns` removes the global key. A failed read or invalid
   service order leaves the previous value in place. The daemon's entitlement allows
-  writes to those four specific keys. With a gateway, configd can select the primary service. On a
+  writes to all three keys. With a gateway, configd can select the primary service. On a
   direct route, the daemon publishes a supplemental resolver matching the root domain. It
-  checks the link, IP, DNS and proxy keys every 10 seconds, including after a configd
-  restart. Proxy publication is independent of IP and DNS publication. The macOS daemon
+  checks the link, IPv4, DNS and proxy keys every 10 seconds, including after a configd
+  restart. Proxy publication is independent of IPv4/DNS publication. The macOS daemon
   leaves proxy management to macOS.
 - Listening sockets accept connections from the device itself only (loopback), so firmware
   services that bind every interface (`lockdownd`, remote pairing) are not exposed on the
@@ -856,20 +892,13 @@ the app's network access:
   addresses and ports stay the host's. Such a socket cannot reach the network outside, and
   only its socket-level options apply. Run `IDROID_TARGET=app scripts/test-guest.sh loopdgram`
   on Android. Some devices deny the adb shell user filesystem socket binds.
-- [`connectx(2)`](https://keith.github.io/xcode-man-pages/connectx.2.html)
-  accepts an initial vector on Internet sockets. A completed connection uses
-  one ordinary send and reports the bytes queued. A pending nonblocking
-  connection returns `EINPROGRESS` and zero bytes queued, leaving the caller
-  to send the data after the socket becomes writable. The kernel does not
-  implement TCP Fast Open or defer a connection until a later write.
 - WebKit Networking falls back to TCP for HTTPS: IPv4 UDP port 443 attempts via `connectx`
   return `ENETUNREACH` because QUIC path migration requires NECP flow registrations not yet
   implemented in `ikernel`.
 
 In launcher Settings for an iPhone or iPad, **Network diagnostics** first shows
 Android's validation and VPN state. Only **Run check** asks the running guest's
-`idroid-installd` to check for a usable IPv4 or IPv6 address on `en0`,
-resolve `example.com.` with libc across both address families and
+`idroid-installd` to check IPv4 on `en0`, resolve `example.com.` with libc and
 send a single HTTPS HEAD to `https://example.com/` even if libc returns no address.
 URLSession can resolve independently. A lookup taking ten seconds or more still
 ends the check before HTTPS. The session uses no cookies,
@@ -883,7 +912,7 @@ To check DNS on a booted test system, build `tests/guest/dnslookup.c` with
 a one-boot launchd job like the one in `scripts/test-audio.sh`, with arguments
 `/usr/local/bin/dnslookup example.com. 20`. The last argument delays the test by
 20 seconds for configd. With network access it should print an IPv4 address and
-`done`. It calls libc first, then checks the local DNS server's localhost AAAA answer
+`done`. It calls libc first, then checks the local DNS server's empty AAAA answer
 and malformed names. A standalone guest does not run the system daemons.
 
 ## Host links (panel & audio)
@@ -929,7 +958,9 @@ and malformed names. A standalone guest does not run the system daemons.
 | `tools/` | `panel.py` (panel and audio link client), `display-relay.c`, `gen_logo.py`, `gen_mig_names.py`, `gen_trap_names.py` |
 | `guest/airplay/` | VideoToolbox encoder plug-in (`H264H7.videoencoder`) for AirPlay HEVC mirroring and `ftvc` (H.264, AirPlay and CarPlay) ([guest/airplay/README.md](../guest/airplay/README.md), `scripts/build-airplay.sh`) |
 | `guest/audio/` | speaker and actuator driver loaded by iOS's audio server (built with the iOS SDK, `arm64e`) |
-| `guest/dns/` | Android DNS bridge (`idroid-dns`) for libc and `Network.framework` (`scripts/build-dns.sh`) |
+| `guest/daemon/` | unified root guest daemon (`idroid-daemon`) for iOS, iPadOS, and tvOS: HTTP/WebSocket RPC API, Irisin RootHide/Rootless bootstrap management, and embedded DNS/location/cellular/installer bridges (`scripts/build-daemon.sh`) |
+| `guest/hooks/` | `launchdhook-idroid.dylib` and `SystemHook-idroid.dylib` for PID 1 / process-tree hook injection, RootHide loader links, and `kern.idroid.tweaks`-gated tweak loading (`scripts/build-hooks.sh`) |
+| `guest/dns/` | IPv4 DNS bridge (`idroid-dns-mac` standalone on macOS, embedded in `idroid-daemon` on iOS/tvOS; `scripts/build-dns.sh`) |
 | `guest/gamepad/` | GameController HID feedback plugin (haptics, lights, sensors) (`scripts/build-gamepad.sh`) |
 | `guest/installer/` | IPA installer daemon inside iOS (`scripts/build-installer.sh`) |
 | `guest/carplay/` | [Wireless CarPlay](../guest/carplay/README.md) `ftvc` display encoder helpers (built into `H264H7.videoencoder` by `scripts/build-airplay.sh`) |
@@ -939,10 +970,10 @@ and malformed names. A standalone guest does not run the system daemons.
 | `guest/location/` | location daemon: the host's fixes to `locationd` as a simulated location (`scripts/build-location.sh`) |
 | `guest/airdrop/` | AirDrop window adapter: collects what the share sheet shares and hands it to Android's Quick Share through `GuestAirDrop` (`scripts/build-installer.sh`) |
 | `guest/maps/` | Maps widget snapshot adapter: MapKit draws in-process so Home Screen widgets are not a black surface (`scripts/build-installer.sh`) |
-| `guest/panel/` | Core Motion plugin that publishes Android sensor samples to iOS (`idroid-sensors.dylib`), and what SpringBoard draws on a screen that no iPhone has: the status bar and Dynamic Island in line with the camera hole, the Home Screen's layout and icon editing (`idroid-status-bar.dylib`) (`scripts/build-installer.sh`) |
+| `guest/panel/` | Core Motion plugin that publishes Android sensor samples to iOS (`idroid-sensors.dylib`), and what SpringBoard draws on a screen that no iPhone has: the status bar and Dynamic Island in line with the camera hole, the Home Screen's layout, icon editing, and the icon and widget views it keeps while its pages move (`idroid-status-bar.dylib`) (`scripts/build-installer.sh`) |
 | `guest/share/` | IPA share sheet, Install app, and read-only Android folder in Files (`scripts/build-installer.sh`) |
 | `gpu/` | hardware rendering: `gpu-host`, patches to `reims-vgpu` and `metal2vulkan`, Metal bundle compat stubs, device records, tests & perf scripts ([gpu/README.md](../gpu/README.md)) |
-| `app/` | the Android app (`dev.idroid.panel`, plain Java + JNI) |
+| `app/` | the Android app (`dev.idroid.panel`, Java and Kotlin + JNI) |
 | `scripts/` | build, run, boot, demo, test, and symbolication scripts; `device.sh` defines `IDROID_TARGET` (`shell`, `app` or `local`) |
 | `tests/guest/` | self-checking test programs that run as iOS processes (built with the iOS SDK, `arm64e`) |
 | `tests/host/` | tests of `ikernel`'s own parts, run on the device |

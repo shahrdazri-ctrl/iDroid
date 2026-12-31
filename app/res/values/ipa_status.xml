@@ -1,7 +1,6 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <resources>
     <string name="ipa_history">IPA installation history</string>
-    <string name="ipa_history_detail">Progress, registration and rollback results</string>
     <string name="ipa_status_error">Unable to save the installation status.</string>
     <string name="ipa_none">No installations in this environment yet.</string>
     <string name="ipa_note">Registration does not verify the first launch. You can close this panel while installation continues.</string>
@@ -26,18 +25,8 @@
     <string name="ipa_interrupted_reason">Installation was interrupted.</string>
     <string name="ipa_bad_executable">The app executable is missing or incomplete.</string>
     <string name="ipa_no_arm64">This app lacks ARM64 support. Select an ARM64 build.</string>
-    <string name="ipa_store_encrypted">This app requires App Store authorization. Choose an unencrypted iOS device build from the developer.</string>
+    <string name="ipa_store_encrypted">The App Store encrypted this app. Select an unencrypted build from the developer.</string>
     <string name="ipa_bad_info">The app metadata in Info.plist is missing or invalid.</string>
     <string name="ipa_bad_payload">Payload must contain exactly one app.</string>
     <string name="ipa_no_receipt">Installation result unavailable. Check the Home Screen.</string>
-    <string name="ipa_wrong_type">The main file is not an executable. Choose a complete app build.</string>
-    <string name="ipa_wrong_platform">Choose an ARM64 build for a physical iPhone or iPad.</string>
-    <string name="ipa_newer">This app needs a newer system. Try an earlier app version.</string>
-    <string name="ipa_missing_framework">A required framework is missing. Request a complete IPA from the developer.</string>
-    <string name="ipa_copying">Reading the IPA from the file provider</string>
-    <string name="ipa_copied">%1$s copied to temporary storage</string>
-    <string name="ipa_invalid_library">A required library is invalid. Request a complete device build from the developer.</string>
-    <string name="ipa_library_limit">The installer could not finish checking the required libraries.</string>
-    <string name="ipa_awaiting_exit">Close the app in the iOS app switcher. The update will continue automatically.</string>
-    <string name="ipa_process_check">Cannot check whether the app is running. Retry the update.</string>
 </resources>

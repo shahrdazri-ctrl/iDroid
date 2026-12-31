@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The separate Settings task keeps both shortcuts from restarting the guest. -->
+<!-- The launcher's menu on the app's icon (a long press): the settings (SettingsActivity). -->
 <shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
     <shortcut
         android:shortcutId="settings"
@@ -9,17 +9,6 @@
         android:shortcutLongLabel="@string/settings_title">
         <intent
             android:action="android.intent.action.VIEW"
-            android:targetPackage="dev.shahrdazri.s23lab"
-            android:targetClass="dev.idroid.panel.SettingsActivity" />
-    </shortcut>
-    <shortcut
-        android:shortcutId="catalog"
-        android:enabled="true"
-        android:icon="@drawable/ic_shortcut_catalog"
-        android:shortcutShortLabel="@string/catalog_short"
-        android:shortcutLongLabel="@string/catalog_title">
-        <intent
-            android:action="dev.shahrdazri.s23lab.CATALOG"
             android:targetPackage="dev.shahrdazri.s23lab"
             android:targetClass="dev.idroid.panel.SettingsActivity" />
     </shortcut>

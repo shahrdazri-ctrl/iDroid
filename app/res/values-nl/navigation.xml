@@ -15,7 +15,6 @@
     <string name="nav_enable_assist">iOS AssistiveTouch inschakelen</string>
     <string name="nav_control_hint">Tik voor Control Center, houd ingedrukt voor Berichtencentrum</string>
     <string name="nav_title">Snelle gastacties</string>
-    <string name="nav_detail">AssistiveTouch, Wi-Fi, locatie en gastbediening</string>
     <string name="nav_button">Zwevende knop voor snelle acties</string>
     <string name="nav_button_detail">Tik om snelle gastacties te openen. Houd ingedrukt om naar het beginscherm in iOS te gaan. Sleep om de knop te verplaatsen.</string>
     <string name="nav_confirm_restart">Het huidige iOS-gastsysteem herstarten?</string>

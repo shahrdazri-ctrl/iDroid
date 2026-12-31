@@ -57,7 +57,7 @@ class Installer(unittest.TestCase):
         adb.write_text("""#!/bin/sh
 case "$4" in
   "su -c true") exit 1 ;;
-  "run-as dev.shahrdazri.s23lab true") exit 0 ;;
+  "run-as dev.idroid.panel true") exit 0 ;;
   *) cat > "$OUTPUT" ;;
 esac
 """)
@@ -128,18 +128,6 @@ class Staging(Installer):
         return subprocess.run([sys.executable, INSTALL.with_name("ipa-preflight.py"),
                                self.ipa, *args], capture_output=True, text=True)
 
-    def test_broken_widget_warns_without_blocking_parent(self):
-        root = "Payload/Demo.app/PlugIns/Widget.appex/"
-        info = plistlib.dumps(dict(CFBundleExecutable="Widget"))
-        self.write_ipa([(root + "Info.plist", info)])
-        result = self.preflight()
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("warning: incomplete or incompatible extension", result.stderr)
-        self.write_ipa([(root + "Info.plist", info), (root + "Widget", thin())])
-        result = self.preflight()
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertNotIn("warning:", result.stderr)
-
     def test_usage_without_arguments(self):
         result = subprocess.run([sys.executable, INSTALL.with_name("ipa-preflight.py")],
                                 capture_output=True, text=True)
@@ -193,31 +181,6 @@ class Staging(Installer):
         info.create_system = 3
         info.external_attr = (stat.S_IFLNK | 0o777) << 16
         return info
-
-    def test_required_and_weak_frameworks(self):
-        def image(cmd, prefix):
-            name = prefix + b"/DemoKit.framework/DemoKit\0"
-            name += bytes(-len(name) % 8)
-            size = len(name) + 24
-            return (struct.pack("<8I", 0xFEEDFACF, ARM64, 0, MH_EXECUTE, 1, size, 0, 0)
-                    + struct.pack("<6I", cmd, size, 24, 0, 0, 0) + name)
-
-        for prefix in (b"@executable_path/Frameworks", b"@loader_path/Frameworks"):
-            required = image(12, prefix)
-            self.write_ipa(executable=required)
-            result = self.preflight()
-            self.assertEqual(result.returncode, 3, result.stderr)
-            self.assertIn("DemoKit", result.stderr)
-            self.write_ipa(executable=image(0x80000018, prefix))
-            self.assertEqual(self.preflight().returncode, 0)
-            root = "Payload/Demo.app/Frameworks/DemoKit.framework/"
-            self.write_ipa([(self.link(root + "DemoKit"), b"Versions/A/DemoKit"),
-                            (root + "Versions/A/DemoKit", thin(filetype=MH_DYLIB))], executable=required)
-            self.assertEqual(self.preflight().returncode, 0)
-        self.write_ipa(executable=image(12, b"@rpath"))
-        result = self.preflight()
-        self.assertEqual(result.returncode, 0)
-        self.assertIn("check run paths", result.stderr)
 
     def test_normalized_payload(self):
         executable = zipfile.ZipInfo("Payload/Demo.app/Resources/tool")
@@ -554,15 +517,6 @@ class Preflight(unittest.TestCase):
         self.check(thin(), 77)
         self.check(fat((ARM, bytes(28)), (ARM64, thin())), 77, plistlib.FMT_XML)
 
-    def test_device_version(self):
-        def build(platform, major):
-            return (struct.pack("<8I", 0xFEEDFACF, ARM64, 0, MH_EXECUTE, 1, 24, 0, 0)
-                    + struct.pack("<6I", 0x32, 24, platform, major << 16, 0, 0))
-        self.check(build(2, 16), 77)
-        self.check(build(7, 16), 4)
-        self.check(build(2, 99), 4)
-        self.check(fat((ARM64, build(2, 16)), (ARM64, build(7, 16))), 77)
-
     def test_encrypted(self):
         self.check(thin(1), 2)
         self.check(thin(1, 0x21), 2)
@@ -586,14 +540,91 @@ class Preflight(unittest.TestCase):
         self.check(arm, 4)
         self.check(fat((ARM, arm)), 4)
 
-    def test_overlapping_arm64(self):
-        image = bytearray(fat((ARM64, thin()), (ARM64, thin())))
-        image[36:40] = image[16:20]
-        self.check(bytes(image), 1)
-
     def test_truncated(self):
         self.check(thin()[:-1], 1)
         self.check(fat((ARM64, thin()))[:-1], 1)
+
+
+class DeviceSelection(unittest.TestCase):
+    def run_for_device(self, script_path, device, init_dirs=("root", "pad/root", "tv/root")):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            files = root / "files"
+            files.mkdir()
+            for rel in init_dirs:
+                (files / rel).mkdir(parents=True)
+            if device is not None:
+                (files / "device").write_bytes(device)
+            # Fake adb runs the decoded run-as script inside the temp directory
+            # instead of touching a device, mapping `files` to the temp copy.
+            adb = root / "adb"
+            adb.write_text("""#!/bin/sh
+case "$4" in
+  "su -c true") exit 1 ;;
+  "run-as dev.idroid.panel true") exit 0 ;;
+  "run-as dev.idroid.panel sh -c "*)
+    cmd="${4#run-as dev.idroid.panel sh -c }"
+    cmd="${cmd#\\'}"
+    cmd="${cmd%\\'}"
+    (cd "$FAKE_HOME" && sh -c "$cmd")
+    ;;
+  *) exit 99 ;;
+esac
+""")
+            adb.chmod(0o755)
+            ipa = root / "Demo.ipa"
+            with zipfile.ZipFile(ipa, "w") as archive:
+                info = dict(CFBundleIdentifier="dev.demo", CFBundleVersion="1", CFBundleExecutable="Demo")
+                archive.writestr("Payload/Demo.app/Info.plist", plistlib.dumps(info))
+                archive.writestr("Payload/Demo.app/Demo", thin())
+            env = dict(os.environ, PATH=str(root) + os.pathsep + os.environ["PATH"],
+                       ANDROID_SERIAL="test", FAKE_HOME=str(root))
+            result = subprocess.run(["bash", script_path, ipa], env=env, capture_output=True, text=True)
+            entries = {
+                rel: sorted(p.name for p in (files / rel / "private/var/mobile/Media/iDroidInbox").iterdir())
+                if (files / rel / "private/var/mobile/Media/iDroidInbox").is_dir() else []
+                for rel in ("root", "pad/root", "tv/root")
+            }
+            return result, entries
+
+    def test_supported_devices_route_to_matching_inbox(self):
+        for model, target in [
+            (None, "root"),
+            (b"iPhone14,7\n", "root"),
+            (b"  \tiPad14,1\r\n", "pad/root"),
+            (b"AppleTV14,1\r\n", "tv/root"),
+            (b" \r\n\t ", "root"),
+        ]:
+            with self.subTest(model=model):
+                res, entries = self.run_for_device(INSTALL, model)
+                self.assertEqual(res.returncode, 0, res.stderr)
+                for rel, items in entries.items():
+                    self.assertEqual(len(items), 1 if rel == target else 0, (rel, items))
+
+    def test_apple_tv_does_not_fall_back_to_phone_root(self):
+        res, entries = self.run_for_device(INSTALL, b"AppleTV14,1\n", init_dirs=("root",))
+        self.assertEqual(res.returncode, 1, res.stderr)
+        self.assertIn("iDroid root is not initialized yet", res.stderr)
+        self.assertEqual(entries["root"], [])
+
+    def test_unsupported_and_unknown_devices_are_rejected(self):
+        for model in (b"MacBookAir10,1\n", b"Watch7,1\n", b"HomeAccessory17,1\n"):
+            with self.subTest(model=model):
+                res, entries = self.run_for_device(INSTALL, model)
+                self.assertEqual(res.returncode, 1, res.stderr)
+                self.assertIn("does not support IPA installs", res.stderr)
+                self.assertEqual(entries, {"root": [], "pad/root": [], "tv/root": []})
+        for model, expected in [
+            (b"Unknown99,1\n", "unknown selected device: Unknown99,1"),
+            (b"iPad 14,1\n", "unknown selected device: iPad 14,1"),
+            (b"iPhone\t14,7\n", "unknown selected device: iPhone 14,7"),
+            (b"AppleTV\n14,1\n", "unknown selected device: AppleTV 14,1"),
+        ]:
+            with self.subTest(model=model):
+                res, entries = self.run_for_device(INSTALL, model)
+                self.assertEqual(res.returncode, 1, res.stderr)
+                self.assertIn(expected, res.stderr)
+                self.assertEqual(entries, {"root": [], "pad/root": [], "tv/root": []})
 
 
 if __name__ == "__main__":

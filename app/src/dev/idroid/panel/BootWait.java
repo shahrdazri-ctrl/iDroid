@@ -3,6 +3,7 @@ package dev.idroid.panel;
 
 import java.io.File;
 import java.io.IOException;
+import java.io.RandomAccessFile;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.concurrent.TimeUnit;
@@ -30,6 +31,18 @@ final class BootWait {
         return null;
     }
 
+    // One automatic restart per device in three minutes. A second crash must
+    // leave the failure visible even if the replacement boot never showed a frame.
+    static final class DisplayRecovery {
+        private long retryAt;
+
+        boolean restart(long now) {
+            if (now < retryAt) return false;
+            retryAt = now + 180_000;
+            return true;
+        }
+    }
+
     // Without a launchd identity we can only probe the panel. It can disappear
     // several seconds before launchd calls reboot(), or come back on its own.
     static final class PanelLoss {
@@ -49,6 +62,29 @@ final class BootWait {
     /** Short boot helpers can finish well inside Android's 100 ms timed Process.waitFor poll. */
     static boolean exited(Process p, int seconds) throws InterruptedException {
         return await(p, seconds, null);
+    }
+
+    // Follow only this host's append-only output. Bound each poll, keeping enough
+    // overlap for an ASCII marker split across writes or the 64 KiB read boundary.
+    static BooleanSupplier logMarker(File log, long from, String marker) {
+        return new BooleanSupplier() {
+            long checked = from;
+
+            public boolean getAsBoolean() {
+                long end = log.length();
+                if (end <= checked) return false;
+                long start = Math.max(from, checked - marker.length() + 1);
+                try (RandomAccessFile r = new RandomAccessFile(log, "r")) {
+                    r.seek(start);
+                    byte[] bytes = new byte[(int) Math.min(end - start, 65536)];
+                    r.readFully(bytes);
+                    checked = start + bytes.length;
+                    return new String(bytes, StandardCharsets.ISO_8859_1).contains(marker);
+                } catch (IOException e) {
+                    return false;
+                }
+            }
+        };
     }
 
     // For fwprep, wait for exit. For gpu-host, wait for its own readiness line while

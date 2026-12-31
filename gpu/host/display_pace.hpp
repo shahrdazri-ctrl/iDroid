@@ -10,7 +10,6 @@
 #pragma once
 
 #include <algorithm>
-#include <array>
 #include <chrono>
 #include <condition_variable>
 #include <cstdint>
@@ -48,18 +47,10 @@ class DisplayPace {
     {
       std::lock_guard<std::mutex> hold(lock_);
       if (live_period_ns_ == live_period_ns) return;
-      // Only queued work can have a deadline that needs recalculating.
-      wake = !pending_.empty();
+      // Wake any waiter on rate change (recovery, link clear, or step-down/up).
+      wake = true;
       live_period_ns_ = live_period_ns;
-      if (live_period_ns_ <= 0) {
-        last_release_ = {};
-        guest_period_ns_ = 0;
-      } else if (active_ && release_fn_ && is_throttled(guest_period_ns_, live_period_ns_)) {
-        // On a live rate drop (for example 120 to 60 Hz), let the display
-        // reader start the timer thread before the next swap needs it.
-        // A panel that keeps up with the guest needs no worker.
-        ensure_worker_locked();
-      }
+      if (live_period_ns_ <= 0) last_release_ = {};
     }
     if (wake) changed_.notify_all();
   }
@@ -72,7 +63,6 @@ class DisplayPace {
       active_ = active;
       if (!active_) {
         last_release_ = {};
-        guest_period_ns_ = 0;
         wake = true;
       }
     }
@@ -89,7 +79,6 @@ class DisplayPace {
   bool defer_release(uint64_t guest_period_ns, uint64_t name, uint64_t value) {
     const int64_t guest_ns = static_cast<int64_t>(guest_period_ns);
     std::unique_lock<std::mutex> hold(lock_);
-    if (active_) guest_period_ns_ = guest_ns;
     if (closing_.count(name)) {
       changed_.wait(hold, [this, name] { return !name_in_flight_locked(name); });
       return false;
@@ -121,11 +110,9 @@ class DisplayPace {
         return false;
       }
     }
-    const bool was_empty = pending_.empty();
     pending_.push_back({guest_ns, name, value});
     ensure_worker_locked();
-    // Appending behind an earlier release cannot bring its deadline forward.
-    if (was_empty) changed_.notify_all();
+    changed_.notify_all();
     return true;
   }
 
@@ -191,8 +178,7 @@ class DisplayPace {
     return false;
   }
 
-  template <class Batch>
-  void emit_locked(std::unique_lock<std::mutex>& hold, const Batch& items) {
+  void emit_locked(std::unique_lock<std::mutex>& hold, const std::vector<Item>& items) {
     const ReleaseFn fn = release_fn_;
     void* const ctx = release_ctx_;
     if (!fn || items.empty()) return;
@@ -252,7 +238,8 @@ class DisplayPace {
         } else {
           last_release_ += period;
         }
-        emit_locked(hold, std::array<Item, 1>{front});
+        std::vector<Item> one = {front};
+        emit_locked(hold, one);
       } else {
         changed_.wait_until(hold, due);
       }
@@ -265,7 +252,6 @@ class DisplayPace {
   void* release_ctx_ = nullptr;
   AdmitFn admit_fn_ = nullptr;
   int64_t live_period_ns_ = 0;
-  int64_t guest_period_ns_ = 0;
   bool active_ = false;
   bool stop_ = false;
   int in_flight_ = 0;

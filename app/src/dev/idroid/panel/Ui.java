@@ -14,8 +14,6 @@ import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
-import android.view.accessibility.AccessibilityEvent;
-import android.view.accessibility.AccessibilityNodeInfo;
 import android.widget.Button;
 import android.widget.CompoundButton;
 import android.widget.FrameLayout;
@@ -23,20 +21,13 @@ import android.widget.ImageButton;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
-import android.widget.ScrollView;
 import android.widget.Switch;
 import android.widget.TextView;
 
 /**
- * The one card-and-row kit the settings and the first-run guide are built from, so that a
- * new setting or a new step looks like every other. Colours come from res/values/colors.xml
- * and the sizes below; nothing here draws a colour of its own.
- *
- * The pieces the two screens share: a card of rows ({@link #card}), a row ({@link #row}),
- * a line of a check ({@link #check}), a block of code ({@link #code}), a button
- * ({@link #button}), and a bar of progress ({@link #progress}). The first-run guide's own
- * layout helpers ({@link #text}, {@link #paragraph}, {@link #label}) ride along, because the
- * guide is nothing but these.
+ * The one card-and-row kit those settings are built from that are not Compose's yet (ui/), so
+ * that a new one looks like every other. Colours come from res/values/colors.xml and the sizes
+ * below; nothing here draws a colour of its own.
  */
 final class Ui {
     final Activity a;
@@ -122,17 +113,6 @@ final class Ui {
         t.setTextColor(color);
         t.setLineSpacing(0, 1.15f);
         parent.addView(t);
-        return t;
-    }
-
-    /** A line of the guide's prose, spaced from what is above it by {@code top}. */
-    TextView text(LinearLayout parent, CharSequence s, float sp, int color, int top) {
-        TextView t = new TextView(a);
-        t.setText(words(s));
-        t.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp);
-        t.setTextColor(color);
-        t.setLineSpacing(0, 1.2f);
-        parent.addView(t, wrap(top));
         return t;
     }
 
@@ -374,21 +354,12 @@ final class Ui {
         t.setPadding(dp(16), dp(6), dp(16), dp(4));
     }
 
-    /** The verdict of a check row, named independently of any palette colour. */
-    enum Verdict { OK, WARN, ERROR, INFO }
-
-    /**
-     * A line of a check: a typographic mark for the verdict, the label, and the finding.
-     * The glyph follows {@code verdict}, never the colour: info and ok share a palette
-     * value, so deriving the mark from the colour would show a success tick for a step
-     * that is still to do.
-     */
-    void check(LinearLayout body, CharSequence label, String finding, int color, Verdict verdict) {
+    /** A line of a check: a mark in the colour of the verdict, what was checked, the finding. */
+    void check(LinearLayout body, CharSequence label, String finding, int color) {
         LinearLayout row = new LinearLayout(a);
         row.setTag("setting:" + label);
         TextView mark = new TextView(a);
-        mark.setText(verdict == Verdict.OK ? "✓" : verdict == Verdict.ERROR ? "✕"
-                : verdict == Verdict.WARN ? "!" : "i");
+        mark.setText(color == ok ? "✓" : color == error ? "✕" : "!");
         mark.setTextColor(color);
         mark.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18);
         mark.setTypeface(Typeface.DEFAULT_BOLD);
@@ -404,19 +375,11 @@ final class Ui {
         words.addView(l);
         TextView f = new TextView(a);
         f.setText(words(finding));
-        f.setTextColor(verdict == Verdict.OK ? textSecondary : color);
+        f.setTextColor(color == ok ? textSecondary : color);
         f.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
         words.addView(f);
         row.addView(words, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
         body.addView(row, wrap(dp(16)));
-    }
-
-    /** Colour-only overload, kept for callers that pass a verdict colour: the glyph
-     *  follows the colour exactly as before (ok/error are unambiguous), and every other
-     *  colour reads as a warning. New callers should pass an explicit {@link Verdict}. */
-    void check(LinearLayout body, CharSequence label, String finding, int color) {
-        check(body, label, finding, color,
-                color == ok ? Verdict.OK : color == error ? Verdict.ERROR : Verdict.WARN);
     }
 
     /**
@@ -437,24 +400,6 @@ final class Ui {
         addRowToGroup(group, r);
     }
 
-    /** A block of code: monospaced, selectable, on the card's own colour. */
-    TextView code(LinearLayout parent, String s) {
-        TextView t = new TextView(a);
-        t.setText(s);
-        t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
-        t.setTextColor(textPrimary);
-        t.setLineSpacing(0, 1.2f);
-        t.setTypeface(Typeface.MONOSPACE);
-        t.setTextIsSelectable(true);
-        GradientDrawable bgDrawable = new GradientDrawable();
-        bgDrawable.setColor(card);
-        bgDrawable.setCornerRadius(dp(8));
-        t.setBackground(bgDrawable);
-        t.setPadding(dp(12), dp(10), dp(12), dp(10));
-        parent.addView(t, wrap(dp(12)));
-        return t;
-    }
-
     /** A bar of progress, from 0 to 1000 (a permille), added to {@code parent}. */
     ProgressBar progress(LinearLayout parent, int top) {
         ProgressBar p = new ProgressBar(a, null, android.R.attr.progressBarStyleHorizontal);
@@ -465,7 +410,7 @@ final class Ui {
         return p;
     }
 
-    // ---- buttons (the guide's own) ----
+    // ---- buttons ----
 
     /** A secondary button: the card's colour, the accent's words. */
     Button button(LinearLayout parent, String label, View.OnClickListener click) {
@@ -483,19 +428,12 @@ final class Ui {
         return b;
     }
 
-    /** The guide's forward button: filled with the accent. */
+    /** The one that goes on: filled with the accent. */
     void primary(Button b) {
         b.setAllCaps(false);
         b.setBackgroundTintList(ColorStateList.valueOf(accent));
         b.setTextColor(onAccent);
         b.setMinWidth(dp(120));
-    }
-
-    /** The guide's back button: flat, in the secondary grey. */
-    void flat(Button b) {
-        b.setAllCaps(false);
-        b.setBackgroundTintList(ColorStateList.valueOf(bg));
-        b.setTextColor(textSecondary);
     }
 
     // ---- the pieces both screens reach for ----
@@ -566,151 +504,10 @@ final class Ui {
         return bgDrawable;
     }
 
-    /**
-     * Native Android centered single-choice dialog with left RadioButtons and a right-aligned
-     * borderless cancel action.
-     */
+    /** Asks for one of {@code labels}, of which {@code checked} is in effect. */
     android.app.Dialog choose(CharSequence title, String[] labels, int checked, ChoiceChoice picked) {
-        final android.app.Dialog dialog = new android.app.Dialog(a, R.style.Idroid_Dialog_Transparent);
-        dialog.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE);
-        dialog.setCanceledOnTouchOutside(true);
-
-        FrameLayout wrap = new FrameLayout(a);
-        wrap.setPadding(dp(24), dp(24), dp(24), dp(24));
-
-        LinearLayout cardBox = new LinearLayout(a);
-        cardBox.setOrientation(LinearLayout.VERTICAL);
-        GradientDrawable cardBg = new GradientDrawable();
-        cardBg.setColor(card);
-        cardBg.setCornerRadius(dp(24));
-        cardBox.setBackground(cardBg);
-        cardBox.setClipToOutline(true);
-        cardBox.setPadding(0, dp(20), 0, dp(12));
-
-        if (title != null && title.length() > 0) {
-            TextView head = new TextView(a);
-            head.setText(title);
-            head.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20);
-            head.setTextColor(textPrimary);
-            head.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-            head.setGravity(Gravity.START);
-            head.setPadding(dp(24), 0, dp(24), dp(12));
-            cardBox.addView(head);
-        }
-
-        ScrollView choices = new ScrollView(a);
-        choices.setVerticalScrollBarEnabled(false);
-        LinearLayout list = new LinearLayout(a);
-        list.setOrientation(LinearLayout.VERTICAL);
-        choices.addView(list, new FrameLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT));
-        if (labels.length > 8) {
-            // Let the list shrink in short windows, keeping the title and Cancel visible.
-            cardBox.addView(choices, new LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT, dp(52 * 8), 1));
-        } else {
-            cardBox.addView(choices, new LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
-        }
-
-        ColorStateList radioTint = new ColorStateList(
-                new int[][] {
-                        new int[] {android.R.attr.state_checked},
-                        new int[] {}
-                },
-                new int[] {accent, textSecondary}
-        );
-
-        for (int i = 0; i < labels.length; i++) {
-            final int which = i;
-            boolean selected = i == checked;
-            LinearLayout row = new LinearLayout(a);
-            row.setGravity(Gravity.CENTER_VERTICAL);
-            row.setMinimumHeight(dp(50));
-            row.setPadding(dp(18), dp(6), dp(24), dp(6));
-            row.setBackground(ripple());
-            row.setContentDescription(labels[i]);
-            row.setSelected(selected);
-            // The row is what a screen reader lands on: give it the radio-button's class
-            // name and checked state, as the old accessibility delegate did, or the
-            // single-choice semantics live only on a decorative, unfocusable child.
-            row.setAccessibilityDelegate(new android.view.View.AccessibilityDelegate() {
-                @Override
-                public void onInitializeAccessibilityNodeInfo(View host,
-                        android.view.accessibility.AccessibilityNodeInfo info) {
-                    super.onInitializeAccessibilityNodeInfo(host, info);
-                    info.setClassName(android.widget.RadioButton.class.getName());
-                    info.setCheckable(true);
-                    info.setChecked(host.isSelected());
-                    info.setClickable(true);
-                }
-            });
-
-            android.widget.RadioButton radio = new android.widget.RadioButton(a);
-            radio.setChecked(selected);
-            radio.setButtonTintList(radioTint);
-            radio.setClickable(false);
-            radio.setFocusable(false);
-            radio.setBackground(null);
-            radio.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
-            LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-            rlp.rightMargin = dp(12);
-            row.addView(radio, rlp);
-
-            TextView label = new TextView(a);
-            label.setText(labels[i]);
-            label.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
-            label.setTextColor(textPrimary);
-            row.addView(label, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
-
-            row.setOnClickListener(v -> {
-                radio.setChecked(true);
-                if (dialog.isShowing()) dialog.dismiss();
-                picked.onChoice(which);
-            });
-            list.addView(row, new LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
-        }
-
-        LinearLayout footerBar = new LinearLayout(a);
-        footerBar.setOrientation(LinearLayout.HORIZONTAL);
-        footerBar.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
-        footerBar.setPadding(dp(16), dp(8), dp(16), 0);
-        Button cancel = new Button(a);
-        cancel.setText(android.R.string.cancel);
-        cancel.setAllCaps(false);
-        cancel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
-        cancel.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-        cancel.setTextColor(accent);
-        cancel.setBackground(ripple());
-        cancel.setStateListAnimator(null);
-        cancel.setPadding(dp(16), dp(8), dp(16), dp(8));
-        cancel.setOnClickListener(v -> dialog.dismiss());
-        footerBar.addView(cancel);
-        cardBox.addView(footerBar);
-
-        FrameLayout.LayoutParams cardLp = new FrameLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        cardLp.gravity = Gravity.CENTER;
-        wrap.addView(cardBox, cardLp);
-        dialog.setContentView(wrap);
-
-        android.view.Window w = dialog.getWindow();
-        if (w != null) {
-            w.setBackgroundDrawable(new ColorDrawable(0));
-            w.setGravity(Gravity.CENTER);
-            w.setWindowAnimations(R.style.Animation_Idroid_Dialog);
-            android.view.WindowManager.LayoutParams lp = w.getAttributes();
-            lp.width = android.view.WindowManager.LayoutParams.MATCH_PARENT;
-            lp.height = android.view.WindowManager.LayoutParams.WRAP_CONTENT;
-            lp.gravity = Gravity.CENTER;
-            lp.dimAmount = 0.5f;
-            lp.flags |= android.view.WindowManager.LayoutParams.FLAG_DIM_BEHIND;
-            w.setAttributes(lp);
-        }
-        dialog.show();
-        return dialog;
+        return Dialogs.builder(a).setTitle(title).setChoices(labels, checked, (d, which) -> picked.onChoice(which))
+                .setNegativeButton(android.R.string.cancel, null).show();
     }
 
     interface ChoiceChoice {

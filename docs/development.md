@@ -1,7 +1,8 @@
 # Development & Debugging
 
 Workflows for testing `ikernel`, iterating on a device without rebuilding the APK, using
-`ikernel` diagnostic options, driving the panel/audio links, and avoiding common pitfalls.
+`ikernel` diagnostic options, capturing a system daemon's unified log, driving the panel/audio
+links, and avoiding common pitfalls.
 
 For GPU development boot, GPU tests, frame-rate measurement, and `gpu-host` debugging, see
 [gpu/README.md](../gpu/README.md).
@@ -20,9 +21,6 @@ scripts/test-audio.sh       # boot iOS, play a tone inside iOS, verify it on the
 scripts/boot.sh [options]   # boot iOS as adb's shell user, outside the app (boot.sh stop to end)
 scripts/sym.sh 0x18053efd8  # resolve a guest address in the firmware's shared cache
 ```
-
-See [Reproducing an IPA launch failure](sideload-testing.md) for phone diagnostics,
-an interactive test app and repeatable installation, relaunch and update checks.
 
 ## Installing an unsigned IPA that needs an app group
 
@@ -48,8 +46,8 @@ Two locations on a device can hold the firmware, selected via `IDROID_TARGET`
 - **`shell` (default):** `/data/local/tmp/idroid`, run as `adb`'s shell user. Logs go to
   `/data/local/tmp/idroid/boot.log` and any `ikernel` option can be passed directly to
   `scripts/boot.sh`.
-- **`app`:** the Android app's own data directory (`/data/user/0/dev.shahrdazri.s23lab/files`),
-  accessed as the app's user via `run-as dev.shahrdazri.s23lab`.
+- **`app`:** the Android app's own data directory (`/data/user/0/dev.idroid.panel/files`),
+  accessed as the app's user via `run-as dev.idroid.panel`.
 
 - **`local`:** this arm64 Linux machine (5.13 or later with PAuth, 4.19 or later
   without PAuth), with no device and no `adb`. `ikernel` is a static binary that
@@ -98,7 +96,7 @@ IDROID_TARGET=local scripts/test-guest.sh
 
 - **View iOS log in the app:**
   ```sh
-  adb shell run-as dev.shahrdazri.s23lab cat files/ikernel.log
+  adb shell run-as dev.idroid.panel cat files/ikernel.log
   ```
 - **Pass `ikernel` flags to the app's next boot:** write one argument per line in
   `files/ikernel.args`.
@@ -126,7 +124,6 @@ Options accepted by `ikernel` (via `scripts/boot.sh [options]`, `scripts/run.sh`
 | --- | --- |
 | `--log trap,missing,load,vm,path,enter,caller,frames` | What to trace: every trap, unimplemented calls, loaded images, memory operations, path translation, trap entries, callers' stacks; `frames` logs once per second the display swaps shown and how long each waited |
 | `--only PROG,…` | Trace only the named programs |
-| `--log services --only PROG,…` | Group hardware queries, registry lookups and TCP progress by the program's position in the list. Use on a disposable guest. This option by itself omits syscall arguments and values. See the [product test](sideload-testing.md#running-an-iphone-session-on-arm64-linux). |
 | `--guest-env K=V` | Add an environment variable to traced programs (`OS_ACTIVITY_DT_MODE=1` routes `os_log` to `stderr`) |
 | `--system-env K=V` | Add an environment variable to every program, whatever `--only` names (the app passes the GPU's settings this way, so tracing a few programs leaves rendering alone) |
 | `--direct-lookup` | On macOS, check ordinary absolute paths in writable trees with one Linux `openat2` lookup refusing symlink traversal. The normal walker handles contention or a returned error. Only enable this when the launching process allows `openat2`. A successful `adb shell` test does not establish APK support. The app's syscall filter can kill the process before it can fall back. Set `IDROID_TEST_DIRECT_LOOKUP=1` to exercise this mode in pathtest on a supported host. |
@@ -149,10 +146,10 @@ Options accepted by `ikernel` (via `scripts/boot.sh [options]`, `scripts/run.sh`
 | `--casefold-volume PATH` | On macOS, give an existing case-insensitive directory under `/Users/darwin/` a distinct filesystem ID for clients that cache lookup rules per volume. The mount reports its backing directory as its source so Launch Services can distinguish it from the Data mount. Use a canonical guest path without symlinks or casefold ancestors. While mounted, the path and its ancestors cannot be moved or removed. Renames and hard links across the boundary return EXDEV. The host directory must already have the Linux casefold flag. This option does not convert files or set flags. |
 | `--gpu SOCKET`, `--gpu-not PROG`, `--gpu-record FILE` | Hardware rendering ([gpu/README.md](../gpu/README.md)): GPU host socket; programs excluded from GPU; replay device answers from a record with no host |
 | `--refresh HZ` | Panel refresh rate (default `60`): sets Core Animation's display beat for the boot, read from the argument once at startup. The Android app also requests that rate for its window and panel layer, and it moves those requests with battery saver while the guest runs (60 Hz with saver on, back to the guest's own rate with saver off). The guest's own beat stays at the boot value until reboot, which is the capped peak whether saver was on at boot or not. While saver is on the guest may pace above the 60 Hz panel until saver turns off |
-| `--home-cores` | Enabled automatically on eligible Android 13+ hardware-rendered phone boots at 120 Hz with sufficient memory, thermal and power headroom. From a primary touch until the next SwapBegin, lift, cancel or timeout (four frame periods rounded up at 90–240 Hz, otherwise 80 ms), try to run SpringBoard's main thread on the faster CPUs in its existing mask. Requires at least two allowed faster CPUs. This reacts to touches even inside an app and may cost power. Compare Home to App Library and back separately after idle. Use a 60 Hz boot without the flag to compare normal scheduling. |
-| `--adaptive-phase` | Automatic on eligible Android 13+ hardware-rendered phone boots at 120 Hz. Use Android frame deadlines and buffer readiness to adjust the phase reported to Core Animation. Requires a matching app and GPU host. Falls back to measured latch timing without usable feedback. A fixed `--glass-lead US` or `--no-frame-pace` disables it. With `--log frames`, compare `frame phase:` slack and coverage with `frame info:` lead and measured latch lead. |
+| `--home-cores` | Opt-in Home Screen latency experiment. From a primary touch until the next SwapBegin, lift, cancel or 80 ms deadline, try to run SpringBoard's main thread on the faster CPUs in its existing mask. Requires at least two allowed faster CPUs. If an inactive CPU is dropped during restore, the watcher rechecks with backoff and retries when the original CPUs are available again. This reacts to touches even inside an app and may cost power. Compare Home to App Library and back separately after idle. Omit the flag to restore normal scheduling. |
 | `--p-cores PROGRAMS` | Optional comma-separated executable names, e.g. `--p-cores WindowServer,Finder,WindowManager`. On heterogeneous hosts, restrict these guests to the performance cores already available to the process (at least two). An unlisted program started by one of them gets the original affinity back on exec. Leave unset for normal host scheduling. Measure sustained frame timing and temperature on the target before choosing programs. |
 | `--e-cores PROGRAMS` | Same selection rules for the efficiency cores. Useful when a render loop outruns the GPU and keeps too many frames in flight. Measure frame times and memory across several minutes. Leave unset by default. The performance list wins for a program in both lists. |
+| `--adaptive-phase` | Experimental hardware rendering on Android 13+. Use Android frame deadlines and buffer readiness to adjust the phase reported to Core Animation. Requires a matching app and GPU host. Falls back to measured latch timing without usable feedback. A fixed `--glass-lead US` or `--no-frame-pace` disables it. With `--log frames`, compare `frame phase:` slack and coverage with `frame info:` lead and measured latch lead. |
 | `--glass-lead US` | Experiments with the phase of Core Animation's beat under hardware rendering. The display's frame info tells iOS when each swap reached the glass, less the lead Android's compositor took the frame by (measured per frame, about 10 ms on a 60 Hz panel), so the beat falls where the compositor takes a frame and a frame has a whole refresh to make the next one. This option takes a fixed lead in microseconds off instead (`0`: the beat falls on the panel's refresh itself). `--log frames` prints each report (`frame info: swap N on the glass ...`) |
 | `--no-frame-pace` | Under hardware rendering, shows every picture as soon as it can be instead of keeping each to the refresh its swap asked for ([gpu/README.md](../gpu/README.md), "Frame timing"): for comparing the two. `--log frames` prints what the pace did with each swap (`frame pace: swap N asks for the refresh ...`) |
 
@@ -217,6 +214,85 @@ host scripts. To add a new patch to the shared cache:
   `su 0`); waits until guest process `NAME` exceeds `TICKS`, then captures a 3-second
   `simpleperf` CPU call-graph profile.
 
+## Capturing a system daemon's unified log (akd, AuthKit)
+
+iOS writes its unified log through `os_log`, which a daemon sends to its own `stderr`. Under the
+app nothing reads that `stderr`, so the shared logs hold what `ikernel` saw and which processes
+crashed, but not why `akd`, the daemon behind Apple Account sign-in, refused a request. To read
+it, have `ikernel` keep the `stderr` of the programs you name:
+
+1. Stop the app. If `files/ikernel.args` already exists, copy it first: step 6 puts the copy back.
+
+   ```sh
+   adb shell am force-stop dev.idroid.panel
+   adb shell run-as dev.idroid.panel cp files/ikernel.args files/ikernel.args.before
+   ```
+
+   Then add the options, one argument per line:
+
+   ```sh
+   printf '\n%s\n' --log trap --only akd,adid --guest-env OS_ACTIVITY_DT_MODE=1 \
+     | adb shell run-as dev.idroid.panel tee -a files/ikernel.args > /dev/null
+   ```
+
+   `tee -a` keeps what the file already had. The newline before the first argument only closes a
+   last line that had none of its own, which would otherwise run into `--log`; blank lines are
+   ignored. A `--only` already there is replaced by the later one.
+
+   `--only` names the programs to trace: `akd` for AuthKit, `adid` for the device identity that
+   AuthKit's requests are signed with, and `appleaccountd` or `apsd` when the problem is
+   elsewhere. `--guest-env` hands `OS_ACTIVITY_DT_MODE=1` to those programs only, and that
+   variable is what makes `os_log` write to `stderr` at all. A line carries one argument:
+   `--only=akd,adid`, or `--only` and its value on one line, is an option `ikernel` does not know,
+   and it prints its usage and exits instead of booting.
+
+2. Open the app, let iOS start, and do what fails: begin the sign-in and wait for the alert.
+
+3. Read the log. The named programs' `stderr` is in `files/ikernel.log`, on `write fd 2:` lines
+   and without timestamps. A line is kept up to about 200 characters, and a single write of
+   1 KiB or more is dropped:
+
+   ```sh
+   adb exec-out run-as dev.idroid.panel cat files/ikernel.log > ikernel.log
+   grep -a 'write fd 2:' ikernel.log
+   ```
+
+4. **Before it leaves the phone.** With `--log trap`, `ikernel` also copies what the traced
+   programs wrote to files, up to about 200 characters a line, so the log holds more than the
+   sign-in. Read all of it, and remove, leaving `[...]` where the text was:
+
+   - the Apple Account's email address, and any other address or phone number;
+   - tokens, passwords, `X-Apple-*` header values, DSIDs, and the base64 blobs of anisette data
+     or a machine ID;
+   - response bodies and property lists from Apple's servers;
+   - the device's serial number and UDID, MAC addresses, IP addresses, and the Wi-Fi network's
+     name, including a serial given to `--serial` in `files/ikernel.args`.
+
+   Keep the error codes and the sentences that carry them, such as `AKAuthenticationError -7018`,
+   `AKAnisetteError -8004` and `AKUnderlyingADIErrors -43004`: they are what a report needs. The
+   archive the app builds is raw, so the excerpt is what gets posted, and the archive stays
+   with you.
+
+5. Collect the archive before restarting, and keep it private: long-press the icon, **Settings** →
+   **Feedback and diagnostics** → **Share logs**. The ZIP carries `ikernel.log` (its last 16 MiB),
+   the `files/ikernel.args` that produced it, and the tail of the boot before it as
+   `ikernel.previous.log`. Each boot starts a new `ikernel.log`, so collect it before restarting.
+   It holds the trace as it was, so an archive that has to go with a report is opened and the
+   lines step 4 lists are taken out of it first.
+
+6. Take the options out again and restart. With a copy, put it back with
+   `adb shell run-as dev.idroid.panel mv files/ikernel.args.before files/ikernel.args`; without
+   one, remove the file with `adb shell run-as dev.idroid.panel rm files/ikernel.args`. Trap
+   logging writes every trap of those programs as well, so the log grows quickly and the boot is
+   slower: this is one boot's capture, not a setting to keep.
+
+A system booted from the shell takes the same options, and logs to
+`/data/local/tmp/idroid/boot.log`:
+
+```sh
+scripts/boot.sh --log trap --only akd,adid --guest-env OS_ACTIVITY_DT_MODE=1
+```
+
 ## Things that cost time (debugging pitfalls)
 
 - **Toybox `grep` on Android:** `a\|b` silently matches nothing without error. Use
@@ -225,7 +301,8 @@ host scripts. To add a new patch to the shared cache:
   guest process) dumps every guest thread's PC and stack frames to the log; resolve them
   with `scripts/sym.sh`. Note that it freezes the process for several seconds.
 - **Guest `stderr` and `os_log`:** reach the log only when `--log trap` is enabled for the
-  programs listed in `--only` (add `--guest-env OS_ACTIVITY_DT_MODE=1` for `os_log`).
+  programs listed in `--only` (add `--guest-env OS_ACTIVITY_DT_MODE=1` for `os_log`); see
+  [Capturing a system daemon's unified log](#capturing-a-system-daemons-unified-log-akd-authkit).
 - **`run.sh` vs booted system:** under `IDROID_TARGET=shell`, `scripts/run.sh` kills any
   booted `shell` system because both share the same arena directory. Running beside a booted
   system requires `--scratch` (handled automatically by `IDROID_TARGET=app scripts/run.sh`
@@ -243,13 +320,6 @@ host scripts. To add a new patch to the shared cache:
   `/System/Library/xpc/launchd.plist`. A plist dropped into `LaunchDaemons` is ignored. To
   add a permanent iDroid daemon, use `fwprep job`; to inject a temporary job for one test
   boot, see `scripts/test-audio.sh`.
-- **App Store transfers.** On an iPhone or iPad the cache keeps any
-  background URL session completions the firmware declares for the
-  store, StoreKit and catalog asset services. It removes unrelated
-  scheduled work. A damaged cache is checked against the original
-  transfer and installation jobs as well as the account services.
-  The `TestInstalledAccountServices` check reports which jobs and
-  completion registrations the tested image actually supplied.
 - **Wireless CarPlay.** On a regular iPhone boot, unless `ikernel.args` has `--no-carplay`, the app
   installs the display encoder and supplies `-carplay` to `fwprep job`.
   This restores `carkitd` and `caraccessoryd` from the saved job cache and

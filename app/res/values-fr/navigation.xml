@@ -15,7 +15,6 @@
     <string name="nav_enable_assist">Activer AssistiveTouch d’iOS</string>
     <string name="nav_control_hint">Appuie pour le Centre de contrôle, maintiens pour le Centre de notifications</string>
     <string name="nav_title">Actions rapides de l’invité</string>
-    <string name="nav_detail">AssistiveTouch, Wi-Fi, localisation et contrôles de l’invité</string>
     <string name="nav_button">Bouton flottant d’actions rapides</string>
     <string name="nav_button_detail">Appuie pour ouvrir les actions rapides de l’invité. Maintiens pour revenir à l’écran d’accueil dans iOS. Fais glisser pour déplacer le bouton.</string>
     <string name="nav_confirm_restart">Redémarrer l’invité iOS actuel ?</string>

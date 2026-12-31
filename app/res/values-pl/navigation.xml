@@ -15,7 +15,6 @@
     <string name="nav_enable_assist">Włącz iOS AssistiveTouch</string>
     <string name="nav_control_hint">Stuknij, aby otworzyć Control Center, przytrzymaj dla centrum powiadomień</string>
     <string name="nav_title">Szybkie akcje gościa</string>
-    <string name="nav_detail">AssistiveTouch, Wi-Fi, lokalizacja i sterowanie gościem</string>
     <string name="nav_button">Pływający przycisk szybkich akcji</string>
     <string name="nav_button_detail">Stuknij, aby otworzyć szybkie akcje gościa. Przytrzymaj, aby przejść do ekranu początkowego w iOS. Przeciągnij, aby przesunąć przycisk.</string>
     <string name="nav_confirm_restart">Uruchomić ponownie bieżący system gościa iOS?</string>

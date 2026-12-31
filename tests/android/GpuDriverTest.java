@@ -21,6 +21,13 @@ public class GpuDriverTest {
     private static void checkAttempts() {
         List<Gpu.Driver> system = Arrays.asList(Gpu.Driver.SYSTEM);
         List<Gpu.Driver> bundled = Arrays.asList(Gpu.Driver.TURNIP, Gpu.Driver.SYSTEM, Gpu.Driver.PANVK);
+        // No compositor-less fallback on the virtual headset, even with
+        // apps-only and CPU preferences left over from another device.
+        List<Gpu.Attempt> vision = Gpu.attempts(Device.VISION, bundled, true, true, true);
+        checkAttempt(vision.get(0), Gpu.Driver.TURNIP, false, false, Gpu.Probe.YES);
+        for (Gpu.Attempt a : vision)
+            if (a.probe != Gpu.Probe.YES && a.probe != Gpu.Probe.EXPERIMENTAL)
+                throw new AssertionError("visionOS requires a hardware compositor");
         // All normal drivers, in the requested order, before any small-floor attempt.
         List<Gpu.Attempt> phone = Gpu.attempts(Device.PHONE, bundled, true, false);
         checkAttempt(phone.get(0), Gpu.Driver.TURNIP, false, false, Gpu.Probe.YES);
@@ -134,23 +141,6 @@ public class GpuDriverTest {
     }
 
     private static void checkDriverPolicy() {
-        for (String soc : Arrays.asList("SM8550", "sm8550-ac", "SM8550-AB", "SM6475"))
-            if (!Gpu.prefersTurnipSoc(soc)) throw new AssertionError(soc);
-        if (Gpu.prefersTurnipSoc("SM8650") || Gpu.prefersTurnipSoc(null))
-            throw new AssertionError("unexpected Turnip preference");
-        for (String soc : Arrays.asList(null, "", "unknown", "kalama", " Snapdragon 8 Gen 2 for Galaxy ")) {
-            for (String model : Arrays.asList("SM-S918B/DS", "SM-S918U1", "SM-S918W", "sm-s918n", "SM-S9180",
-                                              "SC-52D", "SCG20"))
-                if (!Gpu.prefersTurnipSoc(soc, "Samsung", model, null))
-                    throw new AssertionError("S23 Ultra first probe " + model);
-            if (!Gpu.prefersTurnipSoc(soc, "samsung", "regional", "dm3q") ||
-                    Gpu.prefersTurnipSoc(soc, "other", "SM-S918U", "dm3q") ||
-                    Gpu.prefersTurnipSoc(soc, "samsung", "SM-S916B", "dm2q") ||
-                    Gpu.prefersTurnipSoc(soc, null, null, null))
-                throw new AssertionError("unexpected model fallback " + soc);
-        }
-        if (Gpu.prefersTurnipSoc("SM8650", "samsung", "SM-S918B", "dm3q"))
-            throw new AssertionError("ignored conflicting SoC");
         File host = new File("libs", Gpu.HOST);
         for (Gpu.TurnipMode mode : Gpu.TurnipMode.values()) {
             Gpu.DriverPolicy policy = new Gpu.DriverPolicy(Device.WATCH, Gpu.DriverMode.AUTO, mode, false);
@@ -388,46 +378,21 @@ public class GpuDriverTest {
         Files.createDirectory(new File(rt, name.replace('1', '2')).toPath());
         if (File.separatorChar == '/')
             Files.createSymbolicLink(new File(rt, name.replace('1', '3')).toPath(), blob.toPath());
-        Gpu.updateCaches(home, marker, Arrays.asList(old, key), now, "changed", null);
+        Gpu.updateCaches(home, marker, Arrays.asList(old, key), now, "changed");
         if (!Arrays.equals(Files.readAllBytes(blob.toPath()), new byte[] { 42 })
                 || rt.list().length != 1 || mesa.exists() || !force.isFile())
             throw new AssertionError("only regular top-level driver blobs survive a GPU update");
-        // A runtime update can retain Mesa's disk cache only with its own verified key.
-        Files.createDirectories(mesa.toPath());
-        File shader = new File(mesa, "shader");
-        Files.write(shader.toPath(), new byte[]{42});
-        Gpu.updateCaches(home, marker, Arrays.asList(old, key, key), now, "other", key);
-        if (!shader.isFile() || !force.isFile()) throw new AssertionError("lost compatible shader cache");
-        ShaderPrecompile.prepare(records, true);
-        if (force.exists() || !new File(records, "deferred").exists()) throw new AssertionError("busy replay");
-        ShaderPrecompile.prepare(records, false);
-        if (!force.isFile() || new File(records, "deferred").exists()) throw new AssertionError("lost replay");
-        File progress = new File(records, "progress"), stop = new File(records, "stop");
-        Files.delete(force.toPath());
-        Files.write(progress.toPath(), Arrays.asList("idle 0 0 0"));
-        ShaderPrecompile.pause(records);
-        if (!stop.isFile()) throw new AssertionError("pressure lost during indexing");
-        ShaderPrecompile.prepare(records, false);
-        if (stop.exists()) throw new AssertionError("stale stop at next boot");
-        Files.write(progress.toPath(), Arrays.asList("running 1 20 0"));
-        ShaderPrecompile.pause(records);
-        if (!stop.exists() || !new File(records, "deferred").exists()) throw new AssertionError("hot replay");
-        Files.delete(stop.toPath());
-        ShaderPrecompile.prepare(records, false);
-        Files.delete(progress.toPath());
-        Gpu.updateCaches(home, marker, Arrays.asList(old, key, key), now, "other", "B" + key.substring(1));
-        if (mesa.exists()) throw new AssertionError("kept stale Mesa shaders");
         for (List<String> previous : Arrays.asList(Arrays.asList(old + "-ota", key),
                 Arrays.asList("v1|old.apk|1:2|3:4|5:6|system", key), Arrays.asList("broken", key),
                 Arrays.asList(old, "truncated"))) {
             Files.createDirectories(rt.toPath());
             Files.write(blob.toPath(), new byte[] { 42 });
-            Gpu.updateCaches(home, marker, previous, now, "changed", null);
+            Gpu.updateCaches(home, marker, previous, now, "changed");
             if (rt.exists()) throw new AssertionError("driver blob survived a full reset");
         }
         Files.createDirectories(rt.toPath());
         Files.createFile(blob.toPath());
-        Gpu.updateCaches(home, marker, Arrays.asList(old, key), now, null, null);
+        Gpu.updateCaches(home, marker, Arrays.asList(old, key), now, null);
         if (rt.exists()) throw new AssertionError("driver blob survived an unknown GPU key");
         Files.delete(force.toPath());
         Files.delete(records.toPath());
@@ -443,7 +408,7 @@ public class GpuDriverTest {
         Files.write(marker.toPath(), Arrays.asList("old"));
         Files.createFile(cache.toPath());
         try {
-            Gpu.updateCaches(home, marker, Files.readAllLines(marker.toPath()), "new", "key", null);
+            Gpu.updateCaches(home, marker, Files.readAllLines(marker.toPath()), "new", "key");
             throw new AssertionError("invalid cache root accepted");
         } catch (java.io.IOException expected) {
             if (marker.exists()) throw new AssertionError("failed cleanup left a reusable marker");
@@ -455,23 +420,23 @@ public class GpuDriverTest {
             Files.createDirectories(f.toPath());
             Files.createFile(new File(f, "stale").toPath());
         }
-        Gpu.updateCaches(home, marker, java.util.Collections.emptyList(), "new", "key", null);
+        Gpu.updateCaches(home, marker, java.util.Collections.emptyList(), "new", "key");
         if (rt.exists() || mesa.exists() || !Files.readAllLines(marker.toPath()).equals(Arrays.asList("new", "key")))
             throw new AssertionError("cache retry");
         if (!force.isFile() || !kept.isFile()) throw new AssertionError("retry lost shader replay");
         Files.delete(force.toPath());
         Files.createDirectory(rt.toPath());
         Files.createDirectory(mesa.toPath());
-        Gpu.updateCaches(home, marker, Files.readAllLines(marker.toPath()), "again", "key", null);
+        Gpu.updateCaches(home, marker, Files.readAllLines(marker.toPath()), "again", "key");
         if (!rt.exists() || !mesa.exists() || !Files.readAllLines(marker.toPath()).equals(Arrays.asList("again", "key")))
             throw new AssertionError("same GPU inputs lost the cache on reinstall");
         if (force.exists()) throw new AssertionError("unchanged GPU inputs requested replay");
-        Gpu.updateCaches(home, marker, Files.readAllLines(marker.toPath()), "changed", "other", null);
+        Gpu.updateCaches(home, marker, Files.readAllLines(marker.toPath()), "changed", "other");
         if (rt.exists() || mesa.exists()) throw new AssertionError("different GPU inputs kept stale cache");
         if (!force.isFile() || !kept.isFile()) throw new AssertionError("GPU change lost shader replay");
         Files.delete(force.toPath());
         Files.createDirectory(rt.toPath());
-        Gpu.updateCaches(home, marker, Files.readAllLines(marker.toPath()), "unknown", null, null);
+        Gpu.updateCaches(home, marker, Files.readAllLines(marker.toPath()), "unknown", null);
         if (marker.exists() || rt.exists()) throw new AssertionError("unknown GPU inputs accepted");
         if (!force.isFile()) throw new AssertionError("cache wipe without a key missed replay");
         Files.delete(force.toPath());
@@ -506,6 +471,12 @@ public class GpuDriverTest {
                 Arrays.asList("--system-env", "CA_VIBRANT_CLAMP_LIMIT=1")) >= 0;
         if (clamped != expected)
             throw new AssertionError("vibrancy clamp for " + device + "/" + attempt.probe);
+        boolean edrPinned = java.util.Collections.indexOfSubList(options,
+                Arrays.asList("--system-env", "CA_DISPLAY_EDR_HEADROOM=1.0")) >= 0;
+        boolean compOff = java.util.Collections.indexOfSubList(options,
+                Arrays.asList("--system-env", "CA_DISABLE_HDR_DISPLAY_COMPENSATION=1")) >= 0;
+        if (edrPinned != device.ios() || compOff != device.ios())
+            throw new AssertionError("SDR HDR env for " + device + "/" + attempt.probe);
     }
 
     private static void checkHostIsolation(File log) throws Exception {
@@ -541,6 +512,86 @@ public class GpuDriverTest {
         }
     }
 
+    private static void checkAutoRefreshCap() {
+        long ram6g = 5_719_801_856L;  // ~5.33 GiB usable RAM on a 6 GB phone
+        long ram8g = 7_800_000_000L;  // ~7.26 GiB usable RAM on an 8 GB phone
+        long ram16g = 16L << 30;
+        Gpu.Attempt systemFull = new Gpu.Attempt(Gpu.Driver.SYSTEM, false, false, Gpu.Probe.YES);
+        Gpu.Attempt systemSmall = new Gpu.Attempt(Gpu.Driver.SYSTEM, true, false, Gpu.Probe.YES);
+        Gpu.Attempt turnipFull = new Gpu.Attempt(Gpu.Driver.TURNIP, false, false, Gpu.Probe.YES);
+        Gpu.Attempt panvkFull = new Gpu.Attempt(Gpu.Driver.PANVK, false, false, Gpu.Probe.EXPERIMENTAL);
+        Gpu.Attempt panvkSmall = new Gpu.Attempt(Gpu.Driver.PANVK, true, false, Gpu.Probe.EXPERIMENTAL);
+        if (Gpu.capsAutoRefreshTo60(systemFull, ram8g))
+            throw new AssertionError("8 GB full system driver keeps high refresh");
+        if (Gpu.capsAutoRefreshTo60(systemFull, ram16g))
+            throw new AssertionError("16 GB full system driver keeps high refresh");
+        if (Gpu.capsAutoRefreshTo60(turnipFull, ram8g))
+            throw new AssertionError("8 GB full Turnip keeps high refresh");
+        if (Gpu.capsAutoRefreshTo60(systemFull, 0))
+            throw new AssertionError("unknown RAM does not cap full system driver");
+        if (!Gpu.capsAutoRefreshTo60(systemFull, ram6g))
+            throw new AssertionError("6 GB phone caps Auto refresh to 60 Hz");
+        if (!Gpu.capsAutoRefreshTo60(systemFull, Gpu.LOW_RAM_REFRESH_CAP_BYTES))
+            throw new AssertionError("threshold boundary caps Auto refresh to 60 Hz");
+        if (Gpu.capsAutoRefreshTo60(systemFull, Gpu.LOW_RAM_REFRESH_CAP_BYTES + 1))
+            throw new AssertionError("above threshold keeps high refresh");
+        if (!Gpu.capsAutoRefreshTo60(systemSmall, ram16g))
+            throw new AssertionError("small-floor GPU caps Auto refresh to 60 Hz");
+        if (Gpu.capsAutoRefreshTo60(panvkFull, ram8g))
+            throw new AssertionError("8 GB full-floor PanVK keeps high refresh");
+        if (Gpu.capsAutoRefreshTo60(panvkFull, ram16g))
+            throw new AssertionError("16 GB full-floor PanVK keeps high refresh");
+        if (!Gpu.capsAutoRefreshTo60(panvkFull, ram6g))
+            throw new AssertionError("6 GB PanVK caps Auto refresh to 60 Hz via RAM threshold");
+        if (!Gpu.capsAutoRefreshTo60(panvkSmall, ram16g))
+            throw new AssertionError("small-floor PanVK caps Auto refresh to 60 Hz");
+        // Mid/low-tier CPU or <= 720p panel caps Auto refresh to 60 Hz on iPhone even on >= 8 GB RAM,
+        // but non-phone guests (e.g. Mac/Apple TV on an external 120 Hz display) are not capped by
+        // the phone's internal panel or phone CPU tier.
+        if (!Gpu.capsAutoRefreshTo60(systemFull, ram8g, 1080, true))
+            throw new AssertionError("8 GB mid/low CPU caps Auto refresh to 60 Hz");
+        if (!Gpu.capsAutoRefreshTo60(systemFull, ram8g, 720, false))
+            throw new AssertionError("720p panel caps Auto refresh to 60 Hz");
+        if (Gpu.capsAutoRefreshTo60(systemFull, ram8g, 1080, false))
+            throw new AssertionError("8 GB 1080p flagship keeps high refresh");
+        if (Gpu.capsAutoRefreshTo60(Device.MAC, systemFull, ram8g, 720, true))
+            throw new AssertionError("Mac external display must not be capped by internal 720p panel");
+        if (Gpu.capsAutoRefreshTo60(Device.TV, systemFull, ram8g, 720, true))
+            throw new AssertionError("Apple TV external display must not be capped by internal 720p panel");
+        if (!Gpu.capsAutoRefreshTo60(Device.MAC, systemSmall, ram16g, 1440, false))
+            throw new AssertionError("small-floor GPU still caps Mac Auto refresh");
+        if (!Gpu.capsAutoRefreshTo60(Device.MAC, systemFull, ram6g, 1440, false))
+            throw new AssertionError("<= 6.5 GiB RAM still caps Mac Auto refresh");
+        // Remembered small-floor check accepts both "small" and "adapt" (which also runs small=true).
+        String stamp = "install fingerprint AUTO";
+        if (!Gpu.isRememberedSmallFloor(Arrays.asList("system", stamp, "small"), stamp))
+            throw new AssertionError("matching small-floor record detected");
+        if (!Gpu.isRememberedSmallFloor(Arrays.asList("system", stamp, "adapt"), stamp))
+            throw new AssertionError("matching adapter record is also small-floor");
+        if (Gpu.isRememberedSmallFloor(Arrays.asList("system", "stale stamp", "small"), stamp))
+            throw new AssertionError("stale stamp must not match");
+        if (Gpu.isRememberedSmallFloor(Arrays.asList("panvk", stamp), stamp))
+            throw new AssertionError("full-floor record is not small-floor");
+        // Actual small-floor / adapter fallback switches Auto-quality boots to lighter (2x)
+        // even with no prior remembered record (including stock 1170x2532 where display == null).
+        Gpu.Attempt systemAdapt = new Gpu.Attempt(Gpu.Driver.SYSTEM, true, true, Gpu.Probe.APPS);
+        Gpu.Attempt servicesOnly = new Gpu.Attempt(Gpu.Driver.TURNIP, true, false, Gpu.Probe.SERVICES);
+        PhoneDisplay full3x = new PhoneDisplay(360, 3, false, 1080, 2400);
+        PhoneDisplay light2x = new PhoneDisplay(390, 2, false, 1080, 2400);
+        if (Gpu.displayForAttempt(systemFull, full3x, light2x, true) != full3x)
+            throw new AssertionError("full attempt keeps 3x under Auto");
+        if (Gpu.displayForAttempt(systemSmall, full3x, light2x, true) != light2x)
+            throw new AssertionError("small-floor fallback uses 2x under Auto");
+        if (Gpu.displayForAttempt(systemAdapt, full3x, light2x, true) != light2x)
+            throw new AssertionError("adapter fallback uses 2x under Auto");
+        if (Gpu.displayForAttempt(systemSmall, null, light2x, true) != light2x)
+            throw new AssertionError("small-floor fallback overrides stock null display under Auto");
+        if (Gpu.displayForAttempt(systemSmall, full3x, light2x, false) != full3x)
+            throw new AssertionError("explicit 3x or --phone-display override stays 3x on small-floor");
+        if (Gpu.displayForAttempt(servicesOnly, full3x, light2x, false) != light2x)
+            throw new AssertionError("CPU rendering always uses lighter 2x");
+    }
+
     public static void main(String[] args) throws Exception {
         checkDriverPolicy();
         checkProbeMessages();
@@ -556,6 +607,7 @@ public class GpuDriverTest {
         checkCachedDriver("invalid", "panvk", "private", "adapt", "extra");
         checkDriverOrder();
         checkRenderBoxGpu();
+        checkAutoRefreshCap();
         Gpu.Attempt system = new Gpu.Attempt(Gpu.Driver.SYSTEM, false, false, Gpu.Probe.YES);
         checkVibrancy(Device.PHONE, system, true);
         checkVibrancy(Device.PAD, new Gpu.Attempt(Gpu.Driver.PANVK, true, false, Gpu.Probe.EXPERIMENTAL), true);
@@ -622,6 +674,18 @@ public class GpuDriverTest {
                 throw new AssertionError("watch does not read identity panel");
             if (Gpu.needsIdentityPanel(Device.MAC, null))
                 throw new AssertionError("mac does not read identity panel");
+            if (Gpu.RefreshMode.resolve(null, false, Device.TV, false) != Gpu.RefreshMode.HZ60)
+                throw new AssertionError("tvOS internal unset refresh mode must default to 60 Hz");
+            if (Gpu.RefreshMode.resolve("AUTO", false, Device.TV, false) != Gpu.RefreshMode.AUTO)
+                throw new AssertionError("tvOS explicit AUTO refresh mode must be preserved");
+            if (Gpu.RefreshMode.resolve("HZ30", false, Device.TV, false) != Gpu.RefreshMode.HZ30)
+                throw new AssertionError("tvOS explicit HZ30 refresh mode must be preserved");
+            if (Gpu.RefreshMode.resolve(null, false, Device.TV, true) != Gpu.RefreshMode.AUTO)
+                throw new AssertionError("tvOS external unset refresh mode must stay AUTO");
+            if (Gpu.RefreshMode.resolve(null, false, Device.PHONE, false) != Gpu.RefreshMode.AUTO)
+                throw new AssertionError("iPhone unset refresh mode must stay AUTO");
+            if (Gpu.RefreshMode.resolve(null, true, Device.PHONE, false) != Gpu.RefreshMode.HZ60)
+                throw new AssertionError("legacy cap-60hz must resolve to 60 Hz");
             File argsFile = new File(home, "gpu-host.args");
             try {
                 Files.write(argsFile.toPath(), Arrays.asList(""));

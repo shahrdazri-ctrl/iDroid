@@ -98,7 +98,7 @@ final class InstallJobs {
         String uuid = requestUuid(key);
         for (Job job : list()) {
             if (!job.id.endsWith(uuid)) continue;
-            if (published(job.id) || !("queued".equals(job.stage) || "copying".equals(job.stage) || "unpacking".equals(job.stage)
+            if (published(job.id) || !("queued".equals(job.stage) || "unpacking".equals(job.stage)
                     || "interrupted".equals(job.stage) || "waiting".equals(job.stage))) return null;
             discardStaging(job, new File(inbox, job.id + ".part"));
             return new Job(job.id, job.name);
@@ -119,7 +119,7 @@ final class InstallJobs {
 
     static final class Job {
         final String id, name;
-        String stage, detail, summary = "";
+        String stage, detail;
         long bytes;
         Job(String id, String name) {
             this.id = id;
@@ -161,7 +161,6 @@ final class InstallJobs {
         job.detail = clean(detail);
         File tmp = new File(jobs, job.id + ".tmp");
         String value = clean(job.name) + "\n" + job.bytes + "\n" + stage + "\n" + job.detail;
-        if (!job.summary.isEmpty()) value += "\n" + clean(job.summary);
         Files.deleteIfExists(tmp.toPath());
         Files.write(tmp.toPath(), value.getBytes(StandardCharsets.UTF_8), java.nio.file.StandardOpenOption.CREATE_NEW);
         Files.move(tmp.toPath(), new File(jobs, job.id).toPath(), StandardCopyOption.ATOMIC_MOVE);
@@ -200,35 +199,31 @@ final class InstallJobs {
 
     // Only the application's own Info.plist counts, never an embedded extension's.
     static final class Payload {
-        private final File staging;
-        final File root;
-        private final String prefix;
         private boolean metadata;
 
-        Payload(File staging) throws IOException {
-            this.staging = staging;
-            // Pin the boundary once for this job. Every destination still
-            // goes through the filesystem, including repeated filenames.
-            root = new File(staging.getCanonicalFile(), "Payload");
-            prefix = root.getPath() + File.separator;
-        }
-
-        File entry(String name) throws IOException {
-            // A repacked IPA can mix Payload/ and ./Payload/ entries. Strip only leading
-            // current-directory components, before the containment and duplicate checks.
-            int start = 0;
-            while (name.startsWith("./", start)) start += 2;
-            name = name.substring(start);
-            if (!name.startsWith("Payload/") || name.equals("Payload/")) return null;
-            File file = new File(staging, name).getCanonicalFile();
-            if (!file.getPath().startsWith(prefix)) throw new IOException("Invalid IPA payload path");
-            if (file.getName().equals("Info.plist") && file.getParentFile().getName().endsWith(".app")
-                    && file.getParentFile().getParentFile().equals(root)) {
+        File entry(File staging, String name) throws IOException {
+            File file = payloadFile(staging, name);
+            if (file != null && file.getName().equals("Info.plist") && file.getParentFile().getName().endsWith(".app")
+                    && file.getParentFile().getParentFile().equals(new File(staging.getCanonicalFile(), "Payload"))) {
                 if (metadata) throw new IOException("Multiple application Info.plist entries");
                 metadata = true;
             }
             return file;
         }
+    }
+
+    static File payloadFile(File staging, String name) throws IOException {
+        // A repacked IPA can mix Payload/ and ./Payload/ entries. Strip only leading
+        // current-directory components, before the containment and duplicate checks.
+        int start = 0;
+        while (name.startsWith("./", start)) start += 2;
+        name = name.substring(start);
+        if (!name.startsWith("Payload/") || name.equals("Payload/")) return null;
+        File root = new File(staging.getCanonicalFile(), "Payload");
+        File file = new File(staging, name).getCanonicalFile();
+        if (!file.getPath().startsWith(root.getPath() + File.separator))
+            throw new IOException("Invalid IPA payload path");
+        return file;
     }
 
     private static String read(File f) throws IOException {
@@ -275,20 +270,18 @@ final class InstallJobs {
         for (String id : ids) {
             if (!id.matches(ID)) continue;
             try {
-                String[] row = read(new File(jobs, id)).split("\n", 5);
-                if (row.length < 4) continue;
+                String[] row = read(new File(jobs, id)).split("\n", 4);
+                if (row.length != 4) continue;
                 Job j = new Job(id, row[0]);
                 j.bytes = Long.parseLong(row[1]);
                 j.stage = row[2];
                 j.detail = row[3];
-                if (row.length == 5) j.summary = clean(row[4]);
                 if ("waiting".equals(j.stage)) {
                     boolean pending = isPartDirectory(new File(inbox, id + ".part")) || published(id);
                     String[] receipt = read(new File(results, id)).split("\n", 2);
                     if (receipt.length == 2) {
                         j.stage = receipt[0];
-                        if (!"installed".equals(j.stage) || !"extension_incomplete".equals(j.detail))
-                            j.detail = clean(receipt[1]);
+                        j.detail = clean(receipt[1]);
                     }
                     // The guest writes the final receipt before retiring its entry.
                     if (!pending && !j.finished()) j.stage = "unknown";
@@ -312,7 +305,7 @@ final class InstallJobs {
         int keep = 0;
         for (Job j : list()) {
             File part = new File(inbox, j.id + ".part");
-            if ("queued".equals(j.stage) || "copying".equals(j.stage) || "unpacking".equals(j.stage) ||
+            if ("queued".equals(j.stage) || "unpacking".equals(j.stage) ||
                     ("waiting".equals(j.stage) && isPartDirectory(part))) {
                 if (published(j.id)) save(j, "waiting", "");
                 else {

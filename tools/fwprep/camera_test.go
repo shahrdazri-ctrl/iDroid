@@ -225,30 +225,21 @@ func TestCameraUltraWideWithoutPresets(t *testing.T) {
 		}
 		return got.AVCaptureDevices
 	}
-	wide, ultra := device("Back Camera", true), device("Back Ultra Wide Camera", false)
-	for _, lens := range []map[string]any{wide, ultra} {
-		lens["geometricDistortionCorrection"] = true
-		lens["GeometricDistortionCorrectionExpandsImageDimensions"] = true
-	}
-	got := build(wide, ultra, device("Front Camera", true))
+	ultra := device(ultraWideCamera, false)
+	ultra["geometricDistortionCorrection"] = true
+	ultra["GeometricDistortionCorrectionExpandsImageDimensions"] = true
+	got := build(device("Back Camera", true), ultra, device("Front Camera", true))
 	if len(got) != 3 {
 		t.Fatalf("%d devices, want 3", len(got))
 	}
 	for _, d := range got {
-		for _, key := range []string{"geometricDistortionCorrection", "GeometricDistortionCorrectionExpandsImageDimensions"} {
-			switch d["uniqueName"] {
-			case "Back Camera":
-				if d[key] != true {
-					t.Fatalf("unrelated wide-angle setting %s changed", key)
-				}
-			case "Back Ultra Wide Camera":
-				if _, ok := d[key]; ok {
-					t.Fatalf("ultra-wide bridge advertised Apple ISP property %s", key)
-				}
-			}
-		}
-		if d["uniqueName"] != "Back Ultra Wide Camera" {
+		if d["uniqueName"] != ultraWideCamera {
 			continue
+		}
+		for _, key := range []string{"geometricDistortionCorrection", "GeometricDistortionCorrectionExpandsImageDimensions"} {
+			if _, ok := d[key]; ok {
+				t.Errorf("Camera2 ultra wide still advertises %s", key)
+			}
 		}
 		presets := d["MultiStream"].(map[string]any)["AVCaptureSessionPresets"].(map[string]any)
 		if _, ok := presets["Photo"]; !ok || len(presets) != 3 {
