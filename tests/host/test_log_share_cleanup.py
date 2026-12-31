@@ -30,10 +30,25 @@ public class ComponentName {
     public ComponentName(Context c, Class<?> cls) {}
 }
 """,
+    "android/content/res/AssetManager.java": """
+package android.content.res;
+import java.io.IOException;
+import java.io.InputStream;
+public class AssetManager {
+    public InputStream open(String name) throws IOException { throw new IOException("missing"); }
+}
+""",
+    "android/text/TextUtils.java": """
+package android.text;
+public class TextUtils {
+    public static boolean isEmpty(CharSequence s) { return s == null || s.length() == 0; }
+}
+""",
     "android/content/Context.java": """
 package android.content;
+import android.content.res.AssetManager;
 public class Context {
-    public android.content.res.AssetManager getAssets() { return new android.content.res.AssetManager(); }
+    public AssetManager getAssets() { return new AssetManager(); }
     public <T> T getSystemService(Class<T> c) { return null; }
     public String getString(int id) { return ""; }
     public void startActivity(Intent i) {}
@@ -87,27 +102,19 @@ public class Os {
 package android.net;
 public class Uri {}
 """,
-    "android/content/res/AssetManager.java": """
-package android.content.res;
-public class AssetManager {
-    public java.io.InputStream open(String name) throws java.io.IOException {
-        throw new java.io.FileNotFoundException(name);
-    }
-}
-""",
-    "android/text/TextUtils.java": """
-package android.text;
-public class TextUtils {
-    public static boolean isEmpty(CharSequence text) { return text == null || text.length() == 0; }
-}
-""",
     "android/os/Build.java": """
 package android.os;
 public class Build {
-    public static String MANUFACTURER, MODEL, DEVICE, SOC_MANUFACTURER, SOC_MODEL, HARDWARE, DISPLAY;
+    public static String MANUFACTURER = "";
+    public static String MODEL = "";
+    public static String DEVICE = "";
+    public static String SOC_MANUFACTURER = "";
+    public static String SOC_MODEL = "";
+    public static String HARDWARE = "";
+    public static String DISPLAY = "";
     public static class VERSION {
-        public static String RELEASE;
         public static int SDK_INT = 35;
+        public static String RELEASE = "";
     }
 }
 """,
@@ -149,8 +156,31 @@ package dev.idroid.panel;
 import android.content.Context;
 import java.io.File;
 class Kernel {
-    static boolean hasFirmware(Context c) { return false; }
     static File home(Context c) { return new File("."); }
+    static boolean hasFirmware(Context c) { return false; }
+}
+""",
+    "dev/idroid/panel/Setup.java": """
+package dev.idroid.panel;
+import android.content.Context;
+class Setup {
+    static final class CpuCheck {
+        String missingRequired;
+        String emulated;
+    }
+    static String kernelRelease() { return ""; }
+    static String bytes(long n) { return ""; }
+    static long totalMemory(Context c) { return 0; }
+    static CpuCheck checkCpu() { return new CpuCheck(); }
+    static boolean needed(Context c) { return false; }
+    static String phantomSummary(Context c) { return ""; }
+}
+""",
+    "dev/idroid/panel/UpdateCheck.java": """
+package dev.idroid.panel;
+import android.content.Context;
+class UpdateCheck {
+    static String currentVersion(Context c) { return "0"; }
 }
 """,
     "dev/idroid/panel/InstallActivity.java": """
@@ -183,23 +213,11 @@ final class R {
     }
 }
 """,
-    "dev/idroid/panel/UpdateCheck.java": """
-package dev.idroid.panel;
-class UpdateCheck {
-    static String currentVersion(android.content.Context c) { return "test"; }
-}
-""",
-    "dev/idroid/panel/Setup.java": """
+    "dev/idroid/panel/SettingsActivity.java": """
 package dev.idroid.panel;
 import android.content.Context;
-class Setup {
-    static class CpuCheck { String missingRequired, emulated; }
-    static CpuCheck checkCpu() { return new CpuCheck(); }
-    static String kernelRelease() { return ""; }
-    static String bytes(long size) { return ""; }
-    static long totalMemory(Context c) { return 0; }
-    static boolean needed(Context c) { return false; }
-    static String phantomSummary(Context c) { return ""; }
+class SettingsActivity {
+    static String device(Context c) { return ""; }
 }
 """,
     "dev/idroid/panel/ThermalSnapshot.java": """

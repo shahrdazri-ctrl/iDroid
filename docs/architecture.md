@@ -256,7 +256,8 @@ benchmarking, and [docs/gpu/README.md](gpu/README.md) for driver workaround deep
   over a running iOS.
 - **What stands over a running system.** Views and not Compose, whose start would cost the picture
   below it frames; `Views.kt` has their part of the kit. `GuestQuickActions.kt` is the quick panel,
-  which the floating `QuickButton.java` and the settings open, `BootHelp.java` the button of a slow boot,
+  which the floating `QuickButton.java` (on unless turned off; once tapped, it rests as a bar at the
+  edge) and the settings open, `BootHelp.java` the button of a slow boot,
   `MacControls.java`, `TvControls.java` and `VisionKeyboard.java` what those systems need besides
   touch. Buttons that float are dark in both themes (`Floating`).
 - **The setup guide (`SetupActivity.kt`, `Setup.java`).** Five pages: which system, the check of
@@ -888,7 +889,10 @@ the app's network access:
   synthetic service and `idroid-dns` removes the global key. A failed read or invalid
   service order leaves the previous value in place. The daemon's entitlement allows
   writes to all three keys. With a gateway, configd can select the primary service. On a
-  direct route, the daemon publishes a supplemental resolver matching the root domain. It
+  direct default route (cellular, 464XLAT CLAT, full-tunnel VPN) or an NECP-routed
+  split-exclusion VPN, the daemon publishes `en0`'s own IPv4 address as `Router` so
+  configd still elects `dev.idroid.en0` primary and builds a default DNS configuration;
+  it falls back to a supplemental root-domain resolver only when no route is present. It
   checks the link, IPv4, DNS and proxy keys every 10 seconds, including after a configd
   restart. Proxy publication is independent of IPv4/DNS publication. The macOS daemon
   leaves proxy management to macOS.

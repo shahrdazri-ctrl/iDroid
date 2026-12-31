@@ -250,6 +250,8 @@ struct MemoryStatus {
   static constexpr uint32_t kCmdSetPriorityProperties = 2;
   static constexpr uint32_t kCmdGetJetsamSnapshot = 3;
   static constexpr uint32_t kCmdSetMemlimitProperties = 7;
+  static constexpr uint32_t kCmdGetMemlimitProperties = 8;
+  static constexpr uint32_t kMemlimitFatal = 1;  // MEMORYSTATUS_MEMLIMIT_ATTR_FATAL
   static constexpr uint32_t kCmdElevatedInactiveEnable = 14;
   static constexpr uint32_t kCmdElevatedInactiveDisable = 15;
   static constexpr uint32_t kCmdSetProcessIsManaged = 16;
@@ -267,6 +269,8 @@ struct MemoryStatus {
   uint64_t user_data;
   uint32_t state;
   uint8_t relaunch_flags;
+  bool memlimit_active_fatal;
+  bool memlimit_inactive_fatal;
 
   bool managed() const { return (state & kManaged) != 0; }
   bool has_assertion() const {

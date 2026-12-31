@@ -42,6 +42,7 @@
 #include "isa_compat.h"
 #include "kevent.h"
 #include "launch_boost.h"
+#include "start_boost.h"
 #include "loader.h"
 #include "lock.h"
 #include "log.h"
@@ -135,6 +136,7 @@ static int create_thread(pthread_t* t, const pthread_attr_t* attr, void* (*main)
   {
     auto placement = home_cores::before_clone();
     launch_boost::CloneGuard boost_guard;
+    start_boost::ThreadGuard start_guard;
     HostStart* start = helper && threads::g_nice_reset_new_thread ? new HostStart{main, arg} : nullptr;
     r = start ? pthread_create(t, attr, host_start, start) : pthread_create(t, attr, main, arg);
     if (r) delete start;
@@ -1606,6 +1608,12 @@ bool thread_with_port(uint32_t port, void (*fn)(ThreadHost* th, void* ctx), void
         wp->fn(th, wp->ctx);
       },
       &w);
+}
+
+void each_live_thread(void (*fn)(ThreadHost* th)) {
+  RetiredHold h;
+  for (auto& slot : g_live)
+    if (ThreadHost* th = slot.load(std::memory_order_acquire)) fn(th);
 }
 
 void thread_mark_started(ThreadHost* th) {

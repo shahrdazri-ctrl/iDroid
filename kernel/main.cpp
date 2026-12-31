@@ -6,10 +6,12 @@
 #include <cstdint>
 #include <dirent.h>
 #include <signal.h>
+#include <ucontext.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
 #include <algorithm>
+#include <cerrno>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -36,6 +38,7 @@
 #include "hostlink.h"
 #include "identity.h"
 #include "isa_compat.h"
+#include "start_boost.h"
 #include "torch.h"
 #include "wifi.h"
 #include "commpage.h"
@@ -43,6 +46,7 @@
 #include "log.h"
 #include "path.h"
 #include "signals.h"
+#include "start_order.h"
 #include "threads.h"
 #include "tcp_endpoints.h"
 #include "ipc.h"
@@ -51,6 +55,7 @@
 #include "iokit.h"
 #include "sandbox.h"
 #include "shm.h"
+#include "sysv_msg.h"
 #include "sysv_sem.h"
 #include "sysv_shm.h"
 #include "proc.h"
@@ -108,6 +113,20 @@ void host_rejects_syscall(int, siginfo_t* si, void*) {
   _exit(126);
 }
 
+// Whether the host lets this process ask for fast cores (start_boost.h): its seccomp filter may
+// reject the call, which then has to read as a refusal and not end the process.
+void probe_start_boost() {
+  struct sigaction sa{}, old{};
+  sa.sa_sigaction = [](int, siginfo_t*, void* uc) {
+    static_cast<ucontext_t*>(uc)->uc_mcontext.regs[0] = static_cast<uint64_t>(-ENOSYS);
+  };
+  sa.sa_flags = SA_SIGINFO;
+  sigaction(SIGSYS, &sa, &old);
+  start_boost::begin(start_boost::kExecNs);
+  start_boost::end();
+  sigaction(SIGSYS, &old, nullptr);
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -117,6 +136,7 @@ int main(int argc, char** argv) {
     sa.sa_flags = SA_SIGINFO;
     sigaction(SIGSYS, &sa, nullptr);
   }
+  probe_start_boost();
   const char* root = nullptr;
   const char* device_model = nullptr;
   bool spin_given = false;
@@ -284,6 +304,7 @@ int main(int argc, char** argv) {
   if (scratch) path::set_shm_parent(scratch);
   path::set_root(root);
   if (!spin_given && identity::phone()) shm::g_spin_cap_us = std::min(shm::g_spin_cap_us, shm::kPhoneSpinCapUs);
+  path::g_path_of_id = trap::path_of_id;
   if (bluetooth::socket_path) {
     // Keep the idle VM fallback for other roots or a developer's own transport.
     const auto& model = identity::get();
@@ -310,6 +331,7 @@ int main(int argc, char** argv) {
   // Determine System-volume seal policy once from the host-selected guest root and preserve
   // it across all guest fork/exec calls (never derived from guest Mach-O metadata).
   darwin::g_macos_ssv = identity::mac();
+  darwin::g_ios_documents = identity::ios();
   if (fold_volume && !trap::set_casefold_volume(fold_volume)) {
     logf("ikernel: --casefold-volume requires a casefold directory under /Users/darwin/");
     return 2;
@@ -365,6 +387,8 @@ int main(int argc, char** argv) {
   path::init_root_cache_gen(shm::make<std::atomic<uint32_t>>());
   if (home_placement && cpu_topo::info().heterogeneous && cpu_topo::info().p_cpus >= 2)
     home_cores::until = shm::make<std::atomic<uint32_t>>();
+  start_order::began = shm::make<std::atomic<int64_t>>();
+  start_order::began->store(start_order::coarse_ms(), std::memory_order_relaxed);
   sandbox::init();
   if (bluetooth::socket_path) bluetooth::audio::init();
   trap::init_status_lock();  // serialize file status flag updates across guest processes
@@ -406,6 +430,7 @@ int main(int argc, char** argv) {
   if (first_pid < 0) first_pid = strcmp(program, "/sbin/launchd") == 0 ? 1 : 100;
   ipc::init(first_pid);
   proc::init_first(first_pid);
+  sysv_msg::init();
   sysv_sem::init();
   sysv_shm::init();
   proc::load_tweak_daemons();

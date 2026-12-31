@@ -1803,3 +1803,46 @@ func TestFillZeroDeviceTreeProperties(t *testing.T) {
 		})
 	}
 }
+
+func TestScalerHDRCapabilityScopedToAppleTV(t *testing.T) {
+	hasScalerHDR := func(model string, camera bool) (foundScaler, hasHDR bool) {
+		dt := &dtNode{
+			props: []dtProp{
+				{name: "name", value: []byte("device-tree\x00")},
+				{name: "model", value: []byte(model + "\x00")},
+			},
+		}
+		reg := buildRegistry(dt, camera)
+		var walk func(*regNode)
+		walk = func(n *regNode) {
+			if n.class == "AppleM2ScalerCSCDriver" {
+				foundScaler = true
+				if v, i := n.props.get("IOSurfaceAcceleratorCapabilitiesDict"); i >= 0 {
+					if d, ok := v.(vDict); ok {
+						if hv, j := d.get("IOSurfaceAcceleratorCapabilitiesHDR"); j >= 0 && hv == vBool(true) {
+							hasHDR = true
+						}
+					}
+				}
+			}
+			for _, c := range n.children {
+				walk(c)
+			}
+		}
+		walk(reg)
+		return
+	}
+
+	if found, hdr := hasScalerHDR("iPad14,1", true); !found || hdr {
+		t.Fatalf("iPad14,1 camera scaler: found=%v hdr=%v, want found=true hdr=false", found, hdr)
+	}
+	if found, hdr := hasScalerHDR("iPhone14,7", true); !found || hdr {
+		t.Fatalf("iPhone14,7 camera scaler: found=%v hdr=%v, want found=true hdr=false", found, hdr)
+	}
+	if found, hdr := hasScalerHDR("HomeAccessory17,1", false); found || hdr {
+		t.Fatalf("HomeAccessory17,1 scaler: found=%v hdr=%v, want found=false hdr=false", found, hdr)
+	}
+	if found, hdr := hasScalerHDR("AppleTV14,1", false); !found || !hdr {
+		t.Fatalf("AppleTV14,1 scaler: found=%v hdr=%v, want found=true hdr=true", found, hdr)
+	}
+}

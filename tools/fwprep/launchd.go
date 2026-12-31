@@ -1309,6 +1309,9 @@ func jobCmd(args []string) (result error) {
 		if err := syncSpringBoardManagedPrefs(*root, *lockscreen != "", *lockscreen == "yes", fill, true); err != nil {
 			fmt.Fprintf(os.Stderr, "fwprep: cannot set SpringBoard preferences: %v\n", err)
 		}
+		if err := preparePadSpeakerAudio(*root); err != nil {
+			fmt.Fprintf(os.Stderr, "fwprep: cannot prepare iPad speaker audio: %v\n", err)
+		}
 	}
 	// The packages' IOKit services too, before what may fail: a boot without packages has
 	// none, nor any of the firmware's jobs such a service brought back.

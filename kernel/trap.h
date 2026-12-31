@@ -146,6 +146,8 @@ void note_inode_path(int32_t fsid, uint64_t ino, const char* guest_path);
 void record_dir_path(int32_t fsid, uint64_t ino, const char* guest_path);
 bool lookup_inode_path(int32_t fsid, uint64_t ino, char* out, size_t cap);
 bool lookup_local_inode_path(int32_t fsid, uint64_t ino, char* out, size_t cap);
+// The real name of a file by volume and inode: fsgetpath's answer (path::g_path_of_id).
+bool path_of_id(int32_t fsid, uint64_t ino, char* out, size_t cap);
 bool find_inode_path(int32_t fsid, uint64_t ino, char* out, size_t cap,
                      const char* stale = nullptr);
 
@@ -314,6 +316,9 @@ int fchmod_extended(int held, uint32_t uid, uint32_t gid, int32_t mode, const vo
 // POSIX named semaphores (bsd_fs.cpp).
 Sys named_sem_open(const char* name, int oflag, uint32_t value);
 Sys freadlink(int fd, uint64_t buf, size_t cap);
+// fsync, fdatasync (data_only) and fcntl's F_FULLFSYNC and F_BARRIERFSYNC: the file is on the
+// host's disk when this returns. SQLite and whoever saves a document count on that order.
+Sys file_sync(int fd, bool data_only);
 Sys named_sem_unlink(const char* name);
 
 // APFS fsctl/ffsctl handlers, path getattrlist, and fd setattrlist (bsd_fs.cpp).

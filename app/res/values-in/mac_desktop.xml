@@ -102,4 +102,6 @@
     <string name="mac_desktop_restart_body_unknown">macOS sudah berjalan dari sesi sebelumnya. Mulai ulang sekarang agar %1$s berlaku?</string>
     <string name="mac_desktop_restart_now">Mulai ulang &amp; buka</string>
     <string name="mac_desktop_open_without_restart">Buka sesi saat ini</string>
+    <string name="mac_external_display">Layar eksternal</string>
+    <string name="mac_use_external_display">Pakai layar eksternal</string>
 </resources>
