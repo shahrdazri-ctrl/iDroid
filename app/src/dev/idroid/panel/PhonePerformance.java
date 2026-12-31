@@ -92,14 +92,14 @@ final class PhonePerformance {
     // Only the 120 Hz hardware path opts into deadline feedback and short
     // touch boosts. Slow modes, overrides and a CPU compositor keep their policy.
     static void tune(List<String> cmd, List<String> gpu, List<String> overrides,
-                     int sdk, boolean constrained) {
+                     int sdk, boolean constrained, boolean boost) {
         int i = gpu.indexOf("--refresh");
         if (sdk < 33 || i < 0 || i + 1 >= gpu.size() || !"120".equals(gpu.get(i + 1))
                 || overrides.contains("--refresh") || overrides.contains("--no-frame-pace")
                 || overrides.contains("--glass-lead") || gpu.contains("backboardd")
                 || gpu.contains("--gpu-only")) return;
         if (!overrides.contains("--adaptive-phase")) cmd.add("--adaptive-phase");
-        if (!constrained && !overrides.contains("--home-cores")) cmd.add("--home-cores");
+        if (boost && !constrained && !overrides.contains("--home-cores")) cmd.add("--home-cores");
     }
 
     // Android reserves different amounts for the camera and GPU on each model.

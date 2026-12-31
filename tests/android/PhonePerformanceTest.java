@@ -14,7 +14,7 @@ public class PhonePerformanceTest {
     private static List<String> flags(String hz, int sdk, boolean busy, String... overrides) {
         List<String> command = new ArrayList<>();
         PhonePerformance.tune(command, Arrays.asList("--gpu", "@host", "--refresh", hz),
-                Arrays.asList(overrides), sdk, busy);
+                Arrays.asList(overrides), sdk, busy, true);
         return command;
     }
 
@@ -34,10 +34,13 @@ public class PhonePerformanceTest {
         for (String override : Arrays.asList("--refresh", "--glass-lead", "--no-frame-pace"))
             check(flags("120", 36, false, override).isEmpty(), override);
         check(flags("120", 36, false, "--home-cores", "--adaptive-phase").isEmpty(), "duplicate");
+        List<String> boostOff = new ArrayList<>();
+        PhonePerformance.tune(boostOff, Arrays.asList("--refresh", "120"), Collections.emptyList(), 36, false, false);
+        check(boostOff.equals(Collections.singletonList("--adaptive-phase")), "boost off preserves pacing");
         for (String compositor : Arrays.asList("backboardd", "--gpu-only")) {
             List<String> cmd = new ArrayList<>();
             PhonePerformance.tune(cmd, Arrays.asList("--refresh", "120", compositor),
-                    Collections.emptyList(), 36, false);
+                    Collections.emptyList(), 36, false, true);
             check(cmd.isEmpty(), "software compositor");
         }
         check(PhonePerformance.peak(1, 120, false) == 120
