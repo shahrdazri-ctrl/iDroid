@@ -37,6 +37,8 @@ final class UpdateSite {
      * a pre-release build's "iDroid-beta.apk".
      */
     static String asset(String tag) {
+        if (tag.matches("s23-lab-[0-9]+"))
+            return SITE + "/releases/download/" + tag + "/S23-Lab-" + tag.substring(8) + ".apk";
         return SITE + "/releases/download/" + tag + "/iDroid-" + tag.replace('/', '-') + ".apk";
     }
 
@@ -91,6 +93,7 @@ final class UpdateSite {
     /** The version a release's tag names, as the API's did: "v0.9" is "0.9". */
     static String versionOfTag(String tag) {
         if (tag == null) return null;
+        if (tag.matches("s23-lab-[0-9]+")) return "0.0." + tag.substring(8);
         return tag.startsWith("v") || tag.startsWith("V") ? tag.substring(1) : tag;
     }
 

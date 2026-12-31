@@ -340,10 +340,9 @@ jobs:
       - name: APK
         id: apk
         run: |
-          # Forks may have no release tags. Identify test APKs by their commit
-          # while keeping every missing-component check below in effect.
-          if ! git describe --tags --match 'v[0-9]*' >/dev/null 2>&1; then
-            export VERSION_NAME="0.0-$(git rev-parse --short HEAD)"
+          # Compare the fork's numeric release tag with the installed build in UpdateSite.
+          if [[ "$GITHUB_REPOSITORY" == shahrdazri-ctrl/iDroid && "$GITHUB_REF" != refs/tags/* ]]; then
+            export VERSION_NAME="0.0.$(git rev-list --count HEAD)-$(git rev-parse --short HEAD)"
           fi
           scripts/build-apk.sh | tee build/apk.log
           # Every part is in it: build-apk.sh only warns about a missing one.

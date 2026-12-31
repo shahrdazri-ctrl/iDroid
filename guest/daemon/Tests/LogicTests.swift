@@ -1908,21 +1908,20 @@ enum LogicTests {
         expectEqual(FixtureMethod.empty.spec.result?.count ?? -1, 0, "result: [] reads back empty")
 
         let catalog = GuestMethodArea.catalog([area])
-        let expected: [String: Any] = ["methods": [
-            ["name": "fixture.echo", "description": "echo fixture", "params": [
-                ["name": "a", "type": "string", "required": true, "description": "a"],
-                ["name": "b", "type": "integer", "required": false, "description": "b"],
-            ], "force": "never"],
-            ["name": "fixture.always", "description": "always fixture", "params": [["name": "a", "type": "string", "required": true, "description": "a"]], "force": "always", "force_action": "act on <a>"],
-            ["name": "fixture.when", "description": "when fixture", "params": [["name": "kill", "type": "boolean", "required": false, "description": "kill"]], "force": "when:kill", "force_action": "kill fixture"],
-            ["name": "fixture.varies", "description": "varies fixture", "params": [["name": "userspace", "type": "boolean", "required": false, "description": "userspace"]], "force": "always", "force_action": "reboot fixture"],
-            ["name": "fixture.declared", "description": "declared fixture", "params": [["name": "a", "type": "string", "required": true, "description": "a"]], "force": "never", "result": [
-                ["name": "e", "type": "object", "required": true, "open": true, "nullable": false],
-                ["name": "x", "type": "integer", "required": true, "open": false, "nullable": false],
-                ["name": "z", "type": "boolean", "required": false, "open": false, "nullable": false],
-            ]],
-            ["name": "fixture.empty", "description": "empty fixture", "params": [] as [[String: Any]], "force": "never", "result": [] as [[String: Any]]],
+        let echoSpec: [String: Any] = ["name": "fixture.echo", "description": "echo fixture", "params": [
+            ["name": "a", "type": "string", "required": true, "description": "a"],
+            ["name": "b", "type": "integer", "required": false, "description": "b"],
+        ], "force": "never"]
+        let alwaysSpec: [String: Any] = ["name": "fixture.always", "description": "always fixture", "params": [["name": "a", "type": "string", "required": true, "description": "a"]], "force": "always", "force_action": "act on <a>"]
+        let whenSpec: [String: Any] = ["name": "fixture.when", "description": "when fixture", "params": [["name": "kill", "type": "boolean", "required": false, "description": "kill"]], "force": "when:kill", "force_action": "kill fixture"]
+        let variesSpec: [String: Any] = ["name": "fixture.varies", "description": "varies fixture", "params": [["name": "userspace", "type": "boolean", "required": false, "description": "userspace"]], "force": "always", "force_action": "reboot fixture"]
+        let declaredSpec: [String: Any] = ["name": "fixture.declared", "description": "declared fixture", "params": [["name": "a", "type": "string", "required": true, "description": "a"]], "force": "never", "result": [
+            ["name": "e", "type": "object", "required": true, "open": true, "nullable": false],
+            ["name": "x", "type": "integer", "required": true, "open": false, "nullable": false],
+            ["name": "z", "type": "boolean", "required": false, "open": false, "nullable": false],
         ]]
+        let emptySpec: [String: Any] = ["name": "fixture.empty", "description": "empty fixture", "params": [] as [[String: Any]], "force": "never", "result": [] as [[String: Any]]]
+        let expected: [String: Any] = ["methods": [echoSpec, alwaysSpec, whenSpec, variesSpec, declaredSpec, emptySpec]]
         expectEqual(json(catalog), json(expected), "catalog")
 
         // catalog and dispatcher agree

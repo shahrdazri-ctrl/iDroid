@@ -471,8 +471,8 @@ final class UpdateCheck {
                 }
             }
             String name = j.optString("name", tag);
-            String version = beta ? lastWord(name) : tag;
-            if (version.startsWith("v") || version.startsWith("V")) version = version.substring(1);
+            String version = beta ? lastWord(name) : UpdateSite.versionOfTag(tag);
+            if (beta && (version.startsWith("v") || version.startsWith("V"))) version = version.substring(1);
             if (beta && (version.isEmpty() || !Character.isDigit(version.charAt(0))))
                 throw new java.io.IOException("beta without a version: " + name);
             return new Release(version, name, notes(j.optString("body", ""), chinese), download, page, beta);
