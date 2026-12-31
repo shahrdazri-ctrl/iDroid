@@ -12,6 +12,7 @@
 #include <sys/socket.h>
 
 #include "abi.h"
+#include "../guest/fd_compat.h"
 
 extern char** environ;
 static char* program;
