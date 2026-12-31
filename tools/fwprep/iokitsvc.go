@@ -221,7 +221,7 @@ func syncPackageServices(root string, enable bool) (map[string]bool, error) {
 	if enable {
 		services := packageServices(root)
 		disabled := map[string]bool{}
-		for _, l := range disabledLabels(isWatch(root), isTV(root)) {
+		for _, l := range disabledLabels(isWatch(root)) {
 			disabled[l] = true
 		}
 		list := vArray{}
@@ -294,7 +294,7 @@ func syncRestoredJobs(root string, restored map[string]bool) error {
 	}
 	disabled := map[string]bool{}
 	there := false
-	for _, l := range disabledLabels(isWatch(root), isTV(root)) {
+	for _, l := range disabledLabels(isWatch(root)) {
 		disabled[l] = true
 		// (A label is ASCII, and stored as it is written: most caches have none of them.)
 		there = there || bytes.Contains(raw, []byte(l))
@@ -333,17 +333,11 @@ func syncRestoredJobs(root string, restored map[string]bool) error {
 			changed = true
 		}
 	}
-	// One label can name multiple original jobs. For example, launchd
-	// selects a CommCenter variant using the device tree. Keep that
-	// choice in launchd. Never let Go map iteration order choose the
-	// first variant on a fresh restore.
-	missing := map[string]bool{}
+	missing := false
 	for label := range restored {
-		if restored[label] && !have[label] {
-			missing[label] = true
-		}
+		missing = missing || !have[label]
 	}
-	if len(missing) > 0 {
+	if missing {
 		origRaw, err := os.ReadFile(cachePath + ".orig")
 		if err != nil {
 			return fmt.Errorf("read launchd.plist.orig: %w", err)
@@ -356,7 +350,7 @@ func syncRestoredJobs(root string, restored map[string]bool) error {
 		for key, rawJob := range origJobs {
 			job, _ := rawJob.(map[string]any)
 			label, _ := job["Label"].(string)
-			if !missing[label] {
+			if !restored[label] || have[label] {
 				continue
 			}
 			restoredOnDemand(job)

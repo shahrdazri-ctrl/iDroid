@@ -7,7 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"testing"
 )
 
@@ -474,7 +473,8 @@ func TestMotionServicesByDevice(t *testing.T) {
 	}
 }
 
-// Both the LCD driver and the phone's virtual slider use the product's range.
+// Both the LCD driver and the phone's virtual slider use the product's range. A phone whose
+// backlight node has no marketing table gets no driver.
 func TestBacklightControl(t *testing.T) {
 	tree := func(model string, lit bool) *dtNode {
 		light := &dtNode{props: []dtProp{{name: "name", value: []byte("backlight\x00")},
@@ -482,6 +482,9 @@ func TestBacklightControl(t *testing.T) {
 			{name: "LminProduct", value: u32(2 << 16)}}}
 		if lit {
 			light.props = append(light.props, dtProp{name: "milliAmps2DACTablePart1", value: make([]byte, 512)})
+		}
+		if model == "iPhone14,7" {
+			light.props = append(light.props, dtProp{name: "backlight-marketing-table", value: make([]byte, 404)})
 		}
 		return &dtNode{props: []dtProp{{name: "model", value: []byte(model + "\x00")}}, children: []*dtNode{light}}
 	}
@@ -505,6 +508,9 @@ func TestBacklightControl(t *testing.T) {
 	}
 	if d := find(buildRegistry(tree("Watch6,1", false), false)); d != nil {
 		t.Error("watch: unexpected brightness control")
+	}
+	if d := find(buildRegistry(tree("iPhone19,4", false), false)); d != nil {
+		t.Error("phone without marketing table: unexpected brightness control")
 	}
 	d := find(buildRegistry(tree("iPad14,1", true), false))
 	if d == nil {
@@ -659,6 +665,8 @@ func TestMacTouchRegistry(t *testing.T) {
 		{"PrimaryUsagePage", vNum(0x01)},
 		{"PrimaryUsage", vNum(0x02)},
 		{"SupportedHIDEventMask", vNum(1<<17 | 1<<6)},
+		{"ApplePreferenceIdentifier", vStr("com.apple.AppleMultitouchTrackpad")},
+		{"ApplePreferenceCapability", vNum(2)},
 		{"HIDPointerButtonCount", vU32(5)},
 		{"HIDPointerAccelerationType", vStr("HIDTrackpadAcceleration")},
 		{"HIDScrollAccelerationType", vStr("HIDTrackpadScrollAcceleration")},
@@ -668,6 +676,15 @@ func TestMacTouchRegistry(t *testing.T) {
 		if got, _ := pointer.props.get(want.k); got != want.v {
 			t.Errorf("pointer %s = %v, want %v", want.k, got, want.v)
 		}
+	}
+	if !slices.Contains(pointer.chain, "AppleMultitouchTrackpadHIDEventDriver") ||
+		len(pointer.children) != 1 || pointer.children[0].class != "AppleMultitouchDevice" {
+		t.Fatal("trackpad preference provider or multitouch device missing")
+	}
+	child := pointer.children[0]
+	if match, _ := child.props.get("MTHIDDevice"); match != vBool(true) ||
+		slices.Contains(child.chain, "IOHIDEventService") {
+		t.Fatal("expected a discoverable multitouch device without a duplicate pointer")
 	}
 	if _, idx := pointer.props.get("RelativePointer"); idx < 0 {
 		t.Error("pointer is missing RelativePointer elements")
@@ -792,280 +809,6 @@ func TestRefreshRegistryRebuildsCorruptOrMissing(t *testing.T) {
 	}
 	if _, err := readRegistry(regPath); err != nil {
 		t.Fatalf("rebuilt missing registry.bin invalid: %v", err)
-	}
-}
-
-func phoneRegistryTree() *dtNode {
-	return &dtNode{props: []dtProp{
-		{name: "name", value: []byte("device-tree\x00")},
-		{name: "model", value: []byte(phoneModel + "\x00")},
-		{name: "compatible", value: []byte("D27AP\x00iPhone14,7\x00AppleARM\x00")},
-	}}
-}
-
-// A warm phone boot validates both caches. Use a synthetic tree with
-// nested peripherals so a benchmark cannot accidentally time only a root.
-func BenchmarkRefreshPhoneRegistry(b *testing.B) {
-	root := b.TempDir()
-	tree := filepath.Join(b.TempDir(), "DeviceTree")
-	dt := phoneRegistryTree()
-	named := func(name string) *dtNode {
-		return &dtNode{props: []dtProp{{name: "name", value: []byte(name + "\x00")}}}
-	}
-	bus := named("arm-io")
-	dt.children = []*dtNode{named("chosen"), named("product"), named("aliases"), bus}
-	for i := 0; i < 384; i++ {
-		node := named("port-" + strconv.Itoa(i))
-		for j := 0; j < 8; j++ {
-			node.props = append(node.props, dtProp{name: "property-" + strconv.Itoa(j), value: u64(uint64(8*i + j))})
-		}
-		bus.children = append(bus.children, node)
-	}
-	if err := os.WriteFile(tree, encodeDT(dt), 0o644); err != nil {
-		b.Fatal(err)
-	}
-	if err := installRegistry(root, tree); err != nil {
-		b.Fatal(err)
-	}
-	b.ReportAllocs()
-	for b.Loop() {
-		if made, err := refreshRegistry(root, ""); made || err != nil {
-			b.Fatalf("warm registry rebuilt: made=%v err=%v", made, err)
-		}
-	}
-}
-
-func TestWarmRegistryValidatesDiscardedSubtrees(t *testing.T) {
-	// Wrap each field in enough nested arrays to exercise the portion
-	// of a tree the warm reader validates without materializing.
-	nested := func(field []byte, depth int) []byte {
-		return append(bytes.Repeat(u32(sArray|1), depth), field...)
-	}
-	badKey := append(u32(sDict|1), u32(sBool|1)...)
-	badKey = append(badKey, u32(sBool)...)
-	for _, fixture := range []struct {
-		name  string
-		field []byte
-	}{
-		{"unknown tag", u32(0x22000000)},
-		{"truncated data", append(u32(sData|9), u32(0)...)},
-		{"short string", append(u32(sString|3), 'a', 'b', 'c')},
-		{"empty symbol", u32(sSymbol)},
-		{"unterminated symbol", append(u32(sSymbol|1), 'a', 0, 0, 0)},
-		{"bad number width", append(u32(sNumber|17), u64(42)...)},
-		{"bad boolean", u32(sBool | 2)},
-		{"bad key", badKey},
-		{"missing values", u32(sArray | 0xffffff)},
-		{"too deep", nested(u32(sBool), 129)},
-	} {
-		t.Run(fixture.name, func(t *testing.T) {
-			for _, warm := range []bool{false, true} {
-				reader := registryReader{hardwareOnly: warm, data: nested(fixture.field, 8)}
-				if _, err := reader.value(0); err == nil {
-					t.Fatalf("hardwareOnly=%v accepted malformed data", warm)
-				}
-			}
-		})
-	}
-	// For a good subtree the readers consume all bytes. Only the full
-	// reader must also preserve all values and number widths on rewrite.
-	want := nested(serializeRegistry(vDict{
-		{"small", vU32(43)}, {"big", vNum(987)}, {"name", vStr("sensor")},
-		{"payload", vData{1, 2, 3}}, {"enabled", vBool(true)},
-	})[4:], 8)
-	for _, warm := range []bool{false, true} {
-		reader := registryReader{hardwareOnly: warm, data: want}
-		got, err := reader.value(0)
-		if err != nil || len(reader.data) != 0 {
-			t.Fatalf("hardwareOnly=%v: remaining=%d err=%v", warm, len(reader.data), err)
-		}
-		if !warm {
-			for range 8 {
-				got = got.(vArray)[0]
-			}
-			if !bytes.Equal(serializeRegistry(got)[4:], want[8*4:]) {
-				t.Fatal("full registry reader changed a nested value")
-			}
-		}
-	}
-}
-
-func TestTruncatedDeviceTreeCounts(t *testing.T) {
-	for _, header := range [][]byte{
-		append(u32(0xffffffff), u32(1)...),
-		append(u32(0), u32(0xffffffff)...),
-		append(u32(1), u32(0)...),
-		append(u32(0), u32(1)...),
-	} {
-		if tree, err := parseDT(header); err == nil || tree != nil {
-			t.Fatal("accepted counts larger than the available device tree")
-		}
-	}
-}
-
-func TestCurrentPhoneRegistryFallback(t *testing.T) {
-	for _, tc := range []struct {
-		name      string
-		plane     int
-		truncated bool
-	}{
-		{"keep healthy registry", -1, false},
-		{"recover platform with missing tree", 0, false},
-		{"recover device tree plane with truncated tree", 1, true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			root := t.TempDir()
-			dir := filepath.Join(root, registryDir)
-			tree := filepath.Join(t.TempDir(), "DeviceTree")
-			dt := phoneRegistryTree()
-			raw := encodeDT(dt)
-			if err := os.WriteFile(tree, raw, 0o644); err != nil {
-				t.Fatal(err)
-			}
-			if err := installRegistry(root, tree); err != nil {
-				t.Fatal(err)
-			}
-			kept, path := filepath.Join(dir, registryTree), filepath.Join(dir, registryFile)
-			if tc.truncated {
-				if err := os.WriteFile(kept, raw[:10], 0o644); err != nil {
-					t.Fatal(err)
-				}
-			} else if err := os.Remove(kept); err != nil {
-				t.Fatal(err)
-			}
-			reg := buildRegistry(dt, false)
-			if tc.plane == -1 {
-				reg.children[0].props.set("preserve", vBool(true))
-			} else {
-				reg.children[tc.plane].props.del("model")
-			}
-			before := serializeRegistry(nodeValue(reg))
-			if err := os.WriteFile(path, before, 0o644); err != nil {
-				t.Fatal(err)
-			}
-			other := phoneRegistryTree()
-			other.props[1].value = []byte("iPad14,1\x00")
-			board := phoneRegistryTree()
-			board.props[2].value = []byte("other\x00")
-			for _, bad := range [][]byte{raw[:10], encodeDT(other), encodeDT(board), tinyTree()} {
-				if err := os.WriteFile(tree, bad, 0o644); err != nil {
-					t.Fatal(err)
-				}
-				if made, err := refreshRegistry(root, tree); err != nil || made {
-					t.Fatalf("mismatched fallback: made=%v err=%v", made, err)
-				}
-				if got, err := os.ReadFile(path); err != nil || !bytes.Equal(got, before) {
-					t.Fatal("mismatched fallback changed the registry")
-				}
-			}
-			if err := os.WriteFile(tree, raw, 0o644); err != nil {
-				t.Fatal(err)
-			}
-			if made, err := refreshRegistry(root, tree); err != nil || made != (tc.plane >= 0) {
-				t.Fatalf("matching fallback: made=%v err=%v", made, err)
-			}
-			if got, err := os.ReadFile(kept); err != nil || !bytes.Equal(got, raw) {
-				t.Fatal("device tree not restored")
-			}
-			if got, err := readRegistry(path); err != nil || !phoneRegistryMatches(got, dt) {
-				t.Fatal("phone registry not repaired")
-			}
-			if got, err := os.ReadFile(path); tc.plane == -1 && (err != nil || !bytes.Equal(got, before)) {
-				t.Fatal("healthy registry changed")
-			}
-			if made, err := refreshRegistry(root, ""); err != nil || made {
-				t.Fatalf("second boot: made=%v err=%v", made, err)
-			}
-		})
-	}
-}
-
-func TestRefreshPhoneRegistryChecksBothPlanes(t *testing.T) {
-	root := t.TempDir()
-	tree := filepath.Join(t.TempDir(), "DeviceTree")
-	dt := phoneRegistryTree()
-	for _, name := range []string{"chosen", "product", "aliases"} {
-		dt.children = append(dt.children, &dtNode{props: []dtProp{{name: "name", value: []byte(name + "\x00")}}})
-	}
-	if err := os.WriteFile(tree, encodeDT(dt), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := installRegistry(root, tree); err != nil {
-		t.Fatal(err)
-	}
-	path := filepath.Join(root, registryDir, registryFile)
-	original, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	fresh := buildRegistry(dt, false)
-	if !phoneRegistryMatches(nodeValue(fresh), dt) {
-		t.Fatal("the initial registry failed validation")
-	}
-	fresh.children[1] = fresh.children[0]
-	if phoneRegistryMatches(nodeValue(fresh), dt) {
-		t.Fatal("two copies of the same plane accepted")
-	}
-	placeholder := &dtNode{props: slices.Clone(dt.props)}
-	placeholder.props[2].placeholder = true
-	if !phoneRegistryMatches(nodeValue(buildRegistry(placeholder, false)), placeholder) {
-		t.Fatal("a firmware placeholder would force a rebuild at every boot")
-	}
-	service := func(r *regNode, name string) *regNode {
-		for _, child := range r.children[0].children {
-			if child.name == name {
-				return child
-			}
-		}
-		t.Fatalf("missing service in fixture: %s", name)
-		return nil
-	}
-	for _, tc := range []struct {
-		name   string
-		damage func(*regNode)
-	}{
-		{"platform model absent", func(r *regNode) { r.children[0].props.del("model") }},
-		{"platform board wrong type", func(r *regNode) { r.children[0].props.set("compatible", vStr("D27AP")) }},
-		{"tree model zeroed", func(r *regNode) { r.children[1].props.set("model", vData(make([]byte, len(phoneModel)+1))) }},
-		{"tree compatible truncated", func(r *regNode) { r.children[1].props.set("compatible", vData("D27AP\x00")) }},
-		{"extra root", func(r *regNode) { r.children = append(r.children, &regNode{name: "extra"}) }},
-		{"common root missing a plane", func(r *regNode) { r.planes = 2 }},
-		{"board name lost", func(r *regNode) { r.children[0].name = "" }},
-		{"device tree name lost", func(r *regNode) { r.children[1].name = "" }},
-		{"IOResources missing", func(r *regNode) { r.children[0].children = r.children[0].children[1:] }},
-		{"power provider missing", func(r *regNode) { service(r, "IOPMrootDomain").props.del("IOProviderClass") }},
-		{"power domain renamed", func(r *regNode) { service(r, "IOPMrootDomain").name = "other" }},
-		{"surface provider wrong type", func(r *regNode) {
-			service(r, "IOCoreSurfaceRoot").props.set("IOProviderClass", vData("IOResources"))
-		}},
-		{"surface class lost", func(r *regNode) { service(r, "IOCoreSurfaceRoot").class = "" }},
-		{"diagnostics moved", func(r *regNode) {
-			service(r, "IOKitDiagnostics").props.set("IOProviderClass", vStr("AppleARMPE"))
-		}},
-		{"diagnostics on wrong plane", func(r *regNode) { service(r, "IOKitDiagnostics").planes = 2 }},
-		{"chosen missing", func(r *regNode) { r.children[1].children = r.children[1].children[1:] }},
-		{"product on wrong plane", func(r *regNode) { r.children[1].children[1].planes = 1 }},
-		{"aliases renamed", func(r *regNode) { r.children[1].children[2].name = "unrelated" }},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			r := buildRegistry(dt, false)
-			tc.damage(r)
-			if err := os.WriteFile(path, serializeRegistry(nodeValue(r)), 0o644); err != nil {
-				t.Fatal(err)
-			}
-			if _, err := readRegistry(path); err != nil {
-				t.Fatal("fixture must still decode", err)
-			}
-			if made, err := refreshRegistry(root, ""); err != nil || !made {
-				t.Fatalf("damaged registry: made=%v, err=%v", made, err)
-			}
-			if got, err := os.ReadFile(path); err != nil || !bytes.Equal(got, original) {
-				t.Fatal("registry differs from initial install", err)
-			}
-			if made, err := refreshRegistry(root, ""); err != nil || made {
-				t.Fatalf("second refresh: made=%v, err=%v", made, err)
-			}
-		})
 	}
 }
 

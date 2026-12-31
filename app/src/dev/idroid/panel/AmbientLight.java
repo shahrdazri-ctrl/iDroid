@@ -28,7 +28,12 @@ final class AmbientLight implements SensorEventListener {
         void sensor(long nanos, int sensor, float x, float y, float z);
     }
 
-    private final SensorManager manager;
+    interface SensorPort {
+        boolean register(SensorEventListener listener, Sensor sensor, int periodUs, Handler handler);
+        void unregister(SensorEventListener listener);
+    }
+
+    private final SensorPort sensors;
     private final Sink sink;
     private final Handler handler;
     private final Sensor lux, cct;
@@ -40,45 +45,66 @@ final class AmbientLight implements SensorEventListener {
     }
 
     AmbientLight(SensorManager manager, Sink sink, Handler handler) {
-        this.manager = manager;
-        this.sink = sink;
-        this.handler = handler;
-        lux = SensorAccess.get(manager, Sensor.TYPE_LIGHT);
-        Sensor colour = null;
-        java.util.List<Sensor> inventory = SensorAccess.list(manager);
-        for (String type : CCT_TYPES) {
-            for (Sensor s : inventory) {
-                if (type.equals(s.getStringType()) && !s.isWakeUpSensor()) {
-                    colour = s;
-                    break;
-                }
+        this(new SensorPort() {
+            @Override
+            public boolean register(SensorEventListener listener, Sensor sensor, int periodUs, Handler target) {
+                return manager.registerListener(listener, sensor, periodUs, target);
             }
-            if (colour != null) break;
-        }
-        cct = colour;
+
+            @Override
+            public void unregister(SensorEventListener listener) {
+                manager.unregisterListener(listener);
+            }
+        }, findLux(manager), findCct(manager), sink, handler);
         Log.i(TAG, "light " + (lux != null ? lux.getName() : "none") + ", colour "
                 + (cct != null ? cct.getName() + " (" + cct.getStringType() + ")" : "none"));
     }
 
-    /** iOS wants a sample every `us` microseconds; 0: none. */
+    AmbientLight(SensorPort sensors, Sensor lux, Sensor cct, Sink sink, Handler handler) {
+        this.sensors = sensors;
+        this.lux = lux;
+        this.cct = cct;
+        this.sink = sink;
+        this.handler = handler;
+    }
+
+    private static Sensor findLux(SensorManager manager) {
+        return manager.getDefaultSensor(Sensor.TYPE_LIGHT);
+    }
+
+    private static Sensor findCct(SensorManager manager) {
+        for (String type : CCT_TYPES) {
+            for (Sensor s : manager.getSensorList(Sensor.TYPE_ALL)) {
+                if (type.equals(s.getStringType()) && !s.isWakeUpSensor()) {
+                    return s;
+                }
+            }
+        }
+        return null;
+    }
+
+    /** iOS wants a sample every `us` microseconds; 0 (or negative): none. */
     synchronized void rate(int us) {
-        if (lux == null || micros == us) return;
-        if (micros != 0) SensorAccess.stop(manager, this, null);
-        if (us == 0) {
+        if (lux == null) return;
+        int next = us <= 0 ? 0 : us;
+        if (micros == next) return;
+        if (micros != 0) sensors.unregister(this);
+        if (next == 0) {
             resetState();
             return;
         }
-        micros = us;
-        int at = Math.max(us, FASTEST_US);
-        if (!SensorAccess.listen(manager, this, lux, at, 0, handler)) {
+        int at = Math.max(next, FASTEST_US);
+        if (!sensors.register(this, lux, at, handler)) {
+            Log.w(TAG, "light sensor registration declined");
             resetState();
             return;
         }
-        if (cct != null) SensorAccess.listen(manager, this, cct, at, 0, handler);
+        micros = next;
+        if (cct != null) sensors.register(this, cct, at, handler);
     }
 
     synchronized void off() {
-        SensorAccess.stop(manager, this, null);
+        sensors.unregister(this);
         resetState();
     }
 
@@ -98,12 +124,13 @@ final class AmbientLight implements SensorEventListener {
     }
 
     synchronized float[] updateSample(boolean isCct, float value) {
-        if (micros == 0 || !Float.isFinite(value)) return null;
+        if (micros == 0) return null;
         if (isCct) {
             // Xiaomi's front sensor: the temperature in kelvin first (then its raw channels).
             if (value >= 1000 && value <= 25000) lastKelvin = value;
             if (lastLux < 0) return null;
         } else {
+            if (!Float.isFinite(value)) return null;
             lastLux = Math.max(0, value);
         }
         float[] xy = chromaticity(lastKelvin);

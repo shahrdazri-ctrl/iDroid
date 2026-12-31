@@ -19,6 +19,7 @@
 #include <cstdint>
 #include <cstring>
 #include <string_view>
+#include <utility>
 
 #include "macho.h"
 
@@ -38,13 +39,6 @@ inline constexpr uint64_t kMaxImageTextCold = 2ULL << 20;       // 2 MiB cold __
 inline constexpr uint64_t kMaxImageDataCold = 2ULL << 20;       // 2 MiB cold __DATA* per dylib
 inline constexpr uint64_t kMergeGapBytes = 16ULL << 10;         // coalesce <=16 KiB warm gaps
 inline constexpr size_t kMaxPrefetchImages = 256;
-
-// F_RDADVISE and F_SPECULATIVE_READ may name multi-gigabyte sample
-// banks. Bound each hint and skip zero bytes (Linux would read to EOF).
-inline int64_t file_hint_length(int64_t size, int64_t offset, int64_t count) {
-  if (offset < 0 || offset >= size || count <= 0) return 0;
-  return std::min<int64_t>({count, size - offset, 2LL << 20});
-}
 
 inline int64_t monotonic_ns() {
   struct timespec ts {};
@@ -101,6 +95,20 @@ inline uint64_t advise_willneed_chunked(uint64_t addr, uint64_t len, uint64_t ca
     advise_fn(addr + off, chunk);
   }
   return take;
+}
+
+// Issues capped POSIX_FADV_WILLNEED over [offset, min(offset + len, file_size))
+// in <= 1 MiB chunks. Linux's force_page_cache_ra() caps a single
+// POSIX_FADV_WILLNEED call at max(bdi->io_pages, ra->ra_pages) (typically 1 MiB
+// on Android UFS), silently dropping the rest of a multi-MiB hint.
+template <typename Fn>
+inline uint64_t advise_file_willneed_chunked(int64_t offset, int64_t len, int64_t file_size,
+                                             uint64_t cap, Fn&& advise_fn) {
+  if (offset < 0 || len <= 0 || file_size <= 0 || offset >= file_size || cap == 0) return 0;
+  const uint64_t avail = static_cast<uint64_t>(file_size - offset);
+  const uint64_t want = std::min(static_cast<uint64_t>(len), avail);
+  return advise_willneed_chunked(static_cast<uint64_t>(offset), want, cap,
+                                 std::forward<Fn>(advise_fn));
 }
 
 struct ColdRun {

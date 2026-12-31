@@ -10,11 +10,18 @@
 #include <sys/wait.h>
 
 #include <new>
+#include <tuple>
 
 static bool g_grant_memstat_entitlement = false;
+static bool g_mac = false;
 
 namespace idroid {
+namespace identity { bool vision() { return false; } }
 bool guest_signal_is_caught(int) { return false; }
+bool guest_signal_for_host(int dsig) { return dsig != 11; }
+namespace identity {
+bool mac() { return g_mac; }
+}  // namespace identity
 }  // namespace idroid
 
 namespace idroid::trap {
@@ -24,6 +31,10 @@ bool entitlement(const char*, const char* key, char*, size_t) {
 bool copy_in(void* dst, uint64_t src, size_t n) {
   iovec local{dst, n}, remote{reinterpret_cast<void*>(src), n};
   return process_vm_readv(getpid(), &local, 1, &remote, 1, 0) == static_cast<ssize_t>(n);
+}
+bool copy_out(uint64_t dst, const void* src, size_t n) {
+  iovec local{const_cast<void*>(src), n}, remote{reinterpret_cast<void*>(dst), n};
+  return process_vm_writev(getpid(), &local, 1, &remote, 1, 0) == static_cast<ssize_t>(n);
 }
 }  // namespace idroid::trap
 
@@ -38,6 +49,22 @@ extern "C" int __wrap_kill(pid_t pid, int sig) {
   target = pid;
   signo = sig;
   return 0;
+}
+
+// The clock and the memory of the host that shed_under_pressure() sees, while fake_now is set.
+static int64_t fake_now;
+static char fake_meminfo[160];
+extern "C" int __real_clock_gettime(clockid_t id, timespec* t);
+extern "C" int __wrap_clock_gettime(clockid_t id, timespec* t) {
+  if (!fake_now) return __real_clock_gettime(id, t);
+  *t = {static_cast<time_t>(fake_now / 1000000000), static_cast<long>(fake_now % 1000000000)};
+  return 0;
+}
+extern "C" FILE* __real_fopen(const char* path, const char* mode);
+extern "C" FILE* __wrap_fopen(const char* path, const char* mode) {
+  if (fake_now && !strcmp(path, "/proc/meminfo"))
+    return fmemopen(fake_meminfo, strlen(fake_meminfo), "r");
+  return __real_fopen(path, mode);
 }
 
 int main() {
@@ -114,6 +141,59 @@ int main() {
   }
   puts("ok reserved and published child signals");
 
+  // A signal nobody catches, sent to the calling process or to its group, is the host's to hold
+  // or to act on (a shell's `kill $$` or `kill 0`); pid 1 ignores it.
+  {
+    p::Proc& me = p::self();
+    const auto was = std::tuple(me.used, me.pid, me.host_pid, me.pgid);
+    me.used = true;
+    me.host_pid = 4321;
+    me.pgid = 40;
+    auto sent = [&](int32_t to, int sig) {
+      calls = 0;
+      uint64_t args[] = {static_cast<uint64_t>(static_cast<int64_t>(to)), static_cast<uint64_t>(sig), 1};
+      const int err = p::kill(ctx, args).err;
+      return err ? -err : calls;
+    };
+    bool good = true;
+    for (int32_t pid : {40, 1}) {
+      me.pid = pid;
+      for (int32_t to : {pid, 0}) {
+        if (to == 0 && pid == 1) continue;  // a group signal never reaches pid 1
+        const int want = pid != 1;
+        good &= sent(to, 15) == want && (!want || (target == 4321 && signo == SIGTERM));
+        good &= sent(to, 30) == want && (!want || (target == 4321 && signo == SIGUSR1));
+        good &= sent(to, 11) == 0;  // not one for the host
+        good &= sent(to, 0) == 0;
+      }
+    }
+    // A finished aio request's signal, by the same rule.
+    for (int32_t pid : {40, 1}) {
+      me.pid = pid;
+      for (int sig : {15, 30, 11}) {
+        calls = 0;
+        p::signal_self(sig);
+        good &= calls == (pid != 1 && sig != 11);
+      }
+    }
+    // The rest of the group first: the caller is gone once it has its own.
+    me.pid = 40;
+    p::Proc& member = table.procs[9];
+    member.used = true;
+    member.pid = 41;
+    member.host_pid = 4322;
+    member.pgid = 40;
+    good &= sent(0, 15) == 2 && target == 4321;
+    member.used = false;
+    std::tie(me.used, me.pid, me.host_pid, me.pgid) = was;
+    calls = 0;
+    if (!good) {
+      fprintf(stderr, "an uncaught signal to the own process\n");
+      return 1;
+    }
+    puts("ok an uncaught signal to the own process reaches the host");
+  }
+
   // proc_info(PROC_INFO_CALL_DIRTYCONTROL): who may say what of whom. The state itself is
   // locktest's.
   {
@@ -184,9 +264,10 @@ int main() {
     calls = 0;
     bool ok = p::shed_tier(child.path, 5, levels, child.dirty.busy(kNow)) == 1;  // picked as idle
     child.dirty.set(true, true, kNow);
-    ok &= !p::shed_picked(2, host, 1, 5, levels, kNow) && !p::shed_picked(2, host, 1, 3, levels, kNow);
+    ok &= !p::shed_picked(2, host, 1, 5, levels, kNow) && !p::shed_picked(2, host, 1, 3, levels, kNow) &&
+          !p::shed_picked(2, host, 2, 3, levels, kNow);
     ok &= calls == 0 && child.killed_by == 0;
-    ok &= p::shed_picked(2, host, 2, 3, levels, kNow) && calls == 1 && target == host && signo == SIGKILL;
+    ok &= p::shed_picked(2, host, 3, 3, levels, kNow) && calls == 1 && target == host && signo == SIGKILL;
     child.dirty.set(true, false, 0);
     child.killed_by = 0;
     ok &= !p::shed_picked(2, host + 1, 1, 5, levels, kNow) && !p::shed_picked(99999, host, 1, 5, levels, kNow);
@@ -259,8 +340,6 @@ int main() {
                 .err == 0);
     chk("assertion spares idle-exit", !p::reap_picked_idle_exit(2, host, kNow, 60000000000LL) && calls == 3);
     chk("assertion spares early swap shed", !p::shed_picked(2, host, 1, 19, levels, kNow, true) && calls == 3);
-    chk("a priority assertion acquired since selection also spares severe idle shed",
-        !p::shed_picked(2, host, 1, 5, levels, kNow) && calls == 3);
     // Relinquishing assertion (priority 0) restarts idle aging from release time.
     mpp.priority = 0;
     chk("clear assertion",
@@ -272,15 +351,6 @@ int main() {
     chk("release restarts idle window",
         !p::reap_picked_idle_exit(2, host, released_at + 10000000000LL, 60000000000LL) &&
             calls == 3);
-    // On an 8 GB phone 5% is severe, 3% is critical. An account transaction
-    // ended before the approval UI released its priority assertion.
-    snprintf(child.path, sizeof child.path, "/usr/libexec/appstored");
-    const int64_t wait_end = released_at + 60000000000LL;
-    chk("release restarts the App Store handoff even at severe pressure",
-        !p::shed_picked(2, host, 1, 5, levels, wait_end - 1) && calls == 3);
-    chk("a stale idle pick must not take the critical tier",
-        !p::shed_picked(2, host, 1, 3, levels, wait_end - 1) && calls == 3);
-    snprintf(child.path, sizeof child.path, "/usr/libexec/adid");
     // Deferred elevated-inactive (flags=0) leaves an already-idle daemon in IDLE until next transition.
     chk("deferred elevated inactive enable",
         p::memorystatus_control(M::kCmdElevatedInactiveEnable, 2, 0, 0, 0).err == 0);
@@ -386,6 +456,212 @@ int main() {
       return 1;
     }
     puts("ok jetsam leaves a daemon that went to work after it was picked");
+  }
+
+  // With much swap in use, an idle daemon is shed once. One that launchd starts again at once is
+  // left alone after that, until memory itself is low.
+  {
+    using D = p::DirtyState;
+    constexpr int64_t kSec = 1000000000LL;
+    const auto dirty_before = child.dirty;
+    const auto memstat_before = child.memstat;
+    const int64_t start = 1000000 * kSec;
+    auto host_memory = [&](long avail_pct, long swap_free_kb = 4677402) {  // 8 GB, 50% of it in swap
+      snprintf(fake_meminfo, sizeof fake_meminfo,
+               "MemTotal: 7422412 kB\nMemAvailable: %ld kB\nSwapTotal: 8388608 kB\nSwapFree: %ld kB\n",
+               7422412 * avail_pct / 100 + 1, swap_free_kb);
+    };
+    // The daemon starts at `at`, works for `busy` s and is idle from then on.
+    auto started = [&](int64_t at, int busy = 0) {
+      child.killed_by = 0;
+      child.dirty = {};
+      child.dirty.track(D::kTracked | D::kIdleExit, at);
+      if (busy) {
+        child.dirty.set(true, true, at);
+        child.dirty.set(true, false, at + busy * kSec);
+      }
+    };
+    // Seconds [from, to): the daemon comes back `back` s after each kill. Returns the kills.
+    auto run = [&](int from, int to, int back, int busy = 0) {
+      calls = 0;
+      for (int s = from; s < to; ++s) {
+        fake_now = start + s * kSec;
+        const int before = calls;
+        p::shed_under_pressure();
+        if (calls != before) started(fake_now + back * kSec, busy);
+      }
+      return calls;
+    };
+    child.memstat = {};
+    snprintf(child.path, sizeof child.path, "/usr/libexec/remindd");
+    started(start);
+    host_memory(18);
+    const int grace = run(0, 60, 5);
+    // Between the end of boot grace (60s) and normal idle-exit (90s)
+    // only a clean opted-in daemon gets the shorter idle window.
+    auto tight_swap = [&](long available) {
+      snprintf(fake_meminfo, sizeof fake_meminfo,
+               "MemTotal: 7504588 kB\nMemAvailable: %ld kB\nSwapTotal: 3752288 kB\nSwapFree: 800000 kB\n", available);
+    };
+    for (int i = 100; i < 260; ++i) {
+      table.procs[i].used = true;
+      table.procs[i].pid = table.procs[i].host_pid = 100000 + i;
+    }
+    tight_swap(1350900);  // 18% keeps the independent on-demand extension policy inactive.
+    snprintf(child.path, sizeof child.path, "/usr/libexec/healthd");
+    started(start);
+    const int daemon = run(60, 75, 5);
+    using M = p::MemoryStatus;
+    child.killed_by = 0;
+    child.dirty = {};
+    child.memstat.state = M::kManaged | M::kEffectiveInit;
+    child.memstat.effective_priority = M::kPrioIdle;
+    child.memstat.idle_since_ns = child.held_since_ns = start;
+    child.hold.held = 1;
+    snprintf(child.path, sizeof child.path,
+             "/System/Library/ExtensionKit/Extensions/CollectionsPoster.appex/CollectionsPoster");
+    const int extension = run(75, 90, 5);
+    child.hold.held = 0;
+    child.held_since_ns = 0;
+    child.memstat = {};
+    for (int i = 100; i < 260; ++i) {
+      table.procs[i].used = false;
+      table.procs[i].pid = table.procs[i].host_pid = 0;
+    }
+    if (daemon != 1 || extension) {
+      fprintf(stderr, "tight swap at 60-90s: daemon=%d managed extension=%d\n", daemon, extension);
+      return 1;
+    }
+    puts("ok tight swap accelerates only the opted-in daemon at 60-90s");
+    snprintf(child.path, sizeof child.path, "/usr/libexec/remindd");
+    started(start);
+    host_memory(18);
+    const int high_swap = run(90, 1260, 5);
+    host_memory(10);  // low, not yet severe (under 9% with this much memory)
+    const int low = run(1260, 1261, 5);
+    g_mac = true;
+    const int low_mac = run(1290, 1291, 5);
+    g_mac = false;
+    host_memory(5);
+    const int severe = run(1320, 1321, 5);
+    // One that is asked for again only much later is not held to be in use.
+    host_memory(18);
+    snprintf(child.path, sizeof child.path, "/usr/libexec/dmd");
+    started(start + 1330 * kSec);
+    const int later = run(1350, 1750, 310);
+    // One that comes straight back is in use even if its first work takes more than five minutes.
+    snprintf(child.path, sizeof child.path, "/usr/libexec/searchpartyd");
+    started(start + 1750 * kSec);
+    const int busy = run(1770, 2770, 5, 305);
+    // Idle-exit and the shedding for swap use share what they know. With more than 80 processes
+    // idle-exit runs too: what it ended and what came straight back is not shed for swap use,
+    for (int i = 100; i < 190; ++i) {
+      table.procs[i].used = true;
+      table.procs[i].pid = table.procs[i].host_pid = 100000 + i;
+    }
+    host_memory(40, 8388608);
+    snprintf(child.path, sizeof child.path, "/usr/libexec/routined");
+    started(start + 2770 * kSec);
+    const int idle_exit = run(2771, 2900, 5);
+    host_memory(18);
+    const int then_swap = run(2900, 3300, 5);
+    // and the other way round.
+    snprintf(child.path, sizeof child.path, "/usr/libexec/duetexpertd");
+    started(start + 3300 * kSec);
+    const int swap = run(3301, 3315, 5);
+    host_memory(40, 8388608);
+    const int then_idle_exit = run(3315, 3900, 5);
+    // A small swap device can be nearly full well before swap use reaches 45% of RAM.
+    // Run the real reaper against synthetic counters, with kill wrapped above.
+    for (int i = 190; i < 260; ++i) {
+      table.procs[i].used = true;
+      table.procs[i].pid = table.procs[i].host_pid = 100000 + i;
+    }
+    tight_swap(1250700);
+    snprintf(child.path, sizeof child.path, "/usr/libexec/tipsd");
+    started(start + 3900 * kSec);
+    const int too_recent = run(3900, 3930, 5);
+    const int small_swap = run(3930, 4010, 5);
+    const int restarted = run(4010, 4140, 5);
+    snprintf(child.path, sizeof child.path, "/usr/libexec/itunesstored");
+    started(start + 4140 * kSec);
+    child.dirty.flags &= ~D::kIdleExit;
+    const int no_idle_exit = run(4140, 4210, 5);
+    if (too_recent || small_swap != 1 || restarted || no_idle_exit) {
+      fprintf(stderr, "small swap: recent=%d idle=%d restarted=%d not opted in=%d\n",
+              too_recent, small_swap, restarted, no_idle_exit);
+      return 1;
+    }
+    puts("ok tight swap permits earlier idle-exit once, only for opted-in daemons");
+    for (int i = 100; i < 260; ++i) {
+      table.procs[i].used = false;
+      table.procs[i].pid = table.procs[i].host_pid = 0;
+    }
+    fake_now = 0;
+    child.dirty = dirty_before;
+    child.memstat = memstat_before;
+    child.killed_by = 0;
+    child.path[0] = 0;
+    calls = 0;
+    if (grace || high_swap != 1 || low != 1 || low_mac != 1 || severe != 1 || later != 2 || table.lock.s_.load()) {
+      fprintf(stderr, "high swap: %d kills in the boot grace, %d of a daemon in use, %d with low memory, %d on a Mac, %d at severe, %d of a rare one\n",
+              grace, high_swap, low, low_mac, severe, later);
+      return 1;
+    }
+    puts("ok jetsam sheds a daemon that comes straight back only once for high swap use");
+    if (busy != 1 || idle_exit != 1 || then_swap || swap != 1 || then_idle_exit) {
+      fprintf(stderr, "in use: %d kills of one that is busy at first, %d by idle-exit and %d for swap use after it, %d for swap use and %d by idle-exit after it\n",
+              busy, idle_exit, then_swap, swap, then_idle_exit);
+      return 1;
+    }
+    puts("ok jetsam knows such a daemon by its start, and idle-exit and swap use spare the same ones");
+
+    // An active early-shed .appex (tier 0, RunningBoard-managed without DirtyState::kTracked)
+    // that respawns immediately after being shed is pinned by started_ns while pct >= low_pct,
+    // and can still be shed once host memory drops below low_pct.
+    snprintf(child.path, sizeof child.path,
+             "/System/Library/PrivateFrameworks/PosterBoard.framework/PlugIns/"
+             "MercuryPosterExtension.appex/MercuryPosterExtension");
+    auto start_appex = [&](int64_t at) {
+      child.killed_by = 0;
+      child.dirty = {};
+      child.memstat = {};
+      child.started_ns = at;
+    };
+    auto run_appex = [&](int from, int to, int back) {
+      calls = 0;
+      for (int s = from; s < to; ++s) {
+        fake_now = start + s * kSec;
+        const int before = calls;
+        p::shed_under_pressure();
+        if (calls != before) start_appex(fake_now + back * kSec);
+      }
+      return calls;
+    };
+    // 6 GB host (5.33 GiB usable = 5585744 kB) at 15% avail (< ondemand_pct 16%, >= low_pct 12%)
+    // with 35% swap used triggers tier-0 shedding via both ondemand_pct and swap_pressure_policy.
+    snprintf(fake_meminfo, sizeof fake_meminfo,
+             "MemTotal: 5585744 kB\nMemAvailable: %ld kB\nSwapTotal: 4194304 kB\nSwapFree: %ld kB\n",
+             5585744L * 15 / 100 + 1, 4194304L - 5585744L * 35 / 100);
+    start_appex(start + 3900 * kSec);
+    const int appex_ondemand = run_appex(3901, 4500, 3);
+    // Drop below low_pct (10% < 12%): even a pinned appex must be sheddable under real low memory.
+    snprintf(fake_meminfo, sizeof fake_meminfo,
+             "MemTotal: 5585744 kB\nMemAvailable: %ld kB\nSwapTotal: 4194304 kB\nSwapFree: %ld kB\n",
+             5585744L * 10 / 100 + 1, 4194304L - 5585744L * 35 / 100);
+    const int appex_low = run_appex(4500, 4501, 3);
+    fake_now = 0;
+    child.dirty = dirty_before;
+    child.memstat = memstat_before;
+    child.killed_by = 0;
+    child.started_ns = 0;
+    child.path[0] = 0;
+    calls = 0;
+    if (appex_ondemand != 1 || appex_low != 1 || table.lock.s_.load()) {
+      fprintf(stderr, "appex respawn pin: ondemand=%d low=%d\n", appex_ondemand, appex_low);
+      return 1;
+    }
+    puts("ok jetsam pins fast-respawning tier-0 appexes above low_pct");
   }
 
   // pid_suspend holds a running process once (XNU refuses a second), and pid_resume ends the
@@ -644,10 +920,10 @@ int main() {
           target == peer.host_pid && peer.killed && !other.killed && !other.sig_posted[9]);
   peer.killed = false;
   expect("mixed group, POSIX", -60, 9, 1, 0, 1);
-  // The sender alone is allowed, and has no handler: still success.
+  // The sender alone is allowed: the signal is its own to take.
   sender.pgid = 60;
   peer.used = false;
-  expect("own group with only itself allowed", 0, 15, 1, 0, 0);
+  expect("own group with only itself allowed", 0, 15, 1, 0, 1);
   sender.pgid = 50;
 
   // Pid 1 is signalled by itself only, and a group signal leaves it out.

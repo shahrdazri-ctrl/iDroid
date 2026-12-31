@@ -1,7 +1,6 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <resources>
     <string name="ipa_history">Verlauf der IPA-Installationen</string>
-    <string name="ipa_history_detail">Fortschritt, Registrierung und Ergebnisse von Rollbacks</string>
     <string name="ipa_status_error">Der Installationsstatus konnte nicht gespeichert werden.</string>
     <string name="ipa_none">Noch keine Installationen in dieser Umgebung.</string>
     <string name="ipa_note">Die Registrierung prüft nicht den ersten Start. Du kannst dieses Panel schließen, während die Installation weiterläuft.</string>
@@ -30,14 +29,4 @@
     <string name="ipa_bad_info">Die App-Metadaten in Info.plist fehlen oder sind ungültig.</string>
     <string name="ipa_bad_payload">Payload muss genau eine App enthalten.</string>
     <string name="ipa_no_receipt">Installationsergebnis nicht verfügbar. Sieh auf dem Home-Bildschirm nach.</string>
-    <string name="ipa_wrong_type">Die Hauptdatei ist nicht ausführbar. Wähle einen vollständigen App-Build.</string>
-    <string name="ipa_wrong_platform">Wähle einen ARM64-Build für ein echtes iPhone oder iPad.</string>
-    <string name="ipa_newer">Diese App benötigt eine neuere Systemversion. Versuche es mit einer älteren App-Version.</string>
-    <string name="ipa_missing_framework">Ein erforderliches Framework fehlt. Bitte den Entwickler um eine vollständige IPA-Datei.</string>
-    <string name="ipa_copying">Die IPA-Datei wird vom Dateianbieter gelesen</string>
-    <string name="ipa_copied">%1$s in den temporären Speicher kopiert</string>
-    <string name="ipa_invalid_library">Eine erforderliche Bibliothek ist ungültig. Bitte den Entwickler um einen vollständigen Build für dein Gerät.</string>
-    <string name="ipa_library_limit">Das Installationsprogramm konnte die Prüfung der erforderlichen Bibliotheken nicht abschließen.</string>
-    <string name="ipa_awaiting_exit">Schließe die App im iOS-App-Umschalter. Das Update wird automatisch fortgesetzt.</string>
-    <string name="ipa_process_check">Es konnte nicht geprüft werden, ob die App läuft. Versuche das Update erneut.</string>
 </resources>

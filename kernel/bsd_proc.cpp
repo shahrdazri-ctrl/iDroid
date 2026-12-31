@@ -14,6 +14,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
+#include <optional>
 #include <vector>
 
 #include "commpage.h"
@@ -21,14 +22,13 @@
 #include "fileport.h"
 #include "gpu.h"
 #include "identity.h"
-#include "ipc.h"
 #include "kevent.h"
 #include "loader.h"
 #include "log.h"
 #include "maps_reader.h"
+#include "open_guard.h"
 #include "path.h"
 #include "proc_stat_parse.h"
-#include "signals.h"
 #include "trap.h"
 #include "tcp_endpoints.h"
 #include "proc.h"
@@ -129,40 +129,56 @@ bool can_inspect(int32_t target, int32_t caller) {
   return proc::cred_of_pid(target, &tc) && tc.euid == proc::cred().euid;
 }
 
-// host_path, where given, is the file's: one of the sealed System volume reports whole-second
-// times, as stat does (darwin.h sealed_volume_times).
-void fill_vinfo_stat(uint8_t* dst, struct stat st, const char* host_path = nullptr) {
-  if (host_path) d::sealed_volume_times(host_path, st);
-  uint32_t dev = static_cast<uint32_t>(st.st_dev);
-  uint16_t mode = static_cast<uint16_t>(st.st_mode);
-  uint16_t nlink = static_cast<uint16_t>(st.st_nlink);
-  uint64_t ino = static_cast<uint64_t>(st.st_ino);
-  uint32_t uid = st.st_uid, gid = st.st_gid;
-  int64_t at = st.st_atim.tv_sec, an = st.st_atim.tv_nsec;
-  int64_t mt = st.st_mtim.tv_sec, mn = st.st_mtim.tv_nsec;
-  int64_t ct = st.st_ctim.tv_sec, cn = st.st_ctim.tv_nsec;
-  int64_t sz = st.st_size, blks = st.st_blocks;
-  int32_t bsz = static_cast<int32_t>(st.st_blksize);
-  uint32_t rdev = static_cast<uint32_t>(st.st_rdev);
-  memcpy(dst + 0, &dev, 4);
-  memcpy(dst + 4, &mode, 2);
-  memcpy(dst + 6, &nlink, 2);
-  memcpy(dst + 8, &ino, 8);
-  memcpy(dst + 16, &uid, 4);
-  memcpy(dst + 20, &gid, 4);
-  memcpy(dst + 24, &at, 8);
-  memcpy(dst + 32, &an, 8);
-  memcpy(dst + 40, &mt, 8);
-  memcpy(dst + 48, &mn, 8);
-  memcpy(dst + 56, &ct, 8);
-  memcpy(dst + 64, &cn, 8);
-  memcpy(dst + 72, &ct, 8);
-  memcpy(dst + 80, &cn, 8);
-  memcpy(dst + 88, &sz, 8);
-  memcpy(dst + 96, &blks, 8);
-  memcpy(dst + 104, &bsz, 4);
-  memcpy(dst + 116, &rdev, 4);
+// struct vinfo_stat (Darwin sys/proc_info.h). host_path, where given, is the file's: XNU fills
+// this from the same attributes as stat, so it is what the guest's stat answers. fd: that file
+// opened by this process, or -1.
+void fill_vinfo_stat(uint8_t* dst, const struct stat& st, const char* host_path = nullptr, int fd = -1) {
+  d::stat64_ s{};
+  if (host_path) s = stat_of_file(host_path, st, fd);
+  else d::stat_from_linux(st, &s);
+  memcpy(dst + 0, &s.dev, 4);
+  memcpy(dst + 4, &s.mode, 2);
+  memcpy(dst + 6, &s.nlink, 2);
+  memcpy(dst + 8, &s.ino, 8);
+  memcpy(dst + 16, &s.uid, 4);
+  memcpy(dst + 20, &s.gid, 4);
+  memcpy(dst + 24, &s.atime, 16);
+  memcpy(dst + 40, &s.mtime, 16);
+  memcpy(dst + 56, &s.ctime, 16);
+  memcpy(dst + 72, &s.birthtime, 16);
+  memcpy(dst + 88, &s.size, 8);
+  memcpy(dst + 96, &s.blocks, 8);
+  memcpy(dst + 104, &s.blksize, 4);
+  memcpy(dst + 108, &s.flags, 4);
+  memcpy(dst + 112, &s.gen, 4);
+  memcpy(dst + 116, &s.rdev, 4);
 }
+
+// The file a path names, held open without opening it. The guest cannot close or replace the
+// descriptor, nor a fork's child keep it (open_guard.h).
+class HeldFile {
+ public:
+  explicit HeldFile(const char* host_path) {
+    Hold hold(g_open_lock);
+    fd_ = open(host_path, O_PATH | O_CLOEXEC);
+    if (fd_ >= 0) g_pending_opens.push_back(fd_);
+    else err_ = errno;
+  }
+  ~HeldFile() {
+    if (fd_ < 0) return;
+    Hold hold(g_open_lock);
+    std::erase(g_pending_opens, fd_);
+    close(fd_);
+  }
+  HeldFile(const HeldFile&) = delete;
+  HeldFile& operator=(const HeldFile&) = delete;
+  int fd() const { return fd_; }
+  int err() const { return err_; }  // where fd() is -1
+
+ private:
+  int fd_;
+  int err_ = 0;
+};
 
 int vnode_type_of(mode_t m) {
   if (S_ISREG(m)) return 1;
@@ -306,15 +322,16 @@ Sys proc_info(Ctx& c, const uint64_t* a) {
   const int32_t caller = proc::self_pid();
   int self = caller;
   int32_t target_ppid = 0;
-  proc::ExecImage image{};
   char target_path[path::kMax] = {};
+  proc::ExecImage image;
   if (call == 2) {
     // Any process in the table: answers are about it (`self` below means the target).
     int32_t t = pid ? pid : self;
-    const bool found = flavor == 17 || flavor == 18
-        ? proc::image_of(t, target_path, sizeof target_path, &image)
-        : proc::path_of(t, target_path, sizeof target_path);
-    if (!found) return Sys::fail(d::ESRCH_);
+    if (flavor == 17 || flavor == 18) {
+      if (!proc::image_of(t, target_path, sizeof target_path, &image)) return Sys::fail(d::ESRCH_);
+    } else if (!proc::path_of(t, target_path, sizeof target_path)) {
+      return Sys::fail(d::ESRCH_);
+    }
     target_ppid = proc::ppid_of(t);
     self = t;
     pid = t;
@@ -357,7 +374,8 @@ Sys proc_info(Ctx& c, const uint64_t* a) {
           uint32_t nfiles = visible_fd_count(pid, caller);
           memcpy(b + 96, &nfiles, 4);
         }
-        uint32_t pgid = static_cast<uint32_t>(self);
+        int32_t target_pgid = proc::pgid_of(self);
+        uint32_t pgid = static_cast<uint32_t>(target_pgid > 0 ? target_pgid : self);
         memcpy(b + 100, &pgid, 4);
         // pbi_start_tvsec and pbi_start_tvusec: when the process started.
         int64_t sec;
@@ -438,6 +456,7 @@ Sys proc_info(Ctx& c, const uint64_t* a) {
           return copy_out(buf, cap, b, sizeof b);
         }
         case 11: {  // PROC_PIDPATHINFO: copies the NUL-terminated path and returns 0
+          path::to_process_name(target_path);
           size_t len = strlen(target_path) + 1;
           int32_t bufsize = static_cast<int32_t>(cap);
           if (bufsize < 0 || static_cast<size_t>(bufsize) < len) return Sys::fail(d::ENOMEM_);
@@ -447,10 +466,10 @@ Sys proc_info(Ctx& c, const uint64_t* a) {
         case 18: {  // PROC_PIDT_BSDINFOWITHUNIQID: proc_bsdinfo + proc_uniqidentifierinfo
           uint8_t b[192] = {};
           bsdinfo(b);
-          memcpy(b + 136, image.uuid, sizeof image.uuid);
           uint64_t uniq = static_cast<uint64_t>(self);
           uint64_t parent = target_ppid > 0 ? static_cast<uint64_t>(target_ppid) : 0;
           int32_t version = 1;
+          memcpy(b + 136, image.uuid, sizeof image.uuid);
           memcpy(b + 136 + 16, &uniq, 8);
           memcpy(b + 136 + 24, &parent, 8);
           memcpy(b + 136 + 32, &version, 4);
@@ -458,9 +477,9 @@ Sys proc_info(Ctx& c, const uint64_t* a) {
         }
         case 17: {  // PROC_PIDUNIQIDENTIFIERINFO: uuid, uniqueid, puniqueid, idversion
           uint8_t b[56] = {};
-          memcpy(b, image.uuid, sizeof image.uuid);
           uint64_t uniq = static_cast<uint64_t>(self);
           uint64_t puniq = target_ppid > 0 ? static_cast<uint64_t>(target_ppid) : 0;
+          memcpy(b, image.uuid, sizeof image.uuid);
           memcpy(b + 16, &uniq, 8);
           memcpy(b + 24, &puniq, 8);
           int32_t idv = 1;
@@ -487,7 +506,8 @@ Sys proc_info(Ctx& c, const uint64_t* a) {
           if (fd < 0) return Sys::fail(d::ESRCH_);
           uint8_t b[96 + 1176] = {};
           bool found = false;
-          const uint64_t glo = vm::kGuestLo, ghi = vm::guest_hi();
+          // The target can have a different __PAGEZERO. Unused reservation pages are PROT_NONE.
+          const uint64_t glo = vm::reserved_lo(), ghi = vm::guest_hi();
           auto check_vma = [&](uint64_t lo, uint64_t hi, uint64_t off, int prot, bool shared,
                                const char* p) -> bool {
             if (lo >= ghi) return false;
@@ -571,12 +591,20 @@ Sys proc_info(Ctx& c, const uint64_t* a) {
           } else {
             proc::cwd_of(pid, gcwd, sizeof gcwd);
           }
-          snprintf(reinterpret_cast<char*>(b + 152), 1024, "%s", gcwd);
           char hcwd[path::kMax];
-          if (path::resolve(gcwd, true, hcwd) == 0) fill_stat(b, hcwd);
+          if (path::resolve_real(gcwd, true, hcwd) == 0) fill_stat(b, hcwd);
           else fill_stat(b, path::root());
+          path::to_process_name(gcwd);
+          snprintf(reinterpret_cast<char*>(b + 152), 1024, "%s", gcwd);
           snprintf(reinterpret_cast<char*>(b + 1176 + 152), 1024, "/");
-          fill_stat(b + 1176, path::root());
+          // The root record describes the target's effective root, inherited across fork
+          // and changed by chroot(2).
+          char groot[path::kMax] = "/";
+          char hroot[path::kMax];
+          if (proc::root_of(pid, groot, sizeof groot) && path::resolve_real(groot, true, hroot) == 0)
+            fill_stat(b + 1176, hroot);
+          else
+            fill_stat(b + 1176, path::root());
           return copy_out(buf, cap, b, sizeof b);
         }
         case 30: {  // PROC_PIDPLATFORMINFO: the platform the binary was built for
@@ -612,10 +640,20 @@ Sys proc_info(Ctx& c, const uint64_t* a) {
         if (actual_type != 1) return Sys::fail(d::EBADF_);
         uint8_t b[24 + 152 + 1024] = {};
         memcpy(b + 16, &actual_type, 4);
+        // Another process's file is held here while it is read: the name it was opened by can
+        // be another file's by now, or no file's.
+        std::optional<HeldFile> held;
+        if (t != caller) {
+          held.emplace(fpath);
+          if (held->fd() < 0) return Sys::fail(held->err() == ENOENT ? d::EBADF_ : d::err(held->err()));
+          // The number may have been given to something else since the stat above.
+          if (fstat(held->fd(), &st) != 0 || fd_type_of(st) != 1) return Sys::fail(d::EBADF_);
+          path::format_proc_self_fd(fpath, sizeof fpath, held->fd());
+        }
         char link[path::kMax];
         ssize_t n = readlink(fpath, link, sizeof link - 1);
         link[n > 0 ? n : 0] = 0;
-        fill_vinfo_stat(b + 24, st, link);
+        fill_vinfo_stat(b + 24, st, link, held ? held->fd() : fd);
         int vtype = vnode_type_of(st.st_mode);
         memcpy(b + 24 + 136, &vtype, 4);
         if (flavor == 2 && n > 0) host_to_guest_path(link, reinterpret_cast<char*>(b + 24 + 152), 1024);
@@ -700,8 +738,6 @@ Sys proc_info(Ctx& c, const uint64_t* a) {
       if (hp <= 0) return Sys::fail(d::ESRCH_);
       if (!can_inspect(pid, caller)) return Sys::fail(d::EPERM_);
       uint64_t usage[58] = {};
-      if (!proc::image_of(pid, nullptr, 0, &image)) return Sys::fail(d::ESRCH_);
-      memcpy(usage, image.uuid, sizeof image.uuid);  // ri_uuid
       uint8_t task[96] = {};
       task_counters(hp, task, false);
       memcpy(usage + 2, task + 16, 16);  // user and system time in Mach ticks
@@ -750,47 +786,6 @@ Sys proc_info(Ctx& c, const uint64_t* a) {
     case 7:  // PROC_INFO_CALL_TERMINATE: libproc's proc_terminate
       if (pid <= 0) return Sys::fail(d::EINVAL_);
       return terminate(pid);
-    case 10: {  // PROC_INFO_CALL_PIDORIGINATORINFO (XNU bsd/sys/proc_info_private.h)
-      // The pid argument identifies the caller. The target is the original
-      // submitter of the work in this thread's current bank voucher.
-      constexpr size_t sizes[] = {0, 16, 4, 20};  // UUID, BGSTATE, PID_UUID
-      if (flavor < 1 || flavor > 3) return Sys::fail(d::EINVAL_);
-      if (static_cast<uint32_t>(cap) < sizes[flavor]) return Sys::fail(d::ENOMEM_);
-      if (pid && pid != caller) return Sys::fail(d::EINVAL_);
-      ThreadHost* th = c.th ? c.th : self_thread();
-      uint32_t background = 0;
-      if (flavor == 2) {
-        // The current thread's Darwin background setting takes precedence,
-        // followed by the current task's. A foreground app doesn't borrow
-        // the policy of a service that messaged it.
-        if (th && !__atomic_exchange_n(&th->nice_lock, 1, __ATOMIC_ACQUIRE)) {
-          background = (th->qos_policy_state & qos_nice::kStateBackgroundBit) != 0;
-          __atomic_store_n(&th->nice_lock, 0, __ATOMIC_RELEASE);
-        }
-        int32_t role = 0;
-        if (proc::task_role_of_pid(caller, &role) && role == 8 /* TASK_DARWINBG_APPLICATION */)
-          background = 1;
-        if (background || proc::spawned_as_app())
-          return copy_out(buf, cap, &background, sizeof background);
-      }
-      uint64_t key = th ? __atomic_load_n(&th->thread_port_key, __ATOMIC_ACQUIRE) : 0;
-      if (!key && th && th->thread_port) key = ipc::kobject_key(th->thread_port, mig::Kobj::kThread);
-      int32_t origin = 0;
-      uint32_t persona = 0;
-      if (!key || !ipc::thread_voucher_persona_by_key(key, &persona, &origin)) return Sys::fail(d::EINVAL_);
-      if (origin <= 0) return Sys::fail(d::ENOATTR_);
-      if (flavor == 2) {
-        int32_t role = 0;
-        if (!proc::task_role_of_pid(origin, &role)) return Sys::fail(d::ESRCH_);
-        background = role == 8;
-        return copy_out(buf, cap, &background, sizeof background);
-      }
-      if (!proc::image_of(origin, nullptr, 0, &image)) return Sys::fail(d::ESRCH_);
-      uint8_t record[20];
-      memcpy(record, image.uuid, sizeof image.uuid);
-      memcpy(record + 16, &origin, sizeof origin);
-      return copy_out(buf, cap, record, sizes[flavor]);
-    }
     case 0x11:  // PROC_INFO_CALL_SIGNAL_AUDITTOKEN: flavor is the signal
     case 0x12:  // PROC_INFO_CALL_TERMINATE_AUDITTOKEN
     case 0x13:  // PROC_INFO_CALL_DELEGATE_SIGNAL: flavor is the signal

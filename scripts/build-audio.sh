@@ -7,10 +7,6 @@
 set -e
 cd "$(dirname "$0")/.."
 O=build/guest-audio/iDroidAudio.driver
-variant=${1:-}
-if [ "$variant" = --session-line ]; then
-  O=build/session-line/iDroidAudio.driver
-fi
 rm -rf "$O" && mkdir -p "$O"
 # Xcode 26 ships the HAL declarations only in the Mac SDK. Make just the
 # missing CoreAudio headers available after the iOS headers. All frameworks,
@@ -26,9 +22,6 @@ if [ ! -f "$IOS_HEADERS/AudioServerPlugIn.h" ]; then
   done
   set -- -idirafter "$EXTRA"
 fi
-if [ "$variant" = --session-line ]; then
-  set -- "$@" -DIDROID_SESSION_LINE=1
-fi
 xcrun -sdk iphoneos clang "$@" -arch arm64e -miphoneos-version-min=27.0 -O1 -g -Wall -Wno-unused-parameter -bundle \
   -framework CoreFoundation -framework CoreAudio -lobjc guest/audio/idroid_audio.c -o "$O/iDroidAudio"
 rm -rf "$O/iDroidAudio.dSYM"
@@ -36,7 +29,6 @@ rm -rf "$O/iDroidAudio.dSYM"
 codesign -f -s - "$O/iDroidAudio" 2>/dev/null
 cp guest/audio/Info.plist "$O/Info.plist"
 ls -l "$O"
-if [ "$variant" = --session-line ]; then exit 0; fi
 
 M=build/guest-audio-mac/iDroidAudio.driver
 rm -rf "$M" && mkdir -p "$M/Contents/MacOS"

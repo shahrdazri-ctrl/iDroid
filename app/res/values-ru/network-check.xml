@@ -2,10 +2,7 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <resources>
     <string name="net_lan">Локальная сеть</string>
-    <string name="net_lan_on">Разрешено · Управление доступом в настройках Android</string>
-    <string name="net_lan_off">Разрешить гостевым приложениям подключаться к устройствам в локальной сети</string>
     <string name="net_check">Диагностика сети</string>
-    <string name="net_check_detail">Проверка подключения Android, DNS гостевой системы и HTTPS</string>
     <string name="net_host">Android · %s</string>
     <string name="net_validated">Интернет проверен</string>
     <string name="net_unverified">Интернет не проверен</string>
@@ -18,7 +15,7 @@
     <string name="net_in_progress">Проверка %s…</string>
     <string name="net_busy">Предыдущая проверка ещё выполняется в %s. Попробуйте позже.</string>
     <string name="net_previous">Предыдущая проверка\n\n%s</string>
-    <string name="net_report">%1$s · example.com\nИнтерфейс (en0) · %2$s\nDNS · %3$s\nHTTPS · %4$s</string>
+    <string name="net_report">%1$s · example.com\nИнтерфейс (en0 IPv4) · %2$s\nDNS · %3$s\nHTTPS · %4$s</string>
     <string name="net_ok">Пройдено</string>
     <string name="net_failed">Не удалось</string>
     <string name="net_timeout">Время вышло</string>

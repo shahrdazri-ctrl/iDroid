@@ -8,7 +8,7 @@ How to build iDroid from source, package the Android APK, deploy from a computer
 - **macOS with Xcode:** the iOS SDK builds the components that run inside iOS
   (`guest/airdrop`, `guest/airplay`, `guest/audio`, `guest/camera`, `guest/cellular`, `guest/clipboard`, `guest/dns`, `guest/gamepad`, `guest/installer`, `guest/location`, `guest/maps`, `guest/panel`, `guest/share`, `guest/stopwatch`, `tests/guest`, and the Metal bundle).
 - **Android SDK & NDK:** Android SDK (platform 37, build-tools) and NDK 29.
-- **Build tools:** CMake, Ninja, a JDK, Go (see `tools/fwprep/go.mod`), and Python 3
+- **Build tools:** CMake, Ninja, a JDK (17 or newer), Go (see `tools/fwprep/go.mod`), and Python 3
   ([`uv`](https://github.com/astral-sh/uv) for `fw/isa_census.py`).
 - **Firmware preparation:** `patch` and zlib headers (`patch zlib1g-dev` on Debian
   and Ubuntu). Xcode and the Android NDK ship zlib for their respective targets.
@@ -60,6 +60,33 @@ scripts/build-apk.sh        # the Android app           -> build/apk/idroid.apk
 has been built of the other components; if a piece is missing, it prints what the APK will
 lack.
 
+The app's own code and resources are built by Gradle (`app/build.gradle.kts`), which the script
+runs through `./gradlew`. The first run downloads Gradle and the Android Gradle plugin, some
+700 MB in `~/.gradle`, and any part of the Android SDK that is missing and whose license you
+have accepted.
+
+You can open the repository in Android Studio. Run `scripts/build-apk.sh` once before: it puts
+the native libraries, iOS's files and the version into `build/apk/`, and Studio's builds pack
+what is there. Run it again after changing anything outside `app/src` and `app/res`. The
+"release" variant is the one the script builds and CI publishes; "debug" is quicker to pack and
+some 3 MB larger. Both are debuggable, for `run-as`, and signed with `build/debug.keystore`.
+
+The "release" build runs one lint check: a call of one of Java's own classes that Android 8 does
+not have (`InputStream.readAllBytes()`) fails it, as it would fail on a phone (`app/lint.xml`).
+
+It also runs R8, which leaves out what the app does not use of its libraries (Compose is ten times
+the app's own code without it) and keeps every class and name of the app's own
+(`app/proguard.pro`), so a stack trace reads as the source does. Code that finds a class by its
+name in a library needs a rule there.
+
+The app's Java stays at the level of Java 8, which the tests that compile single files of it take.
+Kotlin and Java are both compiled to the class files of Java 11.
+
+The APK carries `ikernel` without its debug information. The symbols left in it name the
+functions of the host frames in a log (`host frame 0 0x…`); for their source lines, run
+`llvm-addr2line -Cfe` on the full file of the same build: `build/android/ikernel`, or for an
+APK built by CI the `ikernel-…` artifact of its workflow run.
+
 To build the APK **with GPU hardware rendering**, fetch and build the GPU stack before
 `scripts/build-apk.sh` (details in [gpu/README.md](../gpu/README.md)):
 
@@ -87,7 +114,7 @@ scripts/demo.sh stop        # stop iOS and the app
 
 What `scripts/demo.sh` does:
 
-- Installs `build/apk/idroid.apk` over `adb` and launches S23 Lab (`dev.shahrdazri.s23lab`).
+- Installs `build/apk/idroid.apk` over `adb` and launches `dev.idroid.panel`.
 - If the app does not have a root yet, stages one into the app's data directory (the debug
   build is debuggable, so `run-as` can write there): copies the System volume from
   `/data/local/tmp/idroid/root` and creates a fresh Data volume from
@@ -162,13 +189,3 @@ of filesystem compression) or overflow extents and links leaving the bundle are
 unsupported.
 This does not mount the volume or run package installers. The firmware commands
 above still require APFS for disk images.
-
-## Optional App Finder
-
-On a Mac with Xcode, run `python3 guest/appfinder/build.py` to check the
-public catalog parser and build `build/appfinder/AppFinder.ipa`. The
-script runs the IPA preflight before it publishes the file. The APK
-workflow exposes it as the separate **app-finder** artifact. It uses
-public Apple software listings, the small icons from Apple's image
-service, Safari and StoreKit. It has no sign-in form, credentials or
-special entitlements. The app doesn't change the guest's store accounts.

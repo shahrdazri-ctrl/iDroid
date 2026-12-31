@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "nv12.h"
 #import <CoreMedia/CMSync.h>
 #import <Foundation/Foundation.h>
 #import <VideoToolbox/VideoToolbox.h>
 #import <objc/runtime.h>
-#import <dispatch/dispatch.h>
 
 // The D27 camera graph uses this helper to copy timing and sample metadata when
 // a node replaces an image. It also updates the caller's cached format description.
@@ -21,11 +21,39 @@ extern OSStatus BWCMSampleBufferCreateCopyWithNewPixelBuffer(
   double _frameInterval;
 }
 - (BOOL)shouldSkipPreview:(CMSampleBufferRef)sample;
-- (CMSampleBufferRef)copyPreview:(CMSampleBufferRef)sample image:(CVPixelBufferRef)source
-                          busy:(BOOL *)busy;
+- (CMSampleBufferRef)copyPreview:(CMSampleBufferRef)sample image:(CVPixelBufferRef)source;
 @end
 
-#include "bgra.h"
+// A synchronous VideoToolbox transfer can wait on the same GPU that is
+// processing the capture graph. Convert only the preview copy on the CPU.
+static bool convertPreview(CVPixelBufferRef source, CVPixelBufferRef image) {
+  CFTypeRef matrix = CVBufferCopyAttachment(source, kCVImageBufferYCbCrMatrixKey, NULL);
+  const vImage_YpCbCrToARGBMatrix *coefficients = kvImage_YpCbCrToARGBMatrix_ITU_R_601_4;
+  if (matrix) {
+    if (CFEqual(matrix, kCVImageBufferYCbCrMatrix_ITU_R_709_2))
+      coefficients = kvImage_YpCbCrToARGBMatrix_ITU_R_709_2;
+    else if (!CFEqual(matrix, kCVImageBufferYCbCrMatrix_ITU_R_601_4))
+      coefficients = NULL;
+    CFRelease(matrix);
+  }
+  if (!coefficients) return false;
+  bool full = CVPixelBufferGetPixelFormatType(source) == kCVPixelFormatType_420YpCbCr8BiPlanarFullRange;
+  if (CVPixelBufferLockBaseAddress(source, kCVPixelBufferLock_ReadOnly)) return false;
+  if (CVPixelBufferLockBaseAddress(image, 0)) {
+    CVPixelBufferUnlockBaseAddress(source, kCVPixelBufferLock_ReadOnly);
+    return false;
+  }
+  vImage_Buffer planes[2];
+  for (size_t i = 0; i < 2; i++)
+    planes[i] = (vImage_Buffer){CVPixelBufferGetBaseAddressOfPlane(source, i),
+                               CVPixelBufferGetHeightOfPlane(source, i),
+                               CVPixelBufferGetWidthOfPlane(source, i),
+                               CVPixelBufferGetBytesPerRowOfPlane(source, i)};
+  bool converted = nv12_to_bgra(planes, image, coefficients, full);
+  CVPixelBufferUnlockBaseAddress(image, 0);
+  CVPixelBufferUnlockBaseAddress(source, kCVPixelBufferLock_ReadOnly);
+  return converted;
+}
 
 @implementation IDroidPreviewConverter
 - (BOOL)shouldSkipPreview:(CMSampleBufferRef)sample {
@@ -44,8 +72,7 @@ extern OSStatus BWCMSampleBufferCreateCopyWithNewPixelBuffer(
   return NO;
 }
 
-- (CMSampleBufferRef)copyPreview:(CMSampleBufferRef)sample image:(CVPixelBufferRef)source
-                          busy:(BOOL *)busy {
+- (CMSampleBufferRef)copyPreview:(CMSampleBufferRef)sample image:(CVPixelBufferRef)source {
   size_t width = CVPixelBufferGetWidth(source), height = CVPixelBufferGetHeight(source);
   if (!_pool || width != _width || height != _height) {
     NSDictionary *attributes = @{(id)kCVPixelBufferWidthKey: @(width),
@@ -61,19 +88,9 @@ extern OSStatus BWCMSampleBufferCreateCopyWithNewPixelBuffer(
   }
 
   CVPixelBufferRef image = NULL;
-  // A stalled compositor must not accumulate BGRA surfaces. Skip just
-  // this preview when six are retained. Capture and recording continue.
-  static NSDictionary *limits;
-  static dispatch_once_t once;
-  dispatch_once(&once, ^{
-    limits = [@{(id)kCVPixelBufferPoolAllocationThresholdKey: @6} retain];
-  });
-  CVReturn status = CVPixelBufferPoolCreatePixelBufferWithAuxAttributes(
-      NULL, _pool, (CFDictionaryRef)limits, &image);
-  if (status == kCVReturnWouldExceedAllocationThreshold) *busy = YES;
-  if (status) return NULL;
+  if (CVPixelBufferPoolCreatePixelBuffer(NULL, _pool, &image)) return NULL;
   CMSampleBufferRef copy = NULL;
-  bool converted = camera_bgra(source, image);
+  bool converted = convertPreview(source, image);
   if (!converted && (_transfer || !VTPixelTransferSessionCreate(NULL, &_transfer)))
     converted = !VTPixelTransferSessionTransferImage(_transfer, source, image);
   if (converted)
@@ -110,9 +127,7 @@ static void renderPreview(id sink, SEL selector, CMSampleBufferRef sample, id in
         [converter release];
       }
       if ([converter shouldSkipPreview:sample]) return;
-      BOOL busy = NO;
-      copy = [converter copyPreview:sample image:source busy:&busy];
-      if (busy) return;
+      copy = [converter copyPreview:sample image:source];
     }
   }
   renderSample(sink, selector, copy ?: sample, input);

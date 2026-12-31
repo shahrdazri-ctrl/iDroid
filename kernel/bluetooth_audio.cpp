@@ -198,7 +198,10 @@ Sys Channel::sync(unsigned mode) {
         err = d::EFAULT_;
         break;
       }
-      ssize_t n = send(fd, packet, length, MSG_NOSIGNAL | MSG_DONTWAIT);
+      ssize_t n;
+      do {
+        n = send(fd, packet, length, MSG_NOSIGNAL | MSG_DONTWAIT);
+      } while (n < 0 && errno == EINTR);
       if (n < 0) {
         err = d::err(errno);
         break;
@@ -221,7 +224,10 @@ Sys Channel::sync(unsigned mode) {
     rx = head;
     int err = 0;
     while (next(tail) != rx) {
-      ssize_t n = recv(fd, packet, kBuffer, MSG_DONTWAIT | MSG_TRUNC);
+      ssize_t n;
+      do {
+        n = recv(fd, packet, kBuffer, MSG_DONTWAIT | MSG_TRUNC);
+      } while (n < 0 && errno == EINTR);
       if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) break;
       if (n < 0) {
         err = d::err(errno);
@@ -442,12 +448,18 @@ void closed(int fd) {
     if (fd == channel.fd) {
       channel.fd = -1;
       if (channel.address) vm::deallocate(std::exchange(channel.address, 0), kSize);
+      if (channel.port == kServer && channel.instance != Id{} &&
+          channel.instance == pipe->instance && pipe->receiver)
+        release = std::exchange(pipe->receiver, 0);
+      channel.instance = {};
+      channel.port = channel.tx = channel.rx = channel.tail = 0;
     }
     if (auto* entry = descriptor(fd)) *entry = -1;
     if (fd == controller) {
       controller = -1;
       provider = {};
-      release = retire();
+      const uint64_t retired = retire();
+      if (!release) release = retired;
     }
   }
   if (release) fileport::port_gone(release);

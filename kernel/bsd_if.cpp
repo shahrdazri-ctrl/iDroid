@@ -21,7 +21,6 @@
 #include "device_id.h"
 #include "path.h"
 #include "network_route.h"
-#include "route_message.h"
 #include "proc.h"
 #include "trap.h"
 #include "wifi.h"
@@ -33,13 +32,10 @@ namespace d = idroid::darwin;
 struct NetIfInfo {
   uint32_t addr = 0, mask = 0, gateway = 0;  // network byte order
   bool has_default = false;
-  uint32_t mtu = 1500;
-  IPv6Route native6{};
-  uint32_t index6 = 0;
 };
 
 int en0_flags(const NetIfInfo& info) {
-  bool up = info.addr != 0 || info.native6;
+  bool up = info.addr != 0;
   if (!up && wifi::enabled()) up = wifi::powered();
   return up ? 0x8863 : 0x8822;
 }
@@ -88,7 +84,7 @@ uint32_t gateway_to(uint32_t dest, uint32_t src, bool& routed) {
 
 // The same effective route as Network.framework's NECP path, including CLAT
 // and VPNs. The UDP connect sends no packet.
-uint32_t ipv4_source(uint32_t destination, uint32_t* mtu) {
+uint32_t ipv4_source(uint32_t destination) {
   int fd = socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0);
   if (fd < 0) return 0;
   sockaddr_in dest{}, src{};
@@ -98,29 +94,14 @@ uint32_t ipv4_source(uint32_t destination, uint32_t* mtu) {
   socklen_t len = sizeof src;
   bool ok = !connect(fd, reinterpret_cast<sockaddr*>(&dest), sizeof dest) &&
             !getsockname(fd, reinterpret_cast<sockaddr*>(&src), &len);
-  if (ok && mtu) {
-    // Read the effective path on the same socket. An interface lookup can
-    // name the physical network behind a VPN or a CLAT translation instead.
-    int value = 0;
-    len = sizeof value;
-    if (!getsockopt(fd, IPPROTO_IP, IP_MTU, &value, &len) && len == sizeof value)
-      *mtu = NetworkRoute::effective_mtu(value);
-  }
   close(fd);
   return ok ? src.sin_addr.s_addr : 0;
 }
 
 NetIfInfo net_if_info() {
   const auto route = network_route();
-  if (!route.addr || route.published)
-    return {route.addr, route.mask, route.gateway, (route.flags & 1) != 0, route.mtu, route.native6,
-            route.native6 ? route.flags >> 8 : 0};
+  if (!route.addr || route.published) return {route.addr, route.mask, route.gateway, (route.flags & 1) != 0};
   NetIfInfo info{route.addr};
-  info.mtu = route.mtu;
-  if (route.native6) {
-    info.native6 = route.native6;
-    info.index6 = route.flags >> 8;
-  }
   const uint32_t dest = htonl(0xc0000201);
 
   // A stacked CLAT link can supply IPv4 while LinkProperties lists only
@@ -138,7 +119,7 @@ NetIfInfo net_if_info() {
     }
     freeifaddrs(list);
   }
-  if (!found) return {0, 0, 0, false, route.mtu, info.native6, info.index6};
+  if (!found) return {};
   info.gateway = gateway_to(dest, info.addr, info.has_default);
   return info;
 }
@@ -153,7 +134,12 @@ Sys read_blob(const void* data, uint64_t len, uint64_t oldp, uint64_t oldlenp) {
   return Sys::ok();
 }
 
-using route_message::put_sin;
+void put_sin(uint8_t* dst, uint32_t ip) {
+  memset(dst, 0, 16);
+  dst[0] = 16;
+  dst[1] = 2;  // Darwin AF_INET
+  memcpy(dst + 4, &ip, 4);
+}
 
 constexpr uint16_t kEn0Index = 4;
 
@@ -162,9 +148,9 @@ struct In6Addr {
 };
 
 // The IPv6 addresses of the host interface behind en0.
-std::vector<In6Addr> en0_ipv6(uint32_t index) {
+std::vector<In6Addr> en0_ipv6() {
   std::vector<In6Addr> found;
-  const uint32_t host = index > 1 ? index : net_guest_ifindex_to_host(kEn0Index);
+  const uint32_t host = net_guest_ifindex_to_host(kEn0Index);
   char name[IF_NAMESIZE];
   if (host <= 1 || !if_indextoname(host, name)) return found;
   ifaddrs* list = nullptr;
@@ -179,6 +165,15 @@ std::vector<In6Addr> en0_ipv6(uint32_t index) {
   }
   freeifaddrs(list);
   return found;
+}
+
+// Darwin sockaddr_in6 (28 bytes).
+void put_sin6(uint8_t* dst, const uint8_t* addr, uint32_t scope) {
+  memset(dst, 0, 28);
+  dst[0] = 28;
+  dst[1] = 30;  // Darwin AF_INET6
+  memcpy(dst + 8, addr, 16);
+  memcpy(dst + 24, &scope, 4);
 }
 
 // NET_RT_IFLIST (op == 3) and NET_RT_IFLIST2 (op == 6): Darwin arm64 interface
@@ -211,21 +206,70 @@ Sys net_rt_iflist(int af, int op, int idx_filter, uint64_t oldp, uint64_t oldlen
   const NetIfInfo info = net_if_info();
   const auto link = wifi::carplay_link();
   const uint8_t* en0_mac = device_id::mac_wifi();
-  const auto& native = info.native6;
-  const auto en0_v6 = (af == 0 || af == 30) ? en0_ipv6(info.index6) : std::vector<In6Addr>{};
+  const std::vector<In6Addr> en0_v6 = (af == 0 || af == 30) ? en0_ipv6() : std::vector<In6Addr>{};
 
   std::vector<uint8_t> out;
   out.reserve(512);
   auto append_ipv4_addr = [&](uint16_t index, uint32_t ip_be, uint32_t mask_be, bool has_brd) {
-    route_message::ipv4(out, 0x0c /* RTM_NEWADDR */, index, ip_be, mask_be, has_brd);
+    // RTM_NEWADDR: ifa_msghdr then its sockaddrs in RTA bit order.
+    // configd reads the destination on loopback as well as the broadcast
+    // address on Ethernet. Both occupy the RTA_BRD slot in RTM_NEWADDR.
+    constexpr size_t amsg_len = 20 + 3 * 16;
+    size_t abase = out.size();
+    out.resize(abase + amsg_len, 0);
+    uint8_t* a = out.data() + abase;
+    uint16_t alen16 = static_cast<uint16_t>(amsg_len);
+    memcpy(a + 0, &alen16, 2);
+    a[2] = 5;     // RTM_VERSION
+    a[3] = 0x0c;  // RTM_NEWADDR
+    int32_t aaddrs = 0x04 | 0x20 | 0x80;  // RTA_NETMASK | RTA_IFA | RTA_BRD
+    memcpy(a + 4, &aaddrs, 4);
+    int32_t aflags = 0;
+    memcpy(a + 8, &aflags, 4);
+    memcpy(a + 12, &index, 2);
+    put_sin(a + 20, mask_be);
+    put_sin(a + 36, ip_be);
+    put_sin(a + 52, has_brd ? ip_be | ~mask_be : ip_be);
   };
   auto append_if = [&](uint16_t index, const char* ifname, uint8_t iftype, int32_t flags,
                        uint32_t mtu, const uint8_t* mac, uint8_t mac_len, bool has_ipv4,
                        uint32_t ip_be, uint32_t mask_be, bool has_brd) {
     if (idx_filter && idx_filter != index) return;
+    // Darwin arm64 ABI: if_msghdr (112B) or if_msghdr2 (160B) followed by 24B sockaddr_dl.
     const bool v2 = (op == 6);
-    uint8_t* id = route_message::interface(out, v2, index, ifname, iftype, flags, mtu, mac, mac_len);
+    const size_t hdr_len = v2 ? 160 : 112;
+    const size_t sdl_len = 24;
+    const size_t msg_len = hdr_len + sdl_len;
+    size_t base = out.size();
+    out.resize(base + msg_len, 0);
+    uint8_t* m = out.data() + base;
+    uint16_t msglen16 = static_cast<uint16_t>(msg_len);
+    memcpy(m + 0, &msglen16, 2);
+    m[2] = 5;                       // RTM_VERSION
+    m[3] = v2 ? 0x12 : 0x0e;        // RTM_IFINFO2 / RTM_IFINFO
+    int32_t addrs = 0x10;           // RTA_IFP
+    memcpy(m + 4, &addrs, 4);
+    memcpy(m + 8, &flags, 4);
+    memcpy(m + 12, &index, 2);
+    // if_data sits at offset 16 (RTM_IFINFO) or offset 32 (RTM_IFINFO2).
+    uint8_t* id = m + (v2 ? 32 : 16);
+    id[0] = iftype;                 // ifi_type
+    id[3] = mac_len;                // ifi_addrlen
+    id[4] = mac_len ? 14 : 0;       // ifi_hdrlen
+    memcpy(id + 8, &mtu, 4);        // ifi_mtu
     if (index == 1 || index == 4) interface_stats(id, v2, index == 1);
+    // sockaddr_dl (AF_LINK = 18), padded to 24 bytes (divisible by both 4 and 8).
+    uint8_t* sdl = m + hdr_len;
+    size_t nlen = strlen(ifname);
+    sdl[0] = static_cast<uint8_t>(sdl_len);
+    sdl[1] = 18;  // AF_LINK
+    memcpy(sdl + 2, &index, 2);
+    sdl[4] = iftype;
+    sdl[5] = static_cast<uint8_t>(nlen);
+    sdl[6] = mac_len;
+    sdl[7] = 0;
+    memcpy(sdl + 8, ifname, nlen);
+    if (mac && mac_len) memcpy(sdl + 8 + nlen, mac, mac_len);
 
     if (af == 0 || af == 2) {  // AF_UNSPEC or AF_INET
       // When a scoped Wireless CarPlay Wi-Fi link is active beside cellular, expose its
@@ -246,20 +290,27 @@ Sys net_rt_iflist(int af, int op, int idx_filter, uint64_t oldp, uint64_t oldlen
     // SocketGetInterfaceInfo, for AirPlay). Link-local ones carry en0's scope, as
     // getsockname reports them.
     if (index == kEn0Index && (af == 0 || af == 30)) {
-      // Android can withhold the netlink address list from app UIDs.
-      // The effective source always comes first, including privacy addresses.
-      if (native)
-        route_message::ipv6(out, 0x0c, index, native.source.data(), native.mask().data());
       for (const auto& v6 : en0_v6) {
-        if (native && !memcmp(v6.addr, native.source.data(), sizeof v6.addr)) continue;
-        route_message::ipv6(out, 0x0c, index, v6.addr, v6.mask);
+        constexpr size_t amsg_len = 20 + 2 * 28;
+        size_t abase = out.size();
+        out.resize(abase + amsg_len, 0);
+        uint8_t* a = out.data() + abase;
+        uint16_t alen16 = static_cast<uint16_t>(amsg_len);
+        memcpy(a + 0, &alen16, 2);
+        a[2] = 5;     // RTM_VERSION
+        a[3] = 0x0c;  // RTM_NEWADDR
+        int32_t aaddrs = 0x04 | 0x20;  // RTA_NETMASK | RTA_IFA
+        memcpy(a + 4, &aaddrs, 4);
+        memcpy(a + 12, &index, 2);
+        put_sin6(a + 20, v6.mask, 0);
+        put_sin6(a + 48, v6.addr, v6.addr[0] == 0xfe && (v6.addr[1] & 0xc0) == 0x80 ? kEn0Index : 0);
       }
     }
   };
 
   append_if(1, "lo0", 0x18 /* IFT_LOOP */, 0x8049, 16384, nullptr, 0, true,
             htonl(0x7f000001u), htonl(0xff000000u), false);
-  append_if(4, "en0", 0x06 /* IFT_ETHER */, en0_flags(info), info.mtu, en0_mac, 6,
+  append_if(4, "en0", 0x06 /* IFT_ETHER */, en0_flags(info), 1500, en0_mac, 6,
             info.addr != 0, info.addr, info.mask, info.mask != UINT32_MAX);
 
   return read_blob(out.data(), out.size(), oldp, oldlenp);
@@ -267,23 +318,45 @@ Sys net_rt_iflist(int af, int op, int idx_filter, uint64_t oldp, uint64_t oldlen
 
 // NET_RT_DUMP (op == 1), NET_RT_DUMP2 (op == 7), and NET_RT_FLAGS[_PRIV] (op == 2, 10):
 // Darwin arm64 routing table dump (XNU bsd/net/route.h rt_msghdr / rt_msghdr2, 92 bytes).
-// Emits the active default route via en0 (index 4) when online so SCNetworkReachability and
+// Emits a default IPv4 route via en0 (index 4) when online so SCNetworkReachability and
 // configd see a default path.
 Sys net_rt_dump(int af, int op, int flags_arg, uint64_t oldp, uint64_t oldlenp) {
   if (!oldlenp) return oldp ? Sys::fail(d::EFAULT_) : Sys::ok();
   const NetIfInfo info = net_if_info();
   std::vector<uint8_t> out;
-  const int32_t flags = route_message::flags(info.gateway);
+  const int32_t flags = 0x1 | 0x40 | 0x800 | (info.gateway ? 0x2 : 0);  // UP, DONE, STATIC, [GATEWAY]
   const bool want_flags = (op != 2 && op != 10) || (flags & flags_arg) != 0;
   if (want_flags && info.addr && info.has_default && (af == 0 || af == 2)) {
-    route_message::default_route(out, op == 7 ? 0x14 : 0x04 /* RTM_GET2 / RTM_GET */, info.gateway);
-  }
-  // native6 always has a verified default. A stacked or split IPv4
-  // interface need not publish a full v4 default on the same link.
-  if (info.native6 && (af == 0 || af == 30)) {
-    const int32_t flags6 = route_message::flags(info.native6.gateway != IPv6Route::Address{});
-    if ((op != 2 && op != 10) || (flags6 & flags_arg) != 0)
-      route_message::default_route6(out, op == 7 ? 0x14 : 0x04, info.native6.gateway.data());
+    const bool v2 = (op == 7);
+    constexpr size_t kHdrLen = 92;
+    const size_t gwlen = info.gateway ? 16 : 20;  // sockaddr_in or sockaddr_dl
+    out.resize(kHdrLen + 16 + gwlen + 16, 0);
+    uint8_t* m = out.data();
+    uint16_t msglen16 = static_cast<uint16_t>(out.size());
+    memcpy(m + 0, &msglen16, 2);
+    m[2] = 5;                             // RTM_VERSION
+    m[3] = v2 ? 0x14 : 0x04;              // RTM_GET2 / RTM_GET
+    uint16_t idx = 4;                     // en0
+    memcpy(m + 4, &idx, 2);
+    memcpy(m + 8, &flags, 4);
+    int32_t addrs = 0x1 | 0x2 | 0x4;      // RTA_DST | RTA_GATEWAY | RTA_NETMASK
+    memcpy(m + 12, &addrs, 4);
+    if (v2) {
+      int32_t refcnt = 1;
+      memcpy(m + 16, &refcnt, 4);
+    }
+    put_sin(m + kHdrLen + 0, 0);          // DST: 0.0.0.0
+    uint8_t* gw = m + kHdrLen + 16;
+    if (info.gateway) {
+      put_sin(gw, info.gateway);
+    } else {
+      // A direct route names the link in RTA_GATEWAY without RTF_GATEWAY.
+      gw[0] = static_cast<uint8_t>(gwlen);
+      gw[1] = 18;  // AF_LINK
+      memcpy(gw + 2, &idx, 2);
+      gw[4] = 6;   // IFT_ETHER
+    }
+    put_sin(gw + gwlen, 0);              // NETMASK: 0.0.0.0
   }
   return read_blob(out.data(), out.size(), oldp, oldlenp);
 }
@@ -313,7 +386,7 @@ Sys net_if_mib(const int* name, unsigned n, uint64_t oldp, uint64_t oldlenp) {
     d[0] = (idx == 1) ? 0x18 : 0x06;  // ifi_type (IFT_LOOP / IFT_ETHER)
     d[3] = (idx == 1) ? 0 : 6;        // ifi_addrlen
     d[4] = (idx == 1) ? 0 : 14;       // ifi_hdrlen
-    uint32_t mtu = (idx == 1) ? 16384u : info.mtu;
+    uint32_t mtu = (idx == 1) ? 16384u : 1500u;
     memcpy(d + 8, &mtu, 4);
     if (idx == 1 || idx == 4) interface_stats(d, true, idx == 1);
   };
@@ -334,42 +407,7 @@ Sys net_if_mib(const int* name, unsigned n, uint64_t oldp, uint64_t oldlenp) {
 
 }  // namespace
 
-uint32_t net_ipv4_source(uint32_t* mtu) {
-  if (mtu) *mtu = 1500;
-  return ipv4_source(htonl(0xc0000201), mtu);
-}
-
-// As for IPv4, ask the host which source it would choose. A connected
-// datagram socket sends nothing. Use 2001:db8::1 (RFC 3849) so we never
-// depend on reaching a particular vendor's service or a public resolver.
-bool net_ipv6_source(uint8_t* addr, uint32_t* mtu) {
-  int fd = socket(AF_INET6, SOCK_DGRAM | SOCK_CLOEXEC, 0);
-  if (fd < 0) return false;
-  sockaddr_in6 dst{}, src{};
-  dst.sin6_family = AF_INET6;
-  dst.sin6_port = htons(443);
-  dst.sin6_addr.s6_addr[0] = 0x20;
-  dst.sin6_addr.s6_addr[1] = 0x01;
-  dst.sin6_addr.s6_addr[2] = 0x0d;
-  dst.sin6_addr.s6_addr[3] = 0xb8;
-  dst.sin6_addr.s6_addr[15] = 1;
-  socklen_t size = sizeof src;
-  bool routed = !connect(fd, reinterpret_cast<sockaddr*>(&dst), sizeof dst) &&
-                !getsockname(fd, reinterpret_cast<sockaddr*>(&src), &size);
-  if (routed && mtu) {
-    int value = 0;
-    socklen_t n = sizeof value;
-    *mtu = !getsockopt(fd, IPPROTO_IPV6, IPV6_MTU, &value, &n) && value >= 1280
-               ? NetworkRoute::effective_mtu(value) : 1500u;
-  }
-  close(fd);
-  const auto* a = &src.sin6_addr;
-  if (!routed || src.sin6_family != AF_INET6 || IN6_IS_ADDR_UNSPECIFIED(a) ||
-      IN6_IS_ADDR_LINKLOCAL(a) || IN6_IS_ADDR_LOOPBACK(a) ||
-      IN6_IS_ADDR_MULTICAST(a) || IN6_IS_ADDR_V4MAPPED(a)) return false;
-  if (addr) memcpy(addr, a, sizeof *a);
-  return true;
-}
+uint32_t net_ipv4_source() { return ipv4_source(htonl(0xc0000201)); }
 
 Sys net_mib(const int* name, unsigned n, uint64_t oldp, uint64_t oldlenp) {
   if (n == 6 && name[1] == 17 && name[2] == 0) {  // PF_ROUTE
@@ -524,7 +562,7 @@ bool net_ioctl(int fd, uint32_t cmd, uint64_t arg, Sys* out) {
     *out = copy_out(arg + 16, &v, sizeof v) ? Sys::ok() : Sys::fail(d::EFAULT_);
     return true;
   };
-  auto interface_mtu = [lo]() -> int32_t { return lo ? 16384 : static_cast<int32_t>(network_route().mtu); };
+  int32_t mtu = lo ? 16384 : 1500;
   switch (cmd) {
     case 0xc0206911u:  // SIOCGIFFLAGS
       return answer(static_cast<int16_t>(lo ? 0x8049 : en0_flags(net_if_info())));
@@ -541,7 +579,7 @@ bool net_ioctl(int fd, uint32_t cmd, uint64_t arg, Sys* out) {
         uint8_t hop_limit, received_ra, collisions, pad;
       };
       static_assert(sizeof(NdInfo) == 32);
-      uint32_t link = std::max(1280, interface_mtu());  // IPv6 minimum, RFC 8200 section 5
+      uint32_t link = static_cast<uint32_t>(mtu);
       return answer(NdInfo{link, link, 30000, 30000, 1000, 1, 0, 64, 0, 0, 0});
     }
     // SIOCGIFAFLAG_IN6 (in6_ifreq): the addresses listed for en0 are the host's usable
@@ -574,14 +612,14 @@ bool net_ioctl(int fd, uint32_t cmd, uint64_t arg, Sys* out) {
       put_sin(sa, cmd == 0xc0206925u ? info.mask : cmd == 0xc0206923u ? info.addr | ~info.mask : info.addr);
       return answer(sa);
     }
-    case 0xc0206933u: return answer(interface_mtu());  // SIOCGIFMTU
+    case 0xc0206933u: return answer(mtu);  // SIOCGIFMTU
     case 0xc0206944u: {  // SIOCGIFDEVMTU
-      int32_t devmtu[] = {interface_mtu(), 68, lo ? 16384 : 1500};
+      int32_t devmtu[] = {mtu, 68, mtu};
       return answer(devmtu);
     }
     case 0xc020695bu:  // SIOCGIFCAP
     case 0xc020698eu: return answer(uint64_t{0});  // SIOCGIFEFLAGS
-    case 0xc020698au: return answer(lo || network_route().routed() || wifi::carplay_link() ? 100 : -2);  // SIOCGIFLINKQUALITYMETRIC
+    case 0xc020698au: return answer(lo || net_if_info().addr || wifi::carplay_link() ? 100 : -2);  // SIOCGIFLINKQUALITYMETRIC
     case 0xc02069d9u: return answer(uint64_t{1});  // SIOCGIFGENERATIONID
     case 0xc02069a0u: return answer(uint32_t{!lo && !wifi::carplay_link() && network_route().expensive()});  // SIOCGIFEXPENSIVE
     case 0xc020699fu: {  // SIOCGIFTYPE: IFT, family, subfamily (WIFI=3 when Wi-Fi bridge enabled)

@@ -1,10 +1,7 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <resources>
     <string name="net_lan">Místní síť</string>
-    <string name="net_lan_on">Povoleno · Přístup spravujte v nastavení Androidu</string>
-    <string name="net_lan_off">Povolit aplikacím hosta připojení k zařízením ve vaší místní síti</string>
     <string name="net_check">Diagnostika sítě</string>
-    <string name="net_check_detail">Zkontrolovat připojení Androidu, DNS a HTTPS hosta</string>
     <string name="net_host">Android · %s</string>
     <string name="net_validated">Internet ověřen</string>
     <string name="net_unverified">Internet neověřen</string>
@@ -17,7 +14,7 @@
     <string name="net_in_progress">Kontrola %s…</string>
     <string name="net_busy">Předchozí kontrola stále běží v %s. Zkuste to později.</string>
     <string name="net_previous">Předchozí kontrola\n\n%s</string>
-    <string name="net_report">%1$s · example.com\nRozhraní (en0) · %2$s\nDNS · %3$s\nHTTPS · %4$s</string>
+    <string name="net_report">%1$s · example.com\nRozhraní (en0 IPv4) · %2$s\nDNS · %3$s\nHTTPS · %4$s</string>
     <string name="net_ok">Úspěch</string>
     <string name="net_failed">Selhalo</string>
     <string name="net_timeout">Vypršel časový limit</string>

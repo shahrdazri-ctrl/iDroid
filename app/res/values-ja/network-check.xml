@@ -1,10 +1,7 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <resources>
     <string name="net_lan">ローカル ネットワーク</string>
-    <string name="net_lan_on">許可済み · Android の設定でアクセスを管理</string>
-    <string name="net_lan_off">ゲストアプリがローカル ネットワーク上のデバイスに接続することを許可</string>
     <string name="net_check">ネットワーク診断</string>
-    <string name="net_check_detail">Android の接続状況、ゲストの DNS および HTTPS を確認</string>
     <string name="net_host">Android · %s</string>
     <string name="net_validated">インターネット接続確認済み</string>
     <string name="net_unverified">インターネット接続未確認</string>
@@ -17,7 +14,7 @@
     <string name="net_in_progress">%s を診断中…</string>
     <string name="net_busy">%s で前回の診断がまだ実行中です。しばらくしてから再試行してください。</string>
     <string name="net_previous">前回の診断\n\n%s</string>
-    <string name="net_report">%1$s · example.com\nインターフェース (en0) · %2$s\nDNS · %3$s\nHTTPS · %4$s</string>
+    <string name="net_report">%1$s · example.com\nインターフェース (en0 IPv4) · %2$s\nDNS · %3$s\nHTTPS · %4$s</string>
     <string name="net_ok">成功</string>
     <string name="net_failed">失敗</string>
     <string name="net_timeout">タイムアウト</string>

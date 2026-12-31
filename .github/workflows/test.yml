@@ -46,87 +46,13 @@ on:
   pull_request:
     paths-ignore: ['site/**', '**/*.md', '.github/ISSUE_TEMPLATE/**', '.github/prompts/**']
   workflow_dispatch:
-    inputs:
-      alternate_mac:
-        type: boolean
-        description: Cross-build iPhone tests on Intel with Xcode 26.6 (no native arm64 Mac reference run)
-        default: false
-      iphone_session:
-        type: boolean
-        description: Boot iOS and test Settings, App Store, public Apple pages and a local test IPA without a login
-        default: false
-      iphone_gpu:
-        type: boolean
-        description: In the iPhone session, test Settings, App Store, Metal drawing and camera discovery with Linux Vulkan
-        default: false
-      verify_store:
-        type: boolean
-        description: In the disposable iPhone session, verify category browsing and request only free TestFlight. Stop at any approval or login.
-        default: false
-      store_compositor:
-        type: boolean
-        description: Fresh Vulkan store test, opting out of personalization. Select iphone_session, iphone_gpu and verify_store. Leave camera_probe and ipa_lifecycle off.
-        default: false
-      store_fhd:
-        type: boolean
-        description: With store_compositor, use the Galaxy S23 Ultra FHD+ profile (1080 × 2316 at 3×). Otherwise use HD+ (720 × 1544 at 2×).
-        default: false
-      store_sheet:
-        type: boolean
-        description: With store_compositor, compare StoreKit storefronts and observe the TestFlight sheet if the native catalog stays offline. No input on the sheet.
-        default: false
-      session_comparison:
-        type: choice
-        description: Check the web catalog, compare Ethernet or full GPU, or test the App Store after a reboot, DevProbe's StoreKit queries or one service change. Store checks need store_compositor.
-        options:
-          - standard
-          - ethernet
-          - web_catalog
-          - app_finder
-          - app_finder_native
-          - app_finder_sheet
-          - app_finder_web
-          - system_gpu
-          - audio_line
-          - camera_1080p
-          - camera_lenses
-          - camera_s23
-          - camera_s23_front
-          - camera_s23_ultrawide
-          - camera_s23_photo
-          - store_after_reboot
-          - store_after_storekit
-          - store_overlay
-          - store_transfer
-          - store_quiet
-          - store_search
-          - store_product
-          - store_product_job
-          - store_product_firmware
-          - store_settings
-          - store_apps
-          - store_iphone14
-          - commcenter
-          - adprivacyd
-          - networkserviceproxy
-          - symptomsd
-          - stock_store_job
-        default: standard
-      camera_probe:
-        type: boolean
-        description: With iphone_session and iphone_gpu, let the test IPA access only the software pattern on the disposable Linux guest.
-        default: false
-      ipa_lifecycle:
-        type: boolean
-        description: With iphone_session, reopen and update the local test apps across boots. Check project data and app-group isolation.
-        default: false
 
 # A newer push to a pull request or a ci/** branch ends its older run. A run on main goes to its
 # end: it is the one whose kept guest programs (guest-kept) every pull request reads, and ended
 # early, often still waiting for a Mac, it keeps none, so each pull request would wait for a Mac
 # to build the same ones. Pushes to main while one runs wait, the newest only.
 concurrency:
-  group: test-${{ github.ref }}${{ inputs.alternate_mac && '-alternate' || '' }}${{ inputs.store_compositor && '-compositor' || '' }}
+  group: test-${{ github.ref }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 permissions:
@@ -134,13 +60,7 @@ permissions:
 
 env:
   NDK_VERSION: 29.0.14206865
-  # Keep alternate SDK products out of the regular caches and releases.
-  # Match apk.yml for automatic fork checks. Native XNU comparisons stay
-  # on the ARM64 workflow and the caches are isolated by SDK and host.
-  XCODE_VERSION: >-
-    ${{ (inputs.alternate_mac || (github.repository == 'shahrdazri-ctrl/iDroid'
-    && github.event_name == 'push' && github.ref == 'refs/heads/main'
-    && vars.S23_XCODE27 != 'true')) && '26.6' || '27.2' }}
+  XCODE_VERSION: ${{ github.repository == 'shahrdazri-ctrl/iDroid' && vars.S23_XCODE27 != 'true' && '26.6' || '27.2' }}
   IPSW_URL: https://updates.cdn-apple.com/2026FallFCS/c88fcdd7-5c0b-4f57-81f3-42fc081327fc/iPhone14,7_27.2.1_24B156_Restore.ipsw
 
 jobs:
@@ -158,50 +78,6 @@ jobs:
       gpu_perf: ${{ steps.filter.outputs.gpu_perf }}
       host_py: ${{ steps.filter.outputs.host_py }}
     steps:
-      - name: Validate the full iPhone display comparison
-        if: inputs.session_comparison == 'system_gpu' && (!inputs.iphone_session || !inputs.iphone_gpu || inputs.store_compositor || inputs.verify_store)
-        run: |
-          echo "::error::Choose iphone_session and iphone_gpu without verify_store or store_compositor for system_gpu."
-          exit 1
-      - name: Validate the App Finder check
-        if: >-
-          startsWith(inputs.session_comparison, 'app_finder') && (!inputs.iphone_session || !inputs.iphone_gpu ||
-          inputs.verify_store || inputs.store_compositor || inputs.ipa_lifecycle || inputs.camera_probe)
-        run: |
-          echo "::error::Choose iphone_session and iphone_gpu alone for app_finder."
-          exit 1
-      - name: Validate the public web catalog check
-        if: inputs.session_comparison == 'web_catalog' && (!inputs.iphone_session || inputs.verify_store || inputs.store_compositor)
-        run: |
-          echo "::error::Choose iphone_session without verify_store or store_compositor for web_catalog."
-          exit 1
-      - name: Require the three playback trials for the stereo line comparison
-        if: >-
-          inputs.session_comparison == 'audio_line'
-          && (!inputs.iphone_session || !inputs.ipa_lifecycle || inputs.verify_store || inputs.store_compositor)
-        run: |
-          echo "::error::Choose iphone_session and ipa_lifecycle without the optional store checks."
-          exit 1
-      - name: Require the synthetic camera for the full HD comparison
-        if: >-
-          startsWith(inputs.session_comparison, 'camera_')
-          && (!inputs.iphone_session || !inputs.iphone_gpu || !inputs.camera_probe)
-        run: |
-          echo "::error::Select iphone_session, iphone_gpu and camera_probe for the camera comparisons."
-          exit 1
-      - name: Validate the optional App Store comparisons
-        if: >-
-          (inputs.store_sheet ||
-          contains(fromJSON('["stock_store_job","commcenter","adprivacyd","networkserviceproxy","symptomsd","store_after_reboot","store_after_storekit","store_transfer","store_overlay","store_quiet","store_search","store_product","store_product_job","store_product_firmware","store_settings","store_apps","store_iphone14"]'),
-          inputs.session_comparison)) && !inputs.store_compositor
-        run: |
-          echo "::error::Select store_compositor for store_sheet and the App Store comparisons."
-          exit 1
-      - name: Validate the App Store compositor test options
-        if: inputs.store_compositor && (!inputs.iphone_session || !inputs.iphone_gpu || !inputs.verify_store || inputs.camera_probe || inputs.ipa_lifecycle)
-        run: |
-          echo "::error::Select iphone_session, iphone_gpu and verify_store with store_compositor. Leave camera_probe and ipa_lifecycle off."
-          exit 1
       - uses: actions/checkout@v7
         with:
           fetch-depth: 2
@@ -237,25 +113,19 @@ jobs:
                 guest=true; bench=true ;;
               tools/fwprep/*|scripts/build-fwprep.sh)
                 fwprep=true; guest=true ;;
-              tests/guest/ipaimage.c|tests/guest/iparunning.c)
-                guest=true; host_py=true ;;
-              tests/guest/*|tests/abi/*|guest/panel/*|guest/location/host-fix.h|scripts/build-guest.sh|scripts/test-guest.sh|scripts/test-abi.sh|scripts/abi-compare.py|scripts/run.sh|scripts/prepare-data.sh)
+              tests/guest/*|tests/abi/*|guest/panel/*|guest/hooks/*|guest/daemon/*|guest/location/host-fix.h|scripts/build-guest.sh|scripts/build-hooks.sh|scripts/build-daemon.sh|scripts/test-guest.sh|scripts/test-abi.sh|scripts/abi-compare.py|scripts/run.sh|scripts/prepare-data.sh)
                 guest=true ;;
-              guest/installer/ipa*.h)
-                guest=true; host=true; host_py=true ;;
-              tests/host/ipabundle.c)
-                host_py=true ;;
               scripts/device.sh|guest/installer/*)
                 guest=true; host=true ;;
-              tests/host/*Test.java)
+              tests/host/*Test.java|tests/host/firmware-stubs/*)
                 android=true ;;
               tests/host/test_*.py)
                 host_py=true ;;
               tests/host/*|scripts/test-host.sh|scripts/triage-log.sh|gpu/host/*)
                 host=true ;;
-              app/*|tests/android/*|tests/android-network/*|scripts/check-translations.py)
+              app/*|tests/android/*|scripts/check-translations.py)
                 android=true ;;
-              scripts/install-ipa.sh|scripts/ipa-preflight.py|scripts/ipa-smoke.py|scripts/verify-full-apk.py|spikes/camera/test-stream.py|tools/panel.py)
+              scripts/install-ipa.sh|scripts/ipa-preflight.py|tools/panel.py|tools/gen_mig_names.py|tools/gen_trap_names.py)
                 host_py=true ;;
               gpu/perf/*)
                 gpu_perf=true ;;
@@ -265,15 +135,20 @@ jobs:
             # Host Python fixtures also exercise sources that need another job above.
             case "$f" in
               app/jni/display.c|\
+              app/src/dev/idroid/panel/AndroidFolder.java|\
+              app/src/dev/idroid/panel/DownloadService.java|app/src/dev/idroid/panel/FirmwareDownload.java|app/src/dev/idroid/panel/Setup.java|app/src/dev/idroid/panel/SetupActivity.kt|\
               app/src/dev/idroid/panel/BluetoothCarPlay.java|app/src/dev/idroid/panel/BluetoothPairing.java|\
               app/src/dev/idroid/panel/BluetoothInquiry.java|app/src/dev/idroid/panel/BluetoothDiscovery.java|\
               app/src/dev/idroid/panel/BluetoothCarPlay.java|app/src/dev/idroid/panel/BluetoothRfcomm.java|\
               app/src/dev/idroid/panel/BluetoothHandoff.java|app/src/dev/idroid/panel/BootWait.java|\
               app/src/dev/idroid/panel/BootStats.java|app/src/dev/idroid/panel/Kernel.java|\
-              app/src/dev/idroid/panel/CarPlay.java|app/src/dev/idroid/panel/CarPlayRoute.java|\
+              app/src/dev/idroid/panel/MacControls.java|\
+              app/src/dev/idroid/panel/CameraLink.java|app/src/dev/idroid/panel/CarPlay.java|app/src/dev/idroid/panel/CarPlayRoute.java|\
               app/src/dev/idroid/panel/LocalSocketInput.java|app/src/dev/idroid/panel/LocationLink.java|\
               app/src/dev/idroid/panel/Gpu.java|app/src/dev/idroid/panel/NetworkLink.java|app/src/dev/idroid/panel/PanelView.java|\
               app/src/dev/idroid/panel/WifiLink.java|fw/isa_census.py|gpu/host/*|guest/dns/idroid-dns.c|kernel/*|\
+              app/src/dev/idroid/panel/MainActivity.java|\
+              app/src/dev/idroid/panel/SendToAndroid.java|\
               tests/host/queuewaiterstest.cpp|tests/host/surfacewritestest.cpp)
                 host_py=true ;;
             esac
@@ -325,21 +200,9 @@ jobs:
       - name: SurfaceFlinger timestamp tests
         if: needs.plan.outputs.gpu_perf == 'true'
         run: python3 -m unittest discover -s gpu/perf
-      - name: Portable IPA installer tests
-        if: needs.plan.outputs.host_py == 'true'
-        run: |
-          mkdir -p build/host
-          for test in ipaimage iparunning; do
-            cc -std=gnu11 -O2 -Wall -Wextra -Werror "tests/guest/$test.c" -o "build/host/$test"
-            "build/host/$test"
-          done
       - name: Host Python tests
         if: needs.plan.outputs.host_py == 'true'
-        run: |
-          if [ -x "$ANDROID_HOME/ndk/$NDK_VERSION/toolchains/llvm/prebuilt/linux-x86_64/bin/ld64.lld" ]; then
-            export ANDROID_NDK="$ANDROID_HOME/ndk/$NDK_VERSION"
-          fi
-          python3 -m unittest discover -s tests/host -p 'test_*.py'
+        run: python3 -m unittest discover -s tests/host -p 'test_*.py'
       - name: Java unit tests
         if: needs.plan.outputs.android == 'true'
         run: |
@@ -347,9 +210,11 @@ jobs:
           javac --release 8 -encoding UTF-8 -Xlint:all -Xlint:-options -d build/host/java-classes \
             app/src/dev/idroid/panel/PhoneDisplay.java tests/android/PhoneDisplayTest.java \
             app/src/dev/idroid/panel/PhonePerformance.java tests/android/PhonePerformanceTest.java \
-            app/src/dev/idroid/panel/AppCryptex.java tests/android/AppCryptexTest.java \
+            app/src/dev/idroid/panel/DeviceTier.java tests/android/DeviceTierTest.java \
             app/src/dev/idroid/panel/AudioCatchUp.java tests/android/AudioCatchUpTest.java \
+            app/src/dev/idroid/panel/DesktopShape.java tests/android/DesktopShapeTest.java \
             app/src/dev/idroid/panel/AudioIdlePolicy.java app/tests/AudioIdlePolicyTest.java \
+            app/src/dev/idroid/panel/AudioReconnectPolicy.java tests/android/AudioReconnectPolicyTest.java \
             app/src/dev/idroid/panel/AlarmPair.java app/tests/AlarmPairTest.java \
             app/src/dev/idroid/panel/CountdownPair.java app/tests/CountdownPairTest.java \
             app/src/dev/idroid/panel/StopwatchPair.java app/tests/StopwatchPairTest.java \
@@ -360,7 +225,9 @@ jobs:
             app/src/dev/idroid/panel/IconCache.java tests/android/IconCacheTest.java \
             app/src/dev/idroid/panel/MacDesktop.java tests/android/MacDesktopTest.java \
             app/src/dev/idroid/panel/ScrollPacing.java tests/android/ScrollPacingTest.java \
+            app/src/dev/idroid/panel/TouchpadScroll.java tests/android/TouchpadScrollTest.java \
             app/src/dev/idroid/panel/PenState.java tests/android/PenStateTest.java \
+            app/src/dev/idroid/panel/FolderStream.java tests/android/AndroidFolderStreamTest.java \
             app/src/dev/idroid/panel/MacKeyMap.java tests/android/MacKeyMapTest.java \
             tests/host/MacKeyMapCharTest.java \
             app/src/dev/idroid/panel/ExternalTrackpad.java tests/android/ExternalTrackpadTest.java \
@@ -374,9 +241,7 @@ jobs:
             app/src/dev/idroid/panel/TorchLinkState.java tests/host/TorchLinkTest.java \
             app/src/dev/idroid/panel/FirmwareChunkLog.java tests/host/FirmwareChunkLogTest.java \
             app/src/dev/idroid/panel/FirmwareConnections.java tests/host/FirmwareConnectionsTest.java \
-            app/src/dev/idroid/panel/IpaPreflight.java tests/host/IpaPreflightTest.java \
             app/src/dev/idroid/panel/IpaPayload.java app/src/dev/idroid/panel/IpaSpace.java \
-            app/src/dev/idroid/panel/IpaExtraction.java tests/host/StageLaunchProbe.java \
             tests/host/IpaSpaceTest.java tests/host/IpaPayloadTest.java \
             app/src/dev/idroid/panel/InstallJobs.java tests/host/InstallJobsTest.java \
             app/src/dev/idroid/panel/GamepadRumble.java tests/host/GamepadRumbleTest.java \
@@ -388,9 +253,10 @@ jobs:
             app/src/dev/idroid/panel/PanelOutbox.java tests/host/PanelOutboxTest.java \
             app/src/dev/idroid/panel/PanelOutput.java tests/host/PanelOutputTest.java \
             app/src/dev/idroid/panel/VolumeKeys.java tests/android/VolumeKeysTest.java \
-            app/src/dev/idroid/panel/VolumePoll.java tests/android/VolumePollTest.java \
+            app/src/dev/idroid/panel/VolumeSync.java tests/android/VolumeSyncTest.java \
             app/src/dev/idroid/panel/RimTouch.java tests/android/RimTouchTest.java \
             app/src/dev/idroid/panel/TouchSlots.java tests/android/TouchSlotsTest.java \
+            app/src/dev/idroid/panel/VisionPointer.java tests/android/VisionPointerTest.java \
             app/src/dev/idroid/panel/OrientationLockSyncState.java tests/host/OrientationLockSyncTest.java \
             app/src/dev/idroid/panel/IosFileTree.java tests/host/IosFileTreeTest.java \
             app/src/dev/idroid/panel/SendToAndroidState.java tests/host/SendToAndroidStateTest.java \
@@ -401,18 +267,14 @@ jobs:
             app/src/dev/idroid/panel/BootWait.java tests/android/BootWaitTest.java \
             app/src/dev/idroid/panel/BootStats.java tests/android/BootStatsTest.java \
             app/src/dev/idroid/panel/CameraSelection.java tests/android/CameraSelectionTest.java \
-            app/src/dev/idroid/panel/CameraStream.java app/src/dev/idroid/panel/CameraScale.java tests/android/CameraStreamTest.java \
             app/src/dev/idroid/panel/CameraLensGeometry.java tests/android/CameraLensGeometryTest.java \
             app/src/dev/idroid/panel/CameraYuv.java tests/android/CameraYuvTest.java \
             app/src/dev/idroid/panel/CameraMetering.java tests/android/CameraMeteringTest.java \
             app/src/dev/idroid/panel/CameraFlash.java tests/android/CameraFlashTest.java \
             app/src/dev/idroid/panel/ExitSummary.java tests/android/ExitSummaryTest.java \
-            app/src/dev/idroid/panel/AudioProgress.java tests/android/AudioProgressTest.java \
             app/src/dev/idroid/panel/HapticDetector.java tests/android/HapticDetectorTest.java \
             app/src/dev/idroid/panel/RichTapWorker.java tests/android/RichTapWorkerTest.java \
-            app/src/dev/idroid/panel/AppleLink.java tests/android/AppleLinkTest.java \
             app/src/dev/idroid/panel/NetworkReport.java tests/android/NetworkReportTest.java \
-            tests/android-network/TlsReport.java tests/android/TlsReportTest.java \
             app/src/dev/idroid/panel/UpdateSite.java app/src/dev/idroid/panel/UpdateFeed.java \
             app/src/dev/idroid/panel/UpdateVersion.java \
             tests/android/UpdateSiteTest.java tests/android/UpdateFeedTest.java tests/host/UpdateVersionTest.java \
@@ -421,27 +283,23 @@ jobs:
             app/src/dev/idroid/panel/PhantomGuide.java tests/android/PhantomGuideTest.java \
             app/src/dev/idroid/panel/BatteryPrompt.java tests/android/BatteryPromptTest.java \
             app/src/dev/idroid/panel/LockScreen.java tests/android/LockScreenTest.java \
+            app/src/dev/idroid/panel/ColorTransformState.java tests/android/ColorTransformStateTest.java \
             app/src/dev/idroid/panel/CellularMapping.java tests/android/CellularMappingTest.java
-          for cls in PackageBootstrapTest PackageDownloadTest PhoneDisplayTest AudioCatchUpTest PosterCacheTest IconCacheTest MacDesktopTest ScrollPacingTest MacKeyMapTest \
-                     AudioIdlePolicyTest AlarmPairTest CountdownPairTest StopwatchPairTest \
+          for cls in PackageBootstrapTest PackageDownloadTest PhoneDisplayTest PhonePerformanceTest DeviceTierTest AudioCatchUpTest DesktopShapeTest PosterCacheTest IconCacheTest MacDesktopTest ScrollPacingTest TouchpadScrollTest MacKeyMapTest \
+                     AudioIdlePolicyTest AudioReconnectPolicyTest AlarmPairTest CountdownPairTest StopwatchPairTest \
                      ExternalTrackpadTest AvcProtocolTest BluetoothDiscoveryTest BluetoothAttributesTest \
                      BluetoothSinkTest BluetoothHandoffTest TorchLinkTest FirmwareChunkLogTest \
                      FirmwareConnectionsTest IpaSpaceTest IpaPayloadTest \
                      GamepadRumbleTest GamepadTouchTest \
                      InstallJobsTest MotionAxesTest LocationProvidersTest BundleAssetsTest FirmwareRangeTest PanelOutboxTest PanelOutputTest \
-                     VolumeKeysTest VolumePollTest RimTouchTest TouchSlotsTest OrientationLockSyncTest IosFileTreeTest SendToAndroidStateTest FirmwareStagingTest \
+                     VolumeKeysTest VolumeSyncTest RimTouchTest TouchSlotsTest VisionPointerTest OrientationLockSyncTest IosFileTreeTest SendToAndroidStateTest FirmwareStagingTest \
                      AppCrashesTest \
-                     CameraSelectionTest CameraStreamTest CameraLensGeometryTest CameraFlashTest \
+                     CameraSelectionTest CameraLensGeometryTest CameraFlashTest \
                      PenStateTest \
-                     BootStatsTest GpuCacheKeyTest PhonePerformanceTest AppCryptexTest LocalSocketInputTest BootWaitTest CameraYuvTest CameraMeteringTest ExitSummaryTest AudioProgressTest HapticDetectorTest RichTapWorkerTest AppleLinkTest NetworkReportTest TlsReportTest \
-                     UpdateSiteTest UpdateFeedTest UpdateVersionTest NetworkSummaryTest ThermalSnapshotTest MacKeyMapCharTest PhantomGuideTest BatteryPromptTest LockScreenTest CellularMappingTest BluetoothSbcTest BluetoothRfcommTest PinTest; do
+                     BootStatsTest GpuCacheKeyTest LocalSocketInputTest BootWaitTest CameraYuvTest CameraMeteringTest ExitSummaryTest HapticDetectorTest RichTapWorkerTest NetworkReportTest \
+                     UpdateSiteTest UpdateFeedTest UpdateVersionTest NetworkSummaryTest ThermalSnapshotTest MacKeyMapCharTest PhantomGuideTest BatteryPromptTest LockScreenTest ColorTransformStateTest CellularMappingTest BluetoothSbcTest BluetoothRfcommTest PinTest AndroidFolderStreamTest; do
             java -cp build/host/java-classes "dev.idroid.panel.$cls"
           done
-          JDK="$(dirname "$(dirname "$(readlink -f "$(command -v javac)")")")"
-          cc -O2 -Wall -Wextra -fPIC -shared -I"$JDK/include" -I"$JDK/include/linux" \
-            app/jni/ipa.c app/jni/chroma.c -o build/host/java-classes/libidroidpanel.so
-          java -Xcheck:jni -Djava.library.path=build/host/java-classes -cp build/host/java-classes dev.idroid.panel.CameraYuvTest native
-          java -Xcheck:jni -Djava.library.path=build/host/java-classes -cp build/host/java-classes dev.idroid.panel.IpaPreflightTest
           # Against small stand-ins for Android's classes, which are kept out of the other tests.
           mkdir -p build/host/airdrop-classes
           javac --release 8 -encoding UTF-8 -Xlint:-options -nowarn -d build/host/airdrop-classes \
@@ -449,6 +307,12 @@ jobs:
             app/src/dev/idroid/panel/AirDropProvider.java app/src/dev/idroid/panel/GuestAirDrop.java \
             tests/host/AirDropProviderTest.java
           java -cp build/host/airdrop-classes dev.idroid.panel.AirDropProviderTest
+          mkdir -p build/host/firmware-classes
+          javac --release 8 -encoding UTF-8 -Xlint:-options -nowarn -d build/host/firmware-classes \
+            $(find tests/host/firmware-stubs -name '*.java') \
+            app/src/dev/idroid/panel/FirmwareInstall.java app/src/dev/idroid/panel/FirmwareStaging.java \
+            tests/host/FirmwareInstallTest.java
+          java -cp build/host/firmware-classes dev.idroid.panel.FirmwareInstallTest
           ANDROID_JAR="$(ls "$ANDROID_HOME"/platforms/android-*/android.jar | sort -V | tail -1)"
           mkdir -p build/host/hidden-classes
           javac --release 8 -encoding UTF-8 -Xlint:-options -cp "$ANDROID_JAR" -d build/host/hidden-classes \
@@ -456,10 +320,16 @@ jobs:
           PRIV_CP="$ANDROID_JAR:build/host/hidden-classes:build/host/java-classes"
           for rj in app/libs/runtime/*.jar; do PRIV_CP="$PRIV_CP:$rj"; done
           javac --release 8 -encoding UTF-8 -Xlint:-options -cp "$PRIV_CP" -d build/host/java-classes \
+            app/src/dev/idroid/panel/DaemonClient.java \
+            tests/host/DaemonClientTest.java \
+            app/src/dev/idroid/panel/BootstrapAccounts.java app/src/dev/idroid/panel/Sha512Crypt.java \
+            tests/host/BootstrapAccountsTest.java \
             app/src/dev/idroid/panel/PrivilegeBinderProvider.java \
             app/src/dev/idroid/panel/PrivilegeRootServer.java \
             app/src/dev/idroid/panel/HostPrivilege.java \
             tests/android/HostPrivilegeTest.java
+          java -cp "$PRIV_CP" dev.idroid.panel.DaemonClientTest
+          java -cp "$PRIV_CP" dev.idroid.panel.BootstrapAccountsTest
           java -cp "$PRIV_CP" dev.idroid.panel.HostPrivilegeTest
 
   build-ikernel:
@@ -646,9 +516,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
-      xcode: ${{ env.XCODE_VERSION }}
       key: ${{ steps.key.outputs.key }}
-      base: ${{ steps.key.outputs.base }}
       hit: ${{ steps.kept.outputs.cache-hit }}
     steps:
       - uses: actions/checkout@v7
@@ -658,26 +526,10 @@ jobs:
       # includes a file from elsewhere needs that file named here.
       - id: key
         run: |
-          INPUTS=$(git ls-files -s -- tests/guest tests/abi 'guest/installer/*.h' guest/location/host-fix.h guest/panel \
+          INPUTS=$(git ls-files -s -- tests/guest tests/abi tests/host/hookstests.c guest/hooks guest/daemon/Daemon guest/daemon/Tests 'guest/installer/*.h' guest/location/host-fix.h guest/panel \
             scripts/build-guest.sh scripts/test-abi.sh scripts/abi-compare.py)
-          echo "base=iphone-base-intel-${XCODE_VERSION}-$(printf '%s\n' "$INPUTS" | sha256sum | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
-          if [ "${{ inputs.iphone_session }}" = true ]; then
-            EXTRA=$(git ls-files -s -- guest kernel/host_resolution.h kernel/service_domains.h scripts/build-dns.sh scripts/build-audio.sh \
-              scripts/build-camera.sh scripts/ipa-smoke.py scripts/ipa-preflight.py tests/sideload)
-            if [ "${{ inputs.session_comparison == 'audio_line' }}" = true ]; then
-              EXTRA=$(printf '%s\nstereo-line\n' "$EXTRA")
-            fi
-            if [ "${{ startsWith(inputs.session_comparison, 'app_finder') }}" = true ]; then
-              EXTRA=$(printf '%s\nfinder\n%s' "$EXTRA" "$(git ls-files -s -- tests/host/appfindertest.swift)")
-            fi
-            INPUTS=$(printf '%s\n%s' "$INPUTS" "$EXTRA")
-            if [ "${{ inputs.iphone_gpu }}" = true ]; then
-              METAL=$(git ls-files -s -- scripts/build-gpu.sh gpu/env.sh gpu/sources.lock gpu/patches/reims-vgpu gpu/bundle)
-              INPUTS=$(printf '%s\n%s' "$INPUTS" "$METAL")
-            fi
-          fi
           [ -n "$INPUTS" ]
-          echo "key=guest-xcode-${XCODE_VERSION}${{ env.XCODE_VERSION == '26.6' && '-intel' || '' }}-$(printf '%s\n' "$INPUTS" | sha256sum | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          echo "key=guest-xcode-${XCODE_VERSION}-$(printf '%s\n' "$INPUTS" | sha256sum | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
       - uses: actions/cache/restore@v6
         id: kept
         with:
@@ -688,94 +540,33 @@ jobs:
   guest-build:
     needs: [plan, guest-kept]
     if: needs.plan.outputs.guest == 'true' && needs.guest-kept.outputs.hit != 'true'
-    runs-on: ${{ needs.guest-kept.outputs.xcode == '26.6' && 'macos-26-intel' || 'xcode-27' }}
+    runs-on: ${{ github.repository == 'shahrdazri-ctrl/iDroid' && vars.S23_XCODE27 != 'true' && 'macos-26-intel' || 'xcode-27' }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
       - name: Xcode
         run: |
           echo "DEVELOPER_DIR=/Applications/Xcode_${XCODE_VERSION}.app/Contents/Developer" >> "$GITHUB_ENV"
-      - name: Installer transaction tests (macOS)
+      - name: Installer transaction, guest hooks, and daemon logic tests (macOS)
         run: |
           mkdir -p build/host
           xcrun --sdk macosx clang -Wall -fobjc-arc -framework Foundation \
             tests/guest/installtxn.m -o build/host/install-transaction
           build/host/install-transaction
-      - name: Check Metal tools for the alternate SDK
-        if: env.XCODE_VERSION == '26.6'
+          xcrun --sdk macosx clang -Wall -Werror \
+            tests/host/hookstests.c guest/hooks/RootHideLoaderLinks.c -o build/host/hookstests
+          build/host/hookstests
+          /bin/zsh guest/daemon/Tests/run-logic-tests.sh
+      - name: Guest tests (arm64e, iOS SDK)
         run: |
           if ! xcrun --sdk iphoneos metal -v >/dev/null 2>&1; then
             xcodebuild -downloadComponent MetalToolchain
           fi
-          echo "Intel cross-build. Guest ABI tests use the checked-in arm64 XNU reference. The native arm64 Mac comparison runs on the regular workflow." >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/cache/restore@v6
-        id: base
-        if: env.XCODE_VERSION == '26.6' && inputs.iphone_session
-        with:
-          path: build/guest
-          key: ${{ needs.guest-kept.outputs.base }}
-      - name: Guest tests (arm64e, iOS SDK)
-        if: steps.base.outputs.cache-hit != 'true'
-        run: |
           scripts/build-guest.sh
           rm -rf build/guest/*.dSYM
-      # Save before adding the session-only apps. No native Mac ABI test
-      # binaries are required or shared by the Intel cross-build.
-      - uses: actions/cache/save@v6
-        if: env.XCODE_VERSION == '26.6' && inputs.iphone_session && steps.base.outputs.cache-hit != 'true'
-        with:
-          path: build/guest
-          key: ${{ needs.guest-kept.outputs.base }}
-      - name: Build the guest services for the manual iPhone session
-        if: inputs.iphone_session
-        run: |
-          if [ "${{ inputs.session_comparison == 'audio_line' }}" = true ]; then
-            scripts/build-audio.sh --session-line
-            cp -R build/session-line/iDroidAudio.driver build/guest/
-          else
-            scripts/build-audio.sh
-            cp -R build/guest-audio/iDroidAudio.driver build/guest/
-          fi
-          scripts/build-camera.sh --session-probe
-          cp build/session-camera/ISP.mediacapture build/session-camera/idroid-camera-zoom.dylib build/guest/
-          xcrun -sdk iphoneos clang -arch arm64e -miphoneos-version-min=27.0 -O1 -Wall -fblocks \
-            -framework CoreFoundation -framework SystemConfiguration \
-            tests/sideload/SessionDns.c -o build/guest/idroid-dns
-          codesign -f -s - --entitlements guest/dns/idroid-dns.entitlements build/guest/idroid-dns
-          xcrun -sdk iphoneos clang -arch arm64e -miphoneos-version-min=27.0 -O1 -Wall -fobjc-arc \
-            -framework Foundation -framework Network -framework SystemConfiguration \
-            tests/sideload/SessionInstaller.m -o build/guest/idroid-installd
-          codesign -f -s - --entitlements guest/installer/entitlements.plist build/guest/idroid-installd
-          python3 - <<'PY'
-          import runpy
-          from pathlib import Path
-          runpy.run_path("scripts/ipa-smoke.py")["build_session"](Path("build/guest"))
-          PY
-          if [ "${{ startsWith(inputs.session_comparison, 'app_finder') }}" = true ]; then
-            python3 guest/appfinder/build.py build/guest
-          fi
-      # Restore the exact bundle set built in apk.yml, keyed to the same
-      # Xcode version, upstream sources, shader data and fork patch series.
-      - uses: actions/cache/restore@v6
-        if: inputs.iphone_session && inputs.iphone_gpu
-        id: bundle
-        with:
-          path: |
-            build/gpu/bundle/reims-graphics.bundle
-            build/gpu/bundle-watch/reims-graphics.bundle
-            build/gpu/bundle-mac/reims-graphics.bundle
-          key: bundle-xcode-${{ env.XCODE_VERSION }}-${{ hashFiles('gpu/sources.lock', 'gpu/patches/reims-vgpu/**', 'gpu/bundle/**', 'gpu/env.sh', 'scripts/build-gpu.sh') }}
-      - name: Build the iPhone Metal bundle for the offscreen test
-        if: inputs.iphone_session && inputs.iphone_gpu && steps.bundle.outputs.cache-hit != 'true'
-        run: |
-          scripts/gpu-sources.sh reims-vgpu
-          JOBS=$(sysctl -n hw.ncpu) scripts/build-gpu.sh bundle
-      - name: Include the iPhone Metal bundle in the guest
-        if: inputs.iphone_session && inputs.iphone_gpu
-        run: cp -R build/gpu/bundle/reims-graphics.bundle build/guest/
       # The same ABI tests on this Mac's own XNU: the kept records have to be what it answers.
       - name: ABI tests on XNU
-        if: env.XCODE_VERSION == '27.2'
+        if: runner.arch == 'ARM64'
         run: |
           sw_vers -productVersion; uname -m
           scripts/test-abi.sh xnu
@@ -792,7 +583,7 @@ jobs:
       !cancelled() && needs.plan.outputs.guest == 'true'
       && needs.build-ikernel.result == 'success' && needs.guest-kept.result == 'success'
       && (needs.guest-build.result == 'success' || needs.guest-build.result == 'skipped')
-    runs-on: ${{ inputs.iphone_session && inputs.iphone_gpu && 'ubuntu-26.04-arm' || 'ubuntu-24.04-arm' }}
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 90
     env:
       IDROID_TARGET: local
@@ -808,8 +599,7 @@ jobs:
           name: ikernel
           path: build/android
       # The kept guest programs, or the ones guest-build has just made, which are kept here:
-      # saved and read on Linux alike. Intel cross-builds have their own cache key.
-      # The regular cache requires guest-build to pass its native tests on XNU.
+      # saved and read on Linux alike, and only after guest-build passed (its tests on XNU).
       # Kept ones that went between guest-kept's look and this (GitHub drops old caches) leave
       # no artifact to take either, and the download fails: run it again.
       - uses: actions/cache/restore@v6
@@ -856,10 +646,6 @@ jobs:
             < "$IDROID_LOCAL_DIR/fw.ipsw" 2>&1 | grep -v '^progress ' | tail -60
           rm -f "$IDROID_LOCAL_DIR/fw.ipsw"
           df -h "$IDROID_LOCAL_DIR"
-      - name: iPhone account and store services
-        run: |
-          cd tools/fwprep
-          IDROID_ACCOUNT_TEST_ROOT="$IDROID_LOCAL_DIR/root" ./with-apfs.sh test -count=1 -v -run '^TestInstalledAccountServices$' .
       - name: Guest tests
         run: |
           IDROID_PREPARE=only scripts/run.sh
@@ -895,182 +681,3 @@ jobs:
           [ -e build/android/ikernel-base ] || { echo "no ikernel of the base: nothing to compare"; exit 0; }
           scripts/bench-compare.py --summary "$GITHUB_STEP_SUMMARY" "$IDROID_LOCAL_DIR/root" \
             build/android/ikernel-base build/android/ikernel
-      # Keep the Android presentation path out of this Linux test. The
-      # store_compositor test also enables Vulkan for backboardd.
-      - name: Look up the Ubuntu software Vulkan package
-        if: inputs.iphone_session && inputs.iphone_gpu
-        id: mesa
-        run: |
-          sudo apt-get update -q
-          # A stale mirror can take longer to transfer this package than
-          # it takes to run the iPhone test. Follow the signed index.
-          digest=$(apt-cache --no-all-versions show mesa-vulkan-drivers | awk '$1 == "SHA256:" && !seen++ {print $2}')
-          if [[ $digest =~ ^[0-9a-f]{64}$ ]]; then echo "sha=$digest" >> "$GITHUB_OUTPUT"; fi
-      - uses: actions/cache/restore@v6
-        if: steps.mesa.outputs.sha != ''
-        id: mesa-cache
-        with:
-          path: build/session-packages/mesa.deb
-          key: mesa-arm64-${{ steps.mesa.outputs.sha }}
-      - name: Select Mesa software Vulkan for the iPhone Metal test
-        if: inputs.iphone_session && inputs.iphone_gpu
-        id: software-vulkan
-        env:
-          MESA_SHA: ${{ steps.mesa.outputs.sha }}
-        run: |
-          driver=mesa-vulkan-drivers
-          package=./build/session-packages/mesa.deb
-          if [[ -n $MESA_SHA ]]; then
-            if [[ ! -e $package ]]; then
-              mkdir -p build/session-packages
-              (cd build/session-packages && apt-get download mesa-vulkan-drivers &&
-                mv mesa-vulkan-drivers_*_arm64.deb mesa.deb) || echo "Trying the standard APT installer"
-            fi
-            # Treat the cache as untrusted, including on an exact key match.
-            if [[ -f $package && ! -L $package ]] && echo "$MESA_SHA  $package" | sha256sum -c -; then
-              driver=$package
-              echo 'verified=true' >> "$GITHUB_OUTPUT"
-            fi
-          fi
-          sudo apt-get install -y --no-install-recommends libvulkan1 "$driver" tesseract-ocr tesseract-ocr-eng
-          icd=$(find /usr/share/vulkan/icd.d -name 'lvp_icd*.json' -print -quit)
-          test -s "$icd"
-          echo "VK_DRIVER_FILES=$icd" >> "$GITHUB_ENV"
-          echo 'IDROID_SESSION_GPU=1' >> "$GITHUB_ENV"
-      - uses: actions/cache/save@v6
-        if: steps.software-vulkan.outputs.verified == 'true' && steps.mesa-cache.outputs.cache-hit != 'true'
-        with:
-          path: build/session-packages/mesa.deb
-          key: ${{ steps.mesa-cache.outputs.cache-primary-key }}
-      - uses: actions/cache/restore@v6
-        if: inputs.iphone_session && inputs.iphone_gpu
-        id: offscreen
-        with:
-          path: build/gpu/offscreen
-          key: offscreen-ubuntu-26.04-arm64-${{ hashFiles('gpu/sources.lock', 'gpu/patches/reims-vgpu/**', 'gpu/patches/metal2vulkan/**', 'gpu/env.sh', 'gpu/host/**', 'kernel/*.h', 'scripts/build-offscreen.sh') }}
-      - name: Build the native Linux ARM64 Metal host
-        if: inputs.iphone_session && inputs.iphone_gpu && steps.offscreen.outputs.cache-hit != 'true'
-        run: |
-          sudo apt-get install -y --no-install-recommends cmake clang libx11-dev libxext-dev libxrandr-dev \
-            libxcursor-dev libxi-dev libxfixes-dev libxss-dev libxtst-dev libxkbcommon-dev libwayland-dev \
-            libwayland-bin libdecor-0-dev libegl-dev libgl-dev libdrm-dev libgbm-dev libdbus-1-dev libudev-dev
-          scripts/gpu-sources.sh reims-vgpu metal2vulkan
-          scripts/build-offscreen.sh
-      # Reuse a successful native build even if a later App Store or
-      # camera assertion fails. This directory contains only the three
-      # Linux host binaries. Save it before starting the iPhone session.
-      - uses: actions/cache/save@v6
-        if: inputs.iphone_session && inputs.iphone_gpu && steps.offscreen.outputs.cache-hit != 'true'
-        with:
-          path: build/gpu/offscreen
-          key: ${{ steps.offscreen.outputs.cache-primary-key }}
-      - name: Boot a disposable iPhone and check Apple apps and a sideload
-        if: inputs.iphone_session
-        timeout-minutes: ${{ inputs.session_comparison == 'system_gpu' && 40 || 25 }}
-        env:
-          IDROID_SYSTEM_GPU: ${{ inputs.session_comparison == 'system_gpu' && '1' || '0' }}
-          IDROID_VERIFY_STORE: ${{ inputs.verify_store && '1' || '0' }}
-          IDROID_STORE_COMPOSITOR: ${{ inputs.store_compositor && '1' || '0' }}
-          IDROID_STORE_FHD: ${{ inputs.store_compositor && inputs.store_fhd && '1' || '0' }}
-          IDROID_STORE_SHEET: ${{ inputs.store_compositor && inputs.store_sheet && '1' || '0' }}
-          IDROID_STOCK_STORE_JOB: >-
-            ${{ inputs.store_compositor && (inputs.session_comparison == 'store_product_job' && 'stock_store_job' ||
-              contains(fromJSON('["stock_store_job","store_product_firmware","commcenter","adprivacyd","networkserviceproxy","symptomsd"]'), inputs.session_comparison) &&
-              inputs.session_comparison) || '0' }}
-          IDROID_STORE_REBOOT: ${{ inputs.session_comparison == 'store_after_reboot' && '1' || '0' }}
-          IDROID_STORE_AFTER_STOREKIT: ${{ contains(fromJSON('["store_after_storekit","store_transfer","store_overlay"]'), inputs.session_comparison) && '1' || '0' }}
-          IDROID_STORE_OVERLAY: ${{ inputs.session_comparison == 'store_overlay' && '1' || '0' }}
-          IDROID_STORE_TRANSFER: ${{ inputs.session_comparison == 'store_transfer' && '1' || '0' }}
-          IDROID_STORE_QUIET: ${{ inputs.session_comparison == 'store_quiet' && '1' || '0' }}
-          IDROID_STORE_SEARCH: ${{ inputs.session_comparison == 'store_search' && '1' || '0' }}
-          IDROID_APP_FINDER: ${{ startsWith(inputs.session_comparison, 'app_finder') && '1' || '0' }}
-          IDROID_APP_FINDER_WEB: ${{ inputs.session_comparison == 'app_finder_web' && '1' || '0' }}
-          IDROID_APP_FINDER_NATIVE: ${{ inputs.session_comparison == 'app_finder_native' && '1' || '0' }}
-          IDROID_APP_FINDER_SHEET: ${{ inputs.session_comparison == 'app_finder_sheet' && '1' || '0' }}
-          IDROID_STORE_PRODUCT: ${{ contains(fromJSON('["store_product","store_product_job","store_product_firmware","store_settings"]'), inputs.session_comparison) && '1' || '0' }}
-          IDROID_STORE_SETTINGS: ${{ inputs.session_comparison == 'store_settings' && '1' || '0' }}
-          IDROID_STORE_APPS: ${{ inputs.session_comparison == 'store_apps' && '1' || '0' }}
-          IDROID_STORE_IPHONE14: ${{ inputs.session_comparison == 'store_iphone14' && '1' || '0' }}
-          IDROID_PUBLISH_ROUTE: ${{ inputs.session_comparison == 'ethernet' && '1' || '0' }}
-          IDROID_WEB_CATALOG: ${{ (inputs.session_comparison == 'web_catalog' || inputs.session_comparison == 'system_gpu') && '1' || '0' }}
-          IDROID_CAMERA_PROBE: ${{ inputs.camera_probe && inputs.iphone_gpu && '1' || '0' }}
-          IDROID_CAMERA_FULL_HD: ${{ startsWith(inputs.session_comparison, 'camera_') && '1' || '0' }}
-          IDROID_CAMERA_S23: ${{ startsWith(inputs.session_comparison, 'camera_s23') && '1' || '0' }}
-          IDROID_CAMERA_LENS: ${{ inputs.session_comparison == 'camera_s23_front' && 'front' || inputs.session_comparison == 'camera_s23_ultrawide' && 'ultra-wide' || 'back' }}
-          IDROID_CAMERA_STILL: ${{ inputs.session_comparison == 'camera_s23_photo' && '1' || '0' }}
-          IDROID_CAMERA_LENSES: ${{ inputs.session_comparison == 'camera_lenses' && '1' || '0' }}
-          IDROID_IPA_LIFECYCLE: ${{ inputs.ipa_lifecycle && '1' || '0' }}
-        run: |
-          set -euo pipefail
-          if ! command -v tesseract >/dev/null || ! tesseract --list-langs 2>/dev/null | grep -qx eng; then
-            sudo apt-get update -q
-            sudo apt-get install --no-install-recommends -y -q tesseract-ocr tesseract-ocr-eng
-          fi
-          . scripts/device.sh
-          trap dkill EXIT
-          dkill
-          install -m 755 build/guest/idroid-dns build/guest/idroid-installd "$D/root/usr/libexec/"
-          hal="$D/root/Library/Audio/Plug-Ins/HAL/iDroidAudio.driver"
-          mkdir -p "$hal"
-          install -m 755 build/guest/iDroidAudio.driver/iDroidAudio "$hal/"
-          install -m 644 build/guest/iDroidAudio.driver/Info.plist "$hal/"
-          build/host/fwprep job -root "$D/root"
-          # Match the APK's CPU-compositor defaults and the locale used
-          # for recognizing navigation labels on this disposable root.
-          build/host/fwprep locale -root "$D/root" -locale en_US -languages en-US \
-            -dark no -keyboards en_US -reducetransparency yes
-          # Synthetic Camera2 inventory only. No Android camera or microphone
-          # is present on the CI host. Test AVFoundation discovery in iOS.
-          if [ "${IDROID_CAMERA_S23:-0}" = 1 ]; then
-            echo "Using S23 Ultra fallback optics at 1920 x 1080, with no focus override"
-            mkdir -p build/session-tools
-            javac --release 8 -encoding UTF-8 -d build/session-tools \
-              app/src/dev/idroid/panel/CameraLensGeometry.java tests/host/S23LensInventory.java
-            java -cp build/session-tools dev.idroid.panel.S23LensInventory > "$D/cameras.json"
-          elif [ "${IDROID_CAMERA_LENSES:-0}" = 1 ]; then
-          # Supply the optional properties CameraLink normally gets from
-          # Camera2. All values are synthetic, including the effective
-          # pixel sizes at this output resolution.
-          echo "Using calibrated test lenses at 1920 x 1080"
-          cat > "$D/cameras.json" <<'JSON'
-          {
-            "Back Camera": {"width": 1920, "height": 1080, "PixelSize": 5.0, "FocalLength": 6.3, "LensFNumber": 1.7, "hasAutoFocus": true},
-            "Back Ultra Wide Camera": {"width": 1920, "height": 1080, "PixelSize": 2.8, "FocalLength": 2.2, "LensFNumber": 2.2, "hasAutoFocus": true},
-            "Front Camera": {"width": 1920, "height": 1080, "PixelSize": 2.6, "FocalLength": 3.3, "LensFNumber": 2.2, "hasAutoFocus": true}
-          }
-          JSON
-          elif [ "${IDROID_CAMERA_PROBE:-0}" = 1 ]; then
-          # CameraLink's default on the S23 Ultra is one preview stream
-          # per lens. A larger still stream requires an explicit opt-in.
-          cat > "$D/cameras.json" <<'JSON'
-          {
-            "Back Camera": {"Width": 1920, "Height": 1080, "MaxFrameRate": 30},
-            "Back Ultra Wide Camera": {"Width": 1920, "Height": 1080, "MaxFrameRate": 30},
-            "Front Camera": {"Width": 1920, "Height": 1080, "MaxFrameRate": 30}
-          }
-          JSON
-          else
-          cat > "$D/cameras.json" <<'JSON'
-          {
-            "Back Camera": {"Width": 4032, "Height": 3024, "MaxFrameRate": 60},
-            "Back Ultra Wide Camera": {"Width": 4000, "Height": 3000, "MaxFrameRate": 30},
-            "Front Camera": {"Width": 4000, "Height": 3000, "MaxFrameRate": 30}
-          }
-          JSON
-          fi
-          build/host/fwprep camera "$D/root" build/guest/ISP.mediacapture "$D/cameras.json"
-          if [ "${IDROID_SESSION_GPU:-0}" = 1 ]; then
-            install -m 755 build/guest/idroid-camera-zoom.dylib "$D/root/usr/libexec/"
-            mkdir -p "$D/root/System/Library/Extensions"
-            cp -R build/guest/reims-graphics.bundle "$D/root/System/Library/Extensions/"
-            chmod 755 "$D/root/System/Library/Extensions/reims-graphics.bundle/reims-graphics"
-          fi
-          mkdir -p build/session-tools
-          javac --release 8 -encoding UTF-8 -d build/session-tools \
-            app/src/dev/idroid/panel/{AppCrashes,AppCryptex,InstallJobs,IpaExtraction,IpaPayload,IpaPreflight,IpaSpace}.java \
-            tests/host/StageLaunchProbe.java
-          java -cp build/session-tools dev.idroid.panel.StageLaunchProbe --phone "$D/root"
-          JDK="$(dirname "$(dirname "$(readlink -f "$(command -v javac)")")")"
-          cc -O2 -Wall -Wextra -fPIC -shared -I"$JDK/include" -I"$JDK/include/linux" \
-            app/jni/ipa.c -o build/session-tools/libidroidpanel.so
-          python3 -u scripts/iphone-session.py

@@ -4,5 +4,4 @@
     <string name="safe_detail">先に作業内容を保存してください。今回は CPU で描画し、カメラの設定をスキップします。カスタムのカーネル引数と起動コマンドは使用しません。次回の再起動時には通常の設定に戻ります。</string>
     <string name="safe_failed">セーフモードで起動できませんでした。</string>
     <string name="safe_setup">セーフモードで起動する前に、iDroid のセットアップを完了してください。</string>
-    <string name="safe_startup_loop">ホーム画面が表示される前に iOS が 2 回再起動しました。「設定 → デバイス」でセーフモードをお試しください。</string>
 </resources>

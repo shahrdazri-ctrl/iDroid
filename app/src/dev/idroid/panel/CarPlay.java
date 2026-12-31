@@ -238,10 +238,18 @@ final class CarPlay {
             join(this, ssid, passphrase, peer, hidden, security, channel, 0);
             // Other threads read this together with requestSession(), so it
             // must not become true before join() has stored the request.
-            requested = true;
+            synchronized (joinLock) {
+                requested = true;
+            }
         }
 
         @Override public boolean requested() { return requested; }
+
+        @Override public boolean requestSpent() {
+            synchronized (joinLock) {
+                return requested && (joined == null || !joined.active());
+            }
+        }
 
         @Override public boolean joining() {
             synchronized (joinLock) {
@@ -367,6 +375,7 @@ final class CarPlay {
             return;
         }
         Request old = request;
+        Request next = null;
         try {
             WifiNetworkSpecifier.Builder specBuilder = new WifiNetworkSpecifier.Builder()
                     .setSsid(ssid);
@@ -390,7 +399,7 @@ final class CarPlay {
             }
             // Retain passphrase only in memory for in-flight retryable AP failures;
             // cleared on link ready or release(). Never persisted to disk.
-            Request next = new Request(handoff, ssid, peer == null ? passphrase : null, peer, hidden,
+            next = new Request(handoff, ssid, peer == null ? passphrase : null, peer, hidden,
                     effectiveSec, channel, retryStep, spec, req);
             synchronized (joinLock) {
                 if (old != null && old.handoff != null && old.handoff != handoff) {
@@ -406,7 +415,11 @@ final class CarPlay {
         } catch (RuntimeException | IOException failure) {
             // Framework exception messages can contain the network specifier.
             Log.w(TAG, "Unable to request head unit Wi-Fi");
-            release(request);
+            if (next != null) {
+                release(next);
+            } else if (retryStep > 0 && handoff != null && old != null && old.handoff == handoff) {
+                release(old);
+            }
         }
     }
 
@@ -636,6 +649,10 @@ final class CarPlay {
                 release(this);
                 return;
             }
+            // Android's request has ended without an association; do not let the stale
+            // 45 s address timer cancel the 200 ms failure wait or 1500 ms factory retry.
+            main.removeCallbacks(expiry);
+            waiting = false;
             if (retryableFailure) {
                 scheduleFactoryRetry();
                 return;

@@ -13,10 +13,14 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
 import java.util.zip.CRC32;
-import java.io.RandomAccessFile;
-import java.io.InputStream;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipInputStream;
 
 public final class IpaPayloadTest {
+    static final int CPU_ARM64 = 0x0100000C, CPU_X86_64 = 0x01000007;
+    /** An executable a device would run: a 64-bit ARM Mach-O with no load commands. */
+    static final byte[] MACHO_ARM64 = macho(CPU_ARM64);
+
     static void check(boolean ok) { if (!ok) throw new AssertionError(); }
 
     static void write(File f, byte[] data) throws IOException {
@@ -26,6 +30,57 @@ public final class IpaPayloadTest {
 
     static void write(File f, String data) throws IOException {
         write(f, data.getBytes(StandardCharsets.UTF_8));
+    }
+
+    /** A little-endian 64-bit Mach-O of `cputype`, with `commands` as its load commands. */
+    static byte[] macho(int cputype, byte[]... commands) {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        int bytes = 0;
+        for (byte[] command : commands) bytes += command.length;
+        put32(out, 0xFEEDFACFL);              // MH_MAGIC_64
+        put32(out, cputype & 0xffffffffL);
+        put32(out, 0);                        // cpusubtype
+        put32(out, 2);                        // MH_EXECUTE
+        put32(out, commands.length);          // ncmds
+        put32(out, bytes);                    // sizeofcmds
+        put32(out, 0);                        // flags
+        put32(out, 0);                        // reserved
+        for (byte[] command : commands) out.write(command, 0, command.length);
+        return out.toByteArray();
+    }
+
+    /** LC_ENCRYPTION_INFO_64, whose cryptid says whether the binary is still encrypted. */
+    static byte[] encryption(int cryptid) {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        put32(out, 0x2C);  // LC_ENCRYPTION_INFO_64
+        put32(out, 24);    // cmdsize
+        put32(out, 0);     // cryptoff
+        put32(out, 0);     // cryptsize
+        put32(out, cryptid);
+        put32(out, 0);     // pad
+        return out.toByteArray();
+    }
+
+    /** A fat file of these thin Mach-Os: a fat_header, a fat_arch each, then the slices. */
+    static byte[] fat(int[] cputypes, byte[][] slices) {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        put32be(out, 0xCAFEBABEL);
+        put32be(out, cputypes.length);
+        int at = 8 + 20 * cputypes.length;
+        for (int i = 0; i < cputypes.length; i++) {
+            put32be(out, cputypes[i] & 0xffffffffL);
+            put32be(out, 0);  // cpusubtype
+            put32be(out, at);
+            put32be(out, slices[i].length);
+            put32be(out, 0);  // align
+            at += slices[i].length;
+        }
+        for (byte[] slice : slices) out.write(slice, 0, slice.length);
+        return out.toByteArray();
+    }
+
+    private static void put32be(ByteArrayOutputStream out, long v) {
+        for (int i = 3; i >= 0; i--) out.write((int) ((v >>> (i * 8)) & 0xff));
     }
 
     static File app(File staging, String name) throws IOException {
@@ -98,29 +153,9 @@ public final class IpaPayloadTest {
         out.write(data, 0, data.length);
     }
 
-    static java.util.List<IpaPayload.CdEntries.CdEntry> directory(File file) throws IOException {
-        try (RandomAccessFile input = new RandomAccessFile(file, "r")) {
-            IpaPayload.CdEntries cd = new IpaPayload.CdEntries(input.getChannel());
-            java.util.List<IpaPayload.CdEntries.CdEntry> entries = new java.util.ArrayList<>();
-            for (IpaPayload.CdEntries.CdEntry e; (e = cd.next()) != null;) entries.add(e);
-            return entries;
-        }
-    }
-
     public static void main(String[] args) throws Exception {
         File home = Files.createTempDirectory("ipa-payload-test").toFile();
         try {
-            if (args.length == 1 && args[0].equals("--decoder")) {
-                // Also run the shared-inflater cases on Android's own libcore.
-                // No JNI, app installation, symlink or guest image required.
-                checkDecoderReuse(home);
-                checkConcurrentAssets(home);
-                checkDirectoryBoundaries(home);
-                checkDirectoryRuns(home);
-                System.out.println("IPA concurrent asset and directory boundary checks passed");
-                System.out.println("IPA decoder reuse and CRC checks passed");
-                return;
-            }
             // Both property list formats name the same app: nothing to report.
             for (boolean binary : new boolean[]{false, true}) {
                 File staging = new File(home, binary ? "binary" : "xml");
@@ -128,41 +163,33 @@ public final class IpaPayloadTest {
                 write(new File(app, "Info.plist"), binary
                         ? IpaPayloadTest.binary("com.example.reader", "Reader")
                         : xml("com.example.reader", "Reader").getBytes(StandardCharsets.UTF_8));
-                check("Reader".equals(IpaPayload.plistString(new File(app, "Info.plist").toPath(),
-                        "CFBundleExecutable")));
-                check(IpaPayload.plistString(new File(app, "Info.plist").toPath(), "ProductBuildVersion") == null);
-                write(new File(app, "Reader"), "Mach-O");
-                check(IpaPayload.check(staging) == null);
-                check(IpaPayload.extensionWarning(staging).isEmpty());
-                File widget = new File(app, "PlugIns/Widget.appex");
-                write(new File(widget, "Info.plist"), xml("com.example.reader.widget", "Widget"));
-                check("extension_incomplete".equals(IpaPayload.extensionWarning(staging)));
+                write(new File(app, "Reader"), MACHO_ARM64);
                 check(IpaPayload.check(staging) == null);
             }
 
             // An archive that ended early: Payload/Reader.app is there, its Info.plist is not.
             File truncated = new File(home, "truncated");
             File app = app(truncated, "Reader.app");
-            write(new File(app, "Reader"), "Mach-O");
+            write(new File(app, "Reader"), MACHO_ARM64);
             check(IpaPayload.BAD_INFO.equals(IpaPayload.check(truncated)));
 
             // A stream cut inside Info.plist: the file exists, its bytes are not a property list.
             File cut = new File(home, "cut");
             app = app(cut, "Reader.app");
             write(new File(app, "Info.plist"), xml("com.example.reader", "Reader").substring(0, 220));
-            write(new File(app, "Reader"), "Mach-O");
+            write(new File(app, "Reader"), MACHO_ARM64);
             check(IpaPayload.BAD_INFO.equals(IpaPayload.check(cut)));
 
             // An empty file, and one that is a property list but not a dictionary.
             File empty = new File(home, "empty");
             app = app(empty, "Reader.app");
             write(new File(app, "Info.plist"), "");
-            write(new File(app, "Reader"), "Mach-O");
+            write(new File(app, "Reader"), MACHO_ARM64);
             check(IpaPayload.BAD_INFO.equals(IpaPayload.check(empty)));
             File array = new File(home, "array");
             app = app(array, "Reader.app");
             write(new File(app, "Info.plist"), "<?xml version=\"1.0\"?>\n<plist version=\"1.0\"><array/></plist>\n");
-            write(new File(app, "Reader"), "Mach-O");
+            write(new File(app, "Reader"), MACHO_ARM64);
             check(IpaPayload.BAD_INFO.equals(IpaPayload.check(array)));
 
             // Neither name, then an executable name that is a path, then an executable not in the bundle.
@@ -171,7 +198,7 @@ public final class IpaPayloadTest {
                 File bad = new File(home, "names-" + (names[0] == null ? "bundle" : names[1]));
                 File dir = app(bad, "Reader.app");
                 write(new File(dir, "Info.plist"), xml(names[0], names[1]));
-                write(new File(dir, "Reader"), "Mach-O");
+                write(new File(dir, "Reader"), MACHO_ARM64);
                 check(IpaPayload.NO_NAMES.equals(IpaPayload.check(bad)));
             }
             File missing = new File(home, "missing");
@@ -193,7 +220,7 @@ public final class IpaPayloadTest {
             for (String name : new String[]{"One.app", "Two.app"}) {
                 File dir = app(two, name);
                 write(new File(dir, "Info.plist"), xml("com.example." + name, name.substring(0, name.length() - 4)));
-                write(new File(dir, name.substring(0, name.length() - 4)), "Mach-O");
+                write(new File(dir, name.substring(0, name.length() - 4)), MACHO_ARM64);
             }
             check(IpaPayload.ONE_APP.equals(IpaPayload.check(two)));
             // macOS leaves ._Name beside Name when it zips: the installer drops those before it
@@ -219,7 +246,7 @@ public final class IpaPayloadTest {
                 File dir = app(malformed, "Reader.app");
                 write(new File(dir, "Info.plist"), "<?xml version=\"1.0\"?>\n<plist version=\"1.0\"><dict>"
                         + body + "</dict></plist>\n");
-                write(new File(dir, "Reader"), "Mach-O");
+                write(new File(dir, "Reader"), MACHO_ARM64);
                 check(IpaPayload.BAD_INFO.equals(IpaPayload.check(malformed)));
             }
 
@@ -230,14 +257,14 @@ public final class IpaPayloadTest {
             byte[] counted = binary("com.example.reader", "Reader");
             counted[counted.length - 32 + 15]++;  // one more object than the table has offsets for
             write(new File(dir, "Info.plist"), counted);
-            write(new File(dir, "Reader"), "Mach-O");
+            write(new File(dir, "Reader"), MACHO_ARM64);
             check(IpaPayload.BAD_INFO.equals(IpaPayload.check(shortTable)));
             File badRef = new File(home, "bad-ref");
             dir = app(badRef, "Reader.app");
             byte[] referenced = binary("com.example.reader", "Reader");
             referenced[8 + 1] = (byte) 200;  // the first key of the dictionary points at no object
             write(new File(dir, "Info.plist"), referenced);
-            write(new File(dir, "Reader"), "Mach-O");
+            write(new File(dir, "Reader"), MACHO_ARM64);
             check(IpaPayload.BAD_INFO.equals(IpaPayload.check(badRef)));
             // A reference that names an existing object whose offset is past the object region:
             // the last offset belongs to LSRequiresIPhoneOS, whose value nothing here wants, but
@@ -247,35 +274,35 @@ public final class IpaPayloadTest {
             byte[] offset = binary("com.example.reader", "Reader");
             offset[offset.length - 32 - 9 + 8] = (byte) 0xff;  // the ninth of nine one-byte offsets
             write(new File(dir, "Info.plist"), offset);
-            write(new File(dir, "Reader"), "Mach-O");
+            write(new File(dir, "Reader"), MACHO_ARM64);
             check(IpaPayload.BAD_INFO.equals(IpaPayload.check(badOffset)));
 
             // Valid UTF-16BE bplist00 Info.plist passes check().
             File utf16Ok = new File(home, "utf16-ok");
             dir = app(utf16Ok, "Reader.app");
             write(new File(dir, "Info.plist"), binaryUtf16("com.example.reader", "Reader"));
-            write(new File(dir, "Reader"), "Mach-O");
+            write(new File(dir, "Reader"), MACHO_ARM64);
             check(IpaPayload.check(utf16Ok) == null);
 
             // UTF-16BE string length 0x4000_0000_0000_0001 overflows length * 2 to +2 if unchecked.
             File utf16Overflow = new File(home, "utf16-overflow");
             dir = app(utf16Overflow, "Reader.app");
             write(new File(dir, "Info.plist"), binaryUtf16Overflow());
-            write(new File(dir, "Reader"), "Mach-O");
+            write(new File(dir, "Reader"), MACHO_ARM64);
             check(IpaPayload.BAD_INFO.equals(IpaPayload.check(utf16Overflow)));
 
             // Dictionary key/value refs spilling past the offset table start (into offsets <= trailer).
             File dictSpill = new File(home, "dict-spill");
             dir = app(dictSpill, "Reader.app");
             write(new File(dir, "Info.plist"), binaryDictSpill());
-            write(new File(dir, "Reader"), "Mach-O");
+            write(new File(dir, "Reader"), MACHO_ARM64);
             check(IpaPayload.BAD_INFO.equals(IpaPayload.check(dictSpill)));
 
             // CFBundleExecutable containing NUL must be rejected as NO_NAMES.
             File nulExe = new File(home, "nul-exe");
             dir = app(nulExe, "Reader.app");
             write(new File(dir, "Info.plist"), binary("com.example.reader", "Read\0er"));
-            write(new File(dir, "Reader"), "Mach-O");
+            write(new File(dir, "Reader"), MACHO_ARM64);
             check(IpaPayload.NO_NAMES.equals(IpaPayload.check(nulExe)));
 
             // No Payload/ at all is the caller's own failure, not this check's.
@@ -292,26 +319,15 @@ public final class IpaPayloadTest {
                     {"Payload/Reader.app/Frameworks/Bar.framework/Bar", 3, 0120777, "Versions/Current/Bar"},
                     {"./Payload/Reader.app/Frameworks/Bar.framework/Versions/Current", 3, 0120777, "A"},
             }, false));
-            java.util.List<IpaPayload.CdEntries.CdEntry> symlinks = directory(symlinkZip);
-            Set<String> symlinkNames = new java.util.HashSet<>();
-            for (IpaPayload.CdEntries.CdEntry e : symlinks) if (e.symlink) symlinkNames.add(e.getName());
+            IpaPayload.Symlinks symlinks = IpaPayload.readSymlinks(symlinkZip);
+            Set<String> symlinkNames = symlinks.names();
             check(symlinkNames.size() == 2);
             check(symlinkNames.contains("Payload/Reader.app/Frameworks/Bar.framework/Bar"));
             check(symlinkNames.contains("./Payload/Reader.app/Frameworks/Bar.framework/Versions/Current"));
             check(!symlinkNames.contains("Payload/Reader.app/dos-mode"));
-            check(!symlinks.get(2).symlink);
-            check(symlinks.get(3).symlink);
-            check(symlinks.get(4).symlink);
-
-            checkDirectoryOrder(home);
-            checkDecoderReuse(home);
-            checkConcurrentAssets(home);
-            checkDirectoryWindows(home);
-            checkDirectoryRuns(home);
-            checkDirectoryBoundaries(home);
-            checkProviderSlices(home);
-            checkExtraction(home);
-            checkClassicLimit(home);
+            check(!symlinks.nextIsSymlink("Payload/Reader.app/dos-mode"));
+            check(symlinks.nextIsSymlink("Payload/Reader.app/Frameworks/Bar.framework/Bar"));
+            check(symlinks.nextIsSymlink("./Payload/Reader.app/Frameworks/Bar.framework/Versions/Current"));
 
             // Mixed-type duplicate ZIP names track each occurrence in stream order.
             File dupZip = new File(home, "mixed-dups.ipa");
@@ -321,25 +337,23 @@ public final class IpaPayloadTest {
                     {"Payload/Reader.app/item2", 3, 0100644, "regular-first"},
                     {"Payload/Reader.app/item2", 3, 0120777, "Target"},
             }, false));
-            java.util.List<IpaPayload.CdEntries.CdEntry> dupLinks = directory(dupZip);
-            check(dupLinks.get(0).symlink);
-            check(!dupLinks.get(1).symlink);
-            check(!dupLinks.get(2).symlink);
-            check(dupLinks.get(3).symlink);
+            IpaPayload.Symlinks dupLinks = IpaPayload.readSymlinks(dupZip);
+            check(dupLinks.nextIsSymlink("Payload/Reader.app/item"));
+            check(!dupLinks.nextIsSymlink("Payload/Reader.app/item"));
+            check(!dupLinks.nextIsSymlink("Payload/Reader.app/item2"));
+            check(dupLinks.nextIsSymlink("Payload/Reader.app/item2"));
 
             File zip64 = new File(home, "zip64.ipa");
             write(zip64, zipWithEntries(new Object[][]{
                     {"Payload/Reader.app/Link", 3, 0120777, "Target"},
             }, true));
-            java.util.List<IpaPayload.CdEntries.CdEntry> z64Links = directory(zip64);
-            check(z64Links.size() == 1 && z64Links.get(0).symlink);
+            IpaPayload.Symlinks z64Links = IpaPayload.readSymlinks(zip64);
+            check(z64Links.names().size() == 1 && z64Links.nextIsSymlink("Payload/Reader.app/Link"));
 
             File brokenZip = new File(home, "broken.ipa");
             write(brokenZip, "not a zip");
-            for (File bad : new File[]{brokenZip, new File(home, "does-not-exist.ipa")}) {
-                try { directory(bad); throw new AssertionError(); }
-                catch (IOException expected) { }
-            }
+            check(IpaPayload.readSymlinks(brokenZip).isEmpty());
+            check(IpaPayload.readSymlinks(new File(home, "does-not-exist.ipa")).isEmpty());
 
             // Symlink target containment within the owning .app bundle (not sibling Payload/ paths).
             File payloadRoot = new File(home, "links/Payload");
@@ -363,12 +377,19 @@ public final class IpaPayloadTest {
             check(!IpaPayload.symlinkTargetSafe(payloadRoot, appChildLink, ".."));
             check(!IpaPayload.symlinkTargetSafe(payloadRoot, new File(payloadRoot, "top"), "."));
             check(!IpaPayload.symlinkTargetSafe(payloadRoot, new File(home, "outside/Link"), "Target"));
+            // A name before ".." can be another link: only the text of these stays in the .app.
+            File deepLink = new File(payloadRoot, "Reader.app/a/b/c/Link");
+            check(IpaPayload.symlinkTargetSafe(payloadRoot, deepLink, "../../x/y"));
+            check(IpaPayload.symlinkTargetSafe(payloadRoot, deepLink, ".././../../x"));
+            check(!IpaPayload.symlinkTargetSafe(payloadRoot, deepLink, "up/../../x"));
+            check(!IpaPayload.symlinkTargetSafe(payloadRoot, deepLink, "./up//../x"));
+            check(!IpaPayload.symlinkTargetSafe(payloadRoot, deepLink, "../../../../Reader.app/x"));
 
             // Extraction + container relocation: relative framework symlinks survive moving the .app.
             File relocZip = new File(home, "reloc.ipa");
             byte[] relocBytes = zipWithEntries(new Object[][]{
                     {"Payload/Reader.app/Frameworks/Bar.framework/Versions/A/Bar", 3, 0100755, "framework-bin"},
-                    {"Payload/Reader.app/Frameworks/Bar.framework/Versions/Current", 19, 0120777, "A"},
+                    {"Payload/Reader.app/Frameworks/Bar.framework/Versions/Current", 3, 0120777, "A"},
                     {"Payload/Reader.app/Frameworks/Bar.framework/Bar", 3, 0120777, "Versions/Current/Bar"},
                     {"Payload/Reader.app/SiblingEscape", 3, 0120777, "../Other.app/Secret"},
             }, false);
@@ -376,31 +397,25 @@ public final class IpaPayloadTest {
             File staging = new File(home, "reloc-staging");
             File relocPayload = new File(staging, "Payload");
             check(relocPayload.mkdirs());
+            IpaPayload.Symlinks relocLinks = IpaPayload.readSymlinks(relocZip);
             Map<File, String> pending = new LinkedHashMap<>();
-            IpaSpace space = new IpaSpace(() -> 1L << 30);
-            try (RandomAccessFile tmp = new RandomAccessFile(new File(home, "scratch"), "rw")) {
-                byte[] framed = java.util.Arrays.copyOf(relocBytes, relocBytes.length + 16);
-                IpaSpace.copyArchive(new ByteArrayInputStream(framed), tmp, relocBytes.length, space, bytes -> check(bytes <= relocBytes.length));
-                check(tmp.length() == relocBytes.length);
-                tmp.setLength(0);
-                IpaSpace.copyArchive(new ByteArrayInputStream(relocBytes), tmp, -1, space, bytes -> check(bytes > 0));
-                IpaPayload.CdEntries cd = new IpaPayload.CdEntries(tmp.getChannel());
-                for (IpaPayload.CdEntries.CdEntry ze; (ze = cd.next()) != null;) {
+            try (ZipInputStream zin = new ZipInputStream(new ByteArrayInputStream(relocBytes))) {
+                for (ZipEntry ze; (ze = zin.getNextEntry()) != null; ) {
+                    boolean sym = relocLinks.nextIsSymlink(ze.getName());
                     File dst = new File(staging, ze.getName());
-                    ByteArrayOutputStream bytes = new ByteArrayOutputStream();
-                    try (InputStream zin = cd.open(ze)) {
+                    if (sym) {
+                        ByteArrayOutputStream tb = new ByteArrayOutputStream();
                         byte[] b = new byte[256];
-                        for (int n; (n = zin.read(b)) > 0; ) bytes.write(b, 0, n);
-                    }
-                    if (ze.symlink) {
-                        String target = new String(bytes.toByteArray(), StandardCharsets.UTF_8);
+                        for (int n; (n = zin.read(b)) > 0; ) tb.write(b, 0, n);
+                        String target = new String(tb.toByteArray(), StandardCharsets.UTF_8);
                         if (IpaPayload.symlinkTargetSafe(relocPayload, dst, target)) pending.put(dst, target);
-                    } else if (!ze.isDirectory()) write(dst, bytes.toByteArray());
+                    } else if (!ze.isDirectory()) {
+                        ByteArrayOutputStream fb = new ByteArrayOutputStream();
+                        byte[] b = new byte[256];
+                        for (int n; (n = zin.read(b)) > 0; ) fb.write(b, 0, n);
+                        write(dst, fb.toByteArray());
+                    }
                 }
-                try {
-                    IpaSpace.copyArchive(new ByteArrayInputStream(relocBytes), tmp, framed.length, space, bytes -> check(bytes < framed.length));
-                    throw new AssertionError("accepted a short slice");
-                } catch (java.io.EOFException expected) { }
             }
             for (Map.Entry<File, String> pe : pending.entrySet()) {
                 Path lp = pe.getKey().toPath();
@@ -438,7 +453,7 @@ public final class IpaPayloadTest {
             File symPlist = new File(home, "sym-plist");
             File symPlistApp = app(symPlist, "Reader.app");
             Files.createSymbolicLink(new File(symPlistApp, "Info.plist").toPath(), externalPlist.toPath());
-            write(new File(symPlistApp, "Reader"), "Mach-O");
+            write(new File(symPlistApp, "Reader"), MACHO_ARM64);
             check(IpaPayload.BAD_INFO.equals(IpaPayload.check(symPlist)));
 
             File symExe = new File(home, "sym-exe");
@@ -456,7 +471,7 @@ public final class IpaPayloadTest {
             File ampAppStaging = new File(home, "amp-xml");
             File ampApp = app(ampAppStaging, "Reader.app");
             write(new File(ampApp, "Info.plist"), xml("com.example.a&amp;b", "Reader"));
-            write(new File(ampApp, "Reader"), "Mach-O");
+            write(new File(ampApp, "Reader"), MACHO_ARM64);
             check(IpaPayload.check(ampAppStaging) == null);
 
             File bombStaging = new File(home, "bomb-xml");
@@ -475,11 +490,53 @@ public final class IpaPayloadTest {
                     + "<key>CFBundleIdentifier</key><string>&f;</string>"
                     + "<key>CFBundleExecutable</key><string>Reader</string>"
                     + "</dict></plist>\n");
-            write(new File(bombApp, "Reader"), "Mach-O");
+            write(new File(bombApp, "Reader"), MACHO_ARM64);
             String bombResult = IpaPayload.check(bombStaging);
             check(IpaPayload.BAD_INFO.equals(bombResult) || IpaPayload.NO_NAMES.equals(bombResult));
 
-            System.out.println("IpaPayloadTest passed: XML and binary Info.plist, truncation, missing app and executable, symlinks");
+            // What the daemon refuses of the executable itself: it is read here, before the copy.
+            File shortExe = new File(home, "short-executable");
+            app = app(shortExe, "Reader.app");
+            write(new File(app, "Info.plist"), xml("com.example.reader", "Reader"));
+            write(new File(app, "Reader"), "Mach-O");
+            check(IpaPayload.NO_EXECUTABLE.equals(IpaPayload.check(shortExe)));
+            File x86 = new File(home, "x86-executable");
+            app = app(x86, "Reader.app");
+            write(new File(app, "Info.plist"), xml("com.example.reader", "Reader"));
+            write(new File(app, "Reader"), macho(CPU_X86_64));
+            check(IpaPayload.NO_ARM64.equals(IpaPayload.check(x86)));
+            File encrypted = new File(home, "encrypted");
+            app = app(encrypted, "Reader.app");
+            write(new File(app, "Info.plist"), xml("com.example.reader", "Reader"));
+            write(new File(app, "Reader"), macho(CPU_ARM64, encryption(1)));
+            check(IpaPayload.ENCRYPTED.equals(IpaPayload.check(encrypted)));
+            File decrypted = new File(home, "decrypted");
+            app = app(decrypted, "Reader.app");
+            write(new File(app, "Info.plist"), xml("com.example.reader", "Reader"));
+            write(new File(app, "Reader"), macho(CPU_ARM64, encryption(0)));
+            check(IpaPayload.check(decrypted) == null);
+            // The arm64 half of a fat binary is the one a device runs, wherever it starts.
+            File fat = new File(home, "fat");
+            app = app(fat, "Reader.app");
+            write(new File(app, "Info.plist"), xml("com.example.reader", "Reader"));
+            write(new File(app, "Reader"), fat(new int[]{CPU_X86_64, CPU_ARM64},
+                    new byte[][]{macho(CPU_X86_64), macho(CPU_ARM64, encryption(1))}));
+            check(IpaPayload.ENCRYPTED.equals(IpaPayload.check(fat)));
+            File fatPlain = new File(home, "fat-not-encrypted");
+            app = app(fatPlain, "Reader.app");
+            write(new File(app, "Info.plist"), xml("com.example.reader", "Reader"));
+            write(new File(app, "Reader"), fat(new int[]{CPU_X86_64, CPU_ARM64},
+                    new byte[][]{macho(CPU_X86_64), macho(CPU_ARM64)}));
+            check(IpaPayload.check(fatPlain) == null);
+            File cutShort = new File(home, "cut-commands");
+            app = app(cutShort, "Reader.app");
+            write(new File(app, "Info.plist"), xml("com.example.reader", "Reader"));
+            byte[] whole = macho(CPU_ARM64, encryption(1));
+            write(new File(app, "Reader"), java.util.Arrays.copyOf(whole, whole.length - 8));
+            check(IpaPayload.CUT_SHORT.equals(IpaPayload.check(cutShort)));
+
+            System.out.println("IpaPayloadTest passed: XML and binary Info.plist, truncation, missing app and executable, "
+                    + "the executable's code and encryption, symlinks");
         } finally {
             delete(home);
         }
@@ -489,393 +546,6 @@ public final class IpaPayloadTest {
         File[] children = f.listFiles();
         if (children != null) for (File child : children) delete(child);
         f.delete();
-    }
-
-    private static void checkExtraction(File home) throws IOException {
-        File part = new File(home, "assets.part");
-        check(part.mkdir());
-        InstallJobs jobs = new InstallJobs(home);
-        InstallJobs.Job job = new InstallJobs.Job(InstallJobs.newId(), "assets.ipa");
-        File zip = new File(home, "assets.ipa");
-        String resources = "Payload/Studio.app/Resources/";
-        write(zip, zipWithEntries(new Object[][]{
-                {resources + "Audio/One.caf", 3, 0100644, "one"},
-                {"./" + resources + "Audio/Two.caf", 3, 0100644, "two"},
-                {resources + "Audio/._Two.caf", 3, 0100644, "sidecar"},
-                {resources + "Audio/Selected.caf", 3, 0120777, "Two.caf"},
-                {resources + "Art/", 3, 0040755, ""},
-                {resources + "Art/Cover.png", 3, 0100644, "cover"},
-                {resources + "Audio/Three.caf", 3, 0100644, "three"},
-                {resources + "Audio/One.caf", 3, 0100644, "updated"},
-        }, true));
-        try (RandomAccessFile input = new RandomAccessFile(zip, "r")) {
-            IpaPayload.CdEntries entries = new IpaPayload.CdEntries(input.getChannel());
-            check(IpaExtraction.extract(part, jobs, job, entries, new IpaSpace(() -> Long.MAX_VALUE),
-                    () -> 0L, (file, target) -> Files.createSymbolicLink(file.toPath(), new File(target).toPath())) == 0);
-        }
-        check(job.bytes == 3 + 3 + 5 + 5 + 7);
-        Path dir = new File(part, resources).toPath();
-        check(new String(Files.readAllBytes(dir.resolve("Audio/One.caf")), StandardCharsets.UTF_8).equals("updated"));
-        check(Files.isSameFile(dir.resolve("Audio/Selected.caf"), dir.resolve("Audio/Two.caf")));
-        check(!Files.exists(dir.resolve("Audio/._Two.caf")));
-        check(Files.size(dir.resolve("Audio/Three.caf")) == 5 && Files.size(dir.resolve("Art/Cover.png")) == 5);
-    }
-
-    private static void checkDirectoryOrder(File home) throws IOException {
-        String path = "Payload/Reader.app/same";
-        byte[] zip = zipWithEntries(new Object[][]{
-                {path, 3, 0100644, "ABC"}, {path, 3, 0120777, "DEF"}}, false);
-        int record = 46 + path.length(), first = zip.length - 22 - 2 * record;
-        for (int i = 0; i < record; ++i) {
-            byte b = zip[first+i];
-            zip[first+i] = zip[first+record+i];
-            zip[first+record+i] = b;
-        }
-        File file = new File(home, "reversed.ipa");
-        write(file, zip);
-        try (RandomAccessFile input = new RandomAccessFile(file, "r")) {
-            IpaPayload.CdEntries cd = new IpaPayload.CdEntries(input.getChannel());
-            IpaPayload.CdEntries.CdEntry one = cd.next(), two = cd.next();
-            check(cd.payloadBytes == 6 && cd.next() == null && !one.symlink && two.symlink);
-            try (InputStream a = cd.open(one); InputStream b = cd.open(two)) {
-                check(a.read() == 'A' && b.read() == 'D');
-                check(a.read() == 'B' && b.read() == 'E');
-                check(a.read() == 'C' && b.read() == 'F');
-                check(a.read() == -1 && b.read() == -1);
-            }
-        }
-        // Do not write the excess, even when a declared length is too small.
-        zip[first+record+24] = 2;
-        write(file, zip);
-        try (RandomAccessFile input = new RandomAccessFile(file, "r")) {
-            IpaPayload.CdEntries cd = new IpaPayload.CdEntries(input.getChannel());
-            try (InputStream in = cd.open(cd.next())) {
-                try { in.read(new byte[8]); throw new AssertionError("oversized entry"); }
-                catch (IOException e) { check(e.getMessage().contains("declared size")); }
-            }
-        }
-    }
-
-    // Classic ZIPs can have exactly 65535 entries and no ZIP64 locator.
-    private static void checkClassicLimit(File home) throws IOException {
-        File file = new File(home, "classic.ipa");
-        byte[] single = zipWithEntries(new Object[][]{{"x", 3, 0100644, ""}}, false);
-        try (RandomAccessFile input = new RandomAccessFile(file, "rw")) {
-            // One-byte names, no extras or comments, empty stored entries.
-            int n = 65535, header = 31, record = 47;
-            check(single.length == header + record + 22);
-            byte[] entry = java.util.Arrays.copyOfRange(single, header, header + record);
-            java.nio.ByteBuffer values = java.nio.ByteBuffer.wrap(entry).order(java.nio.ByteOrder.LITTLE_ENDIAN);
-            for (int i = 0; i < n; i++) input.write(single, 0, header);
-            for (int i = 0; i < n; i++) {
-                values.putInt(42, i * header);
-                input.write(entry);
-            }
-            byte[] end = java.util.Arrays.copyOfRange(single, header + record, single.length);
-            java.nio.ByteBuffer.wrap(end).order(java.nio.ByteOrder.LITTLE_ENDIAN)
-                    .putInt(8, -1).putInt(12, n * record).putInt(16, n * header);
-            input.write(end);
-            IpaPayload.CdEntries cd = new IpaPayload.CdEntries(input.getChannel());
-            for (int i = 0; i < n; i++) check(cd.next().localOffset == i * header);
-            check(cd.next() == null);
-        }
-    }
-
-    private static void checkProviderSlices(File home) throws IOException {
-        byte[] block = new byte[135791];
-        new java.util.Random(17).nextBytes(block);
-        ByteArrayOutputStream large = new ByteArrayOutputStream();
-        try (java.util.zip.ZipOutputStream zip = new java.util.zip.ZipOutputStream(large)) {
-            zip.putNextEntry(new java.util.zip.ZipEntry("Payload/Reader.app/db"));
-            zip.write(block);
-            zip.closeEntry();
-        }
-        byte[] small = zipWithEntries(new Object[][]{
-                {"Payload/Reader.app/Link", 19, 0120777, "Frameworks/Reader"}}, true);
-        // Two independent provider documents on one descriptor. A large base
-        // catches 32-bit truncation without allocating a 4 GiB data buffer.
-        long start = (1L << 32) + 17;
-        try (RandomAccessFile tmp = new RandomAccessFile(new File(home, "sparse"), "rw")) {
-            tmp.seek(start);
-            tmp.write(large.toByteArray());
-            tmp.write(small);
-            tmp.seek(13);
-            IpaPayload.CdEntries first = new IpaPayload.CdEntries(tmp.getChannel(), start, large.size());
-            IpaPayload.CdEntries second = new IpaPayload.CdEntries(tmp.getChannel(), start + large.size(), small.length);
-            check(first.payloadBytes == block.length);
-            IpaPayload.CdEntries.CdEntry link = second.next();
-            check(link.symlink && second.next() == null);
-            try (InputStream in = second.open(link)) {
-                for (byte b : "Frameworks/Reader".getBytes(StandardCharsets.UTF_8)) check(in.read() == b);
-                check(in.read() == -1);
-            }
-            try (InputStream in = first.open(first.next())) {
-                byte[] out = new byte[block.length];
-                for (int pos = 0; pos < out.length;) {
-                    int n = in.read(out, pos, Math.min(4017, out.length - pos));
-                    check(n > 0);
-                    pos += n;
-                }
-                check(in.read() == -1 && java.util.Arrays.equals(out, block));
-            }
-            check(first.next() == null && tmp.getFilePointer() == 13);
-            for (long[] bounds : new long[][]{{-1, 7}, {0, -2}, {start, -1}, {start, Long.MAX_VALUE},
-                    {Long.MAX_VALUE, 1}, {start + 1, large.size() - 1}, {start, large.size() - 1}}) {
-                try {
-                    new IpaPayload.CdEntries(tmp.getChannel(), bounds[0], bounds[1]);
-                    throw new AssertionError("accepted invalid slice " + java.util.Arrays.toString(bounds));
-                } catch (IOException expected) { }
-            }
-            check(tmp.getFilePointer() == 13);
-            tmp.setLength(0);
-            IpaSpace space = new IpaSpace(() -> 1L << 30);
-            InputStream intermittent = new ByteArrayInputStream(small) {
-                boolean waiting;
-                @Override public int read(byte[] b, int off, int len) {
-                    waiting = !waiting;
-                    return waiting ? 0 : super.read(b, off, Math.min(32, len));
-                }
-            };
-            IpaSpace.copyArchive(intermittent, tmp, small.length, space, total -> check(total > 0));
-            check(tmp.length() == small.length);
-            check(new IpaPayload.CdEntries(tmp.getChannel()).next().symlink);
-            InputStream stalled = new ByteArrayInputStream(small) {
-                @Override public int read(byte[] b, int off, int len) { return 0; }
-            };
-            try {
-                IpaSpace.copyArchive(stalled, tmp, -1, space, total -> check(false));
-                throw new AssertionError("stalled provider was accepted");
-            } catch (IOException expected) { check(tmp.length() == small.length); }
-        }
-    }
-
-    private static void checkDecoderReuse(File home) throws IOException {
-        File file = new File(home, "compressed.ipa");
-        byte[] large = new byte[200001];
-        new java.util.Random(19).nextBytes(large);
-        byte[][] data = {large, new byte[0], {42}, new byte[250000], large};
-        try (java.util.zip.ZipOutputStream out = new java.util.zip.ZipOutputStream(Files.newOutputStream(file.toPath()))) {
-            for (int n = 0; n < data.length; ++n) {
-                out.putNextEntry(new java.util.zip.ZipEntry("Payload/Studio.app/track" + n));
-                out.write(data[n]);
-                out.closeEntry();
-            }
-        }
-        try (RandomAccessFile input = new RandomAccessFile(file, "r");
-             IpaPayload.CdEntries.Decoder decoder = new IpaPayload.CdEntries.Decoder()) {
-            IpaPayload.CdEntries cd = new IpaPayload.CdEntries(input.getChannel());
-            IpaPayload.CdEntries.CdEntry e = cd.next();
-            // A short read, an overlapping open or a stale close must not
-            // leak into the next file. Non-pooled streams can run alongside.
-            InputStream first = cd.open(e, decoder);
-            check(first.read() == (large[0] & 255));
-            try {
-                cd.open(e, decoder).close();
-                throw new AssertionError("overlapping use of decoder");
-            } catch (IOException expected) { }
-            first.close();
-            try (InputStream next = cd.open(e, decoder); InputStream independent = cd.open(e)) {
-                first.close();
-                try {
-                    first.read();
-                    throw new AssertionError("stale stream read a later entry");
-                } catch (IOException expected) { }
-                try {
-                    first.read(new byte[2]);
-                    throw new AssertionError("stale stream read the shared buffer");
-                } catch (IOException expected) { }
-                try {
-                    first.skip(2);
-                    throw new AssertionError("stale stream skipped into the next entry");
-                } catch (IOException expected) { }
-                for (int i = 0; i < 37; ++i) {
-                    check(next.read() == (large[i] & 255));
-                    check(independent.read() == (large[i] & 255));
-                }
-            }
-            IpaPayload.CdEntries.CdEntry bad = new IpaPayload.CdEntries.CdEntry(e.getName(), e.method,
-                    e.crc ^ 1, e.size, e.compressedSize, e.localOffset, false);
-            byte[] buffer = new byte[8192];
-            try (InputStream in = cd.open(bad, decoder)) {
-                while (in.read(buffer) >= 0) { }
-                throw new AssertionError("corrupt entry passed CRC check");
-            } catch (IOException expected) {
-                check(expected.getMessage().contains("CRC mismatch"));
-            }
-            for (byte[] expected : data) {
-                try (InputStream in = cd.open(e, decoder)) {
-                    ByteArrayOutputStream decoded = new ByteArrayOutputStream();
-                    for (int n; (n = in.read(buffer)) != -1;) decoded.write(buffer, 0, n);
-                    check(java.util.Arrays.equals(decoded.toByteArray(), expected));
-                }
-                e = cd.next();
-            }
-            check(e == null);
-            checkDecoderDisposal(cd, decoder, bad);
-        }
-    }
-
-    private static void checkDecoderDisposal(IpaPayload.CdEntries cd, IpaPayload.CdEntries.Decoder decoder,
-                                             IpaPayload.CdEntries.CdEntry entry) throws IOException {
-        InputStream last = cd.open(entry, decoder);
-        decoder.close();
-        try (InputStream stale = last) {
-            stale.read();
-            throw new AssertionError("read a disposed inflater");
-        } catch (IOException expected) { }
-        try {
-            cd.open(entry, decoder).close();
-            throw new AssertionError("reopened disposed decoder");
-        } catch (IOException expected) { }
-    }
-
-    private static void checkConcurrentAssets(File home) throws Exception {
-        // Each local header and its data live in a different 64 KiB
-        // window. Refill while other streams are open on the same archive.
-        File file = new File(home, "concurrent.ipa");
-        int count = 4;
-        Object[][] specs = new Object[count * 2][];
-        String padding = new String(new char[65536]);
-        for (int i = 0; i < count; ++i) {
-            specs[2*i] = new Object[]{"Payload/Studio.app/Track" + i, 3, 0100644,
-                    new String(new char[8192]).replace('\0', (char) ('A' + i))};
-            specs[2*i + 1] = new Object[]{"Payload/Studio.app/Pad" + i, 3, 0100644, padding};
-        }
-        write(file, zipWithEntries(specs, false));
-        try (RandomAccessFile input = new RandomAccessFile(file, "r")) {
-            IpaPayload.CdEntries cd = new IpaPayload.CdEntries(input.getChannel());
-            java.util.concurrent.ExecutorService readers = java.util.concurrent.Executors.newFixedThreadPool(count);
-            java.util.concurrent.CountDownLatch start = new java.util.concurrent.CountDownLatch(1);
-            java.util.List<java.util.concurrent.Future<Void>> jobs = new java.util.ArrayList<>();
-            try {
-                for (int i = 0; i < count; ++i) {
-                    int expected = 'A' + i;
-                    IpaPayload.CdEntries.CdEntry entry = cd.next();
-                    cd.next();
-                    jobs.add(readers.submit(() -> {
-                        byte[] chunk = new byte[257];
-                        start.await();
-                        for (int j = 0; j < 16; ++j) {
-                            try (InputStream in = cd.open(entry)) {
-                                int total = 0;
-                                for (int n; (n = in.read(chunk)) > 0; ) {
-                                    for (int k = 0; k < n; k++) check(chunk[k] == expected);
-                                    total += n;
-                                }
-                                check(total == 8192);
-                            }
-                        }
-                        return null;
-                    }));
-                }
-                start.countDown();
-                for (java.util.concurrent.Future<Void> job : jobs) job.get(30, java.util.concurrent.TimeUnit.SECONDS);
-            } finally {
-                readers.shutdownNow();
-            }
-        }
-    }
-
-    private static void checkDirectoryWindows(File home) throws IOException {
-        File file = new File(home, "windows.ipa");
-        try (java.util.zip.ZipOutputStream zip = new java.util.zip.ZipOutputStream(
-                new java.io.BufferedOutputStream(new java.io.FileOutputStream(file)))) {
-            for (int i = 0; i < 4096; i++) {
-                zip.putNextEntry(new java.util.zip.ZipEntry("Payload/Reader.app/data/" + i));
-                zip.write(i);
-                zip.closeEntry();
-            }
-        }
-        try (RandomAccessFile input = new RandomAccessFile(file, "r");
-             IpaPayload.CdEntries.Decoder decoder = new IpaPayload.CdEntries.Decoder()) {
-            IpaPayload.CdEntries cd = new IpaPayload.CdEntries(input.getChannel());
-            check(cd.payloadBytes == 4096);
-            for (int i = 0; i < 4096; i++) {
-                IpaPayload.CdEntries.CdEntry e = cd.next();
-                check(e.getName().equals("Payload/Reader.app/data/" + i));
-                try (InputStream in = cd.open(e, decoder)) {
-                    check(in.read() == (i & 255) && in.read() == -1);
-                }
-            }
-            check(cd.next() == null);
-        }
-    }
-
-    // The first physical group appears backwards in the second half
-    // of the directory. Both halves span multiple 64 KiB read windows.
-    private static void checkDirectoryRuns(File home) throws IOException {
-        int count = 3072;
-        String prefix = "Payload/Reader.app/Assets/";
-        Object[][] entries = new Object[count][];
-        for (int i = 0; i < count; i++) {
-            entries[i] = new Object[]{prefix + (10000 + i), 3, i % 97 == 0 ? 0120777 : 0100644,
-                                      String.valueOf((char)('A' + i % 26))};
-        }
-        byte[] zip = zipWithEntries(entries, false);
-        int size = 46 + prefix.length() + 5, first = zip.length - 22 - size * count;
-        byte[] records = java.util.Arrays.copyOfRange(zip, first, first + size * count);
-        for (int i = 0; i < count; i++) {
-            int to = i < count / 2 ? count - 1 - i : i - count / 2;
-            System.arraycopy(records, i * size, zip, first + to * size, size);
-        }
-        File file = new File(home, "runs.ipa");
-        write(file, zip);
-        try (RandomAccessFile input = new RandomAccessFile(file, "r")) {
-            IpaPayload.CdEntries cd = new IpaPayload.CdEntries(input.getChannel());
-            check(cd.payloadBytes == count);
-            for (int i = 0; i < count; i++) {
-                IpaPayload.CdEntries.CdEntry entry = cd.next();
-                check(entry.getName().equals(prefix + (10000 + i)) && entry.symlink == (i % 97 == 0));
-                try (InputStream in = cd.open(entry)) {
-                    check(in.read() == 'A' + i % 26 && in.read() == -1);
-                }
-            }
-            check(cd.next() == null);
-        }
-    }
-
-    private static void checkDirectoryBoundaries(File home) throws IOException {
-        File file = new File(home, "boundaries.ipa");
-        // Leave exactly one header in the first window. Its macOS mode is
-        // needed after a refill for the UTF-8 name.
-        String pad = new String(new char[65536 - 2 * 46]).replace('\0', 'x');
-        String link = "Payload/Reader.app/音";
-        String target = "Payload/Reader.app/data";
-        String last = "Payload/Reader.app/end";
-        byte[] z64 = new byte[12];
-        java.nio.ByteBuffer.wrap(z64).order(java.nio.ByteOrder.LITTLE_ENDIAN)
-                .putShort((short)1).putShort((short)8).putLong(3);
-        byte[] extra = new byte[65535];
-        java.nio.ByteBuffer.wrap(extra).order(java.nio.ByteOrder.LITTLE_ENDIAN)
-                .putShort((short)0xcafe).putShort((short)(extra.length - 4));
-        byte[] zip = zipWithEntries(new Object[][]{
-                {pad, 3, 0100644, ""}, {link, 19, 0120777, "data"},
-                {target, 3, 0100644, "abc", z64}, {last, 3, 0100644, "d", extra}}, false);
-        int endHeader = zip.length - 22 - extra.length - last.length() - 46;
-        int targetHeader = endHeader - 46 - target.length() - z64.length;
-        java.nio.ByteBuffer.wrap(zip).putInt(targetHeader + 24, -1);
-        write(file, zip);
-        try (RandomAccessFile input = new RandomAccessFile(file, "r")) {
-            IpaPayload.CdEntries cd = new IpaPayload.CdEntries(input.getChannel());
-            IpaPayload.CdEntries.CdEntry a = cd.next(), b = cd.next(), c = cd.next(), d = cd.next();
-            check(cd.next() == null && cd.payloadBytes == 8);
-            check(a.getName().equals(pad) && !a.symlink);
-            check(b.getName().equals(link) && b.symlink && b.getSize() == 4);
-            check(c.getName().equals(target) && !c.symlink && c.getSize() == 3);
-            check(d.getName().equals(last) && !d.symlink && d.getSize() == 1);
-            try (InputStream in = cd.open(c)) {
-                check(in.read() == 'a' && in.read() == 'b' && in.read() == 'c' && in.read() == -1);
-            }
-        }
-        // A large refill must still enforce the exact extra-field boundary.
-        zip[endHeader + 46 + last.length() + 2]++;
-        write(file, zip);
-        try (RandomAccessFile input = new RandomAccessFile(file, "r")) {
-            new IpaPayload.CdEntries(input.getChannel());
-            throw new AssertionError("oversized extra field");
-        } catch (IOException expected) {
-            check("bad extra field".equals(expected.getMessage()));
-        }
     }
 
     /** Builds a stored ZIP (or ZIP64 EOCD) central directory with configurable creator OS and mode. */
@@ -908,8 +578,7 @@ public final class IpaPayloadTest {
             out.write(nameBytes);
             out.write(data);
 
-            // Central directory header (46 bytes) + name + optional extra
-            byte[] extra = spec.length > 4 ? (byte[]) spec[4] : new byte[0];
+            // Central directory header (46 bytes) + name
             put32(cd, 0x02014b50L);
             put16(cd, (os << 8) | 20);
             put16(cd, 20);
@@ -921,14 +590,13 @@ public final class IpaPayloadTest {
             put32(cd, data.length);
             put32(cd, data.length);
             put16(cd, nameBytes.length);
-            put16(cd, extra.length);
+            put16(cd, 0);
             put16(cd, 0);
             put16(cd, 0);
             put16(cd, 0);
             put32(cd, ((long) mode) << 16);
             put32(cd, localOffset);
             cd.write(nameBytes);
-            cd.write(extra);
         }
 
         int cdOffset = out.size();

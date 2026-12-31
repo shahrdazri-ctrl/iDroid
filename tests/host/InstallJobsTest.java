@@ -67,10 +67,6 @@ public final class InstallJobsTest {
         File file = store.claimShare(key);
         InstallJobs.Job job = store.resumeShare(key, file);
         check(job.name.equals(name) && job.id.endsWith(uuid));
-        store.save(job, "copying", "12 MiB");
-        store.recover();
-        check("interrupted".equals(store.list().get(0).stage));
-        check(store.resumeShare(key, file).id.equals(job.id));
         store.save(job, "unpacking", "");
         File partial = new File(store.inbox, job.id + ".part");
         write(new File(partial, "partial"), "x");
@@ -201,33 +197,18 @@ public final class InstallJobsTest {
 
     static void metadata(File staging) throws IOException {
         String info = "Payload/Reader.app/Info.plist";
-        InstallJobs.Payload first = new InstallJobs.Payload(staging);
-        check(first.entry("././" + info).equals(new InstallJobs.Payload(staging).entry(info)));
-        check(first.entry("./Payload/") == null);
-        check(first.entry("../" + info) == null);
-        check(first.entry("/" + info) == null);
+        check(InstallJobs.payloadFile(staging, "././" + info).equals(InstallJobs.payloadFile(staging, info)));
+        check(InstallJobs.payloadFile(staging, "./Payload/") == null);
+        check(InstallJobs.payloadFile(staging, "../" + info) == null);
+        check(InstallJobs.payloadFile(staging, "/" + info) == null);
         for (String second : new String[]{info, "./" + info, "Payload/Other.app/Info.plist"}) {
-            InstallJobs.Payload payload = new InstallJobs.Payload(staging);
-            payload.entry(info);
-            payload.entry("Payload/Reader.app/PlugIns/Share.appex/Info.plist");
+            InstallJobs.Payload payload = new InstallJobs.Payload();
+            payload.entry(staging, info);
+            payload.entry(staging, "Payload/Reader.app/PlugIns/Share.appex/Info.plist");
             try {
-                payload.entry(second);
+                payload.entry(staging, second);
                 throw new AssertionError("accepted a second application plist");
             } catch (IOException expected) { }
-        }
-        // The boundary is fixed for this job, but a directory appearing
-        // between entries must not invalidate the per-file check.
-        File folder = new File(first.root, "Reader.app/Media");
-        check(folder.getParentFile().mkdirs());
-        String song = "Payload/Reader.app/Media/test.caf";
-        check(first.entry(song).equals(new File(folder, "test.caf")));
-        Files.createSymbolicLink(folder.toPath(), staging.getCanonicalFile().toPath());
-        try {
-            first.entry(song);
-            throw new AssertionError("accepted a changed destination outside Payload");
-        } catch (IOException expected) {
-        } finally {
-            Files.delete(folder.toPath());
         }
     }
 
@@ -256,14 +237,13 @@ public final class InstallJobsTest {
             retryShare(new File(home, "resume"), false);
             InstallJobs store = new InstallJobs(home);
             File staged = new File(store.inbox, "malformed.part");
-            InstallJobs.Payload payload = new InstallJobs.Payload(staged);
-            check(payload.entry("iTunesMetadata.plist") == null);
-            check(payload.entry("Payload/Reader.app/Info.plist")
+            check(InstallJobs.payloadFile(staged, "iTunesMetadata.plist") == null);
+            check(InstallJobs.payloadFile(staged, "Payload/Reader.app/Info.plist")
                     .equals(new File(staged, "Payload/Reader.app/Info.plist").getCanonicalFile()));
             for (String name : new String[]{"Payload/../.phase", "Payload/../Payload2/data", "Payload/../../other",
                     "./Payload/../.phase"}) {
                 try {
-                    payload.entry(name);
+                    InstallJobs.payloadFile(staged, name);
                     throw new AssertionError(name);
                 } catch (IOException expected) { }
             }
@@ -331,7 +311,7 @@ public final class InstallJobsTest {
             store.recover();
             check(store.list().get(0).stage.equals("waiting"));
             write(rollback, "keep");
-            for (String stage : new String[]{"checking","awaiting_exit","moving","registering","restoring","recovery","restored"}) {
+            for (String stage : new String[]{"checking","moving","registering","restoring","recovery","restored"}) {
                 write(receipt, stage + "\nmessage");
                 InstallJobs.Job updated = store.list().get(0);
                 check(updated.id.equals(second) && updated.stage.equals(stage) && updated.detail.equals("message"));

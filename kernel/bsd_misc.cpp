@@ -13,6 +13,7 @@
 #include <atomic>
 #include <cstring>
 #include <ctime>
+#include <vector>
 
 #include "commpage.h"
 #include "darwin.h"
@@ -25,6 +26,7 @@
 #include "loader.h"
 #include "log.h"
 #include "path.h"
+#include "persona.h"
 #include "mig.h"
 #include "proc.h"
 #include "shm.h"
@@ -81,13 +83,13 @@ struct AuditSession {
   uint64_t flags;
 };
 struct AuditTable {
-  static constexpr int kCapacity = 128;
+  static constexpr int kCapacity = 512;
   shm::Lock changes;  // serialize creation, adoption and new port references
   shm::Lock lock;
   int32_t next_asid;
   AuditSession sessions[kCapacity];
 };
-static_assert(sizeof(AuditTable) <= 16 * 1024);  // preallocated by proc::init_first
+static_assert(sizeof(AuditTable) <= 32 * 1024);  // preallocated by proc::init_first
 std::atomic<AuditTable*> g_audit;
 
 AuditTable* audit_table() {
@@ -131,19 +133,19 @@ AuditSession* audit_alloc_locked(AuditTable* t, int32_t asid) {
 // Caller holds changes. IPC message construction reads the audit table
 // with the IPC lock held, so never query ports under the table lock.
 void audit_make_room(AuditTable* t, int32_t requested) {
-  int32_t ids[AuditTable::kCapacity];
-  int n = 0;
+  std::vector<int32_t> ids;
+  ids.reserve(AuditTable::kCapacity);
   {
     shm::Hold h(t->lock);
     for (const auto& s : t->sessions) {
       if (!s.used || s.asid == requested) return;
-      if (s.asid != 100000) ids[n++] = s.asid;
+      if (s.asid != 100000) ids.push_back(s.asid);
     }
   }
-  for (int i = 0; i < n; ++i) {
-    if (proc::audit_session_in_use(ids[i])) continue;
+  for (int32_t id : ids) {
+    if (proc::audit_session_in_use(id)) continue;
     shm::Hold h(t->lock);
-    if (auto* s = audit_find_locked(t, ids[i])) s->used = false;
+    if (auto* s = audit_find_locked(t, id)) s->used = false;
     return;
   }
 }
@@ -157,6 +159,24 @@ bool copy_out_audit_addr(const AuditSession& s, uint64_t dst, size_t len) {
   memcpy(buf + 12, s.termid, 24);
   memcpy(buf + 36, &s.asid, 4);
   memcpy(buf + 40, &s.flags, 8);
+  size_t head = len < sizeof buf ? len : sizeof buf;
+  if (head && !copy_out(dst, buf, head)) return false;
+  if (len > sizeof buf && !zero_guest(dst + sizeof buf, len - sizeof buf)) return false;
+  return true;
+}
+
+// auditpinfo_addr_t (56 bytes on 64-bit Darwin) inserts 4 bytes of alignment padding
+// between ap_asid (offset 40) and uint64_t ap_flags (offset 48). Caller passes dst = a[1] + 4
+// and len = buffer_len - 4 (at least 52 bytes).
+bool copy_out_audit_pinfo_addr(const AuditSession& s, uint64_t dst, size_t len) {
+  if (!vm::range_in_guest(dst, len)) return false;
+  uint8_t buf[52] = {};
+  memcpy(buf + 0, &s.auid, 4);
+  memcpy(buf + 4, &s.mask_s, 4);
+  memcpy(buf + 8, &s.mask_f, 4);
+  memcpy(buf + 12, s.termid, 24);
+  memcpy(buf + 36, &s.asid, 4);
+  memcpy(buf + 44, &s.flags, 8);
   size_t head = len < sizeof buf ? len : sizeof buf;
   if (head && !copy_out(dst, buf, head)) return false;
   if (len > sizeof buf && !zero_guest(dst + sizeof buf, len - sizeof buf)) return false;
@@ -187,7 +207,7 @@ PersonaTable* personas() {
       // kpersona_palloc when id 1000 already exists; containermanagerd validates queries by it.
       persona_fill(g_personas->info[0], 1000, 5 /*PERSONA_DEFAULT*/, 501,
                    "FEEDEEEE-DDDD-CCCC-BBBB-0000000001F5");
-      persona_fill(g_personas->info[1], 1001, 6 /*PERSONA_SYSTEM_PROXY*/, 0, "systemproxy");
+      persona_fill(g_personas->info[1], kPresetProxyPersona, 6 /*PERSONA_SYSTEM_PROXY*/, 0, "systemproxy");
       g_personas->n = 2;
       g_personas->next_id = 2;
       // A watch's launchd spawns nothing into a persona, and its daemons still ask for the
@@ -388,6 +408,15 @@ Sys persona_call(Ctx& c, const uint64_t* a) {
 
 }  // namespace
 
+uint32_t received_persona(uint32_t sent) {
+  const uint32_t own = proc::self_persona();
+  if (own == sent) return sent;
+  PersonaTable* t = personas();
+  if (!t) return sent;
+  shm::Hold h(t->lock);
+  return persona_for_receiver(t->info, t->n, own, sent);
+}
+
 int32_t audit_auid_of(int32_t asid) {
   auto* t = audit_table();
   shm::Hold h(t->lock);
@@ -399,6 +428,13 @@ AuditIdentity audit_identity_of_pid(int32_t pid) {
   shm::Hold change(audit_table()->changes);
   int32_t asid = proc::asid_of_pid(pid);
   return {asid, audit_auid_of(asid)};
+}
+
+bool responsible_identity(int32_t pid, proc::ResponsibleProcess* out, int32_t* auid) {
+  shm::Hold change(audit_table()->changes);
+  if (!proc::responsible_process_of(pid, out)) return false;
+  *auid = audit_auid_of(out->asid);
+  return true;
 }
 
 // launchd's exit status after reboot(): the app (Kernel.watchEnd) tells a shut down from a
@@ -560,7 +596,7 @@ bool misc_call(Ctx& c, int n, const uint64_t* a, Sys* out) {
         return true;
       }
       if (cmd == 28 /*A_GETPINFO_ADDR*/) {
-        if (!a[1] || len < 44) { *out = Sys::fail(d::EINVAL_); return true; }
+        if (!a[1] || len < 56) { *out = Sys::fail(d::EINVAL_); return true; }
         int32_t pid = 0;
         if (!copy_in(&pid, a[1], 4)) { *out = Sys::fail(d::EFAULT_); return true; }
         AuditSession snap{};
@@ -573,7 +609,7 @@ bool misc_call(Ctx& c, int n, const uint64_t* a, Sys* out) {
           if (!s) { *out = Sys::fail(d::EINVAL_); return true; }
           snap = *s;
         }
-        *out = copy_out_audit_addr(snap, a[1] + 4, len - 4) ? Sys::ok(0) : Sys::fail(d::EFAULT_);
+        *out = copy_out_audit_pinfo_addr(snap, a[1] + 4, len - 4) ? Sys::ok(0) : Sys::fail(d::EFAULT_);
         return true;
       }
       *out = Sys::ok(0);
@@ -642,105 +678,40 @@ bool misc_call(Ctx& c, int n, const uint64_t* a, Sys* out) {
       // nothing is scheduled by them here. They exist as objects: a joinable one is a
       // port (libdispatch's workgroups are made of it and refuse a null one) that
       // remembers the flags it was created with.
-      // Interface and sizes from XNU bsd/sys/work_interval.h. A group
-      // copied between processes must name a live interval in the caller's
-      // port space. A null JOIN is the ordinary leave operation.
       const uint32_t op = static_cast<uint32_t>(a[0]);
-      const uint32_t port = static_cast<uint32_t>(a[1]);
-      uint64_t& current = c.th->work_interval;
       struct CreateParams { uint64_t id; uint32_t port, flags; };
       switch (op) {
-        case 2:  // DESTROY
-          if (!current || a[1] != current || a[2]) { *out = Sys::fail(d::EINVAL_); return true; }
-          current = 0;
-          *out = Sys::ok();
-          return true;
-        case 3: {  // NOTIFY: four timestamps and two flags words
-          // The audio render path does not need to take the IPC lock.
-          uint64_t timing[5];
-          if (!a[1] || !a[2] || a[3] < sizeof timing) { *out = Sys::fail(d::EINVAL_); return true; }
-          if (!copy_in(timing, a[2], sizeof timing)) { *out = Sys::fail(d::EFAULT_); return true; }
-          *out = current == a[1] && (current >> 32) == static_cast<uint32_t>(proc::self_pid())
-                     ? Sys::ok() : Sys::fail(d::EINVAL_);
-          return true;
-        }
         case 4: {  // CREATE2: struct work_interval_create_params, in/out
-          if (a[1] || !a[2] || a[3] < sizeof(CreateParams)) { *out = Sys::fail(d::EINVAL_); return true; }
+          if (!a[2] || a[3] < sizeof(CreateParams)) { *out = Sys::fail(d::EINVAL_); return true; }
           CreateParams p;
           if (!copy_in(&p, a[2], sizeof p)) { *out = Sys::fail(d::EFAULT_); return true; }
-          const bool joinable = p.flags & 1;
-          if (!joinable && current) { *out = Sys::fail(d::EALREADY_); return true; }
-          // Only the creating process can post timing, even when another
-          // task received a right to join the group.
           static std::atomic<uint32_t> next{1};
-          p.id = static_cast<uint64_t>(proc::self_pid()) << 32 | next.fetch_add(1, std::memory_order_relaxed);
-          p.port = joinable ? ipc::work_interval_port(p.id, p.flags) : 0;
-          if (joinable && !p.port) { *out = Sys::fail(d::ENOMEM_); return true; }
+          p.id = static_cast<uint64_t>(getpid()) << 32 | next.fetch_add(1);
+          p.port = (p.flags & 0x1 /*JOINABLE*/) ? ipc::kobject_port(mig::Kobj::kWorkInterval, p.flags) : 0;
           if (!copy_out(a[2], &p, sizeof p)) {
             if (p.port) ipc::port_deallocate(p.port);
             *out = Sys::fail(d::EFAULT_);
             return true;
           }
-          if (!joinable) current = p.id;
           *out = Sys::ok(0);
           return true;
         }
-        case 5: {  // JOIN
-          if (a[2]) { *out = Sys::fail(d::EINVAL_); return true; }
-          const uint64_t id = port ? ipc::work_interval_id(port) : 0;
-          if (port && !id) { *out = Sys::fail(d::EINVAL_); return true; }
-          current = id;
-          *out = Sys::ok();
-          return true;
-        }
-        case 6:
-        case 7:
-        case 8: {
-          // Interval instances (start, update and finish) are separate
-          // from NOTIFY. The iOS 27 workgroup guest uses a 96-byte
-          // record at start. libdispatch bounds the lifetime of each
-          // instance. Treat the timing as advisory on Android, without
-          // interpreting private fields or changing the render policy.
-          uint64_t instance[12];
-          if (!current || !a[2] || a[3] < sizeof instance) { *out = Sys::fail(d::EINVAL_); return true; }
-          *out = copy_in(instance, a[2], sizeof instance) ? Sys::ok() : Sys::fail(d::EFAULT_);
-          return true;
-        }
         case 9: {  // GET_FLAGS: id is the port's name
-          uint32_t flags;
-          if (!a[2] || a[3] < sizeof(CreateParams) || !ipc::work_interval_id(port, &flags)) {
+          uint64_t flags = 0;
+          if (!a[2] || a[3] < sizeof(CreateParams) ||
+              ipc::kobject_of(static_cast<uint32_t>(a[1]), &flags) != mig::Kobj::kWorkInterval) {
             *out = Sys::fail(d::EINVAL_);
             return true;
           }
-          CreateParams p{0, port, flags};
+          CreateParams p{0, static_cast<uint32_t>(a[1]), static_cast<uint32_t>(flags)};
           if (!copy_out(a[2], &p, sizeof p)) { *out = Sys::fail(d::EFAULT_); return true; }
           *out = Sys::ok(0);
           return true;
         }
-        case 10: {  // SET_NAME
-          char name[32];
-          if (!a[2] || a[3] < sizeof name || !ipc::work_interval_id(port)) { *out = Sys::fail(d::EINVAL_); return true; }
-          int e = event_detail::read_string(a[2], name, sizeof name, copy_in);
-          *out = e ? Sys::fail(e) : Sys::ok();
+        case 1: *out = Sys::fail(d::ENOTSUP_); return true;  // CREATE: removed from XNU
+        default:  // DESTROY, NOTIFY, JOIN, SET_NAME, SET_WORKLOAD_ID (its parameters stay as given)
+          *out = Sys::ok(0);
           return true;
-        }
-        case 11: {  // SET_WORKLOAD_ID
-          struct { uint32_t flags, create_flags; uint64_t name, mask[2]; } workload;
-          if (!a[2] || a[3] < sizeof workload || !ipc::work_interval_id(port)) { *out = Sys::fail(d::EINVAL_); return true; }
-          if (!copy_in(&workload, a[2], sizeof workload)) { *out = Sys::fail(d::EFAULT_); return true; }
-          if (workload.name) {
-            char name[64];
-            if (int e = event_detail::read_string(workload.name, name, sizeof name, copy_in)) {
-              *out = Sys::fail(e);
-              return true;
-            }
-          }
-          // There is no host workload configuration to return. Preserve
-          // the existing policy while checking the in/out buffer.
-          *out = copy_out(a[2], &workload, sizeof workload) ? Sys::ok() : Sys::fail(d::EFAULT_);
-          return true;
-        }
-        default: *out = Sys::fail(d::ENOTSUP_); return true;  // also the removed CREATE
       }
     }
     case B_iopolicysys: {

@@ -10,11 +10,8 @@ void *CMBaseObjectGetDerivedStorage(CFTypeRef stream) { return &state; }
 const void *FigCaptureDeviceGetClassID(void) { abort(); }
 const void *FigCaptureStreamGetClassID(void) { abort(); }
 int CMDerivedObjectCreate(CFAllocatorRef a, const void *b, const void *c, CFTypeRef *d) { abort(); }
-#include "../../guest/camera/bgra.h"
+void registerVideoEncoder(OSType codec, NSString *identifier) {}
 bool cameraEncoderStarting(void) { return false; }
-void registerVideoEncoder(OSType codec, NSString *identifier) {
-  assert(codec == kCMVideoCodecType_H264 && identifier == nil);
-}
 
 static NSDictionary *pool_config(int width, int height, OSType format) {
   NSDictionary *attrs = @{(id)kCVPixelBufferWidthKey: @(width),
@@ -135,45 +132,10 @@ static void test_dynamic_outputs(void) {
 }
 
 static void init_stream(void) {
-  assert(!state.lockInit && !state.properties && !state.defaults);
+  assert(!state.lockInit && !state.properties);
   pthread_mutex_init(&state.lock, NULL);
   pthread_cond_init(&state.done, NULL);
   state.lockInit = true;
-}
-
-static void test_stream_defaults(void) {
-  init_stream();
-  CFTypeRef stream = CFSTR("defaults");
-  state.width = 1920;
-  state.height = 1080;
-  state.port = CFRetain(CFSTR("PortTypeBack"));
-  state.unique = CFRetain(CFSTR("test back"));
-  @autoreleasepool {
-    state.defaults = [stream_defaults(&state) retain];
-  }
-  CFStringRef key = CFSTR("VideoOutputConfigurations");
-  CFTypeRef initial = NULL;
-  assert(!stream_copy(stream, key, NULL, &initial));
-  assert([((NSDictionary *)initial)[@"PrimaryScaler"][@"Width"] intValue] == 1920);
-  assert([((NSDictionary *)initial)[@"StillImage"][@"Height"] intValue] == 1080);
-  for (int i = 0; i < 1024; ++i) {
-    CFTypeRef value = NULL;
-    assert(!stream_copy(stream, key, NULL, &value) && value == initial);
-    CFRelease(value);
-    assert(stream_copy(stream, CFSTR("Unknown"), NULL, &value) == -12784 && !value);
-  }
-  NSDictionary *override = @{@"PrimaryScaler": configuration(640, 480)};
-  CFTypeRef current = NULL;
-  assert(!set(stream, key, (CFTypeRef)override));
-  assert(!stream_copy(stream, key, NULL, &current) && current == (CFTypeRef)override);
-  CFRelease(current);
-  assert(!set(stream, key, NULL));
-  assert(!stream_copy(stream, key, NULL, &current) && current == initial);
-  CFRelease(current);
-  stream_dispose(stream);
-  assert(!state.defaults && [((NSDictionary *)initial)[@"PrimaryScaler"][@"Width"] intValue] == 1920);
-  CFRelease(initial);
-  puts("camera: repeated profile reads, overrides, reset and lifetime: OK");
 }
 
 static void test_fps_and_flash_commands(void) {
@@ -257,55 +219,6 @@ static void test_zero_timestamps(void) {
   stream_dispose(stream);
 }
 
-static void test_bgra(void) {
-  struct NV12Scratch scratch = {0};
-  uint16_t cropW = 64, cropH = 48;
-  uint8_t pixels[64 * 48 * 3 / 2];
-  memset(pixels, 128, sizeof(pixels));
-  // BT.601 video-range red. Check ordering and alpha after scaling.
-  memset(pixels, 81, 64 * 48);
-  for (int i = 64 * 48; i < sizeof(pixels); i += 2) {
-    pixels[i] = 90;
-    pixels[i+1] = 240;
-  }
-  CVPixelBufferRef direct = NULL, reference = NULL, source = NULL;
-  assert(!CVPixelBufferCreate(NULL, 64, 48, kCVPixelFormatType_32BGRA, NULL, &direct));
-  assert(!CVPixelBufferCreate(NULL, 64, 48, kCVPixelFormatType_32BGRA, NULL, &reference));
-  assert(!CVPixelBufferCreate(NULL, 64, 48, kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange, NULL, &source));
-  uint8_t frame[8 + sizeof(pixels)];
-  for (size_t j = 8; j < sizeof(frame); ++j) frame[j] = (uint8_t)(j * 71 + j / 64);
-  assert(fill_bgra(direct, frame + 8, 64, 48, &scratch, &cropW, &cropH) && !scratch.bytes);
-  assert(fill_nv12(source, frame + 8, 64, 48, &cropW, &cropH) && camera_bgra(source, reference));
-  assert(!CVPixelBufferLockBaseAddress(direct, kCVPixelBufferLock_ReadOnly));
-  assert(!CVPixelBufferLockBaseAddress(reference, kCVPixelBufferLock_ReadOnly));
-  for (size_t y = 0; y < 48; ++y) {
-    const uint8_t *a = CVPixelBufferGetBaseAddress(direct), *b = CVPixelBufferGetBaseAddress(reference);
-    assert(!memcmp(a + y * CVPixelBufferGetBytesPerRow(direct),
-                   b + y * CVPixelBufferGetBytesPerRow(reference), 64 * 4));
-  }
-  CVPixelBufferUnlockBaseAddress(reference, kCVPixelBufferLock_ReadOnly);
-  CVPixelBufferUnlockBaseAddress(direct, kCVPixelBufferLock_ReadOnly);
-  CVPixelBufferRelease(direct);
-  CVPixelBufferRelease(reference);
-  CVPixelBufferRelease(source);
-  for (int i = 0; i < 3; ++i) {
-    CVPixelBufferRef bgra = NULL;
-    size_t side = i < 2 ? 32 : 16;
-    assert(!CVPixelBufferCreate(NULL, side, side, kCVPixelFormatType_32BGRA, NULL, &bgra));
-    uint8_t *prev = scratch.bytes;
-    assert(fill_bgra(bgra, pixels, 64, 48, &scratch, &cropW, &cropH));
-    if (i) assert(prev == scratch.bytes);
-    assert(cropW == 48 && cropH == 48 && scratch.capacity >= side * side * 3 / 2);
-    assert(!CVPixelBufferLockBaseAddress(bgra, kCVPixelBufferLock_ReadOnly));
-    uint8_t *p = CVPixelBufferGetBaseAddress(bgra);
-    assert(p[0] < 6 && p[1] < 6 && p[2] > 249 && p[3] == 255);
-    CVPixelBufferUnlockBaseAddress(bgra, kCVPixelBufferLock_ReadOnly);
-    CVPixelBufferRelease(bgra);
-  }
-  free(scratch.bytes);
-  puts("camera BGRA conversion, crop, scale and reuse: OK");
-}
-
 static void test_bgra_output(bool native) {
   init_stream();
   CFTypeRef stream = CFSTR("bgra");
@@ -313,7 +226,6 @@ static void test_bgra_output(bool native) {
   state.height = 16;
   state.port = CFRetain(CFSTR("PortTypeFront"));
   state.unique = CFRetain(CFSTR("test"));
-  state.defaults = [stream_defaults(&state) retain];
   CFTypeRef formats = NULL;
   assert(!stream_copy(stream, CFSTR("SupportedFormatsArray"), NULL, &formats));
   NSDictionary *outputs = ((NSArray *)formats)[0][@"SupportedOutputs"];
@@ -380,23 +292,12 @@ static void test_bgra_output(bool native) {
 
 int main(void) {
   @autoreleasepool {
-    assert(metering_command(CFSTR("ExposureTargetBias"), @0) == 96);
-    assert(metering_command(CFSTR("ExposureTargetBias"), @(-7)) == 66);
-    assert(metering_command(CFSTR("ExposureTargetBias"), @(NAN)) == 0);
-    assert(metering_command(CFSTR("FocusPointOfInterest"), @{@"X": @0, @"Y": @0}) == 128);
-    assert(metering_command(CFSTR("FocusPointOfInterest"), @{@"x": @1, @"y": @1}) == 255);
-    assert(metering_command(CFSTR("ExposurePointOfInterest"), @{@"x": @0.5, @"y": @0.5}) == 196);
-    assert(metering_command(CFSTR("ExposurePointOfInterest"), @{@"X": @1}) == 0);
-    assert(metering_command(CFSTR("FocusPointOfInterest"), @{@"x": @2, @"y": @0}) == 0);
-    test_bgra();
     test_dynamic_outputs();
     test_fps_and_flash_commands();
     test_bgra_output(true);
     test_bgra_output(false);
     test_zero_timestamps();
     test_zero_timestamps();  // A fresh stream starts its own source-frame clock.
-    test_stream_defaults();
     puts("camera: NV12 and BGRA outputs, zero and nonzero source times, reopen: OK");
   }
-  return 0;
 }

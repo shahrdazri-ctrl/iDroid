@@ -8,15 +8,23 @@
 //   0               indirect BSD syscall, number in x0, arguments from x1
 //   positive        BSD syscall; on error PSTATE.C is set and x0 = errno
 #pragma once
+#include <sys/stat.h>
 #include <sys/types.h>
 #include <cstddef>
 #include <cstdint>
 #include <ucontext.h>
+#include <vector>
 
 #include "fsevents.h"
 
 namespace idroid {
 struct ThreadHost;
+namespace darwin {
+struct stat64_;
+}
+namespace proc {
+struct ResponsibleProcess;
+}
 }
 
 namespace idroid::trap {
@@ -48,8 +56,9 @@ Sys bsd(Ctx& c, int num, const uint64_t* a);
 void task_counters(int host_pid, uint8_t (&task)[96], bool want_vsize = true);
 uint64_t mach(Ctx& c, int num, const uint64_t* a);
 
-// In a forked child: forget the parent's psynch mutex handoffs.
-void reset_sync_after_fork();
+// In a forked child, or on exec once the other threads have ended: forget the old psynch
+// mutex handoffs.
+void reset_sync_after_fork(bool exec = false);
 bool synthetic_device(const char* host_path);
 bool is_anonymous_pipe(int fd);
 int guest_pipe2(int* fds, int flags);
@@ -62,8 +71,7 @@ void reconcile_exec_fds_after_fork() __attribute__((weak));
 int replace_matching_slot(int source, int target, dev_t old_dev, ino_t old_ino) __attribute__((weak));
 
 // NECP result readiness and lifetime (bsd_net.cpp) and effective en0 IPv4 (bsd_if.cpp).
-uint32_t net_ipv4_source(uint32_t* mtu = nullptr);
-bool net_ipv6_source(uint8_t* addr = nullptr, uint32_t* mtu = nullptr);
+uint32_t net_ipv4_source();
 bool net_en0_ipv4(uint32_t* addr, uint32_t* mask);
 void necp_route_event();
 bool necp_has_route_watch();
@@ -90,12 +98,29 @@ void necp_reset(NecpReset how);
 bool entitlement(const char* guest_path, const char* key, char* out, size_t cap);
 // Every string of a string or list-of-strings entitlement, each ending in NUL in out: how many.
 int entitlement_strings(const char* guest_path, const char* key, char* out, size_t cap);
+// Code-signature metadata and raw XML entitlements (without the 8-byte 0xfade7171 blob
+// header) for Quarantine call 182 (responsibility_get_attribution_for_audittoken).
+struct ResponsibilityCodeInfo {
+  char ident[256];
+  char team[64];
+  uint32_t platform;
+  uint32_t sdk;
+  uint32_t csflags;
+  bool is_platform;
+  std::vector<uint8_t> entitlements_xml;
+};
+bool responsibility_code_info(int32_t pid, ResponsibilityCodeInfo* out);
 void codesign_before_fork();
 void codesign_after_fork(bool child);
 
 // Shared lock for file status flag changes, initialized before the first fork.
 void init_status_lock();
 Sys set_fd_nosigpipe(int fd, bool on);
+// Hook registered by bsd.cpp so bsd_fs.cpp resolves fixed APFS volume UUIDs from IOKit
+// without pulling iokit.cpp into standalone host tests.
+using VolumeUuidFn = bool (*)(const char* bsd, uint8_t out[16]);
+void set_volume_uuid_resolver(VolumeUuidFn fn);
+void reset_volume_uuid_cache_after_fork();
 int spawn_open(const char* name, int flags, unsigned mode);
 Sys checked_truncate(const char* name, int64_t length);
 bool is_open_receiver(int fd);
@@ -118,6 +143,7 @@ bool set_casefold_volume(const char* guest);
 void init_boot_session();
 void record_inode_path(int32_t fsid, uint64_t ino, const char* guest_path, bool listed = false);
 void note_inode_path(int32_t fsid, uint64_t ino, const char* guest_path);
+void record_dir_path(int32_t fsid, uint64_t ino, const char* guest_path);
 bool lookup_inode_path(int32_t fsid, uint64_t ino, char* out, size_t cap);
 bool lookup_local_inode_path(int32_t fsid, uint64_t ino, char* out, size_t cap);
 bool find_inode_path(int32_t fsid, uint64_t ino, char* out, size_t cap,
@@ -225,19 +251,27 @@ bool on_attached_volume(const char* host_path);
 // first word of an fsid (statfs, getattrlist) and dyld's file identities all are, one per
 // guest mount. By host path (resolved, as path::resolve leaves it) or descriptor; -1 when
 // the file is outside the guest's root (pipes, sockets, the host's device nodes).
-int32_t volume_dev(const char* host_path, bool* at_root = nullptr);
+// root_id: volume_root_id. real: the volume the file is on, not the one the joined volumes report
+// (fstatat's AT_REALDEV), where the root is 2.
+int32_t volume_dev(const char* host_path, uint64_t* root_id = nullptr, bool real = false);
 // Whether the file at host_path answers to fsid: the device it reports (volume_dev), or, for
-// a file on a Mac's firmlinked trees (/Users, /Applications, ...), also the Data volume's own
-// fsid, which statfs and ATTR_CMNEXT_REALFSID give for it.
+// a file of a Mac's joined System and Data volumes, also the fsid that statfs gives for "/".
 bool identity_matches(int32_t fsid, const char* host_path);
-// The fsid a Mac's firmlinked files report (that of "/") when fsid is the Data volume's own;
+// The device a Mac's joined System and Data volumes report (Data's) when fsid is that of "/";
 // fsid itself otherwise.
-int32_t firmlink_alias(int32_t fsid);
+int32_t joined_dev(int32_t fsid);
 int32_t volume_dev(int fd);
+// What the guest's stat tells of the file at host_path (bsd.cpp), from the host's `st` of it:
+// the guest's owner, mode, flags and times, and the device of its volume. fd: the file opened
+// by this process, or -1.
+darwin::stat64_ stat_of_file(const char* host_path, struct stat st, int fd = -1, bool follow = true);
 Sys quarantine_file(uint32_t call, uint64_t arg);
 Sys unlink_file(const char* name);
 Sys rename_files(const char* from, const char* to, unsigned flags);
-bool volume_root(const char* guest);
+// The object number of the volume root at a guest path (0: it is none), and the path of the root
+// with that number on the volume fsid names (nullptr: none).
+uint64_t volume_root_id(const char* guest);
+const char* volume_root_path(int32_t fsid, uint64_t id);
 // Prefix for the physical spelling of a Mac firmlink, or nullptr.
 const char* firmlink_mount(const char* guest);
 
@@ -257,20 +291,29 @@ void event_created(const char* host);
 // The audit user id (auid) for an audit session id (bsd_misc.cpp), or -1 (AU_DEFAUDITID).
 int32_t audit_auid_of(int32_t asid);
 
+// The persona a voucher received in a message has for this process (bsd_misc.cpp), given
+// the one it was sent with.
+uint32_t received_persona(uint32_t sent);
+
 // Snapshot membership and metadata across session adoption/reclamation. Call outside
 // the IPC lock; message construction already pins its lookup with that lock.
 struct AuditIdentity { int32_t asid, auid; };
 AuditIdentity audit_identity_of_pid(int32_t pid);
+// The same for the process that answers for pid (proc::responsible_process_of), with its
+// session's auid. false: no such process.
+bool responsible_identity(int32_t pid, proc::ResponsibleProcess* out, int32_t* auid);
 
-// Darwin extended security metadata shared by open, mkdir and chmod.
-int copy_in_filesec(uint64_t addr, uint8_t* out = nullptr, size_t cap = 0, size_t* out_len = nullptr);
-// An id or mode of -1 and a null xsecurity leave the corresponding field alone.
-// hp is an already resolved host path, or nullptr for a descriptor operation.
-int chmod_extended(const char* hp, int fd, uint32_t uid, uint32_t gid, int32_t mode, uint64_t xsecurity);
-int fchmod_extended(int fd, uint32_t uid, uint32_t gid, int32_t mode, uint64_t xsecurity = 0);
+// fchmod_extended(fd, uid, gid, mode, xsecurity) (bsd_fs.cpp): the owner, the mode and the ACL
+// (a kauth_filesec; null leaves it, a length of 0 removes it) of a descriptor together, an id
+// of -1 or proc::kAuthIdNone or a mode of -1 leaving it alone; the superuser moves the owner and
+// the owner moves the group to one of its own. No other thread may close `held` meanwhile. 0 or
+// an errno.
+int fchmod_extended(int held, uint32_t uid, uint32_t gid, int32_t mode, const void* acl = nullptr,
+                    size_t acl_len = 0);
 
 // POSIX named semaphores (bsd_fs.cpp).
 Sys named_sem_open(const char* name, int oflag, uint32_t value);
+Sys freadlink(int fd, uint64_t buf, size_t cap);
 Sys named_sem_unlink(const char* name);
 
 // APFS fsctl/ffsctl handlers, path getattrlist, and fd setattrlist (bsd_fs.cpp).
@@ -280,5 +323,7 @@ Sys fsetattrlist_fd(int fd, uint64_t alist, uint64_t buf, size_t size, uint64_t 
 
 const char* bsd_name(int num);
 const char* mach_name(int num);
+bool is_internal_exec_fd(int fd);
+void reset_darwin_proc_prio();
 
 }  // namespace idroid::trap

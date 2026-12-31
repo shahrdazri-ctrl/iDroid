@@ -52,7 +52,8 @@ final class PanelLink {
     private static final int GAMEPAD_COLOR = 0x43474449;  // 'IDGC'
     private static final int GAMEPAD_ENABLE = 0x45474449; // 'IDGE'
 
-    static final int DOWN = 0, MOVE = 1, UP = 2, CANCEL = 3;
+    static final int DOWN = 0, MOVE = 1, UP = 2, CANCEL = 3, HOVER = 4;
+    private volatile Runnable onPress;
     static final int STYLUS_HOVER_ENTER = 0, STYLUS_HOVER_MOVE = 1, STYLUS_HOVER_EXIT = 2,
             STYLUS_DOWN = 3, STYLUS_MOVE = 4, STYLUS_UP = 5, STYLUS_CANCEL = 6,
             /** The Apple Pencil's double-tap, at no contact. */
@@ -100,8 +101,8 @@ final class PanelLink {
     private volatile HostSocket socket;
     private OutputStream output;
     private boolean firstTouch;
-    private volatile boolean ringer = true;  // the ring/silent switch: at ring (ringer())
-    private volatile boolean ringerSet;      // true once ringer() has recorded the phone's mode
+    private boolean ringer = true;  // guarded by this, like the outgoing queue
+    private boolean ringerSet;      // true once ringer() has recorded the phone's mode
     final Keyboard keyboard = new Keyboard(this);
     private Thread reader, writer;
 
@@ -164,22 +165,6 @@ final class PanelLink {
         if (ms != null) ms.quit();
     }
 
-    private boolean limitBoost;
-    private int rateLimit;
-
-    // The second IDNP word was reserved and ignored by older kernels.
-    // Resend the policy on reconnect, without changing the picture subscription.
-    private void displayPolicy() {
-        packet(NO_PICTURES).putInt(1).putInt(limitBoost ? 1 : 0).putInt(rateLimit).putInt(0);
-    }
-
-    synchronized void limitBoost(boolean limited, int cap) {
-        if (limitBoost == limited && rateLimit == cap) return;
-        rateLimit = cap;
-        limitBoost = limited;
-        if (running && socket != null && DisplayLink.LOADED) displayPolicy();
-    }
-
     synchronized boolean beginInput(int generation) {
         if (!running || socket == null || generation != connection) return false;
         inputReady = true;
@@ -192,24 +177,21 @@ final class PanelLink {
      */
     synchronized void touch(long nanos, int finger, int phase, float x, float y, boolean trackpad) {
         if (!inputReady) return;
+        if (phase == DOWN) pressed();
         // iOS can miss the first orientation during startup. Without a fresh sample,
         // AssistiveTouch can wait for the phone to turn before opening its menu.
         if (!trackpad && firstTouch && phase == DOWN) {
             firstTouch = false;
             sensors.refreshOrientation();
         }
-        if (phase == MOVE && !trackpad) {
-            if (outgoing.size() == 0) notifyAll();
-            outgoing.touchMove(nanos, TOUCH, finger, phase, x, y);
-        } else {
-            sample(nanos, trackpad ? TRACKPAD : TOUCH).putInt(finger).putInt(phase).putFloat(x).putFloat(y);
-        }
+        sample(nanos, trackpad ? TRACKPAD : TOUCH).putInt(finger).putInt(phase).putFloat(x).putFloat(y);
     }
 
     /** An Apple Pencil stylus pose and sample (hostlink.h), taken at `nanos` of the monotonic clock. */
     synchronized void stylus(long nanos, int phase, int flags, float x, float y,
                 float pressure, float tiltRad, float azimuthRad) {
         if (!inputReady) return;
+        if (phase == STYLUS_DOWN) pressed();
         sample(nanos, STYLUS_ATTR).putFloat(pressure).putFloat(tiltRad).putFloat(azimuthRad).putInt(flags)
                 .putInt(STYLUS).putInt(phase).putInt(flags).putFloat(x).putFloat(y);
     }
@@ -238,6 +220,7 @@ final class PanelLink {
     /** Pointer movement (relative pixels, or normalized 0..1 with POINTER_ABSOLUTE) and button mask. */
     synchronized void pointer(long nanos, int buttons, int flags, float x, float y) {
         if (!inputReady) return;
+        if (buttons != 0) pressed();
         sample(nanos, POINTER).putInt(buttons).putInt(flags).putFloat(x).putFloat(y);
     }
 
@@ -279,6 +262,19 @@ final class PanelLink {
         hidKey(PAGE_CONSUMER, usage, down);
     }
 
+    /**
+     * Run when the person presses on iOS (a touch, a pen, a mouse button), on the thread that
+     * sends it, with the link locked: it must not wait for the link. null: none.
+     */
+    void onPress(Runnable r) {
+        onPress = r;
+    }
+
+    private void pressed() {
+        Runnable r = onPress;
+        if (r != null) r.run();
+    }
+
     /** Sends a HID key press/release on any usage page (0x07 keyboard, 0x0C consumer). */
     synchronized void hidKey(int page, int usage, boolean down) {
         if (!running || socket == null) return;
@@ -287,6 +283,16 @@ final class PanelLink {
 
     void consumerChord(int... changes) {
         send(chord(PAGE_CONSUMER, changes));
+    }
+
+    // A soft key's down, up and any temporary Shift belong to one outbox entry.
+    void keyboardTap(int usage, boolean shift) {
+        if (shift) {
+            int modifier = MacKeyMap.HID_LSHIFT;
+            send(chord(PAGE_KEYBOARD, new int[]{modifier, usage, -usage, -modifier}));
+        } else {
+            keyPair(PAGE_KEYBOARD, usage, true, usage, false);
+        }
     }
 
     private static ByteBuffer chord(int page, int[] changes) {
@@ -346,15 +352,17 @@ final class PanelLink {
     }
 
     /** The ring/silent switch's position: at ring, or at silent. Each new server is told it. */
-    void ringer(boolean ring) {
+    synchronized void ringer(boolean ring) {
         if (ringerSet && ringer == ring) return;
         ringer = ring;
         ringerSet = true;
         sendRinger();
     }
 
-    private void sendRinger() {  // the telephony page's Ringer key, down at ring
-        hidKey(0x0B, 0x2E, ringer);
+    // Read the switch under the same lock as the enqueue. Otherwise a reconnect
+    // can read silent, wait for a change to ring to be queued, then undo it.
+    private synchronized void sendRinger() {
+        hidKey(0x0B, 0x2E, ringer);  // the telephony page's Ringer key, down at ring
     }
 
     synchronized void keyboardKey(long nanos, int slot, int page, int usage, boolean down) {
@@ -370,6 +378,19 @@ final class PanelLink {
         if (socket == null) return;
         send(devicePacket(KEYBOARD, slot, device == null ? 0 : device.getVendorId(),
                 device == null ? 0 : device.getProductId(), flags, uuid, device == null ? null : device.getName()));
+    }
+
+    synchronized void screenKeyboard(int slot, String uuid) {
+        // IDKB: present and left Shift. No Android device or indicator LEDs.
+        send(devicePacket(KEYBOARD, slot, 0, 0, 1 | (1 << 9), uuid, "iDroid Keyboard"));
+    }
+
+    // Hold the writer lock across the chord so a reconnect cannot keep a modifier down.
+    synchronized void screenKey(int slot, int usage, boolean shifted) {
+        if (shifted) keyboardKey(0, slot, PAGE_KEYBOARD, MacKeyMap.HID_LSHIFT, true);
+        keyboardKey(0, slot, PAGE_KEYBOARD, usage, true);
+        keyboardKey(0, slot, PAGE_KEYBOARD, usage, false);
+        if (shifted) keyboardKey(0, slot, PAGE_KEYBOARD, MacKeyMap.HID_LSHIFT, false);
     }
 
     synchronized void mouseDevice(int slot, MouseState.Device device) {
@@ -432,6 +453,7 @@ final class PanelLink {
 
     synchronized void mouseReport(long nanos, int slot, int buttons, float dx, float dy, float sx, float sy) {
         if (!inputReady) return;
+        if (buttons != 0) pressed();
         if (outgoing.size() == 0) notifyAll();
         outgoing.mouse(nanos, MOUSE_REPORT, slot, buttons, dx, dy, sx, sy);
     }
@@ -489,7 +511,7 @@ final class PanelLink {
                     socket = s;
                     output = out;
                     // The pictures the GPU's host shows come as its buffers (DisplayLink), not here.
-                    if (DisplayLink.LOADED) displayPolicy();
+                    if (DisplayLink.LOADED) packet(NO_PICTURES).putInt(1).putInt(0).putInt(0).putInt(0);
                     packet(CURSOR_OPT_IN).putInt(1).putInt(0).putInt(0).putInt(0);
                     packet(COLOR_OPT_IN).putInt(1).putInt(0).putInt(0).putInt(0);
                 }

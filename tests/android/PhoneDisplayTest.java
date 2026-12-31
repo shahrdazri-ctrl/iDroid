@@ -46,6 +46,11 @@ public final class PhoneDisplayTest {
         if (fixedImmersive.requestedWidth != PhoneDisplay.IPHONE_14
                 || !fixedImmersive.spec().equals("1170x2532@3"))
             throw new AssertionError("iPhone 14 preset stays stock under Immersive " + fixedImmersive.spec());
+        // Settings offers Immersive only where it changes the layout: above 21:9.
+        if (!fixedImmersive.tall()
+                || new PhoneDisplay(PhoneDisplay.AUTO, 3, false, 1080, 2520, 0, true).tall()
+                || new PhoneDisplay(PhoneDisplay.AUTO, 3).tall())
+            throw new AssertionError("tall panels are those above 21:9");
         PhoneDisplay tall = new PhoneDisplay(390, 3, false, 1200, 2670);
         if (!tall.spec().equals("1170x2604@3") || tall.standard()) throw new AssertionError(tall.spec());
         if (!new PhoneDisplay(390, 3, true, 1200, 2670).spec().equals(tall.spec()))
@@ -77,34 +82,10 @@ public final class PhoneDisplayTest {
         if (!new PhoneDisplay(406, 2).spec().equals("812x1756@2")) throw new AssertionError();
         if (!new PhoneDisplay(406, 3, false, 1220, 2712).spec().equals("1218x2706@3"))
             throw new AssertionError("406 pt on a tall phone");
-        if (!PhoneDisplay.scaledPanel(1440, 3088, 1080, 2316)
-                || !PhoneDisplay.scaledPanel(1440, 3088, 720, 1544)
-                || !PhoneDisplay.scaledPanel(1080, 2316, 720, 1544)
-                || PhoneDisplay.scaledPanel(1440, 3088, 1440, 3088)
-                || PhoneDisplay.scaledPanel(1440, 3088, 1080, 2280)
-                || PhoneDisplay.scaledPanel(1080, 2316, 1440, 3088)
-                || PhoneDisplay.scaledPanel(1440, 3088, 0, 0)
-                || PhoneDisplay.scaledPanel(2048, 2732, 1024, 1366))
-            throw new AssertionError("active resolution must fit the physical panel");
-        PhoneDisplay hd = new PhoneDisplay(PhoneDisplay.DEFAULT, 3, false, 720, 1544);
-        if (!hd.spec().equals("1080x2316@3") || !hd.withMode(PhoneDisplay.DEFAULT, 2).nativeFit()
-                || !hd.withMode(390, 3).spec().equals("1170x2508@3")
-                || !hd.withMode(PhoneDisplay.IPHONE_14, 3).spec().equals("1170x2532@3")
-                || !hd.withMode(PhoneDisplay.AUTO, 3).spec().equals("960x2058@3"))
-            throw new AssertionError("HD+ defaults or explicit quality");
-        PhoneDisplay savings = new PhoneDisplay(360, 3, true, 1080, 2520, 90, true);
-        if (!savings.withMode(390, PhoneDisplay.AUTO).spec().equals(
-                new PhoneDisplay(390, 2, false, 1080, 2520, 90, true).spec()))
-            throw new AssertionError("a preview lost navigation, immersive or battery settings");
-        PhoneDisplay ultra = new PhoneDisplay(PhoneDisplay.DEFAULT, 3, false, 1080, 2316);
-        if (!ultra.spec().equals("1080x2316@3") || !ultra.nativeFit() || ultra.requestedWidth != PhoneDisplay.AUTO
-                || ultra.effective(java.util.Collections.emptyList()) == null)
-            throw new AssertionError(ultra.spec());
-        if (!new PhoneDisplay(390, 3, false, 1080, 2316).spec().equals("1170x2508@3")
-                || !new PhoneDisplay(PhoneDisplay.DEFAULT, 3, false, 1440, 3088).spec().equals("1170x2508@3")
-                || !new PhoneDisplay(PhoneDisplay.AUTO, 2, false, 720, 1544).nativeFit()
-                || !new PhoneDisplay(PhoneDisplay.DEFAULT, 3, false, 1080, 2315).standard())
-            throw new AssertionError("19.3:9 modes");
+        PhoneDisplay ultra = new PhoneDisplay(PhoneDisplay.AUTO, 3, false, 1080, 2316);
+        if (!ultra.nativeFit() || !"1080x2316@3".equals(ultra.spec())) throw new AssertionError(ultra.spec());
+        PhoneDisplay ultraQhd = new PhoneDisplay(PhoneDisplay.AUTO, 3, false, 1440, 3088);
+        if (!"1170x2508@3".equals(ultraQhd.spec())) throw new AssertionError(ultraQhd.spec());
         // A 1080 x 2340 panel (Galaxy A56 / S25): 360 pt at 3x is its own pixels, 390 pt draws more.
         PhoneDisplay a56 = new PhoneDisplay(360, 3, false, 1080, 2340);
         if (!a56.spec().equals("1080x2340@3") || !a56.nativeFit()) throw new AssertionError(a56.spec());
@@ -160,7 +141,12 @@ public final class PhoneDisplayTest {
         if (!razrAutoOff.spec().equals("1170x2532@3")
                 || razrAutoOff.autoFit() != PhoneDisplay.AutoFit.FALLBACK)
             throw new AssertionError("Razr Auto off " + razrAutoOff.spec());
-        // Auto width + Auto quality: 3x normally (360 pt on 1080p), 2x under Battery Saver (390 pt).
+        // Defaults are Auto for both interface size and rendering quality.
+        if (PhoneDisplay.DEFAULT_WIDTH != PhoneDisplay.AUTO
+                || PhoneDisplay.DEFAULT_SCALE != PhoneDisplay.AUTO)
+            throw new AssertionError("defaults must be AUTO");
+        // Auto width + Auto quality: 3x normally (360 pt native 1:1 on 1080p, 390 pt on QHD),
+        // 2x on mid/low-tier or Battery Saver (390 pt on 1080p, 360 pt native 1:1 on 720p).
         PhoneDisplay autoBothNormal = new PhoneDisplay(PhoneDisplay.AUTO, PhoneDisplay.AUTO, false, 1080, 2340);
         if (autoBothNormal.quality != PhoneDisplay.AUTO || !autoBothNormal.spec().equals("1080x2340@3")
                 || autoBothNormal.autoFit() != PhoneDisplay.AutoFit.NATIVE)
@@ -169,7 +155,19 @@ public final class PhoneDisplayTest {
         if (autoBothSaver.quality != PhoneDisplay.AUTO || !autoBothSaver.spec().equals("780x1692@2")
                 || autoBothSaver.autoFit() != PhoneDisplay.AutoFit.FITS)
             throw new AssertionError(autoBothSaver.spec());
-        // Stock aspect-ratio fallback below 19.3:9 (e.g. 1080x2280): uses 390 pt neutral FALLBACK, not MIN_WIDTH.
+        PhoneDisplay autoBothXaga = new PhoneDisplay(PhoneDisplay.AUTO, PhoneDisplay.AUTO, true, 1080, 2460);
+        if (!autoBothXaga.spec().equals("780x1776@2")
+                || autoBothXaga.autoFit() != PhoneDisplay.AutoFit.FITS)
+            throw new AssertionError(autoBothXaga.spec());
+        PhoneDisplay autoBoth720p = new PhoneDisplay(PhoneDisplay.AUTO, PhoneDisplay.AUTO, true, 720, 1600);
+        if (!autoBoth720p.spec().equals("720x1600@2")
+                || autoBoth720p.autoFit() != PhoneDisplay.AutoFit.NATIVE)
+            throw new AssertionError(autoBoth720p.spec());
+        PhoneDisplay autoBothQhd = new PhoneDisplay(PhoneDisplay.AUTO, PhoneDisplay.AUTO, false, 1440, 3120);
+        if (!autoBothQhd.spec().equals("1170x2538@3")
+                || autoBothQhd.autoFit() != PhoneDisplay.AutoFit.FITS)
+            throw new AssertionError(autoBothQhd.spec());
+        // Stock aspect-ratio fallback below 844/390 (e.g. 1080x2280): uses 390 pt neutral FALLBACK, not MIN_WIDTH.
         PhoneDisplay shortAspectAuto = new PhoneDisplay(PhoneDisplay.AUTO, 3, false, 1080, 2280);
         if (shortAspectAuto.points != 390 || !shortAspectAuto.standard()
                 || shortAspectAuto.autoFit() != PhoneDisplay.AutoFit.FALLBACK)
@@ -325,5 +323,68 @@ public final class PhoneDisplayTest {
                 || PhoneDisplay.cameraHole(1170, 2532, 3, 0, 0, 1600, 2400, 764, 30, 836, 102) != null
                 || PhoneDisplay.cameraHole(1170, 2532, 3, 0, 0, 1812, 2176, 870, 30, 942, 102) != null)
             throw new AssertionError("no camera hole to line up with");
+        // Exact-fit 86x86 px hole at y=12..98 on 1080x2400@3: centre (18.3333 -> 18.33) and
+        // height (28.6667 -> 28.67) round in opposite directions under %.2f, so verify PhoneDisplay
+        // accepts it within the guest's 0.02 pt rounding slack while 1 px higher (y=11..97) fails.
+        String tightFit = PhoneDisplay.cameraHole(1080, 2400, 3, 0, 0, 1080, 2400, 497, 12, 583, 98);
+        if (!"18.33,28.67,28.67".equals(tightFit))
+            throw new AssertionError("exact-fit hole rejected: " + tightFit);
+        String[] parts = tightFit.split(",");
+        double guestLine = Double.parseDouble(parts[0]);
+        double guestHeight = Double.parseDouble(parts[2]);
+        if (Math.max(28.0, guestHeight + 4.0) > 2.0 * (guestLine - 2.0) + 0.02)
+            throw new AssertionError("serialized exact-fit hole exceeds guest rounding slack");
+        if (PhoneDisplay.cameraHole(1080, 2400, 3, 0, 0, 1080, 2400, 497, 11, 583, 97) != null)
+            throw new AssertionError("hole 1 px above exact fit must be rejected");
+        // Cutouts touching the top edge wider than they are deep, whose padded island
+        // (max(28 pt, holeHeight + 4 pt)) exceeds 2 * (centre - 2 pt) (including a 108x108 px hole
+        // starting 6 px below the top or a small hole whose 28 pt minimum hits the edge), or
+        // taller than a stock Dynamic Island (36.67 pt) must stay stock (#5128).
+        if (PhoneDisplay.cameraHole(1080, 2400, 3, 0, 0, 1080, 2400, 470, 0, 610, 126) != null
+                || PhoneDisplay.cameraHole(1080, 2400, 3, 0, 0, 1080, 2400, 486, 6, 594, 114) != null
+                || PhoneDisplay.cameraHole(1080, 2400, 3, 0, 0, 1080, 2400, 522, 24, 558, 60) != null
+                || PhoneDisplay.cameraHole(1080, 2400, 3, 0, 0, 1080, 2400, 495, 12, 585, 126) != null
+                || PhoneDisplay.cameraHole(1080, 2400, 3, 0, 1, 2400, 1080, 0, 470, 126, 610) != null)
+            throw new AssertionError("oversized or top-pinned cutout must not override island");
+        // A hole whose own outline is a window in the panel's top edge: 68 x 144 px centred in a
+        // 1200 x 2608 px panel at 480 dpi, drawn as 1170 x 2544 px at 3x (Xiaomi 17 Max, #5583).
+        // The camera is the middle of the window's depth, 72 px down, so the bar and the island sit
+        // 23.41 pt from the top instead of at the window's bottom, 35.77 pt.
+        String window = PhoneDisplay.cameraHole(1170, 2544, 3, 0, 0, 1200, 2608, 566, 0, 634, 144, true);
+        if (!"23.41,22.11,22.11".equals(window))
+            throw new AssertionError("a window in the top edge " + window);
+        // The same shape known only as Android's bounding rectangle ends at the camera.
+        String reported = PhoneDisplay.cameraHole(1170, 2544, 3, 0, 0, 1200, 2608, 566, 0, 634, 144);
+        if (!"35.77,22.11,22.11".equals(reported))
+            throw new AssertionError("a rectangle up to the top edge " + reported);
+        // A teardrop in the edge is no rectangle, so its camera is the round end, 84 px down.
+        String drop = PhoneDisplay.cameraHole(1080, 2400, 3, 0, 0, 1080, 2400, 504, 0, 576, 120);
+        if (!"28.00,24.00,24.00".equals(drop))
+            throw new AssertionError("a teardrop in the top edge " + drop);
+        // A rectangle only a little deeper than it is wide is a drop drawn square, its camera at the
+        // bottom: the realme GT7 Pro's 116 x 140 px in a 1264 x 2780 px panel (#5884), on every
+        // quarter, and the Pixel 8's hole if its outline were a rectangle from the edge.
+        PhoneDisplay realme = new PhoneDisplay(390, 3, false, 1264, 2780, 0);
+        String square = PhoneDisplay.cameraHole(realme.width, realme.height, realme.scale, 0, 0,
+                1264, 2780, 574, 0, 690, 140, true);
+        if (!"25.31,35.80,35.80".equals(square)
+                || !square.equals(PhoneDisplay.cameraHole(realme.width, realme.height, realme.scale, 0, 1,
+                        2780, 1264, 0, 574, 140, 690, true))
+                || !square.equals(PhoneDisplay.cameraHole(realme.width, realme.height, realme.scale, 0, 2,
+                        1264, 2780, 574, 2640, 690, 2780, true))
+                || !square.equals(PhoneDisplay.cameraHole(realme.width, realme.height, realme.scale, 0, 3,
+                        2780, 1264, 2640, 574, 2780, 690, true))
+                || !edge.equals(PhoneDisplay.cameraHole(1080, 2400, 3, 0, 0, 1080, 2400, 503.5f, 0, 576, 102, true)))
+            throw new AssertionError("a drop drawn square " + square);
+        // An outline that is a wide notch in the edge is not a window, and one whose window is too
+        // deep for the island to cover stays stock.
+        if (PhoneDisplay.cameraHole(1170, 2544, 3, 0, 0, 1200, 2608, 480, 0, 720, 120, true) != null
+                || PhoneDisplay.cameraHole(1170, 2544, 3, 0, 0, 1200, 2608, 566, 0, 634, 300, true) != null)
+            throw new AssertionError("a notch or a window too deep to line up with");
+        // The window turned like the panel: the same answer on every quarter.
+        if (!window.equals(PhoneDisplay.cameraHole(1170, 2544, 3, 0, 1, 2608, 1200, 0, 566, 144, 634, true))
+                || !window.equals(PhoneDisplay.cameraHole(1170, 2544, 3, 0, 2, 1200, 2608, 566, 2464, 634, 2608, true))
+                || !window.equals(PhoneDisplay.cameraHole(1170, 2544, 3, 0, 3, 2608, 1200, 2464, 566, 2608, 634, true)))
+            throw new AssertionError("a window turned with the panel");
     }
 }

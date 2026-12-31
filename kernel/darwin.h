@@ -16,7 +16,7 @@ enum : int {
   ENODEV_ = 19, ENXIO_ = 6, ENOTDIR_ = 20, EISDIR_ = 21, EINVAL_ = 22, EMFILE_ = 24, ENOTTY_ = 25, ENOSPC_ = 28,
   ESPIPE_ = 29, EROFS_ = 30, EPIPE_ = 32, ERANGE_ = 34, EAGAIN_ = 35, EINPROGRESS_ = 36,
   EALREADY_ = 37, ENOTSOCK_ = 38, ENOPROTOOPT_ = 42, EPROTONOSUPPORT_ = 43,
-  ENOTSUP_ = 45, EAFNOSUPPORT_ = 47, EADDRNOTAVAIL_ = 49, ETIMEDOUT_ = 60,
+  ENOTSUP_ = 45, EAFNOSUPPORT_ = 47, EADDRNOTAVAIL_ = 49, ENOTCONN_ = 57, ETIMEDOUT_ = 60,
   ECONNREFUSED_ = 61, ELOOP_ = 62, ENAMETOOLONG_ = 63, ENOTEMPTY_ = 66, ENOLCK_ = 77,
   ENOSYS_ = 78, EOVERFLOW_ = 84, ECANCELED_ = 89, ENOATTR_ = 93, EBADMSG_ = 94, EOPNOTSUPP_ = 102,
   EOWNERDEAD_ = 105,
@@ -35,10 +35,10 @@ enum : int {
 };
 int open_flags_to_linux(int darwin_flags, const char* host_path = nullptr);
 
-// mmap(2).
+// mmap(2), Darwin <sys/mman.h>.
 enum : int {
   MAP_SHARED_ = 0x1, MAP_PRIVATE_ = 0x2, MAP_FIXED_ = 0x10, MAP_NORESERVE_ = 0x40,
-  MAP_JIT_ = 0x800, MAP_ANON_ = 0x1000, MAP_TPRO_ = 0x80000,
+  MAP_JIT_ = 0x800, MAP_ANON_ = 0x1000, MAP_UNIX03_ = 0x40000, MAP_TPRO_ = 0x80000,
 };
 
 inline constexpr int AT_FDCWD_ = -2;
@@ -174,13 +174,13 @@ uint32_t get_guest_flags(const char* host_path, int fd, bool follow = true, uint
 // whose own XNU keeps (tests/abi/deviations.txt).
 int set_guest_crtime(const char* host_path, int fd, int64_t sec, int64_t nsec, bool follow = true);
 bool get_guest_crtime(const char* host_path, int fd, bool follow, int64_t* sec, int64_t* nsec);
-// A file's ACL (kauth_filesec), kept beside the file in kAclAttr so that setattrlist's
-// ATTR_CMN_EXTENDED_SECURITY and getattrlist's answer to it round-trip (needed by bird's
-// libfssync when creating an FPFS domain). Only regular files and directories keep one:
-// Linux has no user.* xattrs on a symbolic link. The stored bytes are not evaluated for
-// access control: the host enforces permissions. set with len == 0 removes the attribute;
-// get returns the number of bytes read, or 0 when none is stored. follow applies to
-// host_path; an fd is read as the file it refers to.
+// A file's ACL (kauth_filesec), kept beside the file in kAclAttr so that what setattrlist's
+// ATTR_CMN_EXTENDED_SECURITY and the *chmod_extended calls set, getattrlist and the
+// *stat64_extended calls give back (needed by bird when creating an FPFS domain). Only regular
+// files and directories keep one: Linux has no user.* xattrs on a symbolic link. The stored
+// bytes are not evaluated for access control: the host enforces permissions. set with len == 0
+// removes the attribute; get returns the number of bytes read, or 0 when none is stored. follow
+// applies to host_path; an fd is read as the file it refers to.
 int set_guest_acl(const char* host_path, int fd, bool follow, const void* data, size_t len);
 ssize_t get_guest_acl(const char* host_path, int fd, bool follow, void* data, size_t cap);
 // XNU (APFS) moves the creation time back to a modification time set before it, by utimes,
@@ -214,5 +214,12 @@ bool is_read_only_fd(int fd);
 // trap::init_ino_cache where the mount table is (bsd_fs.cpp); null in a program without it.
 extern bool (*g_read_only_folders)();
 extern bool (*g_on_attached_volume)(const char* host_path);
+// Symlink POSIX permission bits (07777): Linux fixes lstat() of a symlink at 0777 and denies
+// user.* xattrs on symlinks (EPERM), whereas XNU/APFS keeps a symlink's own mode (e.g. 0755
+// on framework symlinks verified by AppleArchive). Wired to a shared-memory (dev, ino) table
+// by trap::init_ino_cache(); null in standalone host tests without shm.
+extern void (*g_set_symlink_mode)(uint64_t dev, uint64_t ino, uint16_t mode);
+extern bool (*g_get_symlink_mode)(uint64_t dev, uint64_t ino, uint16_t* mode);
+extern void (*g_forget_symlink_mode)(uint64_t dev, uint64_t ino);
 
 }

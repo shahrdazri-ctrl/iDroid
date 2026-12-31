@@ -1,10 +1,7 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <resources>
     <string name="net_lan">Локальна мережа</string>
-    <string name="net_lan_on">Дозволено · Керуйте доступом у налаштуваннях Android</string>
-    <string name="net_lan_off">Дозволити гостьовим застосункам підключатися до пристроїв у вашій локальній мережі</string>
     <string name="net_check">Діагностика мережі</string>
-    <string name="net_check_detail">Перевірка підключення Android, DNS і HTTPS у гостьовій системі</string>
     <string name="net_host">Android · %s</string>
     <string name="net_validated">Інтернет підтверджено</string>
     <string name="net_unverified">Інтернет не підтверджено</string>
@@ -17,7 +14,7 @@
     <string name="net_in_progress">Перевірка %s…</string>
     <string name="net_busy">Попередня перевірка ще триває в %s. Спробуйте пізніше.</string>
     <string name="net_previous">Попередня перевірка\n\n%s</string>
-    <string name="net_report">%1$s · example.com\nІнтерфейс (en0) · %2$s\nDNS · %3$s\nHTTPS · %4$s</string>
+    <string name="net_report">%1$s · example.com\nІнтерфейс (en0 IPv4) · %2$s\nDNS · %3$s\nHTTPS · %4$s</string>
     <string name="net_ok">Успішно</string>
     <string name="net_failed">Помилка</string>
     <string name="net_timeout">Час очікування вичерпано</string>

@@ -17,6 +17,34 @@ final class AvcProtocol {
         return 0x80 | (avc ? AVC : 0) | (hevcMain && hevcMain10P010 ? HEVC : 0);
     }
 
+    static int flexibleInputSize(ByteBuffer input, int packedSize) throws IOException {
+        if (input == null || input.remaining() < packedSize)
+            throw new IOException("Missing or short flexible YUV input buffer");
+        return input.remaining();
+    }
+
+    // NV12 has one full-resolution Y plane followed by interleaved U,V pairs.
+    static void copyPlane(byte[] nv12, int width, int height, int plane, ByteBuffer dst,
+                          int rowStride, int pixelStride) throws IOException {
+        int cols = plane == 0 ? width : width / 2;
+        int rows = plane == 0 ? height : height / 2;
+        int src = plane == 0 ? 0 : width * height + plane - 1;
+        int start = dst.position();
+        long span = (long) (cols - 1) * pixelStride + 1;
+        if (pixelStride < 1 || rowStride < span || (long) (rows - 1) * rowStride + span > dst.remaining())
+            throw new IOException("Invalid flexible YUV plane layout");
+        for (int y = 0; y < rows; y++, src += width) {
+            int row = start + y * rowStride;
+            if (plane == 0 && pixelStride == 1) {
+                dst.position(row);
+                dst.put(nv12, src, width);
+            } else {
+                for (int x = 0; x < cols; x++)
+                    dst.put(row + x * pixelStride, nv12[src + x * (plane == 0 ? 1 : 2)]);
+            }
+        }
+    }
+
     /** Clamps a requested encoder bitrate into a codec's advertised [min, max] range. */
     static int clampBitrate(int requested, int min, int max) {
         if (max <= 0 || min > max) return requested;
@@ -44,20 +72,6 @@ final class AvcProtocol {
         return table;
     }
 
-    // Some decoders expose only a linear output buffer. Never assume that
-    // arbitrary flexible or vendor-tiled YUV is NV12. Skip all row padding.
-    void packLinearNv12(byte[] dst, ByteBuffer src, int stride, int rows) throws IOException {
-        long last = ((long) rows + height / 2 - 1) * stride + width;
-        if (src == null || stride < width || rows < height || ((rows | stride) & 1) != 0
-                || last > src.remaining() || dst.length < width * height * 3 / 2)
-            throw new IOException("Invalid linear NV12 layout");
-        ByteBuffer data = src.duplicate();
-        for (int i = 0; i < height + height / 2; i++) {
-            int row = i < height ? i : rows + i - height;
-            data.position(src.position() + row * stride);
-            data.get(dst, i * width, width);
-        }
-    }
     // Direct slices start at the crop and the destination is writable, with
     // the given byte offset from the first luma sample to the Cb/Cr plane.
     static native boolean packNative(ByteBuffer dst, int offset, ByteBuffer y, int yRow,

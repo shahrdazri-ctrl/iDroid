@@ -52,6 +52,7 @@ add_executable(ikernel
   kernel/mach.cpp
   kernel/mig.cpp
   kernel/ipc.cpp
+  kernel/kcdata.cpp
   kernel/iosurface.cpp
   kernel/scaler.cpp
   kernel/gpu.cpp
@@ -62,6 +63,7 @@ add_executable(ikernel
   kernel/memobj.cpp
   kernel/iokit.cpp
   kernel/battery.cpp
+  kernel/calendar.cpp
   kernel/cellular.cpp
   kernel/bluetooth.cpp
   kernel/bluetooth_audio.cpp

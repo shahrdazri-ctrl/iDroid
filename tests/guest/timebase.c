@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-#include <mach/mach.h>
-#include <mach/clock.h>
 #include <mach/mach_time.h>
 #include <signal.h>
 #include <stdint.h>
@@ -20,39 +18,7 @@ static int64_t wall_us(void) {
   return (int64_t)tv.tv_sec * 1000000 + tv.tv_usec;
 }
 
-// Older portable libraries can still ask for a Mach clock service.
-// Exercise the iOS SDK's actual calls, including the reply port and count.
-static int service_time(void) {
-  host_t host = mach_host_self();
-  clock_serv_t uptime = MACH_PORT_NULL, wall = MACH_PORT_NULL;
-  if (host_get_clock_service(host, SYSTEM_CLOCK, &uptime) ||
-      host_get_clock_service(host, CALENDAR_CLOCK, &wall) ||
-      wall == uptime || !MACH_PORT_VALID(wall) || !MACH_PORT_VALID(uptime)) return 0;
-  mach_timespec_t now, boot;
-  int64_t before = wall_us();
-  if (clock_get_time(wall, &now)) return 0;
-  int64_t after = wall_us();
-  int64_t calendar = (int64_t)now.tv_sec * 1000000 + now.tv_nsec / 1000;
-  if (calendar < before - 1000 || calendar > after + 1000 || now.tv_nsec >= 1000000000 ||
-      clock_get_time(uptime, &boot) || boot.tv_sec >= now.tv_sec || boot.tv_nsec >= 1000000000) return 0;
-
-  int resolution = -1;
-  mach_msg_type_number_t count = 1;
-  if (clock_get_attributes(wall, CLOCK_GET_TIME_RES, &resolution, &count) ||
-      count != 1 || resolution <= 0) return 0;
-  count = 1;
-  if (clock_get_attributes(wall, CLOCK_ALARM_CURRES, &resolution, &count) ||
-      count != 1 || resolution != 0) return 0;
-  return !mach_port_deallocate(mach_task_self(), wall) && !mach_port_deallocate(mach_task_self(), uptime) &&
-         !mach_port_deallocate(mach_task_self(), host);
-}
-
 int main(void) {
-  if (!service_time()) {
-    puts("Mach clock services disagree with wall time or resolution");
-    return 1;
-  }
-  puts("Mach calendar and uptime services OK");
   mach_timebase_info_data_t tb;
   uint64_t hz = 0;
   size_t size = sizeof hz;

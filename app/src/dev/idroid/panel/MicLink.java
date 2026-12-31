@@ -6,7 +6,6 @@ import android.app.Activity;
 import android.content.Context;
 import android.content.pm.PackageManager;
 import android.media.AudioFormat;
-import android.media.AudioManager;
 import android.media.AudioRecord;
 import android.media.MediaRecorder;
 import android.media.audiofx.AcousticEchoCanceler;
@@ -47,12 +46,15 @@ final class MicLink {
             return;
         }
         a.getSharedPreferences("panel", 0).edit().putBoolean(KEY, on).apply();
+        if (Device.current(a) == Device.PHONE) {
+            prepare(a, a.getFilesDir());
+        }
     }
 
     MicLink(MainActivity panel) { this.panel = panel; }
 
-    // 只有冷启动能增加输入设备。重连时只检查现有通道，不给运行中的系统补建。
-    static void prepare(Context c, File home) {
+    // Create or remove the host FIFOs for both cold boot and live hot-plug/hot-unplug.
+    static synchronized void prepare(Context c, File home) {
         if (!enabled(c)) {
             removePipes(home);
             return;
@@ -71,7 +73,11 @@ final class MicLink {
         if (!prepared(home)) removePipes(home);
     }
 
-    private static void removePipes(File home) {
+    private static synchronized void removePipesIfDisabled(Context c) {
+        if (!enabled(c)) removePipes(c.getFilesDir());
+    }
+
+    private static synchronized void removePipes(File home) {
         for (String name : new String[]{PCM, DEMAND}) {
             String path = new File(home, name).getPath();
             try {
@@ -97,11 +103,14 @@ final class MicLink {
         }
     }
 
-    static boolean available(Context c) {
+    static synchronized boolean available(Context c) {
         if (Device.current(c) != Device.PHONE) return false;
         if (!enabled(c)) {
             removePipes(c.getFilesDir());
             return false;
+        }
+        if (!prepared(c.getFilesDir())) {
+            prepare(c, c.getFilesDir());
         }
         return prepared(c.getFilesDir());
     }
@@ -159,8 +168,6 @@ final class MicLink {
     // 只有前台窗口读请求，录音设备随客体的输入周期启停。
     private synchronized void serve() {
         Thread current = Thread.currentThread();
-        try { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_AUDIO); }
-        catch (SecurityException | IllegalArgumentException ignored) {}
         try {
             while (worker == current) {
                 try {
@@ -197,38 +204,6 @@ final class MicLink {
         return null;
     }
 
-    // Ask for an unprocessed input only when the device advertises it.
-    // A route can still reject that source after a headset change.
-    private AudioRecord startRecorder(boolean music, int bytes) throws IOException {
-        if (music) {
-            AudioManager audio = panel.getSystemService(AudioManager.class);
-            if (audio != null && Boolean.parseBoolean(audio.getProperty(
-                    AudioManager.PROPERTY_SUPPORT_AUDIO_SOURCE_UNPROCESSED))) {
-                try {
-                    return startSource(MediaRecorder.AudioSource.UNPROCESSED, bytes);
-                } catch (IllegalArgumentException | IllegalStateException | UnsupportedOperationException ignored) {
-                    // Retry the standard source while the same foreground request is live.
-                }
-            }
-        }
-        return startSource(MediaRecorder.AudioSource.VOICE_RECOGNITION, bytes);
-    }
-
-    private AudioRecord startSource(int source, int bytes) throws IOException {
-        AudioRecord input = new AudioRecord(source, 48000, AudioFormat.CHANNEL_IN_MONO,
-                AudioFormat.ENCODING_PCM_16BIT, bytes);
-        try {
-            if (worker != Thread.currentThread() || !enabled(panel)) throw new IOException("Mic stopped");
-            input.startRecording();
-            if (input.getRecordingState() != AudioRecord.RECORDSTATE_RECORDING)
-                throw new IllegalStateException("AudioRecord did not start");
-            return input;
-        } catch (IOException | RuntimeException e) {
-            input.release();
-            throw e;
-        }
-    }
-
     private void serveDemand() throws Exception {
         FileDescriptor demand = null, pcm = null;
         AudioRecord recorder = null;
@@ -244,7 +219,6 @@ final class MicLink {
             StructPollfd[] wait = {readable(demand), readable(wake[0])};
             byte[] requests = new byte[65536];
             read(demand, requests); // 丢弃切到后台期间积累的请求。
-            AudioProgress progress = new AudioProgress();
             short[] samples = new short[480];
             int lead = samples.length * 4;
             byte[] data = new byte[lead * 2];
@@ -281,12 +255,14 @@ final class MicLink {
                     fade = 0;
                     int min = AudioRecord.getMinBufferSize(48000, AudioFormat.CHANNEL_IN_MONO,
                             AudioFormat.ENCODING_PCM_16BIT);
-                    boolean music = AudioLink.musicMode(panel);
-                    recorder = startRecorder(music, Math.max(min, 7680));
+                    recorder = new AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, 48000,
+                            AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, Math.max(min, 7680));
                     if (worker != Thread.currentThread() || !enabled(panel)) return;
                     nextCheck = SystemClock.elapsedRealtime() + 100;
-                    if (!music) echo = echoCanceller(recorder);
-                    progress.recording(SystemClock.elapsedRealtime());
+                    recorder.startRecording();
+                    if (recorder.getRecordingState() != AudioRecord.RECORDSTATE_RECORDING)
+                        throw new IOException("AudioRecord did not start");
+                    echo = echoCanceller(recorder);
                 }
                 // 设备暂时没有数据时也要响应失焦和客体停止录音，不能阻塞在 read。
                 int n = recorder.read(samples, 0, samples.length, AudioRecord.READ_NON_BLOCKING);
@@ -298,9 +274,6 @@ final class MicLink {
                     nextCheck = now + 100;
                 }
                 if (n < 0) throw new IOException("AudioRecord read failed: " + n);
-                // A route can vanish without returning ERROR_DEAD_OBJECT.
-                // Reopen only on fresh foreground demand with permission.
-                if (progress.stalled(now, n)) throw new IOException("AudioRecord stalled");
                 if (n == 0) {
                     Thread.sleep(5);
                     continue;
@@ -337,6 +310,7 @@ final class MicLink {
             close(demand);
             if (echo != null) echo.release();
             if (recorder != null) recorder.release();
+            removePipesIfDisabled(panel);
         }
     }
 }

@@ -1,7 +1,6 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <resources>
     <string name="ipa_history">IPA インストール履歴</string>
-    <string name="ipa_history_detail">進行状況、登録結果、ロールバック履歴</string>
     <string name="ipa_status_error">インストール状態を保存できませんでした。</string>
     <string name="ipa_none">この環境ではまだインストール履歴がありません。</string>
     <string name="ipa_note">登録完了は初回起動の成功を保証しません。インストール続行中もこの画面を閉じられます。</string>

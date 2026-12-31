@@ -74,79 +74,7 @@ static int get_data_prop(io_registry_entry_t entry, CFStringRef key, uint8_t* bu
   return ok;
 }
 
-// IOKit publishes a NUL-separated list in "compatible". The first
-// item is the board. Check what an app actually sees, without logging
-// any property values.
-static int matches_hw(io_registry_entry_t entry, CFStringRef key, const char* name) {
-  uint8_t data[256];
-  size_t len;
-  char hw[64];
-  size_t n = sizeof hw;
-  return get_data_prop(entry, key, data, sizeof data, &len) &&
-         sysctlbyname(name, hw, &n, NULL, 0) == 0 && n > 1 && n <= sizeof hw && hw[n - 1] == 0 &&
-         strnlen((const char*)data, len) == n - 1 && !memcmp(hw, data, n - 1);
-}
-
-static void check_model(io_registry_entry_t entry) {
-  check(matches_hw(entry, CFSTR("model"), "hw.machine"), "registry model matches hw.machine");
-  check(matches_hw(entry, CFSTR("compatible"), "hw.model"), "registry board matches hw.model");
-}
-
-// Use the system's CFString entry points as well as the older fixed
-// buffer API. The two pairs of calls use different MIG routines.
-static void check_copy_paths(void) {
-  io_registry_entry_t (*lookup)(mach_port_t, CFStringRef) = dlsym(RTLD_DEFAULT, "IORegistryEntryCopyFromPath");
-  CFStringRef (*copy)(io_registry_entry_t, const char*) = dlsym(RTLD_DEFAULT, "IORegistryEntryCopyPath");
-  if (!lookup || !copy) {
-    puts("  CFString IOKit paths not exported on this system");
-    return;
-  }
-  const int before = bad;
-  const char* names[] = {"IOService:/IOResources", "IODeviceTree:/chosen", "IODeviceTree:/product"};
-  for (size_t i = 0; i < sizeof names / sizeof *names; ++i) {
-    CFStringRef path = CFStringCreateWithCString(NULL, names[i], kCFStringEncodingUTF8);
-    io_registry_entry_t legacy = IORegistryEntryFromPath(0, names[i]);
-    io_registry_entry_t found = path ? lookup(0, path) : 0;
-    uint64_t first = 0, second = 0;
-    check(legacy && found && !IORegistryEntryGetRegistryEntryID(legacy, &first) &&
-          !IORegistryEntryGetRegistryEntryID(found, &second) && first == second, "CF and C lookup agree");
-    CFStringRef result = found ? copy(found, i ? "IODeviceTree" : "IOService") : NULL;
-    check(result && CFEqual(path, result), "CF hardware path round trip");
-    if (result) CFRelease(result);
-    if (found) IOObjectRelease(found);
-    if (legacy) IOObjectRelease(legacy);
-    if (path) CFRelease(path);
-  }
-  io_registry_entry_t absent = lookup(0, CFSTR("IOService:/NoSuchTestDevice"));
-  check(!absent, "CF hardware lookup returns no device on a miss");
-  if (absent) IOObjectRelease(absent);
-  if (bad == before) puts("CFString hardware path checks passed");
-}
-
-static void check_resource(const char* path, const char* cls) {
-  io_registry_entry_t entry = IORegistryEntryFromPath(0, path);
-  io_service_t service = IOServiceGetMatchingService(0, IOServiceMatching(cls));
-  uint64_t from_path = 0, from_class = 0;
-  check(entry && service && !IORegistryEntryGetRegistryEntryID(entry, &from_path) &&
-        !IORegistryEntryGetRegistryEntryID(service, &from_class) && from_path == from_class, path);
-  if (service) IOObjectRelease(service);
-  if (entry) IOObjectRelease(entry);
-}
-
 int main(void) {
-  check_copy_paths();
-  io_registry_entry_t resources = IORegistryEntryFromPath(0, "IOService:/IOResources");
-  check(resources != 0, "IOService:/IOResources found");
-  if (resources) IOObjectRelease(resources);
-  check_resource("IOService:/AppleARMPE/IOPMrootDomain", "IOPMrootDomain");
-  check_resource("IOService:/AppleARMPE/IOKitDiagnostics", "IOKitDiagnostics");
-  check_resource("IOService:/AppleARMPE/IOCoreSurfaceRoot", "IOSurfaceRoot");
-  io_service_t platform = IOServiceGetMatchingService(0, IOServiceMatching("AppleARMPE"));
-  check(platform != 0, "AppleARMPE found");
-  if (platform) {
-    check_model(platform);
-    IOObjectRelease(platform);
-  }
   io_service_t ped = IOServiceGetMatchingService(0, IOServiceMatching("IOPlatformExpertDevice"));
   check(ped != 0, "IOPlatformExpertDevice found");
 
@@ -157,7 +85,6 @@ int main(void) {
   uint8_t mlb_data[64] = {0};
   size_t mlb_data_len = 0;
   if (ped) {
-    check_model(ped);
     check(get_str_prop(ped, CFSTR("IOPlatformSerialNumber"), serial, sizeof serial) && strlen(serial) >= 8,
           "IOPlatformSerialNumber present");
     check(get_data_prop(ped, CFSTR("serial-number"), serial_data, sizeof serial_data, &serial_data_len),

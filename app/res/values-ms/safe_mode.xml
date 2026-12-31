@@ -4,5 +4,4 @@
     <string name="safe_detail">Simpan kerja anda dahulu. But ini menggunakan pemaparan CPU, melangkau persediaan kamera dan mengabaikan argumen kernel tersuai serta arahan permulaan. Mulakan semula yang seterusnya akan menggunakan tetapan biasa anda.</string>
     <string name="safe_failed">Tidak dapat memulakan mod selamat.</string>
     <string name="safe_setup">Selesaikan persediaan iDroid sebelum memulakan dalam mod selamat.</string>
-    <string name="safe_startup_loop">iOS dimulakan semula dua kali sebelum Skrin Utama muncul. Cuba mod selamat dalam Tetapan → Peranti.</string>
 </resources>

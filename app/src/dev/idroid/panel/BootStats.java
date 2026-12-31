@@ -8,42 +8,7 @@ final class BootStats {
     long launched = -1, connected = -1, ready = -1, first = -1, last = -1;
     long sampled = -1, fps = -1;
     int displayHz;
-    private int readings, memoryCaps, saverReadings, peakThermal, lastLayerHz;
-    private int forecasts, forecastCaps, peakForecast;
-    private long lowestAvailable = Long.MAX_VALUE;
-
-    // Aggregate only foreground phone readings for this boot. The current
-    // memory level in Settings can be very different after leaving an app.
-    synchronized void resources(long available, boolean memoryCap, boolean saver, int thermal, int layerHz,
-                                float forecast, boolean forecastCap) {
-        if (available < 0 || ended()) return;
-        readings++;
-        lowestAvailable = Math.min(lowestAvailable, available);
-        if (memoryCap) memoryCaps++;
-        if (saver) saverReadings++;
-        peakThermal = Math.max(peakThermal, thermal);
-        lastLayerHz = layerHz;
-        if (Float.isFinite(forecast) && forecast >= 0) {
-            forecasts++;
-            peakForecast = Math.max(peakForecast, Math.round(100 * forecast));
-        }
-        if (forecastCap) forecastCaps++;
-    }
-
-    synchronized String resourceReport() {
-        if (readings == 0) return "no foreground readings";
-        return "samples=" + readings + ", min available=" + (lowestAvailable >> 20)
-                + " MiB, RAM limited=" + memoryCaps + ", power saver=" + saverReadings
-                + ", peak Android thermal status=" + peakThermal
-                + (forecasts == 0 ? "" : ", 10 s thermal forecasts=" + forecasts
-                    + ", peak=" + peakForecast + "% of severe, forecast limited=" + forecastCaps)
-                + ", last layer request=" + (lastLayerHz > 0 ? lastLayerHz + " Hz" : "unknown");
-    }
-    boolean failed, gpu, serviceGpu, cpuCompositor;
-
-    synchronized boolean usesCpuCompositor() {
-        return launched >= 0 && cpuCompositor && !ended();
-    }
+    boolean failed, gpu, serviceGpu;
     Process child;
 
     // A long boot is a reason to offer help, never to decide the guest has hung.
@@ -138,7 +103,7 @@ final class BootStats {
         return enabled && i == args.size();
     }
 
-    /** Keep developer arguments intact while excluding iPhone-only flags on other guests. */
+    /** Keep developer arguments intact while excluding package flags on guests without bootstrap support. */
     static java.util.List<String> withoutPhonePackageFlags(java.util.List<String> args) {
         java.util.List<String> result = new java.util.ArrayList<>();
         for (int i = 0; i < args.size(); ) {
@@ -234,43 +199,18 @@ final class BootStats {
 
     // ikernel takes options up to the guest executable (kernel/main.cpp), each taking the
     // width optionWidth gives.
-    static boolean requestsTweaks(java.util.List<String> command) {
-        // Match ikernel's two opt-ins, including custom boots. A value
-        // or an argument of the guest executable cannot enable either.
-        boolean packages = false, tweaks = false;
-        for (int i = 1; i < command.size(); ) {
-            String option = command.get(i);
-            if (!option.startsWith("-") || "--".equals(option)) break;
-            if ("--packages".equals(option)) packages = true;
-            if ("--tweaks".equals(option)) tweaks = true;
-            i += optionWidth(option);
-        }
-        return packages && tweaks;
-    }
-
     static boolean requestsGpu(java.util.List<String> command) {
-        return requestsGpu(command, null);
-    }
-
-    // The apps can have a GPU while backboardd combines their layers on
-    // the CPU. Match gpu::kept_from, including the two 16-entry lists.
-    static boolean requestsGpu(java.util.List<String> command, String program) {
-        boolean gpu = false, allowed = false;
-        int only = 0, excluded = 0;
+        boolean gpu = false;
         for (int i = 1; i < command.size(); ) {
             String option = command.get(i++);
-            if (!option.startsWith("-") || "--".equals(option)) break;
+            if (!option.startsWith("-")) break;
             int width = optionWidth(option);
             if (width == 1) continue;
             if (i + width - 1 > command.size()) break;
             if (width == 2 && "--gpu".equals(option)) gpu = !command.get(i).isEmpty();
-            if (program != null && "--gpu-only".equals(option) && only++ < 16)
-                allowed |= program.equals(command.get(i));
-            if (program != null && "--gpu-not".equals(option) && excluded++ < 16 && program.equals(command.get(i)))
-                return false;
             i += width - 1;
         }
-        return gpu && (only == 0 || allowed);
+        return gpu;
     }
 
     /** Last --dynamic-island mode in extra ikernel arguments, or null when not overridden. */

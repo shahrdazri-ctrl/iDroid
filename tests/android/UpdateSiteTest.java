@@ -53,6 +53,9 @@ public class UpdateSiteTest {
 
         // Addresses by the workflow's naming, each an APK that can be asked for.
         String site = "https://github.com/shahrdazri-ctrl/iDroid/releases/";
+        if (!UpdateSite.asset("s23-lab-2327").equals(site + "download/s23-lab-2327/S23-Lab-2327.apk")
+                || !"0.0.2327".equals(UpdateSite.versionOfTag("s23-lab-2327")))
+            throw new AssertionError("S23 Lab release");
         if (!UpdateSite.asset("v0.9").equals(site + "download/v0.9/iDroid-v0.9.apk"))
             throw new AssertionError(UpdateSite.asset("v0.9"));
         if (!UpdateSite.asset(UpdateSite.BETA_TAG).equals(site + "download/beta/iDroid-beta.apk"))

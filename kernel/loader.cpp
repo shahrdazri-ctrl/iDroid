@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "loader.h"
+#include "loaderbounds.h"
 #include "identity.h"
 #include "isa_compat.h"
 
@@ -1196,7 +1197,7 @@ const char* shared_cache_dir() {
     char guest[path::kMax], host[path::kMax];
     int glen = snprintf(guest, sizeof guest, "%s/dyld_shared_cache_arm64e", d);
     if (glen < 0 || static_cast<size_t>(glen) >= sizeof guest) continue;
-    if (path::resolve(guest, true, host) == 0 && access(host, R_OK) == 0) return found = d;
+    if (path::resolve_real(guest, true, host) == 0 && access(host, R_OK) == 0) return found = d;
   }
   return found = kDirs[0];
 }
@@ -1213,7 +1214,8 @@ void map_shared_cache(const char* guest_dir) {
   g_nexec_maps = 0;
   snprintf(g_cache_dir, sizeof g_cache_dir, "%s", guest_dir);
   char host[path::kMax];
-  if (path::resolve(guest_dir, true, host) != 0) fatal("cache dir %s", guest_dir);
+  // Every process has the guest's cache mapped, whatever root chroot(2) gave it.
+  if (path::resolve_real(guest_dir, true, host) != 0) fatal("cache dir %s", guest_dir);
   DIR* d = opendir(host);
   if (!d) fatal("cache dir %s: %s", host, strerror(errno));
   char main_path[path::kMax];
@@ -1500,7 +1502,11 @@ static void flush_word(uint32_t* word) {
 static int map_macho(const char* guest_path, uint32_t filetype, Image* out) {
   *out = Image{};
   char host[path::kMax], canonical[path::kMax];
-  if (int e = path::resolve(guest_path, true, host, canonical)) return e;
+  // The executable is one this kernel resolved; the dynamic linker is looked up from the
+  // process's root, as XNU does.
+  constexpr uint32_t kDylinker = 7;
+  if (int e = filetype == kDylinker ? path::resolve(guest_path, true, host, canonical)
+                                    : path::resolve_real(guest_path, true, host, canonical)) return e;
   trap::VolumeAccess opening(host);
   if (!opening) return darwin::EBUSY_;
   int fd = open(host, O_RDONLY | O_CLOEXEC);
@@ -1533,6 +1539,10 @@ static int map_macho(const char* guest_path, uint32_t filetype, Image* out) {
   for (uint32_t i = 0, off = 0; i < ncmds; ++i) {
     uint32_t cmd, size = macho::command_at(cmds, sizeofcmds, off, &cmd);
     if (!size) { close(fd); return 8; }
+    // LC_UUID (mach-o/loader.h): the selected slice's uuid_command is a
+    // load_command followed by 16 opaque bytes, independent of the slide.
+    if (cmd == 0x1b && size == 8 + sizeof out->uuid)
+      memcpy(out->uuid, cmds + off + 8, sizeof out->uuid);
     if (cmd == macho::kEncryptionInfo || cmd == macho::kEncryptionInfo64) {
       uint32_t at = 0, len = 0;
       if (int e = macho::encrypted_errno(cmds + off, size, &at, &len)) {
@@ -1548,7 +1558,6 @@ static int map_macho(const char* guest_path, uint32_t filetype, Image* out) {
   }
   uint64_t mh = 0, entry = 0;
   uint32_t platform = 2;
-  uint8_t uuid[16] = {};
   uint8_t cdhash[20] = {};
   bool has_cdhash = false;
   const long host_page = sysconf(_SC_PAGESIZE);
@@ -1619,8 +1628,6 @@ static int map_macho(const char* guest_path, uint32_t filetype, Image* out) {
     if (cmd == 0x32 /* LC_BUILD_VERSION */ && size >= 12) {
       platform = rd<uint32_t>(cmds + off + 8);
     }
-    if (cmd == 0x1b /* LC_UUID, mach-o/loader.h */ && size == 24)
-      memcpy(uuid, cmds + off + 8, sizeof uuid);
     if (filetype == 2 && cmd == 0x1d /* LC_CODE_SIGNATURE */ && size >= 16) {
       const uint32_t dataoff = rd<uint32_t>(cmds + off + 8);
       const uint32_t datasize = rd<uint32_t>(cmds + off + 12);
@@ -1644,7 +1651,7 @@ static int map_macho(const char* guest_path, uint32_t filetype, Image* out) {
         if (!vm::range_in_guest(vmaddr, vmsize)) { close(fd); return 8; }
         uint64_t mapped = 0;
         if (filesize) {
-          if (base && (fileoff > limit || filesize > limit - fileoff)) { close(fd); return 8; }
+          if (!segment_in_file(fileoff, filesize, limit)) { close(fd); return 8; }
           mapped = (filesize + host_page - 1) & ~(host_page - 1);
           int prot = to_host_prot(initprot) | (initprot ? PROT_READ : 0);
           void* r = mmap(reinterpret_cast<void*>(vmaddr), mapped, prot | PROT_WRITE,
@@ -1730,7 +1737,6 @@ static int map_macho(const char* guest_path, uint32_t filetype, Image* out) {
   out->mh = mh;
   out->entry = entry;
   out->platform = platform;
-  memcpy(out->uuid, uuid, sizeof uuid);
   out->has_cdhash = has_cdhash;
   if (has_cdhash) memcpy(out->cdhash, cdhash, sizeof cdhash);
   else memset(out->cdhash, 0, sizeof out->cdhash);
@@ -1739,6 +1745,12 @@ static int map_macho(const char* guest_path, uint32_t filetype, Image* out) {
   register_file(dev, st.st_ino, canonical);
   out->dev = dev;
   out->ino = st.st_ino;
+  // Only the main image can opt into low mappings. Keep the normal segment
+  // mapping threshold throughout loading, including the PIE slide above.
+  if (filetype == 2 && identity::mac()) {
+    if (uint64_t size = macho::small_mac_pagezero(header, cmds, limit, vm::kPage, vm::kGuestLo))
+      vm::set_pagezero(size);
+  }
   return 0;
 }
 
@@ -1892,8 +1904,10 @@ uint64_t build_stack(const Image& exe, const char* guest_path, int argc, const c
   // _dyld_get_image_name(i) against NSBundle.mainBundle.bundlePath (which is canonicalized);
   // passing /var/... caused every app-bundle image to miss the prefix check.
   char host[path::kMax], canonical[path::kMax];
-  const char* exe_path =
-      path::resolve(guest_path, true, host, canonical) == 0 ? canonical : guest_path;
+  if (path::resolve_real(guest_path, true, host, canonical) != 0)
+    snprintf(canonical, sizeof canonical, "%s", guest_path);
+  path::to_process_name(canonical);
+  const char* exe_path = canonical;
   char exec_apple[path::kMax + 32];
   snprintf(exec_apple, sizeof exec_apple, "executable_path=%s", exe_path);
   char apple[12][160];

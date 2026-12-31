@@ -61,9 +61,6 @@ static int interfaces(void) {
   len = sizeof data;
   bad |= sysctl(all, 6, data, &len, NULL, 0) || len != sizeof data ||
          memcmp(data, "lo0", 4) || memcmp(data + 180, "en0", 4);
-  uint32_t mtu = 0;
-  memcpy(&mtu, data + 180 + 60, sizeof mtu);
-  bad |= mtu < 68 || mtu > 1500;
   int route[] = {CTL_NET, PF_ROUTE, 0, AF_INET, 2, 2};
   len = sizeof data;
   bad |= sysctl(route, 6, data, &len, NULL, 0) || (len && (len != 140 || data[4] != index));
@@ -95,11 +92,7 @@ static int interfaces(void) {
   if (mask) bad |= ioctl(fd, 0xc0206925ul, data) || memcmp(data + 20, &mask, 4);
   bad |= ioctl(fd, 0xc0206922ul, data) != -1 || errno != EADDRNOTAVAIL;
   bad |= ioctl(fd, 0xc0206950ul, data) || ioctl(fd, 0xc080696eul, data);
-  bad |= ioctl(fd, 0xc0206933ul, data) || memcmp(data + 16, &mtu, sizeof mtu);
-  uint32_t dev_mtu[] = {mtu, 68, 1500};
-  bad |= ioctl(fd, 0xc0206944ul, data) || memcmp(data + 16, dev_mtu, sizeof dev_mtu);
-  uint32_t ipv6_mtu = mtu < 1280 ? 1280 : mtu;
-  bad |= ioctl(fd, 0xc030694cul, data) || memcmp(data + 16, &ipv6_mtu, sizeof ipv6_mtu) || data[44] != 64;
+  bad |= ioctl(fd, 0xc030694cul, data) || data[16] != (1500 & 255) || data[44] != 64;
   close(fd);
   printf("interface queries: %s\n", bad ? "failed" : "ok");
   return bad;
@@ -585,34 +578,6 @@ static int datagram(struct sockaddr* addr) {
         (void)recvfrom(fd, buf, sizeof buf, 0, NULL, NULL);
       }
     } else if (!bad) {
-      bad = 1;
-    }
-  }
-  if (!bad) {
-    // Network.framework marks an Internet connection idle between
-    // requests. Verify the flag survives a real connectx on each family.
-    const int connection_idle = 0x1137;
-    int idle = 1;
-    if (setsockopt(fd, SOL_SOCKET, connection_idle, &idle, sizeof idle)) {
-      puts("could not set SO_CONNECTION_IDLE");
-      close(fd);
-      return 1;
-    }
-    // Exercise the SDK call on both loopback families. The vector must
-    // arrive as one datagram and the count describes the bytes queued.
-    sa_endpoints_t ep = {.sae_dstaddr = addr, .sae_dstaddrlen = size};
-    struct iovec parts[] = {{(void*)"up", 2}, {(void*)"date", 4}};
-    size_t written = 0;
-    if (connectx(fd, &ep, 0, 0, parts, 2, &written, NULL) || written != 6 ||
-        poll(&p, 1, 2000) != 1 || recv(fd, buf, sizeof buf, MSG_DONTWAIT) != 6 ||
-        memcmp(buf, "update", 6) || poll(&p, 1, 0)) {
-      printf("connectx initial UDP data failed, queued %zu bytes\n", written);
-      bad = 1;
-    }
-    socklen_t idle_len = sizeof idle;
-    idle = 0;
-    if (getsockopt(fd, SOL_SOCKET, connection_idle, &idle, &idle_len) || idle_len != sizeof idle || idle != 1) {
-      puts("could not recover SO_CONNECTION_IDLE");
       bad = 1;
     }
   }

@@ -37,7 +37,8 @@
 //   a display colour matrix: u32 'IDCX', u32 sequence, two zero words, then nine
 //     row-major f32 coefficients acting on linear RGB. Sent to opted-in clients.
 // Client to server, 20 bytes each but 'IDDM', 'IDKB', 'IDMD', 'IDMR', 'IDGD', 'IDGT' and 'IDGP':
-//   a touch change: u32 'IDTC', u32 finger, u32 phase (0 down, 1 move, 2 up, 3 cancel), f32 x,
+//   a touch change: u32 'IDTC', u32 finger, u32 phase (0 down, 1 move, 2 up, 3 cancel,
+//   4 visionOS hover without a contact), f32 x,
 //     f32 y (0..1 across the panel, origin top left);
 //   a relative trackpad contact: 'IDTP', same fields as 'IDTC', normalized across the trackpad;
 //   when the touch, keyboard, mouse, gamepad and sensor samples that follow happened: u32 'IDTM', u64
@@ -90,11 +91,9 @@
 //     f32 heading_deg ([0, 360)), f32 heading_accuracy_deg (-1 if invalid),
 //     u32 cal_flags (bits 0..7 calibration level 0..5; bit 8 / 0x100 gyro sample valid,
 //     setting gyroCalibration bit 9 in CompassMotionReport::status only when true);
-//   display policy: u32 'IDNP', u32 omit GPU pictures, u32 suppress boosts, then
-//     u32 temporary frame pacing ceiling (30/60 or 0) and a zero word. The app sets
-//     the first flag when the display link delivers GPU pictures, the second under
-//     a refresh cap. Touch policy is per connection. Only persistent display
-//     clients (IDCU/IDCO) vote on pacing and cold launch acceleration;
+//   which pictures it takes: u32 'IDNP', u32 1, then zeros: none that the GPU's host shows
+//     itself (the display link, kernel/display_link.h), which the app that shows those has
+//     no use for. With u32 0, every picture again;
 //   hardware cursor layer opt-in: u32 'IDCU', u32 enable (1: send 'IDCB'/'IDCP' cursor
 //     packets to this client, 0: omit them), then zeros. Clients that never send 'IDCU'
 //     do not receive cursor packets;
@@ -154,7 +153,6 @@ inline constexpr int kDefaultPort = 27042;
 extern int g_port;        // --panel-port; 0: no socket
 extern const char* g_panel_socket;  // --panel-socket: the panel's Unix socket, or nullptr
 extern const char* g_audio_socket;  // --audio-socket: the speaker's Unix socket, or nullptr
-int pacing_hz();  // current swap budget, leaving the boot display identity unchanged
 extern int g_refresh_hz;  // --refresh: the panel's refresh rate
 
 // The host's sensors, by their number in 'IDSR' and 'IDSN'. The ambient light sensor's samples
@@ -204,7 +202,6 @@ struct Input {
   float azimuth;   // stylus azimuth angle in radians (0..2*pi, 0 = +X right, pi/2 = +Y down)
   float motion[18];  // device motion [0..9], gamepad/mouse axes, or compass motion [0..17]
   uint64_t time_ns;  // host monotonic clock (0: now)
-  bool limit_boost;  // this connection requested no first-touch placement
 };
 using InputSink = void (*)(const Input&);
 
@@ -289,6 +286,7 @@ struct Picture {
   uint32_t width, height;
   uint64_t bytes_per_row;
   bool rgba16f;
+  bool bgr10xr = false;  // 10-bit extended-range BGR in 32 bits (MTLPixelFormatBGR10_XR)
 };
 inline constexpr int kMaxFps = 60;
 // Nominal-deadline scanout pacer: advances `next_scan_us` by the full refresh period while
@@ -319,6 +317,10 @@ struct ScanPacer {
   }
 };
 void set_scanout(bool (*lock)(Picture*), void (*unlock)());
+// Before fork, when the compositor and input service run in different processes.
+// The input service owns the socket. The compositor forwards changes for
+// copied frames and settled screenshots, preserving per-client IDNP choices.
+void share_scanout(bool (*lock)(Picture*), void (*unlock)());
 // The picture changed. `shown_by_host`: the GPU's host shows this one itself, so only a client
 // that takes those too reads it.
 void changed(bool shown_by_host = false);

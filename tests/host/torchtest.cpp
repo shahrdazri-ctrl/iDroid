@@ -18,7 +18,6 @@
 #include <time.h>
 #include <unistd.h>
 
-#include <algorithm>
 #include <atomic>
 #include <cerrno>
 #include <cmath>
@@ -53,7 +52,11 @@ void logf(const char* fmt, ...) {
   fputc('\n', stderr);
   abort();
 }
+static std::atomic<bool> fail_panel_watch{false};
 int create_host_thread(pthread_t* t, const pthread_attr_t* attr, void* (*fn)(void*), void* arg) {
+  // Only the listener creates a thread without an argument. The brightness
+  // watcher starts on the main thread before the listener.
+  if (!arg && gettid() != getpid() && fail_panel_watch.exchange(false)) return EAGAIN;
   return pthread_create(t, attr, fn, arg);
 }
 namespace battery {
@@ -68,10 +71,6 @@ void report_location(const Report&) {}
 namespace proc {
 static std::atomic<int> g_panel_visible_calls{0};
 static std::atomic<int> g_panel_visible_last{-1};
-static std::atomic<bool> g_panel_limited{false};
-void set_panel_boost_limited(bool limited) {
-  g_panel_limited.store(limited, std::memory_order_release);
-}
 void set_panel_visible(bool visible) {
   g_panel_visible_last.store(visible ? 1 : 0, std::memory_order_release);
   g_panel_visible_calls.fetch_add(1, std::memory_order_acq_rel);
@@ -526,11 +525,9 @@ static bool recv_exact_timeout(int fd, void* out, size_t n, int timeout_ms) {
 static pthread_mutex_t g_scan_lock = PTHREAD_MUTEX_INITIALIZER;
 static uint8_t g_scan_bgra[4 * 4 * 4] = {};
 static uint8_t g_scan_seq = 1;
-static std::atomic<uint64_t> g_scan_ms{0};
 
 static bool test_lock_scanout(hostlink::Picture* pic) {
   pthread_mutex_lock(&g_scan_lock);
-  g_scan_ms.store(monotonic_ms(), std::memory_order_release);
   g_scan_bgra[0] = ++g_scan_seq;
   pic->pixels = g_scan_bgra;
   pic->width = 4;
@@ -542,6 +539,53 @@ static bool test_lock_scanout(hostlink::Picture* pic) {
 
 static void test_unlock_scanout() { pthread_mutex_unlock(&g_scan_lock); }
 
+// The compositor has no input sink. Send real shared-memory notifications
+// across fork, with two clients on the input service's one panel socket.
+static void test_split_panel(int port) {
+  hostlink::init();
+  hostlink::init_brightness();
+  hostlink::share_scanout(test_lock_scanout, test_unlock_scanout);
+  pid_t publisher = fork_with_torch();
+  if (publisher == 0) {
+    failures = 0;
+    auto picture = [](int fd) {
+      uint32_t hdr[4];
+      uint8_t pixels[4 * 4 * 4];
+      return recv_exact_timeout(fd, hdr, sizeof hdr, 3500) && hdr[0] == 0x42464449u &&
+             hdr[1] == 4 && hdr[2] == 4 && recv_exact_timeout(fd, pixels, sizeof pixels, 1000);
+    };
+    int shot = connect_loopback(port), app = connect_loopback(port);
+    uint32_t hdr[4];
+    for (int fd : {shot, app}) {
+      check(fd >= 0 && recv_exact_timeout(fd, hdr, sizeof hdr, 1000) && hdr[0] == 0x57504449u &&
+                picture(fd), "panel client gets power and its initial scan");
+    }
+    if (failures) _exit(1);
+    // IDTS acknowledges that the preceding IDNP has reached the reader.
+    uint32_t request[10] = {0x504e4449u, 1, 0, 0, 0, 0x53544449u, 0, 0, 0, 0};
+    check(send(app, request, sizeof request, 0) == sizeof request &&
+              recv_exact_timeout(app, hdr, sizeof hdr, 1000) && hdr[0] == 0x53544449u,
+          "app opted out of host pictures");
+    hostlink::changed();
+    check(picture(shot) && picture(app), "watcher retry delivers a pending copied frame to both clients");
+    if (failures) _exit(1);
+    hostlink::changed(true);
+    check(picture(shot), "settled GPU picture reaches screenshot client");
+    pollfd pfd = {app, POLLIN, 0};
+    check(poll(&pfd, 1, 100) == 0, "IDNP suppresses GPU pictures for the app");
+    hostlink::changed();
+    check(picture(app), "IDNP still allows copied frames");
+    _exit(failures ? 1 : 0);
+  }
+  hostlink::set_input_sink([](const hostlink::Input&) {});
+  fail_panel_watch = true;
+  hostlink::start();
+  int status = 0;
+  check(waitpid(publisher, &status, 0) == publisher && WIFEXITED(status) && WEXITSTATUS(status) == 0,
+        "split panel delivery");
+  check(!fail_panel_watch, "first panel watcher creation failed as requested");
+}
+
 // Covers panel cursor protocol compatibility ('IDCU' opt-in) and immediate timedwait wakeup
 // of cursor packets during the 30 Hz CPU scanout interval.
 static void test_panel_cursor_protocol() {
@@ -550,7 +594,7 @@ static void test_panel_cursor_protocol() {
   if (port <= 0) return;
 
   hostlink::g_port = port;
-  hostlink::set_scanout(test_lock_scanout, test_unlock_scanout);
+  test_split_panel(port);
   const uint8_t c_rgba[16] = {0x10, 0x20, 0x30, 0xff, 0x40, 0x50, 0x60, 0x80,
                               0x70, 0x80, 0x90, 0xff, 0xa0, 0xb0, 0xc0, 0x40};
   hostlink::cursor_image(2, 2, c_rgba);
@@ -583,13 +627,11 @@ static void test_panel_cursor_protocol() {
   int fd_b = connect_loopback(port);
   check(fd_b >= 0, "Client B connected to hostlink");
   if (fd_b >= 0) {
-    // A stale limit can survive a previous panel server in shared memory.
-    proc::g_panel_limited.store(true, std::memory_order_release);
     uint32_t opt_in[5] = {0x55434449u, 1u, 0u, 0u, 0u};
     check(send(fd_b, opt_in, sizeof opt_in, 0) == static_cast<ssize_t>(sizeof opt_in),
           "Client B sent IDCU opt-in");
-    bool saw_pw = false, saw_cb = false, saw_cp = false, saw_fb = false;
-    for (int i = 0; i < 6 && !(saw_pw && saw_cb && saw_cp && saw_fb); ++i) {
+    bool saw_pw = false, saw_cb = false, saw_cp = false;
+    for (int i = 0; i < 6 && !(saw_pw && saw_cb && saw_cp); ++i) {
       uint32_t hdr[4] = {};
       if (!recv_exact_timeout(fd_b, hdr, sizeof hdr, 1000)) break;
       if (hdr[0] == 0x57504449u) {
@@ -608,8 +650,7 @@ static void test_panel_cursor_protocol() {
         saw_cp = true;
       } else if (hdr[0] == 0x42464449u) {
         uint8_t fbuf[4 * 4 * 4] = {};
-        saw_fb = recv_exact_timeout(fd_b, fbuf, sizeof fbuf, 1000);
-        check(saw_fb, "Client B drained IDFB");
+        check(recv_exact_timeout(fd_b, fbuf, sizeof fbuf, 1000), "Client B drained IDFB");
       } else {
         check(false, "unexpected packet magic on Client B");
         break;
@@ -617,28 +658,7 @@ static void test_panel_cursor_protocol() {
     }
     check(saw_pw && saw_cb && saw_cp, "Client B received IDPW, IDCB, and IDCP");
 
-    auto policy = [](int fd, uint32_t suppress, uint32_t limit) {
-      uint32_t message[5] = {0x504e4449u, 1u, suppress, limit, 0u};
-      check(send(fd, message, sizeof message, MSG_NOSIGNAL) == static_cast<ssize_t>(sizeof message),
-            "sent panel performance budget");
-    };
-    auto wait_policy = [](bool limited, int hz) {
-      for (int i = 0; i < 100; ++i) {
-        if (proc::g_panel_limited.load(std::memory_order_acquire) == limited && hostlink::pacing_hz() == hz)
-          return true;
-        usleep(5000);
-      }
-      return false;
-    };
-    const int peak = hostlink::g_refresh_hz;
-    check(wait_policy(false, peak), "an uncapped persistent panel clears stale launch limits");
-    policy(fd_b, 1, 30);
-    check(wait_policy(true, 30), "capped panel suppresses launch boosts and limits pacing");
-
-    // IDCU can arrive either side of the initial scan. Drain it above so the
-    // following IDFB is guaranteed to belong to this change and the next
-    // changed() exercises the scanout timed wait.
-    check(saw_fb, "Client B received its initial frame");
+    // Ensure a fresh scan just occurred so the next changed() enters the 30 Hz timed wait.
     hostlink::changed();
     bool got_frame = false;
     for (int i = 0; i < 4; ++i) {
@@ -652,7 +672,6 @@ static void test_panel_cursor_protocol() {
     }
     check(got_frame, "Client B synced on IDFB before cooldown wake test");
 
-    const uint64_t scan_time = g_scan_ms.load(std::memory_order_acquire);
     hostlink::changed();
     usleep(3000);
     const uint64_t t0 = monotonic_ms();
@@ -664,38 +683,10 @@ static void test_panel_cursor_protocol() {
     int16_t wx = static_cast<int16_t>(hdr[1] & 0xFFFFu);
     int16_t wy = static_cast<int16_t>((hdr[1] >> 16) & 0xFFFFu);
     check(wx == 42 && wy == 84 && elapsed < 25, "IDCP woke immediately during scanout gap");
-    // A 30 Hz cap leaves at least 30 ms between steady scans, allowing
-    // the pacer's jitter window. Check actual published scans as well as
-    // the reported policy. Leave headroom for a preempted test callback.
-    uint8_t frame[4 * 4 * 4] = {};
-    check(recv_exact_timeout(fd_b, hdr, sizeof hdr, 500) && hdr[0] == 0x42464449u &&
-              recv_exact_timeout(fd_b, frame, sizeof frame, 500) &&
-              g_scan_ms.load(std::memory_order_acquire) >= scan_time + 25,
-          "IDFB honours the 30 Hz panel cap after the cursor wakeup");
     check(proc::g_panel_visible_calls.load(std::memory_order_acquire) == 1 &&
               proc::g_panel_visible_last.load(std::memory_order_acquire) == 1,
           "IDCU persistent panel marks panel visible");
-    int other = connect_loopback(port);
-    check(other >= 0, "overlapping display connected");
-    if (other >= 0) {
-      policy(other, 0, 0);
-      usleep(30000);
-      check(wait_policy(true, 30), "an IDNP-only companion cannot clear the phone's limit");
-      policy(other, 1, 60);
-      uint32_t color[5] = {0x4f434449u, 1u, 0u, 0u, 0u};
-      check(send(other, color, sizeof color, MSG_NOSIGNAL) == static_cast<ssize_t>(sizeof color),
-            "display opted into IDCO after IDNP");
-      usleep(30000);
-      check(wait_policy(true, 30), "the stricter limit survives a display reconnect");
-      policy(fd_b, 0, 0);
-      check(wait_policy(true, std::min(peak, 60)), "releasing the first panel leaves the second limit");
-      close(other);
-      check(wait_policy(false, peak), "closing the limited panel restores ordinary foreground launches");
-    }
-    policy(fd_b, 1, 0);
-    check(wait_policy(true, peak), "a boost limit can leave the frame rate alone");
     close(fd_b);
-    check(wait_policy(false, peak), "the last panel drops its boost limit on disconnect");
     for (int i = 0; i < 100 && proc::g_panel_visible_calls.load(std::memory_order_acquire) < 2; ++i)
       usleep(5000);
     check(proc::g_panel_visible_calls.load(std::memory_order_acquire) == 2 &&

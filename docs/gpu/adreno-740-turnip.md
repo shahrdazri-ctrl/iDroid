@@ -51,7 +51,7 @@ also lists the Japanese Galaxy S23 Ultra as SC-52D and SCG20 in both the
 model and device columns. The same rule covers those two exact names.
 The system driver remains available if Turnip fails. The last successful driver is
 remembered in `files/gpu-driver` until the package, driver mode or Android build changes.
-Explicit driver settings take precedence. See the [Galaxy S23 Ultra test plan](../sideload-testing.md#galaxy-s23-ultra-release-plan).
+Explicit driver settings take precedence.
 
 ## Built without Mesa's Android extension filter
 

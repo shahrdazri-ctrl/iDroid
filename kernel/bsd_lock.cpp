@@ -7,13 +7,16 @@
 #include "bsd_lock.h"
 
 #include <fcntl.h>
+#include <sys/syscall.h>
 #include <time.h>
 
 #include <cerrno>
 #include <cstring>
 
 #include "darwin.h"
+#include "open_guard.h"
 #include "proc.h"
+#include "pthread_cancel.h"
 #include "threads.h"
 
 namespace idroid::trap {
@@ -41,6 +44,10 @@ Sys do_fcntl_lock(int fd, int cmd, uint64_t arg) {
   lf.l_pid = 0;
   int lcmd = cmd == 7 ? F_GETLK64 : cmd == 8 ? F_SETLK64 : cmd == 9 ? F_SETLKW64
            : cmd == 90 ? F_OFD_SETLK : cmd == 91 ? F_OFD_SETLKW : F_OFD_GETLK;
+  if ((cmd == 8 || cmd == 9 || cmd == 10) && lf.l_type != F_UNLCK) {
+    Hold guard(g_open_lock);
+    g_record_locked = true;
+  }
   if (cmd == 10 || cmd == 93) {
     // struct flocktimeout: the flock, then a timespec. Linux has no timed lock wait:
     // cap each sleep at 5 ms and count actual elapsed time since the first conflict.
@@ -65,14 +72,26 @@ Sys do_fcntl_lock(int fd, int cmd, uint64_t arg) {
       int nr;
       {
         threads::BlockingGuard bg;
-        nr = nanosleep(&delay, nullptr);
+        nr = pthread_cancel::use_cancel_syscall()
+                 ? static_cast<int>(pthread_cancel::raw_or_cancel(
+                       SYS_nanosleep, reinterpret_cast<long>(&delay), 0))
+                 : nanosleep(&delay, nullptr);
       }
-      if (nr < 0 && errno != EINTR) return Sys::fail(d::err(errno));
+      if (nr < 0) {
+        if (errno != EINTR) return Sys::fail(d::err(errno));
+        if (pthread_cancel::should_cancel_active(pthread_cancel::t_active_cancel_flags))
+          return Sys::fail(d::EINTR_);
+      }
     }
   }
   {
-    threads::BlockingGuard bg(lcmd == F_SETLKW64 || lcmd == F_OFD_SETLKW);
-    if (fcntl(fd, lcmd, &lf) != 0) return Sys::fail(d::err(errno));
+    const bool blocking = lcmd == F_SETLKW64 || lcmd == F_OFD_SETLKW;
+    threads::BlockingGuard bg(blocking);
+    int r = (blocking && pthread_cancel::use_cancel_syscall())
+                ? static_cast<int>(pthread_cancel::raw_or_cancel(
+                      SYS_fcntl, fd, lcmd, reinterpret_cast<long>(&lf)))
+                : fcntl(fd, lcmd, &lf);
+    if (r != 0) return Sys::fail(d::err(errno));
   }
   if (cmd == 7 || cmd == 92) {
     df.type = lf.l_type == F_RDLCK ? 1 : lf.l_type == F_WRLCK ? 3 : 2;
