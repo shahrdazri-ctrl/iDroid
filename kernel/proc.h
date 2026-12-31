@@ -6,6 +6,9 @@
 #include <cstddef>
 #include <cstdint>
 
+#include <sys/stat.h>
+#include <unistd.h>
+
 #include <atomic>
 #include <vector>
 
@@ -645,6 +648,14 @@ inline bool in_group(const Cred& cr, uint32_t gid, uint32_t primary) {
   for (uint32_t i = 1; i < n; ++i)
     if (list[i] == gid) return true;
   return false;
+}
+// The R_OK|W_OK|X_OK bits the ids uid and gid of cr (the real or the effective ones) have on
+// a file by its owner, group and mode. st is the guest's (darwin::apply_guest_mode). Root has
+// them all, but X of a regular file only where it has an x bit (XNU).
+inline int granted_access(const Cred& cr, uint32_t uid, uint32_t gid, const struct stat& st) {
+  if (uid == 0) return R_OK | W_OK | (S_ISREG(st.st_mode) && !(st.st_mode & 0111) ? 0 : X_OK);
+  const int shift = st.st_uid == uid ? 6 : in_group(cr, st.st_gid, gid) ? 3 : 0;
+  return (st.st_mode >> shift) & 7;  // Linux's R_OK, W_OK and X_OK are these bits
 }
 // The calling thread's: the process's, unless the thread has assumed another identity
 // (settid, pthread_setugid_np), which then is what it acts as.

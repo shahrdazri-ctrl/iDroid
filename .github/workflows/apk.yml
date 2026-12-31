@@ -52,7 +52,7 @@ permissions:
   contents: read
 
 env:
-  NDK_VERSION: 29.0.14206865
+  NDK_VERSION: 30.0.16248370
   RVG_COMMITTED_METALLIBS: 1
   XCODE_VERSION: ${{ github.repository == 'shahrdazri-ctrl/iDroid' && vars.S23_XCODE27 != 'true' && '26.6' || '27.2' }}
 
