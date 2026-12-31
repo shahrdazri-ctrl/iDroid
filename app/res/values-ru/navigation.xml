@@ -1,24 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <resources>
-    <string name="nav_wifi">Wi-Fi</string>
-    <string name="nav_location">Геолокация</string>
     <string name="nav_restart">Удерживайте для перезапуска iOS</string>
     <string name="nav_unavailable">Ярлык недоступен</string>
-    <string name="nav_control">Пункт управления</string>
-    <string name="nav_offline">Не в сети</string>
-    <string name="nav_mobile">Сотовая связь</string>
-    <string name="nav_ethernet">Ethernet</string>
-    <string name="nav_network">Сеть</string>
-    <string name="nav_online">В сети</string>
-    <string name="nav_limited">Не проверено</string>
-    <string name="nav_enable_assist">Включить AssistiveTouch iOS</string>
     <string name="nav_control_hint">Нажмите для Пункта управления, удерживайте для Центра уведомлений</string>
     <string name="nav_title">Быстрые действия гостевой системы</string>
     <string name="nav_button">Плавающая кнопка быстрых действий</string>
     <string name="nav_button_detail">Нажмите для открытия быстрых действий гостевой системы. Удерживайте для перехода на Домашний экран iOS. Перетаскивайте для перемещения кнопки.</string>
     <string name="nav_back">Назад</string>
     <string name="nav_confirm_restart">Перезапустить текущую гостевую систему iOS?</string>
-    <string name="nav_output">Медиавыход</string>
     <string name="nav_switcher">Переключатель приложений</string>
 </resources>

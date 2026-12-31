@@ -1,17 +1,7 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <resources>
-    <string name="nav_wifi">Wi-Fi</string>
-    <string name="nav_location">Locatie</string>
     <string name="nav_restart">Houd ingedrukt om iOS te herstarten</string>
     <string name="nav_unavailable">Snelkoppeling niet beschikbaar</string>
-    <string name="nav_control">Control Center</string>
-    <string name="nav_offline">Offline</string>
-    <string name="nav_mobile">Mobiel netwerk</string>
-    <string name="nav_ethernet">Ethernet</string>
-    <string name="nav_network">Netwerk</string>
-    <string name="nav_online">Online</string>
-    <string name="nav_limited">Niet geverifieerd</string>
-    <string name="nav_enable_assist">iOS AssistiveTouch inschakelen</string>
     <string name="nav_control_hint">Tik voor Control Center, houd ingedrukt voor Berichtencentrum</string>
     <string name="nav_title">Snelle gastacties</string>
     <string name="nav_button">Zwevende knop voor snelle acties</string>
@@ -19,7 +9,6 @@
     <string name="nav_confirm_restart">Het huidige iOS-gastsysteem herstarten?</string>
     <string name="nav_back">Terug</string>
     <string name="nav_switcher">App-kiezer</string>
-    <string name="nav_output">Media-uitvoer</string>
     <string name="nav_pin">Scherm vastzetten</string>
     <string name="nav_unpin">Scherm losmaken</string>
     <string name="nav_pin_unavailable">Schakel eerst App vastzetten in de Android-beveiligingsinstellingen in</string>

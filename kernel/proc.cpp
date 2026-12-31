@@ -13,6 +13,7 @@
 #include "hostlink.h"
 #include "identity.h"
 #include "launch_boost.h"
+#include "start_boost.h"
 #include "panel_clients.h"
 #include "iokit.h"
 #include "iosurface.h"
@@ -61,7 +62,9 @@
 #include "sandbox.h"
 #include "shm.h"
 #include "signals.h"
+#include "start_order.h"
 #include "swap_warm.h"
+#include "sysv_msg.h"
 #include "sysv_sem.h"
 #include "sysv_shm.h"
 #include "threads.h"
@@ -94,6 +97,7 @@ std::atomic<uint32_t> g_reaper{kIdle};
 bool g_frame_thread_sent = false;
 
 pid_t fork_guest(int32_t inherit_shm_child_pid = 0) {
+  start_boost::begin(start_boost::kForkNs);
   loader::stop_cache_prefetch();
   mig::before_fork();
   battery::before_fork();
@@ -159,6 +163,7 @@ pid_t fork_guest(int32_t inherit_shm_child_pid = 0) {
     readahead::reset_launch_window();
     g_reaper.store(kIdle, std::memory_order_relaxed);
     g_frame_thread_sent = false;
+    start_order::after_fork();
   }
   gpu::after_fork(child == 0);
   if (child < 0 && inherit_shm_child_pid > 0) sysv_shm::release(inherit_shm_child_pid);
@@ -174,6 +179,7 @@ pid_t fork_guest(int32_t inherit_shm_child_pid = 0) {
   hostlink::battery_after_fork(child == 0);
   battery::after_fork(child == 0);
   mig::after_fork(child == 0);
+  if (child > 0) start_boost::begin(start_boost::kForkNs, start_boost::kFast);  // the fastest is the child's
   errno = saved_errno;
   return child;
 }
@@ -238,6 +244,7 @@ struct Proc {
   uint32_t sig_posted[32];        // EVFILT_SIGNAL: signals posted to it, by number
   bool sig_watched;               // it has an EVFILT_SIGNAL watch (posts then wake it)
   bool killed;                    // sent SIGKILL: its parent's observer looks for it soon
+  bool cont_owed;                 // its group was sent SIGCONT before its host pid was known
   // Its process watcher (kevent's proc_main) sleeps on this word unless it is pid 1: bumped
   // and futex-woken only by the events it follows (see Wakes).
   std::atomic<uint32_t> wake_seq;
@@ -437,6 +444,7 @@ void release_slot(Proc& p) {
 // Shared resources belong to the guest PID, not the reusable host PID
 // or task slot. A reaper repeats this cleanup if a process died in it.
 void release_process_state(int32_t pid) {
+  sysv_msg::release(pid);
   sysv_sem::release(pid);
   sysv_shm::release(pid);
   iokit::release_process(pid);
@@ -500,6 +508,43 @@ void discard_child(int pslot, int slot, int32_t pid) {
   w.send();
 }
 
+// Is this host process stopped, or about to be by a signal it already has? If /proc does not say:
+// yes. It is asked twice, as a stop is for a moment neither pending nor in effect.
+static bool host_stopped(pid_t host) {
+  constexpr unsigned long long kStops = 1ull << (SIGSTOP - 1) | 1ull << (SIGTSTP - 1) |
+                                        1ull << (SIGTTIN - 1) | 1ull << (SIGTTOU - 1);
+  char path[40], buf[2048];
+  snprintf(path, sizeof path, "/proc/%d/status", host);
+  for (int i = 0; i < 2; ++i) {
+    const int fd = ::open(path, O_RDONLY | O_CLOEXEC);
+    const ssize_t n = fd < 0 ? -1 : ::read(fd, buf, sizeof buf - 1);
+    if (fd >= 0) ::close(fd);
+    if (n <= 0) return true;
+    buf[n] = 0;
+    const char* state = strstr(buf, "\nState:\t");
+    const char* own = strstr(buf, "\nSigPnd:\t");
+    const char* shared = strstr(buf, "\nShdPnd:\t");
+    if (!state || !own || !shared || state[8] == 'T') return true;
+    if ((strtoull(own + 9, nullptr, 16) | strtoull(shared + 9, nullptr, 16)) & kStops) return true;
+  }
+  return false;
+}
+
+// Records the host pid of the new child `p`: its parent and the child itself both do, in either
+// order. A stop of the group (Ctrl-Z) can come between the host's fork and this: the child then
+// missed the group's SIGCONT, and gets it now, also if it runs and blocks a stop that is pending.
+// A child without a stop was forked after that SIGCONT, or had no need of it. Table lock held.
+static void record_host_pid(Proc& p, pid_t host) {
+  p.host_pid = host;
+  if (p.cont_owed && host_stopped(host)) shm::continue_process(host);
+  p.cont_owed = false;
+}
+
+// Sends a guest's signal (never SIGKILL: sigkill_from) to a host process.
+static int send_signal(pid_t host, int sig) {
+  return sig == SIGCONT ? shm::continue_process(host) : ::kill(host, sig);
+}
+
 // A new host child publishes itself in its reserved slot. pid 1 retires a reservation
 // whose parent died before publishing a host child; a real child that arrives after that
 // must not touch the retired (maybe reused) slot or its destroyed IPC task. Its parent
@@ -514,7 +559,7 @@ void claim_reservation_or_exit(int pslot, int32_t pid) {
       shm::Hold h(g->lock);
       Proc& p = g->procs[pslot];
       if (p.used && p.pid == pid && !p.exited) {
-        p.host_pid = me;
+        record_host_pid(p, me);
         return;
       }
       if (::getppid() != g->procs[0].host_pid) {
@@ -678,13 +723,16 @@ int guest_env(const char* gpath, const char** out) {
       out[n++] = "DYLD_INSERT_LIBRARIES=/usr/libexec/idroid-status-bar.dylib";
     }
   }
-  // Only the system Camera needs CameraUI's dual-wide zoom conversion adjusted.
-  if (identity::phone() && std::string_view(gpath).ends_with("/Camera.app/Camera")) {
+  // The shared ISP handles zoom. Only Camera's conversion and Magnifier's
+  // live buffer dimensions need app-specific adjustments.
+  const auto executable = std::string_view(gpath);
+  const bool stock_camera = executable.ends_with("/Camera.app/Camera");
+  if (identity::phone() && (stock_camera || executable.ends_with("/Magnifier.app/Magnifier"))) {
     for (int i = 0; i < n; ++i)
       if (std::string_view(out[i]).starts_with("DYLD_INSERT_LIBRARIES=")) return n;
     char identifier[64], host[path::kMax];
     if (trap::entitlement(gpath, "application-identifier", identifier, sizeof identifier) &&
-        std::string_view(identifier) == "com.apple.camera" &&
+        std::string_view(identifier) == (stock_camera ? "com.apple.camera" : "com.apple.Magnifier") &&
         path::resolve("/usr/libexec/idroid-camera-zoom.dylib", true, host) == 0 && access(host, R_OK) == 0)
       out[n++] = "DYLD_INSERT_LIBRARIES=/usr/libexec/idroid-camera-zoom.dylib";
   }
@@ -1355,7 +1403,7 @@ static int validate_exec_image(const char* path_in, const char* base = nullptr) 
     r.error = validate_exec_image_impl(r.path, r.base);
     return 0;
   };
-  constexpr size_t kStack = 128 * 1024;
+  constexpr size_t kStack = 256 * 1024;  // a "#!/.vol/FSID/OBJID" can walk folders to find the object
   void* stack = mmap(nullptr, kStack, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
   if (stack == MAP_FAILED) return d::err(errno);
   int pid = clone(run, static_cast<char*>(stack) + kStack, CLONE_VM | CLONE_VFORK, &request);
@@ -1559,7 +1607,9 @@ void write_safe_mode_marker(const char* culprit, bool exact, uint32_t crashes) {
   char resolved[path::kMax];
   record_exec_image(path_buf, resolved, sizeof resolved, argc, argv, own_responsibility);
   launch_boost::end();
+  start_boost::begin(start_boost::kExecNs);
   g_frame_thread_sent = false;
+  start_order::end();
   exec_affinity(resolved);
   snprintf(g_exe_path, 1024, "%s", resolved);
   // Opt-in rootless ElleKit / TweakInject injection into SpringBoard, UIKit apps and the
@@ -1854,6 +1904,7 @@ void write_safe_mode_marker(const char* culprit, bool exact, uint32_t crashes) {
   // libpthread learns this class at bsdthread_register and need never set it again.
   // Initialize it only on exec so a later registration cannot replace an explicit policy.
   threads::qos_nice_reset_self(qos_nice::main_class(spawned_as_app() || is_ui_shell(resolved)));
+  start_order::begin(resolved);
 
   uint64_t lo, hi;
   auto stack = [&] { return loader::build_stack(exe, resolved, argc, argv, envp, &lo, &hi, th->thread_port); };
@@ -1905,6 +1956,7 @@ void write_safe_mode_marker(const char* culprit, bool exact, uint32_t crashes) {
   // hdiutil's output supplies the shell arguments. Neither the spawn deadline nor
   // the suspended interval should include extracting or ejecting an image.
   if (hdiutil) {
+    start_boost::end();  // the host program it runs would inherit the clamp for good
     char** reply = diskimage::run_exec(request);
     for (int i = 0; i < argc; ++i) free(argv[i]);
     free(argv);
@@ -4042,7 +4094,7 @@ trap::Sys posix_spawn(trap::Ctx& c, const uint64_t* a) {
       shm::Hold h(g->lock);
       Proc& p = g->procs[pslot];
       if (p.used && p.pid == pid) {
-        p.host_pid = host;
+        record_host_pid(p, host);
         kevent::watch_processes();
         published.add_watchers(p);
         published.bump();
@@ -4114,6 +4166,7 @@ trap::Sys posix_spawn(trap::Ctx& c, const uint64_t* a) {
     stay_if_ending();
     sync_root();
     threads::kill_others();
+    start_order::end();
     trap::reset_sync_after_fork(/*exec=*/true);
     gpu::reset_after_fork();
     iokit::forget_credentials();
@@ -4364,7 +4417,7 @@ trap::Sys fork() {
       shm::Hold h(g->lock);
       Proc& p = g->procs[pslot];
       if (p.used && p.pid == pid) {
-        p.host_pid = host;
+        record_host_pid(p, host);
         kevent::watch_processes();
       }
     }
@@ -4403,6 +4456,7 @@ static void prepare_exec_replace() {
   // Other threads of the old image end with it (exec keeps only the calling thread).
   stay_if_ending();
   threads::kill_others();
+  start_order::end();
   kevent::reset_after_exec();
   gpu::reset_after_fork();
   iosurface::reset_after_fork();
@@ -5638,7 +5692,11 @@ trap::Sys kill(trap::Ctx& c, const uint64_t* a) {
       for (auto& p : g->procs) {
         // An unpublished fork/spawn reservation is not a member yet. An exited process is
         // one until it is reaped, but is not signalled.
-        if (!p.used || p.pgid != target_gpgid || (!p.exited && p.host_pid <= 0)) continue;
+        if (!p.used || p.pgid != target_gpgid) continue;
+        if (!p.exited && p.host_pid <= 0) {
+          p.cont_owed |= sig == SIGCONT && may_signal_locked(p, self().cred, dsig);
+          continue;
+        }
         exists = true;
         // XNU leaves pid 1 out of a group signal, even its own, and checks each member against
         // the sending process's credentials, not an identity the calling thread assumed.
@@ -5676,7 +5734,7 @@ trap::Sys kill(trap::Ctx& c, const uint64_t* a) {
     int last_err = 0;
     for (int i = 0; i < ntargets; ++i) {
       const int r = sig == SIGKILL ? sigkill_from(target_gpids[i], targets[i], self().pid)
-                                   : ::kill(targets[i], sig);
+                                   : send_signal(targets[i], sig);
       if (r == 0) {
         ++sent;
         // As wake_after_kill, without waiting for each one: the observer looks again soon.
@@ -5715,7 +5773,7 @@ trap::Sys kill(trap::Ctx& c, const uint64_t* a) {
     ILOG(kMissing, "kill(self, %d): not sent", dsig);
     return trap::Sys::ok();
   }
-  if ((sig == SIGKILL ? sigkill_from(gpid, hpid, self().pid) : ::kill(hpid, sig)) != 0)
+  if ((sig == SIGKILL ? sigkill_from(gpid, hpid, self().pid) : send_signal(hpid, sig)) != 0)
     return trap::Sys::fail(d::err(errno));
   if (sig == SIGKILL) wake_after_kill(gpid, hpid);
   return trap::Sys::ok();
@@ -6176,7 +6234,45 @@ trap::Sys memorystatus_control(uint32_t cmd, int32_t pid, uint32_t flags, uint64
       if (!p) return trap::Sys::fail(d::ESRCH_);
       p->memstat.memlimit_active = props.memlimit_active;
       p->memstat.memlimit_inactive = props.memlimit_inactive;
+      p->memstat.memlimit_active_fatal = props.memlimit_active_attr & MemoryStatus::kMemlimitFatal;
+      p->memstat.memlimit_inactive_fatal =
+          props.memlimit_inactive_attr & MemoryStatus::kMemlimitFatal;
       p->memstat.state |= MemoryStatus::kMemlimitSet;
+      return trap::Sys::ok(0);
+    }
+
+    case MemoryStatus::kCmdGetMemlimitProperties: {
+      // JavaScriptCore sizes its heap, WebKit's caches and WebAssembly's memories by this.
+      if (!may_control()) return trap::Sys::fail(d::EPERM_);
+      // XNU arm64 memorystatus_memlimit_properties2_t: the first form, and what a debug kernel
+      // adds to the limit (bsd/sys/kern_memorystatus.h).
+      struct MemlimitProperties2 {
+        MemlimitProperties v1;
+        uint32_t increase_mb, increase_bytes;
+      };
+      static_assert(sizeof(MemlimitProperties2) == 24);
+      if (pid == 0 || !buffer ||
+          (buffersize != sizeof(MemlimitProperties) && buffersize != sizeof(MemlimitProperties2)))
+        return trap::Sys::fail(d::EINVAL_);
+      MemoryStatus own{};
+      {
+        shm::Hold h(g->lock);
+        const Proc* p = lookup(pid);
+        if (!p) return trap::Sys::fail(d::ESRCH_);
+        if (p->memstat.state & MemoryStatus::kMemlimitSet) own = p->memstat;
+      }
+      // Without a limit of its own (0 or less) a process has the system-wide one, which XNU
+      // always marks as fatal, also when it was set by its value.
+      const int32_t system_mb = static_cast<int32_t>(mig::task_limit_bytes() >> 20);
+      auto limit = [&](int32_t mb) { return mb > 0 ? mb : system_mb; };
+      auto attr = [&](int32_t mb, bool fatal) {
+        return fatal || limit(mb) == system_mb ? MemoryStatus::kMemlimitFatal : 0u;
+      };
+      const MemlimitProperties2 props{
+          {limit(own.memlimit_active), attr(own.memlimit_active, own.memlimit_active_fatal),
+           limit(own.memlimit_inactive), attr(own.memlimit_inactive, own.memlimit_inactive_fatal)},
+          0, 0};
+      if (!trap::copy_out(buffer, &props, buffersize)) return trap::Sys::fail(d::EFAULT_);
       return trap::Sys::ok(0);
     }
 

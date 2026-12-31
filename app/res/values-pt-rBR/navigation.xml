@@ -1,17 +1,7 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <resources>
-    <string name="nav_wifi">Wi-Fi</string>
-    <string name="nav_location">Localização</string>
     <string name="nav_restart">Segure para reiniciar o iOS</string>
     <string name="nav_unavailable">Atalho indisponível</string>
-    <string name="nav_control">Central de Controle</string>
-    <string name="nav_offline">Offline</string>
-    <string name="nav_mobile">Celular</string>
-    <string name="nav_ethernet">Ethernet</string>
-    <string name="nav_network">Rede</string>
-    <string name="nav_online">Online</string>
-    <string name="nav_limited">Não verificado</string>
-    <string name="nav_enable_assist">Ativar AssistiveTouch do iOS</string>
     <string name="nav_control_hint">Toque para a Central de Controle, segure para a Central de Notificações</string>
     <string name="nav_title">Ações rápidas do convidado</string>
     <string name="nav_button">Botão flutuante de ações rápidas</string>
@@ -19,7 +9,6 @@
     <string name="nav_confirm_restart">Reiniciar o convidado iOS atual?</string>
     <string name="nav_back">Voltar</string>
     <string name="nav_switcher">Alternador de apps</string>
-    <string name="nav_output">Saída de mídia</string>
     <string name="nav_pin">Fixar tela</string>
     <string name="nav_unpin">Desafixar tela</string>
     <string name="nav_pin_unavailable">Ative primeiro a fixação de apps nas configurações de segurança do Android</string>

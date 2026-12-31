@@ -2,8 +2,8 @@
 <resources>
     <string name="settings_advanced_graphics">Grafis lanjutan</string>
     <string name="settings_developer_diagnostics">Diagnostik pengembang</string>
-    <string name="settings_mac_resolution_help">Membatasi resolusi rendering macOS di layar bawaan perangkat ini sambil tetap menjaga rasio aspeknya. Resolusi lebih rendah mengurangi beban GPU dan memori pada tablet beresolusi tinggi dan GPU kelas menengah.</string>
-    <string name="settings_turnip_help">Pengaturan ini hanya berlaku saat iDroid menggunakan driver grafis Turnip. Jika Anda melihat bintik hitam atau grafis terdistorsi, pilih Aman (Tanpa UBWC) lalu mulai ulang sistem tamu.</string>
+    <string name="settings_mac_resolution_help">Menurunkan resolusi mengurangi beban GPU dan memori. Hanya berlaku untuk layar bawaan perangkat ini.</string>
+    <string name="settings_turnip_help">Hanya untuk driver Turnip. Pilih Aman (Tanpa UBWC) jika muncul bintik hitam atau grafis terdistorsi.</string>
     <string name="rebuild_icons">Buat ulang ikon aplikasi</string>
-    <string name="rebuild_icons_detail">Untuk ikon yang kosong atau salah. Proses mulai berikutnya lebih lama beberapa menit. Aplikasi dan datanya tetap ada.</string>
+    <string name="rebuild_icons_detail">Untuk ikon yang kosong atau salah. Proses mulai berikutnya memakan waktu beberapa menit lebih lama. Aplikasi dan datanya tetap tersimpan.</string>
 </resources>

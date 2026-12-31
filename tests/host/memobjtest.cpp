@@ -46,11 +46,16 @@
 // filesystem or a noexec mount. All mappings use the kernel's real VM code.
 static thread_local bool noexec;
 static thread_local int fail_reservations;
+static thread_local int fail_replacement;  // the nth mapping of a file over a page from now, 0 for none
 #ifdef IDROID_MEMOBJ_REAL_VM
 extern "C" void* __real_mmap(void*, size_t, int, int, int, off_t);
 extern "C" void* __wrap_mmap(void* at, size_t len, int prot, int flags, int fd, off_t off) {
   if (noexec && fd >= 0 && (prot & PROT_EXEC)) {
     errno = EPERM;
+    return MAP_FAILED;
+  }
+  if (fail_replacement && fd >= 0 && (flags & MAP_FIXED) && !--fail_replacement) {
+    errno = ENOMEM;
     return MAP_FAILED;
   }
   return __real_mmap(at, len, prot, flags, fd, off);
@@ -237,6 +242,7 @@ int map_prepared(uint64_t* addr, uint64_t len, uint64_t mask, uint32_t flags, in
   return kr;
 }
 void note_ro_cache_write(uint64_t, uint64_t) {}
+void note_cache_data_change(uint64_t, uint64_t) {}
 void release(uint64_t addr, uint64_t len) {
   len = round_up(len);
   memobj::on_unmap(addr, len);
@@ -515,6 +521,31 @@ static void test_remap_storage() {
   vm::release(local, len);
   vm::release(live, len);
 }
+
+#ifdef IDROID_MEMOBJ_REAL_VM
+// An entry over the shared cache's data that fails with some of it mapped over: an exec must not
+// take that data for the cache's own.
+static void test_cache_data_replaced() {
+  uint64_t at = 0;
+  check(!vm::map_anon(&at, 2 * vm::kPage, 0, 1, PROT_READ | PROT_WRITE), "cache data: two pages");
+  check(!vm::protect(at + vm::kPage, vm::kPage, PROT_READ | PROT_EXEC), "cache data: of two protections");
+  const vm::Range data[] = {{at, at + 2 * vm::kPage}};
+  vm::set_cache_data(data, 1);
+  uint64_t len = 2 * vm::kPage;
+  uint32_t port = 0;
+  fail_replacement = 2;
+  const int kr = memobj::make_entry(&len, at, PROT_READ, 0, &port);
+  if (kr == 2) {  // KERN_PROTECTION_FAILURE: this host maps no file executable, and nothing changed
+    check(vm::cache_data_plain(0), "cache data: a refused entry is no change");
+  } else {
+    check(kr && !fail_replacement, "cache data: the second page cannot be mapped over");
+    check(!vm::cache_data_plain(0), "cache data: the first one counts as a change");
+  }
+  fail_replacement = 0;
+  vm::set_cache_data(nullptr, 0);
+  vm::release(at, 2 * vm::kPage);
+}
+#endif
 
 int main() {
   const char* base = getenv("TMPDIR");
@@ -1129,6 +1160,10 @@ int main() {
     ipc::port_deallocate(sub_port);
     ipc::port_deallocate(full_port);
   }
+
+#ifdef IDROID_MEMOBJ_REAL_VM
+  test_cache_data_replaced();
+#endif
 
   // 11. Mutable (copy=false) and snapshot (copy=true) PROT_EXEC memory entries:
   //     - make_entry preserves PROT_EXEC on the live source code page while connecting it to

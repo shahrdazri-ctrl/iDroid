@@ -5,6 +5,8 @@
 // into it are valid in every process. Holds the IPC tables, messages and the process
 // table. Locks and futexes in it are process-shared.
 #pragma once
+#include <sys/types.h>
+
 #include <cstddef>
 #include <cstdint>
 
@@ -46,6 +48,11 @@ struct Hold {
   Hold& operator=(const Hold&) = delete;
   Lock& l_;
 };
+
+// Sends SIGCONT to host process `pid` for the guest; what kill() returns, and its errno. The
+// process may be on its way to stop itself again, having been stopped with a lock held
+// (continue_owner): this one is for good.
+int continue_process(pid_t pid);
 
 // Process-local exit coordination: blocks sibling threads in this host process from
 // acquiring a new outermost shm::Lock and waits briefly for any sibling currently inside

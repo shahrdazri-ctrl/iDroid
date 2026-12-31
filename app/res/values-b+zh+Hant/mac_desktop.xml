@@ -89,6 +89,8 @@
     <string name="mac_desktop_restart_body_unknown">macOS 已在之前的會話中執行。是否立即重啟以應用 %1$s？</string>
     <string name="mac_desktop_restart_now">重啟並啟動</string>
     <string name="mac_desktop_open_without_restart">直接開啟當前會話</string>
+    <string name="mac_external_display">外接顯示器</string>
+    <string name="mac_use_external_display">使用外接顯示器</string>
     <string name="settings_mac_mouse">觸控當作滑鼠</string>
     <string name="settings_mac_mouse_detail">在「觸控當作滑鼠」模式下，輕點即可按一下，滑動即可拖曳。雙指輕點可開啟右鍵選單，雙指滑動可捲動。按住按鍵列上的指標按鈕可選擇模式。</string>
     <string name="mac_command_key">Command 與 Mac 快捷鍵</string>
