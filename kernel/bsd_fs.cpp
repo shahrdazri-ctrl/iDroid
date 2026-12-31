@@ -13,6 +13,7 @@
 #include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
+#include <sys/sysmacros.h>
 #include <sys/statfs.h>
 #include <sys/time.h>
 #include <sys/xattr.h>
@@ -3265,6 +3266,49 @@ Sys freadlink(int fd, uint64_t buf, size_t cap) {
   return Sys::ok(take);
 }
 
+// mknod/mknodat: FIFOs are allowed for any user (via mkfifo); character and block nodes
+// require the superuser, with Darwin's dev_t split into the host's major and minor numbers.
+// Matches XNU: S_IFSOCK and other file types return EINVAL, and the process umask applies.
+Sys make_node(const char* guest_path, int64_t dirfd, uint32_t mode, uint32_t dev) {
+  const uint32_t type = mode & S_IFMT;
+  // XNU checks superuser privilege for non-FIFO nodes before lookup and type validation.
+  if (type != S_IFIFO && proc::cred().euid) return Sys::fail(d::EPERM_);
+  char hp[path::kMax];
+  int e = at_path(dirfd, guest_path, false, hp);
+  if (e) return Sys::fail(e);
+  if (sandbox::host_path_denied(hp, true)) return Sys::fail(d::EPERM_);
+  VolumePlaces places(hp);
+  if (d::is_read_only_host_path(hp)) return Sys::fail(d::EROFS_);
+  if (type != S_IFIFO && type != S_IFCHR && type != S_IFBLK) {
+    struct stat st{};
+    if (lstat(hp, &st) == 0) return Sys::fail(d::EEXIST_);
+    if (errno != ENOENT) return Sys::fail(d::err(errno));
+    // Check that the parent directory exists before rejecting unsupported node types.
+    char parent[path::kMax];
+    strncpy(parent, hp, sizeof parent - 1);
+    parent[sizeof parent - 1] = 0;
+    char* slash = strrchr(parent, '/');
+    if (slash) {
+      if (slash == parent) slash[1] = 0;
+      else *slash = 0;
+      if (stat(parent, &st) != 0) return Sys::fail(d::err(errno));
+      if (!S_ISDIR(st.st_mode)) return Sys::fail(d::ENOTDIR_);
+    }
+    return Sys::fail(d::EINVAL_);
+  }
+  const uint32_t perm = mode & 07777;
+  if (type == S_IFIFO) {
+    if (mkfifo(hp, static_cast<mode_t>(perm)) != 0) return Sys::fail(d::err(errno));
+  } else {
+    // Darwin's dev_t packs major in the top byte and the low 24 bits are the minor.
+    const dev_t host_dev = makedev((dev >> 24) & 0xff, dev & 0xffffff);
+    if (mknod(hp, static_cast<mode_t>(type | perm), host_dev) != 0)
+      return Sys::fail(d::err(errno));
+  }
+  d::set_owner(hp, -1, proc::cred().euid, proc::cred().egid, true, true);
+  return Sys::ok();
+}
+
 Sys named_sem_open(const char* nm, int oflag, uint32_t value) {
   char hp[path::kMax];
   if (int e = sem_host_path(nm, hp, sizeof hp)) return Sys::fail(e);
@@ -3932,6 +3976,7 @@ bool fs_call(Ctx& c, int n, const uint64_t* a, Sys* out) {
       if (fstat(fd, &st)) { *out = Sys::fail(d::EBADF_); return true; }
       if (S_ISSOCK(st.st_mode) || (S_ISFIFO(st.st_mode) && is_anonymous_pipe(fd))) { *out = Sys::fail(d::ENOTSUP_); return true; }
       if (!lock) { *out = Sys::fail(d::EBADF_); return true; }
+      if (lock != LOCK_UN) note_description_lock(fd);
       threads::BlockingGuard bg(lock != LOCK_UN && !(op & LOCK_NB));
       *out = host(flock(fd, lock | (op & LOCK_NB)));
       return true;
@@ -3947,6 +3992,13 @@ bool fs_call(Ctx& c, int n, const uint64_t* a, Sys* out) {
       mode_t m = static_cast<mode_t>(a[0]) & 0777;
       g_umask.store(static_cast<uint16_t>(m), std::memory_order_relaxed);
       *out = Sys::ok(umask(m));
+      return true;
+    }
+    case B_mknod: case B_mknodat: {
+      const bool isat = n == B_mknodat;
+      if ((e = copy_in_path(a[isat ? 1 : 0], gpath))) { *out = Sys::fail(e); return true; }
+      *out = make_node(gpath, isat ? static_cast<int64_t>(a[0]) : d::AT_FDCWD_,
+                       static_cast<uint32_t>(a[isat ? 2 : 1]), static_cast<uint32_t>(a[isat ? 3 : 2]));
       return true;
     }
     case B_mkfifo: case B_mkfifo_extended: case B_mkfifoat: {

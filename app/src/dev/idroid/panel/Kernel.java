@@ -32,6 +32,7 @@ final class Kernel {
      * (also its idle pill): --dynamic-island's mode.
      */
     static final String DYNAMIC_ISLAND = "dynamic_island_mode";
+    static final String HOME_CORES = "home_cores";
     private static final String DEFAULT_PAD_SERIAL = "F2LXJ0NN0J31";
     private static final String DEFAULT_MAC_SERIAL = "C02MAC00IDRD";
     private static final String DEVICE_IDENTITY_PATH = "private/var/db/idroid/device-identity";
@@ -347,8 +348,6 @@ final class Kernel {
             return State.FAILED;
         }
         cmd.addAll(gpu);
-        if (device == Device.PHONE && !cpuDisplay && Gpu.ultra())
-            PhonePerformance.tune(cmd, gpu, extra, Build.VERSION.SDK_INT, Gpu.constrained(c));
         if (device == Device.PHONE) {
             // The picture drawn on the CPU (or on a small-floor/adapter fallback under Auto
             // quality) is the lighter one (Gpu.start passed the same mode to gpu-host). Use the
@@ -363,6 +362,16 @@ final class Kernel {
                 if (PhoneDisplay.refreshScale(root, previous, scale))
                     prefs.edit().putInt("boot-scale", scale).commit();
                 else Log.w(TAG, "could not refresh MobileGestalt scale");
+            }
+            // Leave safe mode, custom programs and developer CPU placement alone.
+            boolean ultra = Gpu.ultra();
+            boolean boost = !safe && program.isEmpty() && !customArgs && panelPrefs.getBoolean(HOME_CORES, ultra);
+            if (ultra) {
+                // The S23 Ultra's 120 Hz policy owns the boost and checks resource limits.
+                if (!cpuDisplay)
+                    PhonePerformance.tune(cmd, gpu, extra, Build.VERSION.SDK_INT, Gpu.constrained(c), boost);
+            } else if (boost) {
+                cmd.add("--home-cores");
             }
             if (display != null && !PhoneDisplay.overrides(extra)) {
                 cmd.add("--phone-display");
