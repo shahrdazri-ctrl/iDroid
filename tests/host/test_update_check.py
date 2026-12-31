@@ -10,6 +10,9 @@ import unittest
 PANEL = Path(__file__).resolve().parents[2] / "app/src/dev/idroid/panel"
 
 STUBS = {
+    "android.R": """
+        public static class id { public static int message = 1; }
+    """,
     "android.app.Activity": """
         public boolean isFinishing() { return false; }
         public boolean isDestroyed() { return false; }
@@ -114,14 +117,17 @@ EXTRA_PANEL = {
         interface OnCancel { void onCancel(Object d); }
         static class Builder {
             Builder setTitle(CharSequence s) { return this; }
-            Builder setView(Object v) { return this; }
+            Builder setMessage(CharSequence v) { return this; }
             Builder setPositiveButton(int id, OnClick cb) { return this; }
             Builder setNegativeButton(int id, OnClick cb) { return this; }
             Builder setNeutralButton(int id, OnClick cb) { return this; }
             Builder setOnCancelListener(OnCancel cb) { return this; }
-            void show() {}
+            Modal show() { return new Modal(); }
         }
-        static Builder builder(android.app.Activity a) { return new Builder(); }
+        static class Modal {
+            <T> T findViewById(int id) { return null; }
+        }
+        static Builder sheet(android.app.Activity a) { return new Builder(); }
     """,
     "Kernel": """
         static java.io.File HOME;
@@ -194,7 +200,7 @@ public class UpdateCheckEtagTest {
             feed.setAccessible(true);
 
             UpdateFeed.Entry entry = new UpdateFeed.Entry(
-                    "https://github.com/tiann/iDroid/releases/tag/beta",
+                    "https://github.com/shahrdazri-ctrl/iDroid/releases/tag/beta",
                     "iDroid beta 0.12.0-1-gabc",
                     "<p>notes</p>");
 

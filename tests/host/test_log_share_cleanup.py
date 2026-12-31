@@ -33,6 +33,7 @@ public class ComponentName {
     "android/content/Context.java": """
 package android.content;
 public class Context {
+    public android.content.res.AssetManager getAssets() { return new android.content.res.AssetManager(); }
     public <T> T getSystemService(Class<T> c) { return null; }
     public String getString(int id) { return ""; }
     public void startActivity(Intent i) {}
@@ -86,10 +87,26 @@ public class Os {
 package android.net;
 public class Uri {}
 """,
+    "android/content/res/AssetManager.java": """
+package android.content.res;
+public class AssetManager {
+    public java.io.InputStream open(String name) throws java.io.IOException {
+        throw new java.io.FileNotFoundException(name);
+    }
+}
+""",
+    "android/text/TextUtils.java": """
+package android.text;
+public class TextUtils {
+    public static boolean isEmpty(CharSequence text) { return text == null || text.length() == 0; }
+}
+""",
     "android/os/Build.java": """
 package android.os;
 public class Build {
+    public static String MANUFACTURER, MODEL, DEVICE, SOC_MANUFACTURER, SOC_MODEL, HARDWARE, DISPLAY;
     public static class VERSION {
+        public static String RELEASE;
         public static int SDK_INT = 35;
     }
 }
@@ -132,6 +149,7 @@ package dev.idroid.panel;
 import android.content.Context;
 import java.io.File;
 class Kernel {
+    static boolean hasFirmware(Context c) { return false; }
     static File home(Context c) { return new File("."); }
 }
 """,
@@ -165,11 +183,23 @@ final class R {
     }
 }
 """,
-    "dev/idroid/panel/SettingsActivity.java": """
+    "dev/idroid/panel/UpdateCheck.java": """
+package dev.idroid.panel;
+class UpdateCheck {
+    static String currentVersion(android.content.Context c) { return "test"; }
+}
+""",
+    "dev/idroid/panel/Setup.java": """
 package dev.idroid.panel;
 import android.content.Context;
-class SettingsActivity {
-    static String device(Context c) { return ""; }
+class Setup {
+    static class CpuCheck { String missingRequired, emulated; }
+    static CpuCheck checkCpu() { return new CpuCheck(); }
+    static String kernelRelease() { return ""; }
+    static String bytes(long size) { return ""; }
+    static long totalMemory(Context c) { return 0; }
+    static boolean needed(Context c) { return false; }
+    static String phantomSummary(Context c) { return ""; }
 }
 """,
     "dev/idroid/panel/ThermalSnapshot.java": """
