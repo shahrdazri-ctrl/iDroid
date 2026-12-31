@@ -88,7 +88,7 @@ jobs:
     needs: ios-kept
     if: needs.ios-kept.outputs.hit != 'true'
     runs-on: ${{ needs.ios-kept.outputs.xcode == '26.6' && 'macos-26-intel' || 'xcode-27' }}
-    timeout-minutes: 30
+    timeout-minutes: ${{ needs.ios-kept.outputs.xcode == '26.6' && 50 || 30 }}
     steps:
       - uses: actions/checkout@v7
       - name: Xcode
