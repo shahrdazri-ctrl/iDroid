@@ -36,6 +36,16 @@ can hide the network name and scan results.
 If macOS shows only the connected network even with permission granted, see
 [#3806](https://github.com/tiann/iDroid/issues/3806).
 
+## Glass and blur surfaces on v0.14.0
+
+On v0.14.0 some glass and blur surfaces draw wrong, and a macOS guest can fall to a few frames
+a second while they are on screen. v0.13.0 drew them correctly on the same devices. Reported on
+Mali-G925 with a macOS guest ([#5818](https://github.com/tiann/iDroid/issues/5818)), which
+reproduces with both the system driver and PanVK, and on Mali-G925 and Mali-G615 with iPhone
+guests ([#5817](https://github.com/tiann/iDroid/issues/5817),
+[#5808](https://github.com/tiann/iDroid/issues/5808)). On the macOS guest, turning Reduce
+Transparency off makes it worse. It is being looked into in #5818.
+
 ## Camera closes on v0.10
 
 If `ikernel.previous.log` shows `cameracaptured` stopping on

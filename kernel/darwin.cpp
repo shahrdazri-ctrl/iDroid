@@ -782,6 +782,16 @@ uint32_t pty_owner(unsigned n) __attribute__((weak));
 
 namespace idroid::darwin {
 
+// fgetxattr, also of an O_PATH descriptor: it has no xattrs of its own (EBADF), and its
+// /proc/self/fd/N name leads to the same open file.
+static ssize_t open_file_xattr(int fd, const char* key, void* data, size_t size) {
+  ssize_t n = fgetxattr(fd, key, data, size);
+  if (n >= 0 || errno != EBADF) return n;
+  char proc[32];
+  path::format_proc_self_fd(proc, sizeof proc, fd);
+  return getxattr(proc, key, data, size);
+}
+
 void apply_guest_mode(struct ::stat& st, const char* host_path, int fd, bool follow,
                       bool need_owner, bool need_mode) {
   const bool immutable = host_path && is_immutable_system_path(host_path);
@@ -795,7 +805,7 @@ void apply_guest_mode(struct ::stat& st, const char* host_path, int fd, bool fol
     for (const char* b = strchr(rel, 'B'); b; b = strchr(b + 1, 'B')) {
       if (b > rel && b[-1] == '/' && strncmp(b, "Blobs/.idroid/", 14) == 0) {
         uint32_t links;
-        ssize_t n = fd >= 0 ? fgetxattr(fd, kBlobLinks, &links, sizeof links)
+        ssize_t n = fd >= 0 ? open_file_xattr(fd, kBlobLinks, &links, sizeof links)
                             : lgetxattr(host_path, kBlobLinks, &links, sizeof links);
         if (n == sizeof links) st.st_nlink = links;
         break;
@@ -827,7 +837,7 @@ void apply_guest_mode(struct ::stat& st, const char* host_path, int fd, bool fol
   }
   if (need_owner) {
     uint32_t own[2];
-    ssize_t on = fd >= 0 ? fgetxattr(fd, kOwnerAttr, own, 8)
+    ssize_t on = fd >= 0 ? open_file_xattr(fd, kOwnerAttr, own, 8)
                          : (follow ? getxattr(host_path, kOwnerAttr, own, 8) : lgetxattr(host_path, kOwnerAttr, own, 8));
     if (on == 8) {
       st.st_uid = own[0];
@@ -853,7 +863,7 @@ void apply_guest_mode(struct ::stat& st, const char* host_path, int fd, bool fol
     return;
   }
   uint16_t v;
-  ssize_t n = fd >= 0 ? fgetxattr(fd, kModeAttr, &v, 2)
+  ssize_t n = fd >= 0 ? open_file_xattr(fd, kModeAttr, &v, 2)
                       : (follow ? getxattr(host_path, kModeAttr, &v, 2) : lgetxattr(host_path, kModeAttr, &v, 2));
   if (n == 2) st.st_mode = (st.st_mode & S_IFMT) | (v & 07777);
 }

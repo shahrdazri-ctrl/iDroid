@@ -126,6 +126,7 @@ EXPECTED_HOST_ORDER = [
     "inocachetest",
     "procpathtest",
     "fchmodexttest",
+    "clonecuttest",
     "semopentest",
     "freadlinktest",
     "displayrefreshtest",

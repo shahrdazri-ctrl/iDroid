@@ -175,6 +175,7 @@ HOST_TESTS="
   inocachetest
   procpathtest
   fchmodexttest
+  clonecuttest
   semopentest
   freadlinktest
   displayrefreshtest
@@ -400,6 +401,7 @@ if [ -x "$CXX" ]; then
   link_test inocachetest   -Wl,--wrap=setxattr -Wl,--wrap=getxattr tests/host/inocachetest.cpp "$OBJ/bsd_fs.o" "$OBJ/path.o" "$OBJ/darwin.o" "$OBJ/shm.o" "$OBJ/counter.o"
   link_test procpathtest   tests/host/procpathtest.cpp "$OBJ/proc.o" "$OBJ/path.o" "$OBJ/darwin.o" "$OBJ/shm.o" "$OBJ/counter.o" "$OBJ/commpage.o"
   link_test fchmodexttest  tests/host/fchmodexttest.cpp "$OBJ/bsd_fs.o" "$OBJ/path.o" "$OBJ/darwin.o" "$OBJ/shm.o" "$OBJ/counter.o" "$OBJ/proc.o" "$OBJ/cred.o" "$OBJ/commpage.o"
+  link_test clonecuttest   -Wl,--wrap=lseek,--wrap=ioctl tests/host/clonecuttest.cpp "$OBJ/bsd_fs.o" "$OBJ/path.o" "$OBJ/darwin.o" "$OBJ/shm.o" "$OBJ/counter.o" "$OBJ/proc.o" "$OBJ/cred.o" "$OBJ/commpage.o"
   link_test semopentest    tests/host/semopentest.cpp "$OBJ/bsd_fs.o" "$OBJ/path.o" "$OBJ/darwin.o" "$OBJ/shm.o" "$OBJ/counter.o" "$OBJ/proc.o" "$OBJ/cred.o" "$OBJ/commpage.o"
   link_test freadlinktest  tests/host/freadlinktest.cpp "$OBJ/bsd_fs.o" "$OBJ/path.o" "$OBJ/darwin.o" "$OBJ/shm.o" "$OBJ/counter.o" "$OBJ/proc.o" "$OBJ/cred.o" "$OBJ/commpage.o"
   link_test displayrefreshtest tests/host/displayrefreshtest.cpp
@@ -803,6 +805,13 @@ if [ "$TARGET" = local ] && [ ! -x build/host/fchmodexttest ]; then
     tests/host/fchmodexttest.cpp kernel/bsd_fs.cpp kernel/path.cpp kernel/darwin.cpp \
     kernel/shm.cpp kernel/counter.cpp kernel/proc.cpp kernel/cred.cpp kernel/commpage.cpp \
     -o build/host/fchmodexttest
+fi
+if [ "$TARGET" = local ] && [ ! -x build/host/clonecuttest ]; then
+  "${CXX_HOST:-c++}" -std=gnu++20 -O2 -fno-exceptions -fno-rtti \
+    -ffunction-sections -fdata-sections -Wl,--gc-sections \
+    tests/host/clonecuttest.cpp kernel/bsd_fs.cpp kernel/path.cpp kernel/darwin.cpp \
+    kernel/shm.cpp kernel/counter.cpp kernel/proc.cpp kernel/cred.cpp kernel/commpage.cpp \
+    -Wl,--wrap=lseek,--wrap=ioctl -o build/host/clonecuttest
 fi
 if [ "$TARGET" = local ] && [ ! -x build/host/semopentest ]; then
   "${CXX_HOST:-c++}" -std=gnu++20 -O2 -fno-exceptions -fno-rtti -pthread \

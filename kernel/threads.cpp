@@ -322,6 +322,7 @@ struct WakeBatch {
 Lock g_wq_lock;
 bool g_exec_draining = false;  // under g_wq_lock, through the new image's bsdthread_register
 Worker* g_idle = nullptr;
+std::atomic<uint32_t> g_parks{0};  // counts them as they park, under g_wq_lock
 constexpr int kMaxWorkers = 4096;
 int g_nworkers = 0;
 
@@ -590,6 +591,7 @@ void sync_worker_port(ThreadHost* th, Worker* w) {
 // Blocks until start_worker hands this worker a request (w->req).
 void park_until_request(Worker* w) {
   t_constrained_worker = false;
+  uint32_t park;
   {
     Hold h(g_wq_lock);
     if (w->constrained) {
@@ -613,12 +615,15 @@ void park_until_request(Worker* w) {
     w->wake.store(0, std::memory_order_release);
     w->next_idle = g_idle;
     g_idle = w;
+    park = g_parks.load(std::memory_order_relaxed) + 1;
+    g_parks.store(park, std::memory_order_relaxed);
   }
   // A request often follows soon after the last (a workloop's next message): watched for, it
-  // costs start_worker no wake of this thread on another CPU.
+  // costs start_worker no wake of this thread on another CPU. It goes to the last worker to
+  // park, so the ones before it sleep: their watches would find nothing.
   while (!w->wake.load(std::memory_order_acquire)) {
     end_if_terminating();
-    if (!shm::spin_for_change(shm::SpinSite::kWorker, 0, &w->wake, 0, nullptr))
+    if (!shm::spin_for_change(shm::SpinSite::kWorker, 0, &w->wake, 0, nullptr, &g_parks, park))
       futex(&w->wake, FUTEX_WAIT_PRIVATE, 0);
   }
   t_constrained_worker = w->constrained;

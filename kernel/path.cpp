@@ -774,7 +774,8 @@ bool is_uuid_suffix(std::string_view s) {
 }
 
 // Matches target-derived sibling temp filenames used for atomic no-clobber publication
-// (`<dst>.tmp`, `<dst>.<suffix>.tmp`, `.<dst>.tmp`, `.<dst>.<suffix>.tmp`, or `<dst>.<uuid>` -> `<dst>`).
+// (`<dst>.tmp`, `<dst>.<suffix>.tmp`, `.<dst>.tmp`, `.<dst>.<suffix>.tmp`, `<dst>.<uuid>`,
+// or `<dst>_partial` -> `<dst>`).
 bool target_derived_tmp_name(std::string_view src_name, std::string_view dst_name) {
   if (dst_name.empty() || dst_name == "." || dst_name == "..") return false;
   if (!dst_name.ends_with(".tmp") && src_name.ends_with(".tmp")) {
@@ -794,6 +795,14 @@ bool target_derived_tmp_name(std::string_view src_name, std::string_view dst_nam
       src_name.starts_with(dst_name) &&
       src_name[dst_name.size()] == '.' &&
       is_uuid_suffix(src_name.substr(dst_name.size() + 1))) {
+    return true;
+  }
+  // Same-directory `<dst>_partial` atomic publication (e.g. Telegram Postbox MediaBox).
+  static constexpr std::string_view kPartial = "_partial";
+  if (!dst_name.ends_with(kPartial) &&
+      src_name.size() == dst_name.size() + kPartial.size() &&
+      src_name.starts_with(dst_name) &&
+      src_name.ends_with(kPartial)) {
     return true;
   }
   return false;

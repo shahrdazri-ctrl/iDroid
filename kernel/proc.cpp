@@ -56,6 +56,7 @@
 #include "loader.h"
 #include "log.h"
 #include "maps_reader.h"
+#include "open_guard.h"
 #include "path.h"
 #include "sandbox.h"
 #include "shm.h"
@@ -1266,7 +1267,7 @@ static int validate_exec_image_impl(const char* path_in, const char* base) {
     if (access(host_path, X_OK) != 0) return d::err(errno);
     int sfd = open(host_path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
     if (sfd < 0) {
-      if (errno == EMFILE || errno == ENFILE) return 0;
+      if (errno == EMFILE || errno == ENFILE) return d::EMFILE_;
       return d::err(errno);
     }
     struct stat st;
@@ -1318,7 +1319,31 @@ static int validate_exec_image_impl(const char* path_in, const char* base) {
   return 0;
 }
 
+// The same for a file of a Mac's sealed volume, which nobody can write to, in the caller's own table:
+// the open guard keeps other threads and forks from the descriptor. -1: the private table has to look
+// (a script, whose interpreter may be anywhere; a record lock that the close could drop; no descriptor).
+static int validate_sealed_image(const char* guest_path) {
+  char host_path[path::kMax];
+  if (const int e = path::resolve_real(guest_path, true, host_path)) return e;
+  struct stat st;
+  if (access(host_path, X_OK) != 0 || stat(host_path, &st) != 0) return d::err(errno);
+  if (!S_ISREG(st.st_mode)) return d::EACCES_;
+  char hdr[kShebangRead];
+  ssize_t n = -1;
+  {
+    Hold guard(trap::g_open_lock);
+    if (trap::g_record_locked) return -1;
+    const int fd = open(host_path, O_RDONLY | O_CLOEXEC);
+    if (fd < 0) return -1;
+    n = pread(fd, hdr, sizeof hdr, 0);
+    close(fd);
+  }
+  return n < 0 || (n >= 2 && hdr[0] == '#' && hdr[1] == '!') ? -1 : 0;
+}
+
 static int validate_exec_image(const char* path_in, const char* base = nullptr) {
+  if (darwin::g_macos_ssv && darwin::is_macos_sealed_guest_path(path_in))
+    if (const int e = validate_sealed_image(path_in); e >= 0) return e;
   struct Request {
     const char* path;
     const char* base;
@@ -1345,7 +1370,7 @@ static int validate_exec_image(const char* path_in, const char* base = nullptr) 
   munmap(stack, kStack);
   shm::clear_tid_cache();
   if (result < 0) return d::err(wait_error);
-  return request.error;
+  return request.error == d::EMFILE_ ? 0 : request.error;
 }
 
 static void* resume_warm_main(void*) {
@@ -1934,6 +1959,11 @@ bool is_ui_shell(const char* path) {
 bool interactive_main_thread() { return spawned_as_app() || (g && is_ui_shell(self().path)); }
 
 bool frame_thread_sent() { return g_frame_thread_sent; }
+
+bool should_send_frame_thread() {
+  if (g_frame_thread_sent || !interactive_main_thread()) return false;
+  return !(g && is_early_shed_appex(self().path));
+}
 
 bool ending() { return g_ending.load(std::memory_order_acquire) != 0; }
 

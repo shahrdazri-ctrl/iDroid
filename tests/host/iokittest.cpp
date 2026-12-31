@@ -5985,6 +5985,18 @@ auto test_compass_motion = []() {
     expect("xml paired boolean matches", match_xml(kPaired) != ~0ull, 1);
     expect("xml mismatched boolean rejected", match_xml(kMismatch) == ~0ull, 1);
     expect("xml unclosed boolean rejected", match_xml(kUnclosed) == ~0ull, 1);
+    // AssistiveTouch shares an integer between two press timeouts. Define it
+    // on an ignored key and match a real service through the referenced usage.
+    expect("xml shared integer resolves to the original value",
+           match_xml("<dict><key>PrimaryUsagePage</key><integer>65280</integer>"
+                     "<key>IOProbeScore</key><integer ID=\"0\" size=\"32\">0x4</integer>"
+                     "<key>PrimaryUsage</key><integer IDREF=\"0\"/></dict>") != ~0ull, 1);
+    expect("xml duplicate integer definition rejected",
+           match_xml("<dict><key>IOProbeScore</key><integer ID=\"1\">4</integer>"
+                     "<key>IOKitDebug</key><integer ID=\"1\">5</integer></dict>") == ~0ull, 1);
+    expect("xml integer reference without a definition rejected",
+           match_xml("<dict><key>IOPropertyMatch</key><dict><key>Whole</key><true/></dict>"
+                     "<key>IOProbeScore</key><integer IDREF=\"0\"/></dict>") == ~0ull, 1);
   }
 
   {

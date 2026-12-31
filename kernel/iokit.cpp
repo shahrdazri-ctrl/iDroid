@@ -29,6 +29,7 @@
 #include <new>
 #include <span>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -406,19 +407,43 @@ class XmlParser {
 
  private:
   void skip() { while (p_ < s_.size() && (s_[p_] == ' ' || s_[p_] == '\n' || s_[p_] == '\t' || s_[p_] == '\r')) ++p_; }
-  bool tag(std::string* name, bool* close, bool* empty) {
+  bool tag(std::string* name, bool* close, bool* empty, std::string_view* integer_id = nullptr) {
     skip();
     if (p_ >= s_.size() || s_[p_] != '<') return false;
     size_t e = s_.find('>', p_);
     if (e == std::string::npos) return false;
-    std::string t = s_.substr(p_ + 1, e - p_ - 1);
+    std::string_view t(s_.data() + p_ + 1, e - p_ - 1);
     p_ = e + 1;
     *close = !t.empty() && t[0] == '/';
     *empty = !t.empty() && t.back() == '/';
-    if (*close) t = t.substr(1);
-    if (*empty) t.pop_back();
-    size_t sp = t.find_first_of(" \t");
-    *name = sp == std::string::npos ? t : t.substr(0, sp);
+    if (*close && *empty) return false;
+    if (*close) t.remove_prefix(1);
+    if (*empty) t.remove_suffix(1);
+    size_t sp = t.find_first_of(" \t\r\n");
+    *name = t.substr(0, sp);
+    // IOHIDUserDevice can serialize equal press timeouts as an integer and a
+    // reference to it. Remember only scalar values, never entire object trees.
+    if (integer_id && *name == "integer" && sp != std::string::npos) {
+      auto attrs = t.substr(sp);
+      while ((sp = attrs.find_first_not_of(" \t\r\n")) != attrs.npos) {
+        attrs.remove_prefix(sp);
+        size_t end = attrs.find_first_of(" \t\r\n");
+        auto attr = attrs.substr(0, end);
+        attrs.remove_prefix(attr.size());
+        size_t eq = attr.find('=');
+        auto key = attr.substr(0, eq);
+        if (key == "ID" || key == "IDREF") {
+          if (eq == attr.npos) return false;
+          auto quoted = attr.substr(eq + 1);
+          if (quoted.size() < 3 || (quoted.front() != '"' && quoted.front() != '\'') ||
+              quoted.back() != quoted.front()) return false;
+          auto id = quoted.substr(1, quoted.size() - 2);
+          if (!integer_id->empty() || *empty != (key == "IDREF") ||
+              id.find_first_not_of("0123456789") != id.npos) return false;
+          *integer_id = id;
+        }
+      }
+    }
     return true;
   }
   std::string text() {
@@ -447,7 +472,15 @@ class XmlParser {
     if (depth > 64) return false;
     std::string name;
     bool close, empty;
-    if (!tag(&name, &close, &empty) || close) return false;
+    std::string_view id;
+    if (!tag(&name, &close, &empty, &id) || close) return false;
+    if (empty && !id.empty()) {
+      auto it = integers_.find(id);
+      if (it == integers_.end()) return false;
+      v->t = Value::kNumber;
+      v->num = it->second;
+      return true;
+    }
     if (name == "true" || name == "false") {
       if (!empty) {
         std::string n2;
@@ -499,7 +532,7 @@ class XmlParser {
         return false;
       v->t = Value::kNumber;
       v->num = num;
-      return true;
+      return id.empty() || integers_.emplace(id, num).second;
     }
     if (surface_ && name == "real") {
       char* end;
@@ -529,6 +562,7 @@ class XmlParser {
     return true;
   }
   const std::string& s_;
+  std::map<std::string_view, uint64_t> integers_;
   const bool surface_;
   size_t p_ = 0;
 };
@@ -7980,9 +8014,16 @@ bool serve(Kobj kind, const Request& rq, ReplySpec& out) {
           return true;
         }
         std::vector<uint8_t> resp;
+        std::string unsupported_op;
         int32_t r = aks::ref_key_method(static_cast<int32_t>(scalars[0]),
-                                        reinterpret_cast<const uint8_t*>(inband.data()), inband.size(), resp);
+                                        reinterpret_cast<const uint8_t*>(inband.data()), inband.size(), resp,
+                                        aks::default_random, nullptr, &unsupported_op);
         if (r) {
+          // Which operation a client asked for and this model does not implement: the name,
+          // never the key material, so a refusal for an unimplemented operation says which.
+          if (!unsupported_op.empty())
+            ILOG(kMissing, "AppleKeyStore ref_key: operation \"%s\" is not modelled",
+                 aks::printable_op(unsupported_op).c_str());
           ILOG(kMissing, "AppleKeyStore ref_key -> %#x (in %zu)", r, inband.size());
           out.ret = r;
           return true;

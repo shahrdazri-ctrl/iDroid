@@ -151,6 +151,10 @@ bool is_ui_shell(const char* path);
 bool interactive_main_thread();
 // True once exec_image_impl has already registered the launching app's main thread with gpu-host.
 bool frame_thread_sent();
+// Whether bsdthread_register should register the calling process's main thread into gpu-host's
+// 31-slot ADPF guest hint session (interactive apps and UI shells not yet registered at cold
+// launch, excluding background widget/poster/complication .appex extensions).
+bool should_send_frame_thread();
 trap::Sys execve(trap::Ctx& c, const uint64_t* a);
 // execve() of `path` (a guest path) with `argv` from the kernel, from within any trap: the
 // process becomes that program, with a plain environment (PATH) and the added strings

@@ -254,10 +254,10 @@ final class UpdateCheck {
     /** The releases' feed; null where it is the one read before (304, by the ETag kept of it). */
     private static FeedAnswer feed(Context c, String etag, String current) throws IOException {
         HttpURLConnection h = open(UpdateSite.feed(), current);
-        if (etag != null) h.setRequestProperty("If-None-Match", etag);
+        if (etag != null && !etag.isEmpty()) h.setRequestProperty("If-None-Match", etag);
         try {
             int code = h.getResponseCode();
-            if (code == 304 && etag != null) return null;
+            if (code == 304 && etag != null && !etag.isEmpty()) return null;
             if (code != 200) throw new IOException("HTTP " + code);
             UpdateFeed feed;
             try (InputStream in = h.getInputStream()) {
@@ -307,8 +307,11 @@ final class UpdateCheck {
             int etag = all.indexOf('\n'), title = all.indexOf('\n', etag + 1), link = all.indexOf('\n', title + 1);
             if (etag < 0 || title < 0 || link < 0) return null;
             // The ETag is kept with the entry it was read with, so a 304 names the same thing.
+            // Treat an empty header line (absent ETag) or legacy bare "null" as no ETag.
+            String savedEtag = all.substring(0, etag);
+            if (savedEtag.isEmpty() || "null".equals(savedEtag)) savedEtag = null;
             return new Cached(new UpdateFeed.Entry(all.substring(title + 1, link), all.substring(etag + 1, title), all.substring(link + 1)),
-                    all.substring(0, etag));
+                    savedEtag);
         }
     }
 

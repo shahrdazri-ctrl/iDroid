@@ -11,6 +11,7 @@ import android.os.PowerManager;
 import android.text.TextUtils;
 import java.io.BufferedReader;
 
+import java.io.Closeable;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
@@ -22,6 +23,7 @@ import java.text.SimpleDateFormat;
 import java.util.Arrays;
 import java.util.Date;
 import java.util.Locale;
+import java.util.concurrent.TimeUnit;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 
@@ -34,6 +36,7 @@ import java.util.zip.ZipOutputStream;
  */
 final class LogShare {
     private static final long LOG_TAIL = 16L << 20, LOGCAT_TAIL = 4L << 20, CRASH_TAIL = 1L << 20;
+    private static final long LOGCAT_REAP_MS = 2000L;
     private static final int CRASH_REPORTS = 30;
     static final String LOST_GPU = "gpu-host.lost.log";
     private static final String[] LOGS = {"ikernel.log", "gpu-host.log", LOST_GPU,
@@ -340,10 +343,61 @@ final class LogShare {
             text(out, "logcat.txt", "logcat did not start: " + e + "\n");
             return;
         }
+        collectLogcat(out, p, LOGCAT_REAP_MS);
+    }
+
+    static void collectLogcat(ZipOutputStream out, Process p, long reapMs) throws IOException {
+        boolean completed = false;
         try {
+            closeQuietly(p.getOutputStream());
             writeLogcat(out, p.getInputStream(), (int) LOGCAT_TAIL);
+            completed = true;
         } finally {
-            p.destroy();
+            closeQuietly(p.getInputStream());
+            closeQuietly(p.getErrorStream());
+            closeQuietly(p.getOutputStream());
+            reapProcess(p, completed, reapMs);
+        }
+    }
+
+    private static void closeQuietly(Closeable c) {
+        if (c == null) return;
+        try {
+            c.close();
+        } catch (IOException ignored) {
+        }
+    }
+
+    private static void reapProcess(Process p, boolean completed, long reapMs) {
+        boolean[] interrupted = { Thread.interrupted() };
+        try {
+            if (!completed && p.isAlive()) {
+                p.destroy();
+            } else if (awaitExit(p, reapMs, interrupted)) {
+                return;
+            } else {
+                p.destroy();
+            }
+            if (!awaitExit(p, reapMs, interrupted)) {
+                p.destroyForcibly();
+                awaitExit(p, reapMs, interrupted);
+            }
+        } catch (RuntimeException ignored) {
+        } finally {
+            if (interrupted[0]) Thread.currentThread().interrupt();
+        }
+    }
+
+    private static boolean awaitExit(Process p, long timeoutMs, boolean[] interrupted) {
+        long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(Math.max(0L, timeoutMs));
+        while (true) {
+            long left = Math.max(0L, deadline - System.nanoTime());
+            try {
+                return p.waitFor(left, TimeUnit.NANOSECONDS);
+            } catch (InterruptedException e) {
+                interrupted[0] = true;
+                if (deadline - System.nanoTime() <= 0) return !p.isAlive();
+            }
         }
     }
 

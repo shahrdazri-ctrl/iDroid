@@ -283,7 +283,9 @@ benchmarking, and [docs/gpu/README.md](gpu/README.md) for driver workaround deep
   tablet's lock is lifted first and set once SpringBoard faces the panel's way, after iOS
   confirmed the lift and, when it is not upright, the panel has re-sent its orientation (again
   if it went while the lock held), and iPadOS's own lock is put back
-  so after a respring and for an app process that finds iOS running), and with no lock screen the side
+  so after a respring and for an app process that finds iOS running; Android's turn of the
+  window is cut, not animated, `ROTATION_ANIMATION_JUMPCUT`, the picture turned back in it at
+  once, so iOS's own rotation is the one animation), and with no lock screen the side
   button does not lock (tapping wakes the panel if iOS turns it off). Edge swipes forward
   directly to iOS (Home, Control Center); Android briefly overlays system bars when a swipe
   starts at an edge.
@@ -381,8 +383,13 @@ benchmarking, and [docs/gpu/README.md](gpu/README.md) for driver workaround deep
   into touches; iOS handles the pointer and clicks.
 - **Stylus.** What an Android stylus means is decided in one place, `PenState` (plain Java,
   `tests/android/PenStateTest.java`); `PanelView` feeds it the pen's samples and carries out
-  what it says. Nothing in it is particular to one brand of pen: it reads Android's stylus
-  tool types, buttons and axes. On the iPad the pen is an Apple Pencil: `PanelLink.stylus`
+  what it says. It reads Android's stylus tool types, buttons (including Android 14+
+  `KEYCODE_STYLUS_BUTTON_*` key events) and axes, and on the iPad `MainActivity` also listens
+  while foregrounded for OPLUS/OnePlus `com.oplus.ipemanager` click broadcasts
+  (`PENCIL_DOUBLE_CLICK` / `PENCIL_SINGLE_CLICK`, gated by the normal-level
+  `com.oplus.ipemanager.permission.receiver.DOUBLE_CLICK` permission) because OnePlus Stylo
+  side buttons are not delivered as standard Android `MotionEvent` or `KeyEvent` button events.
+  On the iPad the pen is an Apple Pencil: `PanelLink.stylus`
   samples (pressure, tilt, azimuth, hovering, eraser) become the panel's stylus digitizer
   events, and a click of the pen's button is the Pencil's double-tap: stylus phase 7, which
   ikernel sends from the Pencil's service as a generic gesture tap (`pencil_tap_from_host`,

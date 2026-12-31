@@ -334,7 +334,7 @@ func repruneRoot(t *testing.T, stamp string, fresh, brokenApp bool) {
 		"com.apple.deviceconfigurationd", "com.apple.DeviceConfigurationAgent",
 		"com.apple.rapportd",
 		"com.apple.biomed", "com.apple.searchd", "com.apple.spotlight.IndexAgent",
-		"com.apple.accessoryd", "com.apple.fitcore",
+		"com.apple.accessoryd", "com.apple.fitcore", "com.apple.StatusKitAgent",
 	}
 	jobKey := func(label string) string { return "/System/Library/LaunchDaemons/" + label + ".plist" }
 	weather := map[string]any{
@@ -1420,6 +1420,53 @@ func TestHealthdOnDemand(t *testing.T) {
 	}
 	if _, still := off[label]; still {
 		t.Errorf("%s is still disabled on a root that had it so", label)
+	}
+}
+
+// StatusKitAgent serves com.apple.StatusKit.subscribe, which Messages retries in a tight
+// loop when opening a chat if it is disabled (freezing MobileSMS and launchd). Keep it on
+// demand on iOS/iPadOS and disabled on watchOS.
+func TestStatusKitAgentOnDemand(t *testing.T) {
+	const label = "com.apple.StatusKitAgent"
+	const key = "/System/Library/LaunchDaemons/com.apple.StatusKitAgent.plist"
+	for _, l := range launchdDisabledLabels {
+		if l == label {
+			t.Errorf("%s is still in launchdDisabledLabels", label)
+		}
+	}
+	reenabled := false
+	for _, l := range launchdReenabledLabels {
+		reenabled = reenabled || l == label
+	}
+	if !reenabled {
+		t.Errorf("%s is missing from launchdReenabledLabels", label)
+	}
+	watchDisabled := false
+	for _, l := range disabledLabels(true) {
+		watchDisabled = watchDisabled || l == label
+	}
+	if !watchDisabled {
+		t.Errorf("%s should stay disabled on watchOS", label)
+	}
+	doc := map[string]any{"LaunchDaemons": map[string]any{key: map[string]any{
+		"Label":        label,
+		"MachServices": map[string]any{"com.apple.StatusKit.subscribe": true},
+		"RunAtLoad":    true,
+		"KeepAlive":    true,
+		"LaunchEvents": map[string]any{"com.apple.notifyd.matching": map[string]any{}},
+	}}}
+	pruneLaunchdDoc(doc)
+	job, ok := doc["LaunchDaemons"].(map[string]any)[key].(map[string]any)
+	if !ok {
+		t.Fatalf("%s was removed from LaunchDaemons", label)
+	}
+	if _, ok := job["MachServices"]; !ok {
+		t.Errorf("%s lost its MachServices", label)
+	}
+	for _, k := range []string{"RunAtLoad", "KeepAlive", "LaunchEvents"} {
+		if _, ok := job[k]; ok {
+			t.Errorf("%s kept %s: it would start eagerly", label, k)
+		}
 	}
 }
 

@@ -1022,7 +1022,8 @@ int main() {
                check_pub(stage_dir + "/.codex-profile.926aee0f-9066-4acb-b91d-1c10d57a6649",
                          stage_dir + "/.codex-profile") &&
                check_pub(stage_dir + "/state.json.0141A7CB-DB86-459C-8C8F-C36D9E8B43E4",
-                         stage_dir + "/state.json");
+                         stage_dir + "/state.json") &&
+               check_pub(stage_dir + "/media-item_partial", stage_dir + "/media-item");
 
     // 3. Ordinary, non-matching `.tmp`, cross-dir, malformed, symlink, dir, out-of-root, WebKit,
     //    and multi-linked sources must NOT silently copy.
@@ -1057,6 +1058,7 @@ int main() {
     std::string other_tmp = stage_dir + "/other.tmp";
     std::string bad_dots = stage_dir + "/target..tmp";
     std::string tmp_to_tmp = stage_dir + "/target.tmp.tmp";
+    std::string partial_to_partial = stage_dir + "/target_partial_partial";
     std::string bad_uuid_short = stage_dir + "/target.926aee0f-9066-4acb-b91d-1c10d57a664";
     std::string bad_uuid_hex = stage_dir + "/target.926aee0f-9066-4acb-b91d-1c10d57a664g";
     std::string bad_uuid_dash = stage_dir + "/target.926aee0f_9066-4acb-b91d-1c10d57a6649";
@@ -1064,7 +1066,8 @@ int main() {
     std::string dir_tmp = stage_dir + "/sub.1.tmp";
     std::string cross_tmp = stage_dir + "/xdir.1.tmp";
     ok_stage = ok_stage && write_file_str(other_tmp, "a", 1) && write_file_str(bad_dots, "a", 1) &&
-               write_file_str(tmp_to_tmp, "a", 1) && write_file_str(bad_uuid_short, "a", 1) &&
+               write_file_str(tmp_to_tmp, "a", 1) && write_file_str(partial_to_partial, "a", 1) &&
+               write_file_str(bad_uuid_short, "a", 1) &&
                write_file_str(bad_uuid_hex, "a", 1) && write_file_str(bad_uuid_dash, "a", 1) &&
                write_file_str(cross_tmp, "a", 1) &&
                symlink("other.tmp", sym_tmp.c_str()) == 0 && mkdir(dir_tmp.c_str(), 0755) == 0;
@@ -1072,6 +1075,7 @@ int main() {
                path::link_fallback(other_tmp.c_str(), (stage_dir + "/target").c_str(), EACCES) == EACCES &&
                path::link_fallback(bad_dots.c_str(), (stage_dir + "/target").c_str(), EACCES) == EACCES &&
                path::link_fallback(tmp_to_tmp.c_str(), (stage_dir + "/target.tmp").c_str(), EACCES) == EACCES &&
+               path::link_fallback(partial_to_partial.c_str(), (stage_dir + "/target_partial").c_str(), EACCES) == EACCES &&
                path::link_fallback(bad_uuid_short.c_str(), (stage_dir + "/target").c_str(), EACCES) == EACCES &&
                path::link_fallback(bad_uuid_hex.c_str(), (stage_dir + "/target").c_str(), EACCES) == EACCES &&
                path::link_fallback(bad_uuid_dash.c_str(), (stage_dir + "/target").c_str(), EACCES) == EACCES &&
@@ -1082,6 +1086,7 @@ int main() {
     unlink(other_tmp.c_str());
     unlink(bad_dots.c_str());
     unlink(tmp_to_tmp.c_str());
+    unlink(partial_to_partial.c_str());
     unlink(bad_uuid_short.c_str());
     unlink(bad_uuid_hex.c_str());
     unlink(bad_uuid_dash.c_str());

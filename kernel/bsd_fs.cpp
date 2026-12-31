@@ -519,6 +519,51 @@ struct CloneScratch {
   char names[4096], value[8192];
 };
 
+// The data of `in` for a clone the file system cannot make (on Android it never may). A clone takes no
+// room of its own: what the source has as holes stays holes, or a copy of a disk image that is mostly
+// empty would fill the device.
+int copy_data(int in, int out, const struct stat& st, CloneScratch& scratch) {
+  const off_t size = st.st_size;
+  const bool sparse = size >= 1 << 16 && st.st_blocks < size / 512;
+  bool by_kernel = !sparse;
+  off_t at = 0, end = sparse ? 0 : size;
+  while (at < size) {
+    if (at == end) {
+      // A hole with data behind it was seen in one call, so it was there. Finding no data does not
+      // tell a hole to the end from a source that was cut short, and another thread or process may
+      // be writing to it again: the rest is read then, and its zeros are not written.
+      at = std::max(at, std::min(size, lseek(in, at, SEEK_DATA)));
+      const off_t hole = lseek(in, at, SEEK_HOLE);
+      end = hole > at ? std::min(size, hole) : size;
+      continue;
+    }
+    ssize_t n;
+    if (by_kernel) {
+      loff_t from = at, to = at;
+      n = syscall(SYS_copy_file_range, in, &from, out, &to, static_cast<size_t>(end - at), 0);
+      if (n < 0 && errno != EINTR) {
+        by_kernel = false;  // not across these file systems, or not this kernel
+        continue;
+      }
+    } else {
+      const char* data = scratch.data;
+      n = pread(in, scratch.data, static_cast<size_t>(std::min<off_t>(end - at, sizeof scratch.data)), at);
+      const bool zeros = n > 0 && !data[0] && !memcmp(data, data + 1, static_cast<size_t>(n - 1));
+      for (ssize_t done = sparse && zeros ? n : 0; done < n;) {
+        const ssize_t w = pwrite(out, data + done, static_cast<size_t>(n - done), at + done);
+        if (w < 0 && errno == EINTR) continue;
+        if (w <= 0) return w < 0 ? d::err(errno) : d::EIO_;
+        done += w;
+      }
+    }
+    if (n < 0 && errno == EINTR) continue;
+    if (n < 0) return d::err(errno);
+    if (n == 0) break;  // cut short meanwhile
+    at += n;
+  }
+  return sparse && ftruncate(out, at) != 0 ? d::err(errno) : 0;
+}
+
 int clone_entry(char* src, char* dst, bool own, bool copy_acl, CloneScratch& scratch, int depth) {
   struct stat st;
   if (lstat(src, &st) != 0) return d::err(errno);
@@ -597,40 +642,7 @@ int clone_entry(char* src, char* dst, bool own, bool copy_acl, CloneScratch& scr
         g_ficlone_unsupported.store(true, std::memory_order_relaxed);
     }
     if (!cloned) {
-      off_t left = st.st_size;
-      while (left > 0 && !e) {
-        ssize_t k = syscall(SYS_copy_file_range, in, nullptr, out, nullptr, static_cast<size_t>(left), 0);
-        if (k > 0) { left -= k; continue; }
-        if (k == 0) break;
-        if (errno == EINTR) continue;
-        // (not across these file systems, or not this kernel): by hand
-        auto& buf = scratch.data;
-        ssize_t r;
-        while (!e) {
-          r = read(in, buf, sizeof buf);
-          if (r < 0) {
-            if (errno == EINTR) continue;
-            e = d::err(errno);
-            break;
-          }
-          if (r == 0) break;
-          size_t off = 0;
-          while (off < static_cast<size_t>(r)) {
-            ssize_t w = write(out, buf + off, static_cast<size_t>(r) - off);
-            if (w < 0) {
-              if (errno == EINTR) continue;
-              e = d::err(errno);
-              break;
-            }
-            if (w == 0) {
-              e = d::EIO_;
-              break;
-            }
-            off += static_cast<size_t>(w);
-          }
-        }
-        break;
-      }
+      e = copy_data(in, out, st, scratch);
     }
     // APFS clones keep a regular file's access and modification times. Use the
     // snapshot from before the fallback copy read the source and wrote the clone.
@@ -914,9 +926,9 @@ constexpr uint64_t kFsoptNoFollow = 0x1, kFsoptCmnExtended = 0x20, kFsoptReturnR
                    kFsoptResolveBeneath = 0x1000;
 // Darwin bsd/sys/attr.h: ATTR_CMNEXT_* share the fork bitmap.
 constexpr uint32_t kCmnExtRelPath = 0x4, kCmnExtLinkId = 0x10, kCmnExtNoFirmlinkPath = 0x20,
-                   kCmnExtRealDev = 0x40, kCmnExtRealFsid = 0x80;
+                   kCmnExtRealDev = 0x40, kCmnExtRealFsid = 0x80, kCmnExtFlags = 0x200;
 constexpr uint32_t kCmnExtKnown = kCmnExtRelPath | kCmnExtLinkId | kCmnExtNoFirmlinkPath |
-                                  kCmnExtRealDev | kCmnExtRealFsid;
+                                  kCmnExtRealDev | kCmnExtRealFsid | kCmnExtFlags;
 constexpr uint32_t kCmnExtValidMask = 0x1FFC, kForkValidMask = 0x3;
 
 // Keep metadata tied to the resolved parent even if the caller replaces
@@ -1084,6 +1096,7 @@ Sys do_getattrlist(const char* host_path, const char* guest_path, uint64_t alist
   if (ext & kCmnExtNoFirmlinkPath) fixed += 8;
   if (ext & kCmnExtRealDev) fixed += 4;
   if (ext & kCmnExtRealFsid) fixed += 8;
+  if (ext & kCmnExtFlags) fixed += 8;
 
   // When called directly (bulk == nullptr), `buf` is a guest address: stage the packed
   // output in host memory and copy_out at the end so unmapped or read-only guest buffers
@@ -1360,7 +1373,12 @@ Sys do_getattrlist(const char* host_path, const char* guest_path, uint64_t alist
     for (int b = 0; b < 6; ++b) {
       if (!(rd & (1u << b))) continue;
       switch (1u << b) {
-        case 0x1: o.put32(static_cast<uint32_t>(st.st_nlink)); break;
+        // LINKCOUNT: the hard links to the directory, which a volume without directory
+        // hard links answers with 1 (XNU's default, vfs_attrlist.c). st_nlink counts "."
+        // and each subdirectory's ".." too, so it is 2 or more, and above 1 a directory
+        // reads as a hard link: to XNU's vnode_hasmultipath, and to CarbonCore, which sets
+        // kFSNodeHardLinkMask.
+        case 0x1: o.put32(1); break;
         case 0x2: {
           uint32_t n = 0;
           if (DIR* dd = opendir(host_path)) {
@@ -1419,6 +1437,9 @@ Sys do_getattrlist(const char* host_path, const char* guest_path, uint64_t alist
     int32_t fs[2] = {mnt.fsid, mount_type(mnt)};
     o.put(fs, sizeof fs);
   }
+  // EF_*, each a promise about the file (no xattrs, shared blocks, ...): none is made. Every program
+  // asks for its directory's as it starts, and complains to syslogd where there is no answer.
+  if (ext & kCmnExtFlags) o.put64(0);
   uint32_t total = o.var;
   if (o.overflow && !(options & 0x4 /*FSOPT_REPORT_FULLSIZE*/))
     total = static_cast<uint32_t>(std::min<uint64_t>(size, UINT32_MAX));
