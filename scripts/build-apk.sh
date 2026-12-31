@@ -124,6 +124,10 @@ if [ -f app/libs/LICENSES.txt ]; then
   mkdir -p "$O/assets"
   cat app/libs/LICENSES.txt >> "$O/assets/NOTICES.txt"
 fi
+# The Unicode data in ikernel (kernel/gen/unicode_names.inc).
+mkdir -p "$O/assets"
+{ echo "== Unicode Character Database"; cat kernel/gen/UNICODE-LICENSE.txt; echo; } >> "$O/assets/NOTICES.txt"
+(cd "$O" && zip -q base.apk assets/NOTICES.txt)
 if [ -f build/camera/ISP.mediacapture ]; then
   mkdir -p "$O/assets/camera"
   cp build/camera/ISP.mediacapture "$O/assets/camera/"

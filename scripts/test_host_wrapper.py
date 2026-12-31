@@ -43,6 +43,7 @@ EXPECTED_HOST_ORDER = [
     "bluetoothtest",
     "bluetoothaudiotest",
     "audiolinktest",
+    "panelresendtest",
     "torchtest",
     "wifitest",
     "wifibandtest",
@@ -168,6 +169,7 @@ EXPECTED_HOST_ORDER = [
     "writenofollowtest",
     "disknodeopentest",
     "openbyidtest",
+    "taskporttest",
     "workqtest",
     "locktest",
 ]

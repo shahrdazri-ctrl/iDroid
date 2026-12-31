@@ -52,6 +52,7 @@
 #include "pthread_cancel.h"
 #include "threads.h"
 #include "torch.h"
+#include "waiting_call.h"
 #include "wifi.h"
 #include "memobj.h"
 #include "network_route.h"
@@ -3555,16 +3556,19 @@ Sys socket_message(int fd, uint64_t addr, int flags, bool receive) {
                  : recvmsg(fd, &msg, flags);
     };
     if (!prepare_datagram(fd, iovs.data(), h.count, flags)) return Sys::fail(d::EAGAIN_);
-    r = do_recvmsg();
-    if (r < 0 && errno == EFAULT) {
-      bool prepared = false;
-      for (int32_t i = 0; i < h.count; ++i) {
-        if (iovs[i].iov_len &&
-            memobj::prepare_write(reinterpret_cast<uint64_t>(iovs[i].iov_base), iovs[i].iov_len))
-          prepared = true;
+    WaitingCall call(fd);
+    do {
+      r = do_recvmsg();
+      if (r < 0 && errno == EFAULT) {
+        bool prepared = false;
+        for (int32_t i = 0; i < h.count; ++i) {
+          if (iovs[i].iov_len &&
+              memobj::prepare_write(reinterpret_cast<uint64_t>(iovs[i].iov_base), iovs[i].iov_len))
+            prepared = true;
+        }
+        if (prepared) r = do_recvmsg();
       }
-      if (prepared) r = do_recvmsg();
-    }
+    } while (call.again(r));
   }
   if (r < 0) return Sys::fail(d::err(errno));
   if (r >= 8 && icmp6_rx) {
@@ -3792,11 +3796,15 @@ Sys accept_socket(int fd, uint64_t dst, uint64_t len) {
       return Sys::fail(d::EFAULT_);
   }
   Address peer;
-  int conn = pthread_cancel::use_cancel_syscall()
-                 ? static_cast<int>(pthread_cancel::raw_or_cancel(
-                       SYS_accept4, fd, reinterpret_cast<long>(peer.ptr()),
-                       reinterpret_cast<long>(&peer.len)))
-                 : accept(fd, peer.ptr(), &peer.len);
+  WaitingCall call(fd);
+  int conn;
+  do {
+    conn = pthread_cancel::use_cancel_syscall()
+               ? static_cast<int>(pthread_cancel::raw_or_cancel(
+                     SYS_accept4, fd, reinterpret_cast<long>(peer.ptr()),
+                     reinterpret_cast<long>(&peer.len)))
+               : accept(fd, peer.ptr(), &peer.len);
+  } while (call.again(conn, ECONNABORTED));
   if (conn < 0) return Sys::fail(d::err(errno));
   // Through the loopback interface everything is the device's own, whatever address it used.
   char dev[16] = {};
@@ -6482,8 +6490,11 @@ bool net_call(int n, const uint64_t* a, Sys* out) {
               *out = Sys::fail(d::EAGAIN_);
               return true;
             }
-            r = receive();
-            if (r < 0 && errno == EFAULT && memobj::prepare_write(a[1], a[2])) r = receive();
+            WaitingCall call(fd);
+            do {
+              r = receive();
+              if (r < 0 && errno == EFAULT && memobj::prepare_write(a[1], a[2])) r = receive();
+            } while (call.again(r));
           }
           if (r >= 8 && a[2] >= 8 && icmp6_rx) {
             uint8_t hdr8[8];
