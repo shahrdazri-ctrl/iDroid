@@ -1466,16 +1466,7 @@ int access_guest(const char* host_path, int mode, bool use_effective) {
   const proc::Cred& cr = proc::cred();
   const uint32_t uid = use_effective ? cr.euid : cr.ruid;
   const uint32_t gid = use_effective ? cr.egid : cr.rgid;
-  if (uid == 0) {
-    if ((mode & X_OK) && !S_ISDIR(st.st_mode) && !(st.st_mode & 0111)) return d::EACCES_;
-    return 0;
-  }
-  const int shift = st.st_uid == uid ? 6 : proc::in_group(cr, st.st_gid, gid) ? 3 : 0;
-  const uint32_t bits = (static_cast<uint32_t>(st.st_mode) >> shift) & 7;
-  if ((mode & R_OK) && !(bits & 4)) return d::EACCES_;
-  if ((mode & W_OK) && !(bits & 2)) return d::EACCES_;
-  if ((mode & X_OK) && !(bits & 1)) return d::EACCES_;
-  return 0;
+  return (mode & ~proc::granted_access(cr, uid, gid, st)) ? d::EACCES_ : 0;
 }
 
 // Match ATTR_CMN_FILEID on each mount, including a root found by openbyid_np.
@@ -4233,6 +4224,58 @@ static bool is_loopback_darwin_addr(uint64_t addr, uint64_t len) {
   return false;
 }
 
+// Darwin backpatches a file even when opened for append. Linux pwrite and
+// pwritev append instead. Never clear O_APPEND on a shared description, even
+// briefly: a concurrent write through a dup must still go to EOF.
+static ssize_t positioned_writev(int fd, const iovec* vec, int count, off_t offset) {
+  // pwritev2 assigns a special meaning to -1 (use and advance the cursor).
+  if (offset < 0) return pwritev(fd, vec, count, offset);
+  constexpr int no_append = 0x20;  // RWF_NOAPPEND, Linux uapi linux/fs.h
+  ssize_t n = syscall(SYS_pwritev2, fd, vec, count, offset, 0, no_append);
+  if (n >= 0 || (errno != EOPNOTSUPP && errno != ENOSYS)) return n;
+
+  // Older Android kernels lack RWF_NOAPPEND. Only reopen writable regular
+  // files, in a private fd table so closing the temporary descriptor cannot
+  // release the guest's POSIX locks. Like map_reopened, keep the source stable.
+  Hold slot(fd_slot(fd));
+  int flags = fcntl(fd, F_GETFL);
+  struct stat st;
+  if (flags < 0 || !(flags & O_APPEND) || (flags & O_ACCMODE) == O_RDONLY ||
+      (flags & O_PATH) || fstat(fd, &st) || !S_ISREG(st.st_mode))
+    return pwritev(fd, vec, count, offset);
+
+  struct Request {
+    int source, mode;
+    const iovec* vec;
+    int count;
+    off_t offset;
+    ssize_t result;
+    char path[64];
+  } request{fd, O_WRONLY | (flags & (O_SYNC | O_DIRECT)), vec, count, offset, -1, {}};
+  path::format_proc_self_fd(request.path, sizeof request.path, fd);
+  auto run = [](void* arg) -> int {
+    auto& r = *static_cast<Request*>(arg);
+    close(r.source == 0 ? 1 : 0);
+    int tmp = open(r.path, r.mode | O_CLOEXEC);
+    if (tmp < 0) return errno;
+    r.result = pwritev(tmp, r.vec, r.count, r.offset);
+    return r.result < 0 ? errno : 0;
+  };
+  alignas(16) char stack[16384];
+  int pid = proc::clone_helper(run, stack + sizeof stack, CLONE_VM | CLONE_VFORK, &request);
+  if (pid < 0) return -1;
+  int status, waited;
+  do waited = proc::wait_helper(pid, &status); while (waited < 0 && errno == EINTR);
+  if (waited < 0) return -1;
+  if (request.result < 0) errno = WIFEXITED(status) ? WEXITSTATUS(status) : EIO;
+  return request.result;
+}
+
+static ssize_t positioned_write(int fd, void* buf, size_t len, off_t offset) {
+  const iovec vec{buf, len};
+  return positioned_writev(fd, &vec, 1, offset);
+}
+
 // Count successful guest file I/O (virtual disk) and IPv4/IPv6 socket transfers,
 // excluding pipes, Mach traffic and host-side bookkeeping. TCP packet counts are
 // estimated from byte lengths using a 1460-byte MSS; loopback transfers are charged
@@ -4687,7 +4730,7 @@ Sys bsd(Ctx& c, int n, const uint64_t* a) {
     }
     case B_pwrite: case B_pwrite_nocancel:
       if (a[2] && !vm::range_in_guest(a[1], a[2])) return Sys::fail(d::EFAULT_);
-      return transfer(a[0], true, host(pwrite(static_cast<int>(a[0]), gp<void>(a[1]), a[2], static_cast<off_t>(a[3]))));
+      return transfer(a[0], true, host(positioned_write(static_cast<int>(a[0]), gp<void>(a[1]), a[2], static_cast<off_t>(a[3]))));
     case B_preadv: case B_preadv_nocancel: {
       int cnt = static_cast<int>(a[2]);
       if (cnt <= 0 || cnt > 1024) return Sys::fail(d::EINVAL_);
@@ -4709,12 +4752,12 @@ Sys bsd(Ctx& c, int n, const uint64_t* a) {
       if (cnt <= 0 || cnt > 1024) return Sys::fail(d::EINVAL_);
       iovec iovs[1024];
       if (int e = copy_guest_iovecs(a[1], cnt, iovs, 1024)) return Sys::fail(e);
-      return transfer(a[0], true, host(pwritev(static_cast<int>(a[0]), iovs, cnt, static_cast<off_t>(a[3]))));
+      return transfer(a[0], true, host(positioned_writev(static_cast<int>(a[0]), iovs, cnt, static_cast<off_t>(a[3]))));
     }
     // Guarded variants (fd, guard*, ...): the guard only makes misuse of the fd fatal.
     case B_guarded_pwrite_np:
       if (a[3] && !vm::range_in_guest(a[2], a[3])) return Sys::fail(d::EFAULT_);
-      return transfer(a[0], true, host(pwrite(static_cast<int>(a[0]), gp<void>(a[2]), a[3], static_cast<off_t>(a[4]))));
+      return transfer(a[0], true, host(positioned_write(static_cast<int>(a[0]), gp<void>(a[2]), a[3], static_cast<off_t>(a[4]))));
     case B_readv: case B_readv_nocancel: {
       const int fd = static_cast<int>(a[0]);
       int cnt = static_cast<int>(a[2]);
